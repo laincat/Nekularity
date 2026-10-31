@@ -290,6 +290,16 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## iOS exports backups too (2026-11-01, pin `36707d5`)
+
+The previous section said iOS's export screen was not written; this round adds it:
+
+- **Core**: `ExportBackup(historyJSON)`, which returns **base64 rather than `[]byte`** — every method here crosses the bridge as a string, so the Swift binding shape is known, while a `[]byte` return would be a shape nothing on this machine can confirm. The client decodes it back to `Data`.
+- **Kit**: `exportBackup(searchHistory:)` takes any `Sequence<String>` and turns Core's base64 into `Data`; anything that is not base64 is an error rather than an empty file.
+- **Interface**: the sources screen's import menu gains 导出备份: it takes the installed sources plus this device's search history (**reversed**, to match the archive's oldest-first order), writes `nekularity-<timestamp>.venera` to the temporary directory, and offers the share sheet (Files, mail, whatever is installed).
+
+Core's tests cover the round trip: read the export back with Core's own reader, check the source key and script text arrive, the history keeps its order, the archive holds **no** `cookie.db`, and history that is not an array is an error.
+
 ## Core can write a .venera backup now; the pin follows (2026-11-01, pin `ffdfbe7`)
 
 Core gained `backup.Write` (sources plus `appdata.json`, fixed key order, two exports byte-identical), and the desktop has an export button. **iOS only moved its pin this round — its export screen is not written yet**, and that is the whole of the iOS side here.

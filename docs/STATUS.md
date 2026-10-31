@@ -239,6 +239,16 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## iOS 也能导出备份了(2026-11-01,pin `36707d5`)
+
+上一节说"iOS 导出界面还没写",这轮补上:
+
+- **Core**:新增 `ExportBackup(historyJSON)`。**返回 base64 字符串而不是 `[]byte`** —— 这里每个方法都是以字符串过桥,Swift 侧的绑定形状是已知的;`[]byte` 返回值会是一种没人验证过的形状,而这台机器上没法确认 gomobile 怎么导入它。客户端再解码回 `Data`。
+- **Kit**:`exportBackup(searchHistory:)` 接受任意 `Sequence<String>`,把 Core 的 base64 解回 `Data`;不是 base64 就报错,而不是写一个空文件。
+- **界面**:漫画源页的「导入备份」菜单里多了「导出备份」:取已装源 + 本机搜索历史(**倒序**,与归档的"最旧在前"一致),写到临时目录的 `nekularity-<时间戳>.venera`,然后弹分享面板(Files / 邮件都行)。
+
+Core 侧测试覆盖:导出后用自己的读取器回读,确认源 key 与脚本正文都在、搜索历史顺序正确、压缩包里**没有** `cookie.db`,以及历史不是数组时报错。
+
 ## Core 能写 .venera 备份了,pin 跟上(2026-11-01,pin `ffdfbe7`)
 
 Core 新增 `backup.Write`(源 + `appdata.json`,固定键顺序,两次导出逐字节相同);桌面端已有「导出」入口。**iOS 这轮只跟 pin,导出界面还没写** —— 这也是本轮唯一的 iOS 侧改动,不夸大。
