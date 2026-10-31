@@ -239,6 +239,14 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## 离线核对「Kit 调用的 Core 方法是否存在」(2026-11-01)
+
+这台机器上没有 Mac,`MobileCore` 的桥接层要 `fetch-core.sh` 在 Mac 上构建出来才存在,所以 Swift 里写 `core.categoryComics(...)` 这种**根本不存在的调用**,在编译前无任何反馈 —— 只有等 Mac。
+
+`scripts/check-kit-core-calls.py` 补上了这一段:它从 Core 源码的 `mobile/*.go` 解析 gomobile 导出的方法名(`func (c *Core)` 与 `func (m *Magpie)`),再从本仓库解析 Kit 自己声明的方法(因为 `core` 在 Kit 里也可能指 `CoreClient`),然后核对每个 `core.xxx(` 调用是否落在已知集合里。Core 不可用时退出码 3,`verify-ios.sh` 当作 SKIP 处理。
+
+**它只比名字,不比签名** —— 参数类型仍然只有 Mac 能查。这已经能抓住实际会发生的错误:方法从未存在、或被改名。负向验证:把 `hasComic` 改成 `hasComicGone`、把 `categoryComics` 改成 `categoryComicsTypo`,脚本分别点名文件、行号与调用名并退出 1;恢复后回到 `ok (69 calls against 277 known names)`。
+
 ## 「源声明了、客户端没接」现在会被门禁抓住(2026-11-01)
 
 前几轮反复出现的同一类问题:源在脚本里声明了某个能力(`category`、`ranking`、`account`、`favorites`、`translation`),客户端读不到,症状只是**一个空屏或一个英文键名**。每找到一处都要回头重读契约,靠人眼。

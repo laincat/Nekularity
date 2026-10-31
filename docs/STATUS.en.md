@@ -290,6 +290,14 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Checking off-machine that every Core method the kit calls exists (2026-11-01)
+
+There is no Mac here, and the `MobileCore` bridge only exists once `fetch-core.sh` has built it there — so a Swift file naming `core.categoryComics(...)` when no such method exists gives **no feedback at all** until the Mac.
+
+`scripts/check-kit-core-calls.py` closes that gap: it parses the method names gomobile exports from Core's `mobile/*.go` (`func (c *Core)` and `func (m *Magpie)`), parses the methods this kit declares (since `core` may also be a `CoreClient`), and checks every `core.xxx(` call against that set. Exit code 3 when no Core checkout is available, which `verify-ios.sh` treats as a skip.
+
+It compares **names, not signatures**, so argument types still need the Mac. It does catch what actually happens: a method that was never added, or was renamed. Checked negatively: renaming `hasComic` to `hasComicGone` and `categoryComics` to `categoryComicsTypo` each made the script name the file, line and call and exit 1; restoring returned `ok (69 calls against 277 known names)`.
+
 ## "The source declares it, the client ignores it" is a gate now (2026-11-01)
 
 The same kind of problem kept coming up: a source declares a capability in its script (`category`, `ranking`, `account`, `favorites`, `translation`) and the client cannot read it, with **an empty screen or an English key** as the only symptom. Each one had to be found by reading the contracts again by eye.

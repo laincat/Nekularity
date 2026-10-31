@@ -96,6 +96,20 @@ else
 	fail "sh scripts/check-capabilities.sh" "$out/capabilities.log"
 fi
 
+# 0c. Every Core method the kit calls still exists. Names only, not signatures:
+# this is what can be checked before the compiler runs, and it catches a call to
+# a method that was never added or was renamed.
+python3 scripts/check-kit-core-calls.py >"$out/core-calls.log" 2>&1 && calls=$? || calls=$?
+if [ "$calls" -eq 0 ]; then
+	pass "python3 scripts/check-kit-core-calls.py" "$out/core-calls.log"
+elif [ "$calls" -eq 3 ]; then
+	# No Core checkout on this machine: the step after this one builds one from
+	# the pin, and a real mismatch then fails the compile instead.
+	say "SKIP  python3 scripts/check-kit-core-calls.py  (no Core checkout; see $out/core-calls.log)"
+else
+	fail "python3 scripts/check-kit-core-calls.py" "$out/core-calls.log"
+fi
+
 # 1. Documentation pairs and root cleanliness.
 if sh scripts/check-docs.sh >"$out/docs.log" 2>&1; then
 	pass "sh scripts/check-docs.sh" "$out/docs.log"
