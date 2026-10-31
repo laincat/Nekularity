@@ -239,6 +239,22 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## 核对「解码的键 Core 到底发不发」(2026-11-01)
+
+前面几轮反复遇到的同一类问题:Core 改了字段名或干脆不发,目标端**解码不报错**,只是字段永远是 `nil`,界面上表现为"少了点东西"。这种失败没有任何一处会报警。
+
+`scripts/check-json-keys.py` 补上这一段:按类型一对一对比较 —— Core 的 Go 结构体 `json` 标签 vs Kit 里那个类型的 `CodingKeys`(没有就取它**自己的**存储属性)。比的是**双向里的危险方向**:Kit 读了 Core 不发的键。
+
+写这个检查本身踩了三个坑,都修掉了:
+
+- 第一版按文件抓 `CodingKeys`,结果抓到了**嵌套类型**的键,把漫画的 `id`/`tags` 当成分类页的键,报了 41 条假问题。
+- 第二版落到属性名,又把**计算属性**当成了字段(`id`、`isRandom`、`isMultiSelect`)。
+- 第三版仍然把**嵌套结构体**(`SourceSetting.Option.value`)算进来 —— 改成只取类型体第一层的存储属性。
+
+现在 7 个 payload 全部一致。负向验证:把 `groupParam` 改名成 `groupParamRenamed`,脚本点名 `CategoryPart reads "groupParamRenamed", which Core's CategoryPart never sends` 并退出 1;恢复后回到 `ok`。已接进 `verify-ios.sh`(Core 不可用时 SKIP)。
+
+**边界**:它只比较列在表里的 7 对 payload,也只看键名不看类型;漫画自己的 `tags`/`chapters` 来自源脚本而非 Core,不在比较范围内。
+
 ## 参数个数审计:34 个源逐个比过(2026-11-01)
 
 上一轮那个 `favoriteId` 是"源声明了 4 个参数、我们只传 3 个"造成的静默失效,所以这轮把同类比对做了一遍:把 34 个官方源里我们**调用**的方法签名抽出来,和客户端实际传的参数个数逐个对照。

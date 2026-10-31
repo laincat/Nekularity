@@ -110,6 +110,18 @@ else
 	fail "python3 scripts/check-kit-core-calls.py" "$out/core-calls.log"
 fi
 
+# 0d. The JSON keys the kit decodes are keys Core actually sends. A field that is
+# always nil shows up as a screen with less on it than it should have, and
+# nothing else reports it.
+python3 scripts/check-json-keys.py >"$out/json-keys.log" 2>&1 && jsonkeys=$? || jsonkeys=$?
+if [ "$jsonkeys" -eq 0 ]; then
+	pass "python3 scripts/check-json-keys.py" "$out/json-keys.log"
+elif [ "$jsonkeys" -eq 2 ]; then
+	say "SKIP  python3 scripts/check-json-keys.py  (no Core checkout; see $out/json-keys.log)"
+else
+	fail "python3 scripts/check-json-keys.py" "$out/json-keys.log"
+fi
+
 # 1. Documentation pairs and root cleanliness.
 if sh scripts/check-docs.sh >"$out/docs.log" 2>&1; then
 	pass "sh scripts/check-docs.sh" "$out/docs.log"

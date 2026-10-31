@@ -290,6 +290,22 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Checking that the keys the kit decodes are keys Core sends (2026-11-01)
+
+The same failure kept returning: Core renames or drops a field, the client decodes the payload without complaint, the field is always `nil`, and the screen simply shows less. Nothing reports it.
+
+`scripts/check-json-keys.py` covers that: it compares, per type, a Go struct's `json` tags in Core against the `CodingKeys` of the matching Swift type (or, without one, its **own** stored properties). It checks the dangerous direction only — a key the kit reads that Core never sends.
+
+Writing the check hit three traps, all fixed:
+
+- The first version scanned files for `CodingKeys` and picked up a **nested** type's keys, reporting a comic's `id`/`tags` as category-page keys: 41 false problems.
+- The second fell back to property names and counted **computed** properties (`id`, `isRandom`, `isMultiSelect`).
+- The third still counted **nested struct** members (`SourceSetting.Option.value`); it now takes only depth-one stored properties.
+
+All 7 payloads agree now. Checked negatively: renaming `groupParam` to `groupParamRenamed` made it report `CategoryPart reads "groupParamRenamed", which Core's CategoryPart never sends` and exit 1; restoring returned `ok`. It runs from `verify-ios.sh`, skipping when Core is unavailable.
+
+**Boundary**: it compares only the 7 pairs in its table, and only names — not types. A comic's own `tags`/`chapters` come from the source script, not from Core, so they are out of scope.
+
 ## Arity audit: 34 sources compared one by one (2026-11-01)
 
 The `favoriteId` bug last round was "the source declares four arguments and we passed three", failing silently, so this round compared the same thing everywhere: every method we call was extracted from the 34 official sources and matched against what the client passes.
