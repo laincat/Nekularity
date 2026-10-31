@@ -91,9 +91,11 @@ struct CategoryBrowser: View {
                         HStack(spacing: 6) {
                             ForEach(Array(model.options.enumerated()), id: \.offset) { gi, group in
                                 ForEach(group.values, id: \.self) { value in
+                                    // A multi-select group takes several values; the
+                                    // chip toggles rather than replaces.
                                     chip(model.optionLabel(group, value),
-                                         selected: (model.optionValues[safe: gi] ?? group.defaultKey) == value) {
-                                        Task { await model.setOption(library.core, group: gi, value: value) }
+                                         selected: model.isOptionSelected(group, value, at: gi)) {
+                                        Task { await model.pickOption(library.core, group: gi, value: value) }
                                     }
                                 }
                             }
@@ -223,6 +225,40 @@ final class CategoryModel {
         values[part] = value
         generation += 1
         await load(core, part: part, page: 1, generation: generation)
+    }
+
+    /// Whether a chip is on. A multi-select group holds a JSON array, so the
+    /// value is one of several rather than the whole answer.
+    func isOptionSelected(_ group: SearchOptionGroup, _ value: String, at index: Int) -> Bool {
+        let current = optionValues[safe: index] ?? group.defaultSearchValue
+        guard group.isMultiSelect else { return current == value }
+        return Self.selections(current).contains(value)
+    }
+
+    /// A tap on a chip: a single-value group replaces, a multi-select group
+    /// toggles one value and re-encodes the array the source expects.
+    func pickOption(_ core: CoreClient, group index: Int, value: String) async {
+        guard options.indices.contains(index) else { return }
+        let group = options[index]
+        guard group.isMultiSelect else {
+            await setOption(core, group: index, value: value)
+            return
+        }
+        let current = optionValues[safe: index] ?? group.defaultSearchValue
+        var chosen = Self.selections(current)
+        if let at = chosen.firstIndex(of: value) {
+            chosen.remove(at: at)
+        } else {
+            chosen.append(value)
+        }
+        await setOption(core, group: index, value: SearchOptionGroup.encodeSelections(chosen))
+    }
+
+    /// The values inside a multi-select group's encoded array.
+    static func selections(_ encoded: String) -> [String] {
+        guard let data = encoded.data(using: .utf8),
+              let values = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return values
     }
 
     /// One option changed: the list depends on it, so read it again.

@@ -239,6 +239,27 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## 参数个数审计:34 个源逐个比过(2026-11-01)
+
+上一轮那个 `favoriteId` 是"源声明了 4 个参数、我们只传 3 个"造成的静默失效,所以这轮把同类比对做了一遍:把 34 个官方源里我们**调用**的方法签名抽出来,和客户端实际传的参数个数逐个对照。
+
+| 方法 | 源声明 | 客户端 |
+| --- | --- | --- |
+| `comic.loadEp` | 34 个源全为 `(comicId, epId)` | 2 个 |
+| `comic.loadInfo` | `(id)` | 1 个 |
+| `search.load` | `(keyword, options, page)` ×30、`(keyword, _, page)` ×2 | 3 个 |
+| `categoryComics.load` | `(category, param, options, page)` ×26、`(category, params, options, page)` ×4 | 4 个 |
+| `explore[i].load` | `(page)` 或 `()` | 1 个 |
+| `favorites.loadComics` | `(page, folder)` ×13、`(page)` ×1 | 2 个 |
+| `favorites.addOrDelFavorite` | 3 或 4 个参数 | 4 个(上一轮修) |
+
+两处看着可疑、查过之后**不是**问题:
+
+- `categoryComics.load(category, params, …)` 里的 `params` 是**复数写法而已**,源内部做的是 `params.split('@')`,传单个字符串就对(`baihehui`、`goda`、`mh1234`、`mh18`)。
+- `ehentai` 的 `onImageLoad(image, comicId, epId, nl)` 第 4 个参数是**源自己生成、只在它自己的重试闭包里回传**的令牌;客户端传 `undefined` 是对的,重试走源自己的 `onLoadFailed`。
+
+另外把 iOS 分类选项补成了**支持多选**(值以 JSON 数组字符串传,和搜索一致)。需要说明:官方源里**没有**哪个在 `categoryComics.optionList` 用 `multi-select` —— 两处 `multi-select` 都在 `search.optionList`,而搜索筛选两端本来就支持。所以这是**防御性补齐,没有对应的真实缺口**,不能算修复。
+
 ## 删除收藏要带源自己的句柄(2026-11-01)
 
 与桌面端同一处修正:iOS 这边也补上 `favoriteId`。`Comic` 与 `ComicDetails` 现在都解析 `favoriteId`,`setFavorite` 始终传第四个参数(有句柄传句柄,没有传 `null`)。

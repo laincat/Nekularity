@@ -290,6 +290,27 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Arity audit: 34 sources compared one by one (2026-11-01)
+
+The `favoriteId` bug last round was "the source declares four arguments and we passed three", failing silently, so this round compared the same thing everywhere: every method we call was extracted from the 34 official sources and matched against what the client passes.
+
+| Method | What the sources declare | The client |
+| --- | --- | --- |
+| `comic.loadEp` | all 34: `(comicId, epId)` | 2 |
+| `comic.loadInfo` | `(id)` | 1 |
+| `search.load` | `(keyword, options, page)` ×30, `(keyword, _, page)` ×2 | 3 |
+| `categoryComics.load` | `(category, param, options, page)` ×26, `(category, params, options, page)` ×4 | 4 |
+| `explore[i].load` | `(page)` or `()` | 1 |
+| `favorites.loadComics` | `(page, folder)` ×13, `(page)` ×1 | 2 |
+| `favorites.addOrDelFavorite` | 3 or 4 arguments | 4 (fixed last round) |
+
+Two that looked suspicious and are **not** problems:
+
+- `categoryComics.load(category, params, …)` only **spells it in the plural**: the source does `params.split('@')`, so a single string is right (`baihehui`, `goda`, `mh1234`, `mh18`).
+- `ehentai`'s `onImageLoad(image, comicId, epId, nl)` — the fourth argument is a token the **source generates and passes back only through its own retry closure**; `undefined` on the first call is correct, and the retry runs through the source's own `onLoadFailed`.
+
+The iOS category options also gained **multi-select** now (values travel as a JSON array string, as in search). To be clear: **no** official source uses `multi-select` in `categoryComics.optionList` — both occurrences are in `search.optionList`, which both clients already handled. So this is defensive, not a fix, and is recorded as such.
+
 ## Removal needs the source's own handle (2026-11-01)
 
 The same fix as the desktop: iOS carries `favoriteId` now. Both `Comic` and `ComicDetails` decode it, and `setFavorite` always passes the fourth argument — the handle when there is one, `null` otherwise.
