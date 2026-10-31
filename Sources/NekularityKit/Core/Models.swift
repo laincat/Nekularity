@@ -103,6 +103,25 @@ public struct ExploreResult: Sendable, Hashable {
 }
 
 /// One group of a source's search filters (`search.optionList`).
+/// How a source keeps favorites on its own side.
+///
+/// The shapes differ and do not overlap: nhentai has one folder and no folder
+/// list, ehentai has folders but no list function, wnacg has both. A client
+/// that guesses calls a function the source does not define.
+public struct FavoritesSupport: Sendable, Hashable {
+    /// The source keeps favorites at all.
+    public var supported: Bool
+    /// The source files favorites into folders and expects a folder id.
+    public var multiFolder: Bool
+    /// The source can list its folders.
+    public var folders: Bool
+    /// The source can list the comics in a folder.
+    public var canLoad: Bool
+
+    /// True when there is nothing to show: ehentai offers a toggle but no list.
+    public var hasList: Bool { supported && canLoad }
+}
+
 /// How a source logs in.
 ///
 /// Three styles exist among the official sources and they do not overlap:

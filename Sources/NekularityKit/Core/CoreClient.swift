@@ -304,7 +304,67 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode(ComicPage.self, out)
     }
 
-    /// The UI strings a source declares for this device's locale.
+    /// How a source keeps favorites. The pieces come from the paths it declares
+    /// and from `favorites.multiFolder`, which is data.
+    public func favoritesSupport(key: String) async -> FavoritesSupport {
+        func has(_ path: String) async -> Bool {
+            await hasComic(key: key, path: path)
+        }
+        let canLoad = await has("favorites.loadComics")
+        let toggle = await has("favorites.addOrDelFavorite")
+        let folders = await has("favorites.loadFolders")
+        guard canLoad || toggle else {
+            return FavoritesSupport(supported: false, multiFolder: false, folders: false, canLoad: false)
+        }
+        var multi = false
+        if let value = try? await comicValue(key: key, path: "favorites.multiFolder"),
+           case .bool(let flag) = value {
+            multi = flag
+        }
+        return FavoritesSupport(supported: true, multiFolder: multi,
+                                folders: folders && multi, canLoad: canLoad)
+    }
+
+    /// The folders a source keeps, and which of them hold a comic when one is
+    /// named.
+    public func favoriteFolders(key: String, comicID: String?) async throws -> (folders: [String: String], favorited: [String]) {
+        let arg: JSONValue = comicID.map { .string($0) } ?? .null
+        let out = try await callComic(key: key, path: "favorites.loadFolders", args: [arg])
+        guard case .object(let o) = try JSONValue.parse(out) else { return ([:], []) }
+        var folders: [String: String] = [:]
+        if case .object(let items)? = o["folders"] {
+            for (id, name) in items.entries {
+                folders[id] = name.stringValue ?? id
+            }
+        }
+        var favorited: [String] = []
+        if case .array(let ids)? = o["favorited"] {
+            favorited = ids.compactMap { $0.stringValue }
+        }
+        return (folders, favorited)
+    }
+
+    /// Loads one page of a folder. A single-folder source takes no folder id, so
+    /// pass nil for it.
+    public func favoriteComics(key: String, folder: String?, page: Int) async throws -> ComicPage {
+        let folderArg: JSONValue = folder.map { .string($0) } ?? .null
+        let out = try await callComic(key: key, path: "favorites.loadComics",
+                                      args: [.number(String(max(1, page))), folderArg])
+        return try Self.decode(ComicPage.self, out)
+    }
+
+    /// Reads a declaration that is data rather than a function.
+    ///
+    /// `favorites.multiFolder` decides whether a folder id is expected at all,
+    /// and `callComic` invokes functions, so it cannot reach a value.
+    public func comicValue(key: String, path: String) async throws -> JSONValue {
+        let out = try await run(cancellable: false) { core, _ in
+            try Self.call { core.comicValue(key, path: path, error: $0) }
+        }
+        return (try? JSONValue.parse(out)) ?? .null
+    }
+
+    /// The UI strings a source declares for this device's locale.    /// The UI strings a source declares for this device's locale.
     ///
     /// A source writes `title: "domain"` in its settings and supplies the
     /// readable text in a translation table; without this the settings screen
