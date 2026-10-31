@@ -239,6 +239,13 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## iOS 面板在同样场景下也会是空的(2026-11-01,pin `7019844`)
+
+桌面端补了「Core 侧失败也入日志」之后回头看 iOS:mobile 层的 `CallComic` 失败**同样一句话都不记**。也就是说 `baozi` 返回 403 这类最常见的失败,iOS 的面板会跟修之前的桌面端一样空着。
+
+- `CallComic` 在源不存在或调用失败时,记录「源 key + 调用路径 + 原因」,与桌面端同一个形状。
+- 负向验证做了:把那处 `if err != nil` 改成 `if false`,测试立刻失败;改回即通过。
+
 ## iOS 也有源日志面板了(2026-11-01,pin `02edab3`)
 
 上一节说"iOS 日志面板还没做",这轮补上:

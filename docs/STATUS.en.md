@@ -290,6 +290,13 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## The iOS panel would have been empty in the same situation (2026-11-01, pin `7019844`)
+
+After the desktop started recording Core's own failures, the same check on iOS found that mobile's `CallComic` **recorded nothing either**. The most ordinary failure — a site answering 403 — would have left the iOS panel as empty as the desktop one was before the fix.
+
+- `CallComic` now records the source key, the call path and the cause when the source is unknown or the call fails, the same shape the desktop writes.
+- Verified negatively: turning that `if err != nil` into `if false` makes the test fail immediately, and restoring it passes.
+
 ## iOS has a source log panel too (2026-11-01, pin `02edab3`)
 
 The previous section said iOS's log panel was not written; this round adds it:
