@@ -15,6 +15,7 @@ struct SourceSettingsView: View {
 
     var body: some View {
         Form {
+            accountSection
             if model.loading {
                 ProgressView().frame(maxWidth: .infinity)
             } else if let error = model.error {
@@ -35,6 +36,54 @@ struct SourceSettingsView: View {
         .navigationTitle("\(source.name) 的设置")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: source.key) { await model.load(library, key: source.key) }
+    }
+
+    /// The source's own login, in whichever of the three styles it declares.
+    /// Nothing is drawn for a source that needs no account.
+    @ViewBuilder private var accountSection: some View {
+        if model.account.needsAccount {
+            Section("账号") {
+                if model.account.onlyInPage {
+                    Text("这个源只提供网页内登录，iOS 端暂不支持。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if model.account.cookies, !model.cookieFields.isEmpty {
+                    ForEach(Array(model.cookieFields.enumerated()), id: \.offset) { index, name in
+                        TextField(name, text: Binding(
+                            get: { model.cookieValues[safe: index] ?? "" },
+                            set: { model.setCookie($0, at: index) }))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    Button("校验并保存") {
+                        Task { await model.loginWithCookies(library, key: source.key) }
+                    }
+                    .disabled(model.accountBusy)
+                }
+                if model.account.password {
+                    TextField("账号", text: $model.accountUser)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("密码", text: $model.accountPassword)
+                    HStack {
+                        Button("登录") {
+                            Task { await model.login(library, key: source.key) }
+                        }
+                        .disabled(model.accountBusy || model.accountUser.isEmpty || model.accountPassword.isEmpty)
+                        if model.account.logout {
+                            Button("登出") {
+                                Task { await model.logout(library, key: source.key) }
+                            }
+                            .disabled(model.accountBusy)
+                        }
+                        if model.accountBusy { ProgressView() }
+                    }
+                }
+                if !model.accountMessage.isEmpty {
+                    Text(model.accountMessage).font(.footnote)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -101,10 +150,29 @@ final class SettingsModel {
     var loading = false
     var error: String?
 
+    /// The source's own login: which styles it declares, and what came back.
+    var account = AccountStyles(password: false, webview: false, cookies: false, logout: false)
+    var cookieFields: [String] = []
+    var cookieValues: [String] = []
+    var accountUser = ""
+    var accountPassword = ""
+    var accountBusy = false
+    var accountMessage = ""
+
+    func setCookie(_ value: String, at index: Int) {
+        guard cookieValues.indices.contains(index) else { return }
+        cookieValues[index] = value
+    }
+
     func load(_ library: SourceLibrary, key: String) async {
         loading = true
         error = nil
         defer { loading = false }
+        account = await library.core.accountStyles(key: key)
+        if account.cookies {
+            cookieFields = (try? await library.core.accountCookieFields(key: key)) ?? []
+            cookieValues = Array(repeating: "", count: cookieFields.count)
+        }
         do {
             let declared = try await library.core.settings(key: key)
             settings = declared
@@ -164,6 +232,54 @@ final class SettingsModel {
         } catch {
             self.error = error.localizedDescription
             return false
+        }
+    }
+}
+
+extension SettingsModel {
+    /// Runs the source's own password login. What it answers, or the error it
+    /// throws, is shown as the source said it.
+    func login(_ library: SourceLibrary, key: String) async {
+        guard !accountUser.isEmpty, !accountPassword.isEmpty else {
+            accountMessage = "账号和密码都要填。"
+            return
+        }
+        accountBusy = true
+        accountMessage = ""
+        defer { accountBusy = false }
+        do {
+            let answer = try await library.core.loginAccount(key: key, account: accountUser, password: accountPassword)
+            accountMessage = "登录：" + (answer.isEmpty ? "已完成" : answer)
+            accountPassword = ""
+        } catch {
+            accountMessage = error.localizedDescription
+        }
+    }
+
+    /// Hands pasted cookies to the source's validate, which sets them. A false
+    /// answer means the source looked and found them unusable, which is reported
+    /// as such rather than as a failure.
+    func loginWithCookies(_ library: SourceLibrary, key: String) async {
+        accountBusy = true
+        accountMessage = ""
+        defer { accountBusy = false }
+        do {
+            let ok = try await library.core.loginWithCookies(key: key, values: cookieValues)
+            accountMessage = ok ? "登录：已保存" : "源校验未通过：这组 Cookie 不能用。"
+        } catch {
+            accountMessage = error.localizedDescription
+        }
+    }
+
+    func logout(_ library: SourceLibrary, key: String) async {
+        accountBusy = true
+        accountMessage = ""
+        defer { accountBusy = false }
+        do {
+            try await library.core.logoutAccount(key: key)
+            accountMessage = "已登出"
+        } catch {
+            accountMessage = error.localizedDescription
         }
     }
 }

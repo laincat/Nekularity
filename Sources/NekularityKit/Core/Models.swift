@@ -103,6 +103,23 @@ public struct ExploreResult: Sendable, Hashable {
 }
 
 /// One group of a source's search filters (`search.optionList`).
+/// How a source logs in.
+///
+/// Three styles exist among the official sources and they do not overlap:
+/// ehentai has no password login at all, only an in-page one and a cookie form,
+/// while nhentai offers nothing but the in-page one.
+public struct AccountStyles: Codable, Sendable, Hashable {
+    public var password: Bool
+    public var webview: Bool
+    public var cookies: Bool
+    public var logout: Bool
+
+    public var needsAccount: Bool { password || webview || cookies }
+    /// True when there is nothing this client can draw: an in-page login needs a
+    /// browser the client does not host.
+    public var onlyInPage: Bool { webview && !password && !cookies }
+}
+
 /// One dimension of a source's category page.
 ///
 /// A `fixed` part lists values the user picks from. A `random` part is not

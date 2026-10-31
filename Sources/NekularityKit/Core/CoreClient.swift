@@ -304,7 +304,60 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode(ComicPage.self, out)
     }
 
-    /// Loads one page of a source's ranking page. The option comes from
+    /// Which login styles a source declares. A source that needs no account
+    /// reports none.
+    public func accountStyles(key: String) async -> AccountStyles {
+        func has(_ path: String) async -> Bool {
+            await hasComic(key: key, path: path)
+        }
+        let password = await has("account.login")
+        let webview = await has("account.loginWithWebview")
+        let cookies = await has("account.loginWithCookies.validate")
+        let logout = await has("account.logout")
+        return AccountStyles(password: password, webview: webview, cookies: cookies, logout: logout)
+    }
+
+    /// The cookie names a source wants for its cookie login; empty otherwise.
+    public func accountCookieFields(key: String) async throws -> [String] {
+        let out = try await run(cancellable: false) { core, _ in
+            try Self.call { core.accountCookieFields(key, error: $0) }
+        }
+        if out.isEmpty { return [] }
+        return (try? Self.decode([String].self, out)) ?? []
+    }
+
+    /// Runs the source's own login. What the source answers is passed on; what
+    /// it throws is kept as its own text, because the reason usually names the
+    /// field it did not like.
+    @discardableResult
+    public func loginAccount(key: String, account: String, password: String) async throws -> String {
+        let out = try await callComic(key: key, path: "account.login",
+                                      args: [.string(account), .string(password)])
+        return Self.plainText(out)
+    }
+
+    /// Hands pasted cookies to the source's own validate, which sets them and
+    /// answers whether they work. A false answer is not an error: the source
+    /// looked and found them unusable.
+    public func loginWithCookies(key: String, values: [String]) async throws -> Bool {
+        let out = try await callComic(key: key, path: "account.loginWithCookies.validate",
+                                      args: [.array(values.map(JSONValue.string))])
+        return Self.plainText(out) == "true"
+    }
+
+    public func logoutAccount(key: String) async throws {
+        _ = try await callComic(key: key, path: "account.logout")
+    }
+
+    /// A source answers "ok" or a short phrase; anything else is passed on as
+    /// JSON text rather than dropped.
+    private static func plainText(_ json: String) -> String {
+        let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .string(let text)? = try? JSONValue.parse(trimmed) { return text }
+        return trimmed
+    }
+
+    /// Loads one page of a source's ranking page.    /// Loads one page of a source's ranking page. The option comes from
     /// `CategoryPage.ranking`.
     public func rankingComics(key: String, option: String, page: Int) async throws -> ComicPage {
         let out = try await callComic(key: key, path: "categoryComics.ranking.load",

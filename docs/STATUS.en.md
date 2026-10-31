@@ -290,11 +290,14 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
-## Source accounts: desktop only so far (2026-11-01, pin `896f647`)
+## Source accounts: both clients now (2026-11-01, pin `8d2e9db`)
 
-Fifteen official sources declare an `account`, in **three** different styles: password, in-page login, and cookie fields. The desktop panel draws each of them (the table and the measured results are in that repository's `docs/STATUS.md`); iOS only moved its pin this round — the Swift side of `AccountStyles` / `AccountCookieFields` / `LoginWithCookies` and its interface **are not written yet**.
+Fifteen official sources declare an `account`, in **three** different styles: password, in-page login, and cookie fields. The desktop draws a panel per declaration (the table and measurements are in that repository's `docs/STATUS.md`); iOS has it now too:
 
-The pin moves from `c22a944` to `896f647`. Core keeps a single-commit history, so an old pin is replaced rather than kept.
+- **Kit**: `AccountStyles{password,webview,cookies,logout}` comes from `accountStyles(key:)`, which asks Core once per style with `hasComic` instead of guessing; `accountCookieFields` uses a new Core bridge entry, because the cookie names are **data** that `CallComic` cannot reach; `loginAccount` / `loginWithCookies` / `logoutAccount` run through the existing `CallComic`.
+- **Interface**: the source settings screen grows an 账号 section — account, password, 登录 and 登出 for the password style; one field per declared cookie name plus 校验并保存, letting the source's own `validate` decide; the source's error text is shown as written; a source that only offers in-page login (`nhentai`) says iOS 端暂不支持. A source that needs no account grows no section at all.
+
+Core published `8d2e9db` (the `AccountCookieFields` bridge entry) and the pin follows — Core keeps a single-commit history, so an old pin is replaced rather than kept.
 
 ## The ranking page is wired up too (2026-11-01, pin `c22a944`)
 

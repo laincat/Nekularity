@@ -239,11 +239,14 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
-## 源账号:桌面端已接,iOS 还没有(2026-11-01,pin `896f647`)
+## 源账号:两端都接了(2026-11-01,pin `8d2e9db`)
 
-15 个官方源声明了 `account`,而且是**三种**不同方式:账号密码、网页内登录、Cookie 字段。桌面端已按声明画出对应的面板(见桌面仓库的 `docs/STATUS.md` 表格与实测结果);iOS 这轮只跟上 Core 版本,`AccountStyles` / `AccountCookieFields` / `LoginWithCookies` 的 Swift 侧与界面**还没写**。
+15 个官方源声明了 `account`,而且是**三种**不同方式:账号密码、网页内登录、Cookie 字段。桌面端按声明画面板(见桌面仓库的 `docs/STATUS.md` 表格与实测);iOS 现在也有了:
 
-pin 从 `c22a944` 跟到 `896f647` —— Core 是单提交历史,旧 pin 会被替换。
+- **Kit**:`AccountStyles{password,webview,cookies,logout}` 由 `accountStyles(key:)` 用 `hasComic` 逐条探测得出,不做猜测;`accountCookieFields` 走 Core 新加的桥接入口(Cookie 名单是**数据**,`CallComic` 到不了);`loginAccount` / `loginWithCookies` / `logoutAccount` 走现成的 `CallComic`。
+- **界面**:源设置页顶部多一个「账号」区 —— 密码方式给账号/密码/登录/登出,Cookie 方式按声明的字段逐个输入框 + 「校验并保存」,由源自己的 `validate` 判断;源抛出的错误按原文显示;只提供网页内登录的源(`nhentai`)写明「iOS 端暂不支持」。源不需要账号时这一区根本不出现。
+
+Core 这轮发布 `8d2e9db`(新增 `AccountCookieFields` 桥接入口),pin 跟到它 —— Core 是单提交历史,旧 pin 会被替换。
 
 ## 排行页也接上了(2026-11-01,pin `c22a944`)
 
