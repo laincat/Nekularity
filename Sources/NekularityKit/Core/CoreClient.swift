@@ -317,7 +317,7 @@ public final class CoreClient: @unchecked Sendable {
         // code without it leaves the source logged out and pointed at no domain.
         var perSource: [(String, JSONValue)] = []
         for key in sourceKeys {
-            perSource.append((key, try JSONValue.parse(host.store.allData(key: key))))
+            perSource.append((key, try JSONValue.parse(host.store.allValues(key: key))))
         }
         let dataJSON = JSONValue.object(OrderedObject(perSource)).jsonText
         // Core answers with base64: every method here crosses the bridge as a

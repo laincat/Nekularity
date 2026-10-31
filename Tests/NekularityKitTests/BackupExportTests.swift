@@ -38,5 +38,15 @@ final class BackupExportSourceDataTests: XCTestCase {
         XCTAssertTrue(text.contains("12345678901234567890"), text)
         // A source that stored nothing is an empty object, not a failure.
         XCTAssertEqual(try store.allData(key: "nothing"), "{}")
+        // The archive has one object per source: settings and data are merged,
+        // and data wins a name clash because it is what the source wrote.
+        try store.saveSetting(key: "cat", settingKey: "domain", json: "\"a.example\"")
+        try store.saveSetting(key: "cat", settingKey: "token", json: "\"from-settings\"")
+        let merged = try JSONValue.parse(store.allValues(key: "cat"))
+        guard case .object(let all) = merged else {
+            return XCTFail("allValues did not produce an object")
+        }
+        XCTAssertEqual(all["domain"]?.stringValue, "a.example")
+        XCTAssertEqual(all["token"]?.stringValue, "abc")
     }
 }

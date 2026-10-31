@@ -127,6 +127,9 @@ struct SourcesView: View {
                 "收藏 \(result.favouritesAdded) 部",
                 "搜索 \(result.searchesAdded) 条",
             ]
+            if result.valuesRestored > 0 {
+                parts.append("源数据 \(result.valuesRestored) 项")
+            }
             if result.pagesAdded > 0 {
                 parts.append("图片 \(result.pagesAdded) 张")
             }

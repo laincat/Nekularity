@@ -290,6 +290,18 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## The iOS import never wrote a source's data at all (2026-11-01)
+
+After fixing `.data` on the desktop, checking iOS turned up something worse: **`BackupImporter` never read `entry.data`** — an imported source got its script and lost its data and settings, with no notice. The desktop, at least, wrote the data.
+
+Now:
+
+- **Import**: once a source installs, `restoreValues` splits its values by the keys the source declares under `settings` — declared ones go to the settings bucket, the rest to data. **A source that fails to install writes nothing**: guessing a bucket means putting a token in the settings panel.
+- **Export**: `SourceStore.allValues(key:)` merges both buckets into the single object the archive asks for, with data winning a name clash.
+- The import summary gained 源数据 N 项 so success is not reported as nothing.
+
+A test pins `allValues`: settings keys appear, and a data key overrides a settings key of the same name.
+
 ## The export carries each source's own data (2026-11-01, pin `e46c8f9`)
 
 The first version exported only the script, so a restored source came back logged out and unsure which domain it was on. The format also holds `comic_source/<key>.data`.
