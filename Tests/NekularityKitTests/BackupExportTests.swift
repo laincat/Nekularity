@@ -18,3 +18,25 @@ final class BackupExportTests: XCTestCase {
         XCTAssertEqual(Array(newestFirst.reversed()), ["a", "b", "c"])
     }
 }
+
+/// What the kit hands Core: one object per source, taken from the store.
+final class BackupExportSourceDataTests: XCTestCase {
+    func testAllDataSourceObject() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try SourceStore(root: root)
+        try store.saveData(key: "cat", dataKey: "token", json: "\"abc\"")
+        try store.saveData(key: "cat", dataKey: "page", json: "12345678901234567890")
+
+        let text = try store.allData(key: "cat")
+        let value = try JSONValue.parse(text)
+        guard case .object(let object) = value else {
+            return XCTFail("allData did not produce an object: \(text)")
+        }
+        XCTAssertEqual(object.entries.map(\.0), ["token", "page"])
+        // Exact numbers survive the trip through the store and back out.
+        XCTAssertTrue(text.contains("12345678901234567890"), text)
+        // A source that stored nothing is an empty object, not a failure.
+        XCTAssertEqual(try store.allData(key: "nothing"), "{}")
+    }
+}

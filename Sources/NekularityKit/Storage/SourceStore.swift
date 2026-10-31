@@ -54,6 +54,14 @@ public final class SourceStore: @unchecked Sendable {
         try write(key, e)
     }
 
+    /// One source's entire data object as JSON text, for a backup export.
+    /// Empty object when the source never stored anything.
+    public func allData(key: String) throws -> String {
+        lock.lock(); defer { lock.unlock() }
+        let object = try entry(key).data
+        return JSONValue.object(object).jsonText
+    }
+
     public func deleteData(key: String, dataKey: String) throws {
         lock.lock(); defer { lock.unlock() }
         var e = try entry(key)

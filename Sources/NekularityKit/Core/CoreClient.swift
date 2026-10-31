@@ -310,13 +310,21 @@ public final class CoreClient: @unchecked Sendable {
     /// The client cannot assemble the archive itself — the scripts live in
     /// Core's registry — and cookies are never part of it: they are per-source
     /// credentials and an export is a file people mail to themselves.
-    public func exportBackup(searchHistory: some Sequence<String>) async throws -> Data {
+    public func exportBackup(searchHistory: some Sequence<String>, sourceKeys: some Sequence<String> = []) async throws -> Data {
         let historyJSON = JSONValue.array(searchHistory.map(JSONValue.string)).jsonText
+        // Core cannot enumerate the host's store, so each source's stored data is
+        // collected from the keys the caller names: a restore that brings back
+        // code without it leaves the source logged out and pointed at no domain.
+        var perSource: [(String, JSONValue)] = []
+        for key in sourceKeys {
+            perSource.append((key, try JSONValue.parse(host.store.allData(key: key))))
+        }
+        let dataJSON = JSONValue.object(OrderedObject(perSource)).jsonText
         // Core answers with base64: every method here crosses the bridge as a
         // string, and a []byte return would be a binding shape nothing on this
         // machine can confirm.
         let encoded = try await run(cancellable: false) { core, _ in
-            try Self.call { core.exportBackup(historyJSON, error: $0) }
+            try Self.call { core.exportBackup(historyJSON, sourceDataJSON: dataJSON, error: $0) }
         }
         guard let data = Data(base64Encoded: encoded, options: []) else {
             throw CoreError("备份内容不是有效的 base64")

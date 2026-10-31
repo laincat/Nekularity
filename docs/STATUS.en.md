@@ -290,6 +290,18 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## The export carries each source's own data (2026-11-01, pin `e46c8f9`)
+
+The first version exported only the script, so a restored source came back logged out and unsure which domain it was on. The format also holds `comic_source/<key>.data`.
+
+- Core cannot enumerate the host's store, so `ExportBackup` takes a `sourceDataJSON` shaped `{"<key>": {"<name>": <value>}}`.
+- The kit's `exportBackup(searchHistory:sourceKeys:)` collects it per source through `SourceStore.allData(key:)`, which returns that source's whole data object as JSON text (`{}` when it stored nothing).
+- The screen passes `library.comicSources.map(\.key)`.
+
+A test pins `allData`'s shape: key order, the big integer `12345678901234567890` kept exact, and `{}` for a source with no data.
+
+**Per-source settings still do not travel** — a separate bucket here, and merging it would make the importer file settings as data.
+
 ## iOS exports backups too (2026-11-01, pin `36707d5`)
 
 The previous section said iOS's export screen was not written; this round adds it:

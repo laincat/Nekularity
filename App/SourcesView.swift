@@ -174,7 +174,9 @@ extension SourcesView {
     func exportBackup() async {
         do {
             // The store keeps the newest first; the archive expects oldest first.
-            let data = try await library.core.exportBackup(searchHistory: searches.queries.reversed())
+            let data = try await library.core.exportBackup(
+                searchHistory: searches.queries.reversed(),
+                sourceKeys: library.comicSources.map(\.key))
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("nekularity-\(Self.stamp()).venera")
             try data.write(to: url, options: .atomic)

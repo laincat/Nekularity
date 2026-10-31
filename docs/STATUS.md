@@ -239,6 +239,18 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## 导出也带上源自己的数据(2026-11-01,pin `e46c8f9`)
+
+上一版只导出脚本,恢复后源是"登出且不知道自己在哪个域名"的状态。归档格式里另有 `comic_source/<key>.data`。
+
+- Core 不能枚举宿主的 store,所以 `ExportBackup` 多一个 `sourceDataJSON` 参数,形状是 `{"<key>":{"<name>":<value>}}`。
+- Kit 的 `exportBackup(searchHistory:sourceKeys:)` 用 `SourceStore.allData(key:)` 逐源收集;新增的 `allData` 返回该源整个数据对象的 JSON 文本(空源是 `{}`)。
+- 界面把 `library.comicSources.map(\.key)` 传进去。
+
+新增测试钉住 `allData` 的形状:键顺序、大整数 `12345678901234567890` 原样保留、没有数据的源返回 `{}`。
+
+**仍不带走**每个源的**设置**(与数据分属两个桶);合并会在导入时把设置写进数据桶,不是修复。
+
 ## iOS 也能导出备份了(2026-11-01,pin `36707d5`)
 
 上一节说"iOS 导出界面还没写",这轮补上:
