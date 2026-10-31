@@ -314,7 +314,7 @@ The desktop gained comments and iOS did not. This round adds it:
 - **Kit**: `commentSupport` / `comments` / `sendComment`, and `ComicComment` gives an id-less comment a stable `identity`, which a list needs to tell two rows apart.
 - **Interface**: `ComicCommentsView` — list, pages, reply, send, refresh; `ComicDetailView` shows 评论 only when the source declares comments (`commentSupport` is read with the details, not in the view body). `ComicDetails` carries `subId`.
 
-The key gate now compares `ComicComment` and `CommentSupport` (twelve payloads), verified negatively: renaming `replyCount` to `replyTotal` in Swift makes it name the key and exit 1.
+The key gate now compares `ComicComment`, `CommentSupport` and `TagAction` (thirteen payloads), verified negatively: renaming `replyCount` to `replyTotal` in Swift makes it name the key and exit 1.
 
 **Not verified**: the iOS side is still syntax, call-name and key checks; no Mac build, no device.
 

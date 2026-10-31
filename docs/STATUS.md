@@ -263,7 +263,7 @@ Core 新增 `ClickTag`,把「这个标签对源意味着什么」交给客户端
 - **Kit**:`commentSupport` / `comments` / `sendComment`;`ComicComment` 给没有 id 的评论一个稳定 `identity`,否则 SwiftUI 列表无法区分两行。
 - **界面**:`ComicCommentsView` —— 列表、翻页、回复某人、发送、刷新;`ComicDetailView` 只在源声明了评论时显示「评论」入口(`commentSupport` 与详情一起读一次,不放进视图 body)。`ComicDetails` 补上 `subId`。
 
-键核对新增 `ComicComment` 与 `CommentSupport`(现在 12 个 payload),负向验证把 Swift 的 `replyCount` 改名 `replyTotal`,门禁点名该键并以 1 退出。
+键核对新增 `ComicComment` / `CommentSupport` / `TagAction`(现在 13 个 payload),负向验证把 Swift 的 `replyCount` 改名 `replyTotal`、把 `TagAction.keyword` 改名 `searchTerm`,门禁都点名该键并以 1 退出。
 
 **未验证**:iOS 侧仍只有语法、调用名与键核对;没有 Mac 编译,也没有真机。
 

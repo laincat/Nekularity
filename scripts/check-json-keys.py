@@ -41,6 +41,7 @@ TYPES: list[tuple[str, str]] = [
     # and a renamed key here would make that silently write nothing.
     ("LogEntry", "SourceLogEntry"),
     # The thread the phone draws: a renamed field there shows an empty comment.
+    ("TagAction", "TagAction"),
     ("ComicComment", "ComicComment"),
     ("CommentSupport", "CommentSupport"),
     ("Plan", "BackupPlan"),
