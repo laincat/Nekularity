@@ -290,6 +290,10 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Pin `947dc63`: base64 tolerates transport artefacts (2026-11-01)
+
+Core now drops a UTF-8 BOM and ASCII whitespace before decoding base64. It was triggered by a real source's domain-list endpoint starting to answer with a BOM, which crashed its init on `null.length` before its own fallback list could run. iOS only moves its pin.
+
 ## The key check now covers the restore plan (2026-11-01)
 
 The importer only started reading `entry.data` this round: if Core spelled a key differently from Swift, the result would be the same bug being fixed — writing nothing, silently. `check-json-keys.py` gains `backup.Plan ↔ BackupPlan` and `backup.SourceRestore ↔ BackupSource`, and now compares 9 payloads.

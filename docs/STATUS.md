@@ -239,6 +239,10 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## pin 到 `947dc63`:base64 容忍传输产物(2026-11-01)
+
+Core 现在解码前会去掉 UTF-8 BOM 与 ASCII 空白。触发点是一个真实源的域名列表接口开始返回带 BOM 的 base64,导致该源 init 崩在 `null.length`,自己的兜底列表从未执行。iOS 只跟 pin。
+
 ## 键核对扩展到备份计划(2026-11-01)
 
 iOS 导入这轮才开始读 `entry.data`:如果 Core 那边的键名与 Swift 对不上,后果和这次修的 bug 一样 —— 静默地什么都不写。`check-json-keys.py` 的对照表新增 `backup.Plan ↔ BackupPlan`、`backup.SourceRestore ↔ BackupSource`,现在覆盖 9 个 payload。
