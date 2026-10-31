@@ -290,6 +290,10 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Pin `0c721f3`: Core answers what a tapped tag means; iOS does not ask yet (2026-11-01)
+
+Core gained `ClickTag`, which hands a client the source's own meaning for a tag — a search keyword, a category parameter, or an empty action for "no opinion". **iOS only moves its pin this round**: tags are still plain text there and a tap does nothing. The desktop now opens the category tab on the parameter the source names.
+
 ## iOS has a comment thread too (2026-11-01, pin `8c5d0de`)
 
 The desktop gained comments and iOS did not. This round adds it:

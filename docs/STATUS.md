@@ -239,6 +239,10 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## pin 到 `0c721f3`:Core 提供标签点击语义,iOS 还没接(2026-11-01)
+
+Core 新增 `ClickTag`,把「这个标签对源意味着什么」交给客户端:搜索词,或分类参数,或空 action(源没意见)。**iOS 这轮只跟 pin**:标签目前仍是纯文本,点击后什么也不会发生。桌面端已能按源指的分类参数跳转。
+
 ## iOS 也有评论区了(2026-11-01,pin `8c5d0de`)
 
 上一节之后桌面端加了评论,iOS 没有。这轮补上:
