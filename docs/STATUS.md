@@ -239,6 +239,16 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## iOS 也有源日志面板了(2026-11-01,pin `02edab3`)
+
+上一节说"iOS 日志面板还没做",这轮补上:
+
+- **Core**:`LogLines()` 返回最近 400 行的 JSON(带源 key 与毫秒时间戳),`ClearLogLines()` 清空。空缓冲返回 `[]` 而不是 `null` —— 客户端是按数组解码的,`null` 不是数组。宿主仍然会收到每一行,所以已有的控制台输出不丢。
+- **Kit**:`logLines()` / `clearLogLines()`;新增 `SourceLogEntry`。
+- **界面**:漫画源页菜单里「源日志」→ 列表(时间、源 key、标题、正文;error 红、warn 橙)、「复制全部」(直接可贴进反馈)、「清空」、下拉刷新。
+
+门禁新增两条能力路径,并把 `mobile.LogEntry ↔ SourceLogEntry` 加进键核对(现在 10 个 payload);负向验证把 Swift 的 `time` 改名为 `when`,门禁报出具体键名并以 1 退出。
+
 ## pin 到 `ab719fb`:Core 把源日志按源归属(2026-11-01)
 
 Core 新增可选的 `Services.LogSource`(带源 key),并保留最近 400 行给客户端展示;桌面端已有「源日志」面板。**iOS 这轮只跟 pin,日志面板还没做** —— 同一条日志在 iOS 上目前仍只进控制台。

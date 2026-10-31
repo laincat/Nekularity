@@ -290,6 +290,16 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## iOS has a source log panel too (2026-11-01, pin `02edab3`)
+
+The previous section said iOS's log panel was not written; this round adds it:
+
+- **Core**: `LogLines()` returns the last 400 lines as JSON (source key and a millisecond timestamp), `ClearLogLines()` empties them. An empty buffer is `[]` rather than `null`, because the client decodes an array and `null` is not one. The host still receives every line, so existing console output loses nothing.
+- **Kit**: `logLines()` / `clearLogLines()`, plus `SourceLogEntry`.
+- **Interface**: 源日志 in the sources menu opens a list (time, source key, title, text; errors red, warnings orange) with 复制全部 for a report, 清空, and pull to refresh.
+
+Two capability paths were added to the gate, and `mobile.LogEntry ↔ SourceLogEntry` joined the key check (ten payloads now); the negative run renames `time` to `when` in Swift and the gate names the key and exits 1.
+
 ## Pin `ab719fb`: Core tags a source's log lines with the source (2026-11-01)
 
 Core gains an optional `Services.LogSource` (with the source key) and keeps the last 400 lines for a client to show; the desktop has a 源日志 panel. **iOS only moves its pin this round — its log panel is not written**, so the same lines still go to the console there.

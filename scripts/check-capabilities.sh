@@ -43,6 +43,8 @@ need "favorites screen" App/SourcesView.swift 'SourceFavoritesView(source: curre
 need "favorites toggle" Sources/NekularityKit/Core/CoreClient.swift 'path: "favorites.addOrDelFavorite"'
 need "backup export" Sources/NekularityKit/Core/CoreClient.swift 'public func exportBackup(searchHistory:'
 need "backup export entry" App/SourcesView.swift 'Label("导出备份"'
+need "source log panel" App/SourceLogView.swift 'struct SourceLogView: View'
+need "source log lines" Sources/NekularityKit/Core/CoreClient.swift 'public func logLines() async throws -> [SourceLogEntry]'
 need "favorite toggle state" App/ComicDetailView.swift 'final class SourceFavoriteState'
 # The UI strings a source declares for this locale.
 need "translations" Sources/NekularityKit/Core/CoreClient.swift 'public func translations(key: String) async throws -> [String: String]'

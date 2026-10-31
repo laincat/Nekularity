@@ -18,6 +18,7 @@ struct SourcesView: View {
     @State private var notice: Notice?
     /// The exported archive, waiting for the share sheet to take it.
     @State private var exported: ExportFile?
+    @State private var showLogs = false
 
     var body: some View {
         NavigationStack {
@@ -70,6 +71,9 @@ struct SourcesView: View {
                         Button { Task { await exportBackup() } } label: {
                             Label("导出备份", systemImage: "square.and.arrow.up")
                         }
+                        Button { showLogs = true } label: {
+                            Label("源日志", systemImage: "text.alignleft")
+                        }
                     } label: {
                         Label("导入备份", systemImage: "square.and.arrow.down")
                     }
@@ -83,6 +87,7 @@ struct SourcesView: View {
                     notice = Notice(title: "导入失败", text: failure.localizedDescription)
                 }
             }
+            .sheet(isPresented: $showLogs) { SourceLogView() }
             .sheet(item: $exported) { file in
                 // The share sheet saves it to Files, mails it, or anything else
                 // the user has: an export is a document, not a private format.

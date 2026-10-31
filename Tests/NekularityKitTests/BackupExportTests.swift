@@ -50,3 +50,20 @@ final class BackupExportSourceDataTests: XCTestCase {
         XCTAssertEqual(all["token"]?.stringValue, "abc")
     }
 }
+
+/// The log lines Core hands over decode into what the panel draws.
+final class SourceLogTests: XCTestCase {
+    func testDecodesCoreShape() throws {
+        let json = """
+        [{"key":"talk","level":"error","title":"JS Engine","content":"Failed to convert base64","time":1767225600000},
+         {"key":"","level":"log","title":"console","content":"hi","time":1767225601000}]
+        """
+        let lines = try OrderedJSONDecoder.decode([SourceLogEntry].self, from: json)
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertEqual(lines[0].key, "talk")
+        XCTAssertEqual(lines[0].time, 1_767_225_600_000)
+        // An empty key is Core itself, not a source called "".
+        XCTAssertEqual(lines[1].key, "")
+        XCTAssertTrue(Set(lines.map(\.id)).count == 2, "ids collide")
+    }
+}

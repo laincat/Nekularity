@@ -230,6 +230,30 @@ public struct SearchOptionGroup: Codable, Sendable, Hashable {
 
 /// One entry of a source's settings declaration: what the source wants drawn
 /// in its settings screen.
+/// One line a source printed, as Core kept it.
+///
+/// The lines also go to the host's log, which on a phone is a console nobody can
+/// open; this is what the client shows instead.
+public struct SourceLogEntry: Decodable, Sendable, Hashable, Identifiable {
+    /// The source the line came from; empty for Core itself.
+    public var key: String
+    public var level: String
+    public var title: String
+    public var content: String
+    /// Unix milliseconds.
+    public var time: Int64
+
+    public var id: String { "\(time)-\(key)-\(title)-\(content)" }
+
+    public init(key: String, level: String, title: String, content: String, time: Int64) {
+        self.key = key
+        self.level = level
+        self.title = title
+        self.content = content
+        self.time = time
+    }
+}
+
 public struct SourceSetting: Decodable, Sendable, Hashable, Identifiable {
     public var key: String
     public var title: String

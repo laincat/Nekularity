@@ -39,6 +39,7 @@ TYPES: list[tuple[str, str]] = [
     ("SourceSetting", "SourceSetting"),
     # The restore plan: the iOS importer now writes each source's values back,
     # and a renamed key here would make that silently write nothing.
+    ("LogEntry", "SourceLogEntry"),
     ("Plan", "BackupPlan"),
     ("SourceRestore", "BackupSource"),
 ]

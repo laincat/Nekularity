@@ -332,6 +332,23 @@ public final class CoreClient: @unchecked Sendable {
         return data
     }
 
+    /// What the sources have printed, oldest first, and the line buffer's size.
+    ///
+    /// Core keeps the last 400 lines tagged with their source; a client that
+    /// shows them can answer "why did this source fail" without a console.
+    public func logLines() async throws -> [SourceLogEntry] {
+        let json = try await run(cancellable: false) { core, _ in
+            try Self.call { core.logLines($0) }
+        }
+        return try CoreClient.decode([SourceLogEntry].self, json)
+    }
+
+    /// Empties the buffer. The lines that already went to the host's log stay
+    /// there: this only forgets what the panel would show.
+    public func clearLogLines() async {
+        await run(cancellable: false) { core, _ in core.clearLogLines() }
+    }
+
     /// How a source keeps favorites. The pieces come from the paths it declares
     /// and from `favorites.multiFolder`, which is data.
     public func favoritesSupport(key: String) async -> FavoritesSupport {
