@@ -290,6 +290,10 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Pin `ab719fb`: Core tags a source's log lines with the source (2026-11-01)
+
+Core gains an optional `Services.LogSource` (with the source key) and keeps the last 400 lines for a client to show; the desktop has a 源日志 panel. **iOS only moves its pin this round — its log panel is not written**, so the same lines still go to the console there.
+
 ## Pin `a93ac09`: base64 tolerates transport artefacts (2026-11-01)
 
 Core now drops a UTF-8 BOM and ASCII whitespace before decoding base64. It was triggered by a real source's domain-list endpoint starting to answer with a BOM, which crashed its init on `null.length` before its own fallback list could run. iOS only moves its pin.
