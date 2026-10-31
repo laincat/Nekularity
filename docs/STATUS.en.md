@@ -290,6 +290,10 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Core can write a .venera backup now; the pin follows (2026-11-01, pin `ffdfbe7`)
+
+Core gained `backup.Write` (sources plus `appdata.json`, fixed key order, two exports byte-identical), and the desktop has an export button. **iOS only moved its pin this round — its export screen is not written yet**, and that is the whole of the iOS side here.
+
 ## Checking that the keys the kit decodes are keys Core sends (2026-11-01)
 
 The same failure kept returning: Core renames or drops a field, the client decodes the payload without complaint, the field is always `nil`, and the screen simply shows less. Nothing reports it.

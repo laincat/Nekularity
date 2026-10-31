@@ -239,6 +239,10 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## Core 能写 .venera 备份了,pin 跟上(2026-11-01,pin `ffdfbe7`)
+
+Core 新增 `backup.Write`(源 + `appdata.json`,固定键顺序,两次导出逐字节相同);桌面端已有「导出」入口。**iOS 这轮只跟 pin,导出界面还没写** —— 这也是本轮唯一的 iOS 侧改动,不夸大。
+
 ## 核对「解码的键 Core 到底发不发」(2026-11-01)
 
 前面几轮反复遇到的同一类问题:Core 改了字段名或干脆不发,目标端**解码不报错**,只是字段永远是 `nil`,界面上表现为"少了点东西"。这种失败没有任何一处会报警。
