@@ -239,6 +239,18 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## iOS 也有评论区了(2026-11-01,pin `8c5d0de`)
+
+上一节之后桌面端加了评论,iOS 没有。这轮补上:
+
+- **Core**:`CommentSupport(key)` 报告源声明了 load/send/like 哪些;`ComicComments(...)` 把线程归一化成 `{comments,maxPage}`(数字 id / 分数保持可读文本,字符串 replyCount 转成数字,没有 id 的评论仍然是评论);`SendComicComment(...)`。形状用具名类型,这样才能进键核对。
+- **Kit**:`commentSupport` / `comments` / `sendComment`;`ComicComment` 给没有 id 的评论一个稳定 `identity`,否则 SwiftUI 列表无法区分两行。
+- **界面**:`ComicCommentsView` —— 列表、翻页、回复某人、发送、刷新;`ComicDetailView` 只在源声明了评论时显示「评论」入口(`commentSupport` 与详情一起读一次,不放进视图 body)。`ComicDetails` 补上 `subId`。
+
+键核对新增 `ComicComment` 与 `CommentSupport`(现在 12 个 payload),负向验证把 Swift 的 `replyCount` 改名 `replyTotal`,门禁点名该键并以 1 退出。
+
+**未验证**:iOS 侧仍只有语法、调用名与键核对;没有 Mac 编译,也没有真机。
+
 ## iOS 的浏览页改用 Core 的共享实现(2026-11-01,pin `c855fd3`)
 
 上一节记的缺口在这轮修掉了:浏览页的**形状归一化**(四种类型 + `load`/`loadNext` 回退)移进 Core 的 `comic/js`,桌面端与 iOS 都只调用它,不再各自拼 `explore[i].load`。

@@ -46,6 +46,8 @@ need "backup export entry" App/SourcesView.swift 'Label("导出备份"'
 need "source log panel" App/SourceLogView.swift 'struct SourceLogView: View'
 need "browse cursor" Sources/NekularityKit/Core/CoreClient.swift 'cursor: String = ""'
 need "browse cursor paging" App/BrowseView.swift 'func nextPage(_ core: CoreClient) async'
+need "comment support" Sources/NekularityKit/Core/CoreClient.swift 'public func commentSupport(key: String)'
+need "comment thread" App/ComicCommentsView.swift 'struct ComicCommentsView: View'
 need "source log lines" Sources/NekularityKit/Core/CoreClient.swift 'public func logLines() async throws -> [SourceLogEntry]'
 need "favorite toggle state" App/ComicDetailView.swift 'final class SourceFavoriteState'
 # The UI strings a source declares for this locale.

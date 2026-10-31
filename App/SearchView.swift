@@ -360,13 +360,9 @@ final class SearchModel {
                         do {
                             let options = try await core.searchOptions(key: key).map(\.defaultSearchValue)
                             let result: ComicPage
-                            // Same rule as one source's own search: page
-                            // numbers when the source offers them.
-                            if await core.hasComic(key: key, path: "search.load") {
-                                result = try await core.search(key: key, keyword: keyword, page: 1, options: options)
-                            } else {
-                                result = try await core.searchNext(key: key, keyword: keyword, cursor: nil, options: options)
-                            }
+                            // The kit decides which entry point the source
+                            // declares, so a screen cannot forget the rule.
+                            result = try await core.searchPage(key: key, keyword: keyword, page: 1, options: options)
                             return (index, result.comics.map { Hit(source: key, comic: $0) }, false)
                         } catch {
                             return (index, [], true)

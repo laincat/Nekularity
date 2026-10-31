@@ -90,3 +90,35 @@ final class ExploreWireTests: XCTestCase {
         XCTAssertTrue(page.next.isEmpty)
     }
 }
+
+/// The thread decodes into what the view draws, and a comment without an id is
+/// still identifiable.
+final class CommentDecodingTests: XCTestCase {
+    func testDecodesThread() throws {
+        let json = """
+        {"comments":[
+          {"id":"7","userName":"ada","avatar":"","content":"好作品","time":"2026-02-02","replyCount":2,"score":"3","isLiked":true},
+          {"id":"","userName":"bob","avatar":"","content":"同意","time":"","replyCount":0,"score":"","isLiked":false}
+        ],"maxPage":4}
+        """
+        var page = try OrderedJSONDecoder.decode(CommentPage.self, from: json)
+        XCTAssertEqual(page.comments.count, 2)
+        XCTAssertEqual(page.maxPage, 4)
+        XCTAssertEqual(page.comments[0].score, "3")
+        XCTAssertTrue(page.comments[0].isLiked)
+        // The kit gives an id-less comment a stable identity so a list can draw it.
+        page.comments = page.comments.enumerated().map { index, one in
+            var copy = one
+            copy.fallbackID = "\(index)-\(one.userName)-\(one.time)"
+            return copy
+        }
+        XCTAssertFalse(page.comments[1].identity.isEmpty)
+        XCTAssertEqual(page.comments[0].identity, "7")
+    }
+
+    func testSupportDecodes() throws {
+        let support = try OrderedJSONDecoder.decode(CommentSupport.self, from: #"{"load":true,"send":false,"like":false}"#)
+        XCTAssertTrue(support.load)
+        XCTAssertFalse(support.send)
+    }
+}

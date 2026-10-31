@@ -251,6 +251,66 @@ public struct SearchOptionGroup: Codable, Sendable, Hashable {
 
 /// One entry of a source's settings declaration: what the source wants drawn
 /// in its settings screen.
+/// One comment on a comic, as Core normalised it.
+///
+/// The handlers hang off the source's `comic` object, so a client that looks for
+/// a top-level `loadComments` concludes every source keeps no comments.
+public struct ComicComment: Decodable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var userName: String
+    public var avatar: String
+    public var content: String
+    public var time: String
+    public var replyCount: Int
+    /// The source's own score, kept as text because sources write numbers,
+    /// strings and nothing at all.
+    public var score: String
+    public var isLiked: Bool
+
+    /// A source may return comments without ids; the position in the page is
+    /// the only identity those have, and SwiftUI still needs one.
+    var fallbackID: String = ""
+
+    public var identity: String { id.isEmpty ? fallbackID : id }
+
+    enum CodingKeys: String, CodingKey {
+        case id, userName, avatar, content, time, replyCount, score, isLiked
+    }
+
+    public init(id: String, userName: String, avatar: String = "", content: String,
+                time: String = "", replyCount: Int = 0, score: String = "", isLiked: Bool = false) {
+        self.id = id
+        self.userName = userName
+        self.avatar = avatar
+        self.content = content
+        self.time = time
+        self.replyCount = replyCount
+        self.score = score
+        self.isLiked = isLiked
+    }
+}
+
+/// What a source declares about comments.
+public struct CommentSupport: Decodable, Sendable, Hashable {
+    public var load: Bool
+    public var send: Bool
+    public var like: Bool
+
+    public init(load: Bool, send: Bool, like: Bool) {
+        self.load = load
+        self.send = send
+        self.like = like
+    }
+}
+
+/// One page of a thread.
+public struct CommentPage: Decodable, Sendable {
+    public var comments: [ComicComment]
+    public var maxPage: Int
+
+    enum CodingKeys: String, CodingKey { case comments, maxPage }
+}
+
 /// One line a source printed, as Core kept it.
 ///
 /// The lines also go to the host's log, which on a phone is a console nobody can
@@ -392,6 +452,9 @@ public struct ComicDetails: Decodable, Sendable {
     /// The source's handle on this comic's favorite entry, when loadInfo
     /// reports one; removal needs it on some sources.
     public var favoriteId: String?
+    /// The source's secondary identifier for this comic, which some comment
+    /// threads are keyed by.
+    public var subId: String?
 
     public struct Chapter: Sendable, Hashable, Identifiable {
         public var id: String

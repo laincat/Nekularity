@@ -40,6 +40,9 @@ TYPES: list[tuple[str, str]] = [
     # The restore plan: the iOS importer now writes each source's values back,
     # and a renamed key here would make that silently write nothing.
     ("LogEntry", "SourceLogEntry"),
+    # The thread the phone draws: a renamed field there shows an empty comment.
+    ("ComicComment", "ComicComment"),
+    ("CommentSupport", "CommentSupport"),
     ("Plan", "BackupPlan"),
     ("SourceRestore", "BackupSource"),
 ]

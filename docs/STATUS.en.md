@@ -290,6 +290,18 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## iOS has a comment thread too (2026-11-01, pin `8c5d0de`)
+
+The desktop gained comments and iOS did not. This round adds it:
+
+- **Core**: `CommentSupport(key)` reports which of load/send/like the source declares; `ComicComments(...)` normalises the thread into `{comments, maxPage}` — a numeric id or score stays readable text, a string reply count becomes a number, and a comment without an id is still a comment; `SendComicComment(...)`. The shapes are named types so the key gate can compare them.
+- **Kit**: `commentSupport` / `comments` / `sendComment`, and `ComicComment` gives an id-less comment a stable `identity`, which a list needs to tell two rows apart.
+- **Interface**: `ComicCommentsView` — list, pages, reply, send, refresh; `ComicDetailView` shows 评论 only when the source declares comments (`commentSupport` is read with the details, not in the view body). `ComicDetails` carries `subId`.
+
+The key gate now compares `ComicComment` and `CommentSupport` (twelve payloads), verified negatively: renaming `replyCount` to `replyTotal` in Swift makes it name the key and exit 1.
+
+**Not verified**: the iOS side is still syntax, call-name and key checks; no Mac build, no device.
+
 ## The iOS browse page uses Core's shared implementation now (2026-11-01, pin `c855fd3`)
 
 The gap recorded in the previous section is closed: browse **shape normalisation** (the four types and the `load`/`loadNext` fallback) moved into Core's `comic/js`, and both the desktop and iOS call it instead of building `explore[i].load` themselves.

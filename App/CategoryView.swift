@@ -401,7 +401,7 @@ final class CategoryModel {
         do {
             let defaults = (try? await core.searchOptions(key: source))?.map(\.defaultSearchValue)
                 ?? (page?.options?.map(\.defaultSearchValue) ?? [])
-            let result = try await core.search(key: source, keyword: keyword, page: number, options: defaults)
+            let result = try await core.searchPage(key: source, keyword: keyword, page: number, options: defaults)
             guard gen == generation else { return }
             comics = result.comics
             pageNumber = number

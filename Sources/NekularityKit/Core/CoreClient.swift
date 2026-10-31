@@ -277,6 +277,25 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode(ComicPage.self, out)
     }
 
+    /// Searches whichever way the source declares.
+    ///
+    /// A source offers `search.load(keyword, options, page)` or
+    /// `search.loadNext(keyword, options, next)`, and ehentai offers only the
+    /// second. Deciding that here means a screen cannot forget it — the browse
+    /// tab and the category random search each forgot it once, in different
+    /// places.
+    public func searchPage(key: String, keyword: String, page: Int, options: [String]) async throws -> ComicPage {
+        if await hasComic(key: key, path: "search.load") {
+            return try await search(key: key, keyword: keyword, page: page, options: options)
+        }
+        guard page <= 1 else {
+            // The caller has to keep the cursor: only it knows which page it is
+            // on, and the source only hands out the next one.
+            throw CoreError("这个源用游标翻页,请用 searchNext 继续")
+        }
+        return try await searchNext(key: key, keyword: keyword, cursor: nil, options: options)
+    }
+
     /// The source's category page; nil when it declares none.
     public func categoryPage(key: String) async throws -> CategoryPage? {
         let out = try await run(cancellable: false) { core, _ in try Self.call { core.category(key, error: $0) } }
@@ -330,6 +349,48 @@ public final class CoreClient: @unchecked Sendable {
             throw CoreError("备份内容不是有效的 base64")
         }
         return data
+    }
+
+    /// Which comment functions the source declares.
+    public func commentSupport(key: String) async throws -> CommentSupport {
+        let json = try await run(cancellable: false) { core, _ in
+            try Self.call { core.commentSupport(key, error: $0) }
+        }
+        return try Self.decode(CommentSupport.self, json)
+    }
+
+    /// One page of a comic's comment thread. `replyTo` reads the replies to one
+    /// comment; empty reads the thread itself.
+    public func comments(key: String, comicID: String, subID: String,
+                         page: Int = 1, replyTo: String = "") async throws -> CommentPage {
+        let json = try await run { core, id in
+            try Self.call {
+                core.comicComments(id, key: key, comicID: comicID, subID: subID,
+                                   page: Int64(max(1, page)), replyTo: replyTo, error: $0)
+            }
+        }
+        let page = try Self.decode(CommentPage.self, json)
+        // A source may return comments without ids; give each one a stable
+        // identity so a list can draw it.
+        var fixed = page
+        fixed.comments = page.comments.enumerated().map { index, one in
+            var copy = one
+            copy.fallbackID = "\(index)-\(one.userName)-\(one.time)"
+            return copy
+        }
+        return fixed
+    }
+
+    /// Posts a comment. Any answer from the source counts as success.
+    public func sendComment(key: String, comicID: String, subID: String,
+                            content: String, replyTo: String = "") async throws {
+        try await run { core, id in
+            try Self.call {
+                core.sendComicComment(id, key: key, comicID: comicID, subID: subID,
+                                      content: content, replyTo: replyTo, error: $0)
+                return ""
+            }
+        }
     }
 
     /// What the sources have printed, oldest first, and the line buffer's size.

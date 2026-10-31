@@ -10,6 +10,9 @@ struct ComicDetailView: View {
     /// The source's own favorites: whether it keeps them, its folders, and
     /// whether this comic is in one. A separate list from the local shelf.
     @State private var sourceFavorites = SourceFavoriteState()
+    /// What the source declares about comments, read once with the details.
+    @State private var commentSupport: CommentSupport?
+    @State private var showingComments = false
 
     var body: some View {
         Group {
@@ -25,6 +28,9 @@ struct ComicDetailView: View {
         }
         .navigationTitle(route.comic.title)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingComments) {
+            ComicCommentsView(source: route.source, comicID: route.comic.id, subID: details?.subId ?? "")
+        }
         .navigationDestination(for: ReaderRoute.self) { ReaderView(route: $0) }
         .task { if details == nil { await load() } }
     }
@@ -37,6 +43,7 @@ struct ComicDetailView: View {
             if (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
         }
         await sourceFavorites.load(library.core, source: route.source, comicID: route.comic.id)
+        commentSupport = try? await library.core.commentSupport(key: route.source)
     }
 
     /// The source's own favorites, drawn only when the source keeps them.
@@ -64,6 +71,18 @@ struct ComicDetailView: View {
         }
     }
 
+    /// A way into the thread, only when the source keeps one. Asking Core once
+    /// per comic keeps a source call out of the view body.
+    @ViewBuilder private var commentRow: some View {
+        if let support = commentSupport, support.load {
+            Button {
+                showingComments = true
+            } label: {
+                Label("评论", systemImage: "text.bubble")
+            }
+        }
+    }
+
     private func content(_ d: ComicDetails) -> some View {
         List {
             Section {
@@ -81,6 +100,7 @@ struct ComicDetailView: View {
                 if let desc = d.description, !desc.isEmpty {
                     Text(desc).font(.callout).textSelection(.enabled)
                 }
+                commentRow
                 sourceFavoriteRow
                 ForEach(Array(d.tags.enumerated()), id: \.offset) { _, tag in
                     LabeledContent(tag.group) {
