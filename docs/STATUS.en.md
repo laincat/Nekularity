@@ -290,6 +290,14 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## A source's own favorites: both clients now (2026-11-01, pin `f8ec81a`)
+
+A `favorites` block holds the favorites the source keeps **on its own side**, which is a different thing from the local shelf. The three measured shapes differ: `nhentai` has one folder, a list and no folder list; `ehentai` has folders and a folder list but **no list function**; `wnacg` has all three.
+
+- **Core**: a new `Value` reads **data** (`favorites.multiFolder` is data, while `Call` invokes functions), and gomobile gains `ComicValue`.
+- **Kit**: `FavoritesSupport{supported,multiFolder,folders,canLoad}` follows from the declared paths plus `multiFolder`; `favoriteFolders` / `favoriteComics` pass what the source expects (a single-folder source gets **no** folder id).
+- **Interface**: the source's detail page grows a 源收藏 entry. A source that can list shows its folders and list; one like `ehentai` that only has folders says "这个源没有提供收藏列表" and **never calls a function that does not exist**; a missing session shows the **source's own words** and a retry.
+
 ## Interface text follows the source's own table (2026-11-01, pin `239221b`)
 
 A source may keep its interface text in a `translation` table and write only a key in a setting (`title: "domain"`). iOS reads that table too now: `CoreClient.translations(key:)` returns the mapping for the device's locale, and the settings screen resolves titles through `model.title(setting)`, falling back to the key. Cookie field names are not translated — those are cookie names.

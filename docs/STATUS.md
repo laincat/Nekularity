@@ -239,6 +239,14 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## 源自己的收藏:两端都接了(2026-11-01,pin `f8ec81a`)
+
+`favorites` 是源在**它自己那边**保存的收藏,与本地书架是两回事。三种形状实测互不相同:`nhentai` 单收藏夹、有列表、无收藏夹列表;`ehentai` 有收藏夹、有收藏夹列表、**但没有列表接口**;`wnacg` 三样都有。
+
+- **Core**:新加 `Value` 读**数据**(`favorites.multiFolder` 是数据,`Call` 只调函数),以及 gomobile 的 `ComicValue`。
+- **Kit**:`FavoritesSupport{supported,multiFolder,folders,canLoad}` 由声明路径 + `multiFolder` 推出;`favoriteFolders` / `favoriteComics` 按源的要求传参(单收藏夹的源**不传**收藏夹 id)。
+- **界面**:源详情页多一个「源收藏」。能列出的显示收藏夹与列表;`ehentai` 那种只有收藏夹没有列表的,明说「这个源没有提供收藏列表」,**不去调用不存在的函数**;未登录时显示**源的原文**并给重试。
+
 ## 界面文字按源声明的翻译表显示(2026-11-01,pin `239221b`)
 
 源可以把自己的界面文字写在 `translation` 表里,设置项只写键名(`title: "domain"`)。iOS 现在也读这张表:`CoreClient.translations(key:)` 取当前 locale 的映射,源设置页的标题走 `model.title(setting)`,取不到才退回键名。Cookie 字段名不翻译 —— 那是 Cookie 名。
