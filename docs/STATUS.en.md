@@ -290,7 +290,7 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
-## Pin `947dc63`: base64 tolerates transport artefacts (2026-11-01)
+## Pin `a93ac09`: base64 tolerates transport artefacts (2026-11-01)
 
 Core now drops a UTF-8 BOM and ASCII whitespace before decoding base64. It was triggered by a real source's domain-list endpoint starting to answer with a BOM, which crashed its init on `null.length` before its own fallback list could run. iOS only moves its pin.
 
