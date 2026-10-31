@@ -89,6 +89,13 @@ else
 	fail "sh scripts/check-partitions.sh" "$out/partitions.log"
 fi
 
+# 0b. Every capability a source declares still has a path in the client.
+if sh scripts/check-capabilities.sh >"$out/capabilities.log" 2>&1; then
+	pass "sh scripts/check-capabilities.sh" "$out/capabilities.log"
+else
+	fail "sh scripts/check-capabilities.sh" "$out/capabilities.log"
+fi
+
 # 1. Documentation pairs and root cleanliness.
 if sh scripts/check-docs.sh >"$out/docs.log" 2>&1; then
 	pass "sh scripts/check-docs.sh" "$out/docs.log"

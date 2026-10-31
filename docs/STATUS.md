@@ -239,6 +239,16 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## 「源声明了、客户端没接」现在会被门禁抓住(2026-11-01)
+
+前几轮反复出现的同一类问题:源在脚本里声明了某个能力(`category`、`ranking`、`account`、`favorites`、`translation`),客户端读不到,症状只是**一个空屏或一个英文键名**。每找到一处都要回头重读契约,靠人眼。
+
+现在两端各有一个 `scripts/check-capabilities.sh`,按能力列出「Core/Kit 的入口 + 界面入口」,用**固定字符串**匹配(避免重命名后靠前缀继续通过),任何一条路径消失就失败。iOS 这边接进了 `scripts/verify-ios.sh`(Mac 上跑的那条),桌面那边接进了 `scripts/check.sh`。
+
+负向验证做过:把 `favoritesView` 改名、把 `"favorites.loadComics"` 改名、把 `accountSection` 改名,脚本分别报出对应能力缺失并非零退出;恢复后回到 `ok`。
+
+它只保证**路径还在**,不保证行为正确 —— 行为仍靠活体测试与截图。
+
 ## 源自己的收藏:两端都接了(2026-11-01,pin `f8ec81a`)
 
 `favorites` 是源在**它自己那边**保存的收藏,与本地书架是两回事。三种形状实测互不相同:`nhentai` 单收藏夹、有列表、无收藏夹列表;`ehentai` 有收藏夹、有收藏夹列表、**但没有列表接口**;`wnacg` 三样都有。

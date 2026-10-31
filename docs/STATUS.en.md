@@ -290,6 +290,16 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## "The source declares it, the client ignores it" is a gate now (2026-11-01)
+
+The same kind of problem kept coming up: a source declares a capability in its script (`category`, `ranking`, `account`, `favorites`, `translation`) and the client cannot read it, with **an empty screen or an English key** as the only symptom. Each one had to be found by reading the contracts again by eye.
+
+Both repositories now have `scripts/check-capabilities.sh`, which lists — per capability — the Core/Kit entry point and the interface entry point, matched as **fixed strings** (so a rename cannot keep passing on a shared prefix), and fails when any one of those paths disappears. On iOS it runs from `scripts/verify-ios.sh` (the Mac step); on the desktop from `scripts/check.sh`.
+
+Checked negatively: renaming `favoritesView`, renaming `"favorites.loadComics"` and renaming `accountSection` each made the script name the missing capability and exit non-zero; restoring them returned `ok`.
+
+It only guarantees the **path still exists**, not that the behaviour is right — that still needs the live tests and captures.
+
 ## A source's own favorites: both clients now (2026-11-01, pin `f8ec81a`)
 
 A `favorites` block holds the favorites the source keeps **on its own side**, which is a different thing from the local shelf. The three measured shapes differ: `nhentai` has one folder, a list and no folder list; `ehentai` has folders and a folder list but **no list function**; `wnacg` has all three.

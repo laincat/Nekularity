@@ -1,0 +1,49 @@
+#!/bin/sh
+# Fails when a capability the official comic sources declare is no longer read.
+#
+# The desktop has the same check. Both exist because every one of these was
+# found by hand: the category page, the random part, the ranking page, the three
+# login styles, the source's own favorites, the translation table. Each had been
+# declared by the sources and silently ignored, so an empty screen was the only
+# symptom.
+#
+# This is a regression net, not a discovery tool: it checks that Kit and the
+# interface still have a path for what the client claims to support. Matching is
+# by fixed string, so a renamed member cannot keep passing on a shared prefix.
+set -e
+root=$(dirname "$0")/..
+cd "$root"
+
+fail=0
+need() {
+	# need <capability> <file> <fixed text>
+	if ! grep -qF -- "$3" "$2" 2>/dev/null; then
+		printf 'check-capabilities: %s is not read any more (%s)\n' "$1" "$2"
+		exit 1
+	fi
+}
+
+# A source's category page: parts, values, options, and the loader.
+need "category page" Sources/NekularityKit/Core/CoreClient.swift 'public func categoryPage(key: String) async throws -> CategoryPage?'
+need "category values" Sources/NekularityKit/Core/CoreClient.swift 'public func categoryComics(key: String, category: String, param: String,'
+need "category screen" App/BrowseView.swift 'CategoryBrowser(source: sourceKey)'
+# A part whose values are searched rather than loaded.
+need "random part" App/CategoryView.swift 'func searchRandom(_ core: CoreClient, part: CategoryPart) async'
+# The ranking page: a flat option list with its own loader.
+need "ranking page" Sources/NekularityKit/Core/CoreClient.swift 'public func rankingComics(key: String, option: String, page: Int) async throws -> ComicPage'
+need "ranking entry" App/CategoryView.swift 'func selectRanking(_ core: CoreClient, option: String) async'
+# The three login styles, each with its own path.
+need "login styles" Sources/NekularityKit/Core/CoreClient.swift 'account.loginWithCookies.validate'
+need "password login" Sources/NekularityKit/Core/CoreClient.swift 'path: "account.login"'
+need "account screen" App/SourceSettingsView.swift 'private var accountSection: some View'
+# The source's own favorites, in one folder or several.
+need "favorites shape" Sources/NekularityKit/Core/CoreClient.swift 'public func favoritesSupport(key: String) async -> FavoritesSupport'
+need "favorites list" Sources/NekularityKit/Core/CoreClient.swift 'path: "favorites.loadComics"'
+need "favorites screen" App/SourcesView.swift 'SourceFavoritesView(source: current)'
+# The UI strings a source declares for this locale.
+need "translations" Sources/NekularityKit/Core/CoreClient.swift 'public func translations(key: String) async throws -> [String: String]'
+need "translated titles" App/SourceSettingsView.swift 'translations[raw] ?? raw'
+# A declaration that is data rather than a function.
+need "data declarations" Sources/NekularityKit/Core/CoreClient.swift 'comicValue(key: key, path: "favorites.multiFolder")'
+
+printf 'check-capabilities: ok (category, random, ranking, account, favorites, translations)\n'
