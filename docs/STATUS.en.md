@@ -290,6 +290,12 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Source accounts: desktop only so far (2026-11-01, pin `896f647`)
+
+Fifteen official sources declare an `account`, in **three** different styles: password, in-page login, and cookie fields. The desktop panel draws each of them (the table and the measured results are in that repository's `docs/STATUS.md`); iOS only moved its pin this round — the Swift side of `AccountStyles` / `AccountCookieFields` / `LoginWithCookies` and its interface **are not written yet**.
+
+The pin moves from `c22a944` to `896f647`. Core keeps a single-commit history, so an old pin is replaced rather than kept.
+
 ## The ranking page is wired up too (2026-11-01, pin `c22a944`)
 
 A source's `enableRankingPage` with `categoryComics.ranking` is **a separate entry** — nine official sources declare one, and neither client read it. The kit's `CategoryPage.ranking` now carries a flat option list (`RankingOption{value,label}`), `CoreClient.rankingComics` calls `categoryComics.ranking.load`, and the category screen grows a 排行 row that reuses the same list and pager (`rankOption` records whether the list came from the ranking, a dimension or a random search).
