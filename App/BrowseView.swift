@@ -47,11 +47,17 @@ struct BrowseView: View {
 
     @ViewBuilder private var content: some View {
         VStack(spacing: 0) {
-            if model.pages.count > 1 {
+            if model.pages.count > 1 || model.hasCategory {
                 browseTabs
                 Divider()
             }
-            browseBody(model)
+            // A source's category page is its own thing next to its browses:
+            // the same value pickers and pages, but chosen rather than listed.
+            if model.showCategory {
+                CategoryBrowser(source: sourceKey)
+            } else {
+                browseBody(model)
+            }
         }
     }
 
@@ -59,23 +65,36 @@ struct BrowseView: View {
     private var browseTabs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                if model.hasCategory {
+                    Button {
+                        Task { await model.showCategoryPage(library.core) }
+                    } label: {
+                        tabLabel("分类", selected: model.showCategory)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(model.showCategory ? .isSelected : [])
+                }
                 ForEach(Array(model.pages.enumerated()), id: \.offset) { i, page in
                     Button {
                         Task { await model.select(library.core, index: i) }
                     } label: {
-                        Text(page.title.isEmpty ? "分类 \(i + 1)" : page.title)
-                            .font(.callout)
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(i == model.index ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary),
-                                        in: Capsule())
-                            .foregroundStyle(i == model.index ? Color.white : Color.primary)
+                        tabLabel(page.title.isEmpty ? "浏览 \(i + 1)" : page.title,
+                                 selected: !model.showCategory && i == model.index)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(i == model.index ? .isSelected : [])
+                    .accessibilityAddTraits(!model.showCategory && i == model.index ? .isSelected : [])
                 }
             }
             .padding(.horizontal).padding(.vertical, 8)
         }
+    }
+
+    private func tabLabel(_ title: String, selected: Bool) -> some View {
+        Text(title)
+            .font(.callout)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
+            .foregroundStyle(selected ? Color.white : Color.primary)
     }
 
     @ViewBuilder private func browseBody(_ model: BrowseModel) -> some View {
@@ -135,7 +154,7 @@ struct BrowseView: View {
 }
 
 /// One comic in a browse list.
-private struct BrowseRow: View {
+struct BrowseRow: View {
     let source: String
     let comic: Comic
 
@@ -165,6 +184,10 @@ final class BrowseModel {
     private(set) var pages: [ExplorePage] = []
     private(set) var index = 0
     private(set) var result: ExploreResult?
+    /// Whether the source declares a category page at all.
+    private(set) var hasCategory = false
+    /// True while the category page is showing instead of a browse.
+    private(set) var showCategory = false
     private(set) var page = 1
     var loading = false
     var error: String?
@@ -176,7 +199,7 @@ final class BrowseModel {
     /// Opens a source: reads its browses, then the first one.
     func open(_ core: CoreClient, source: String) async {
         guard !source.isEmpty else {
-            pages = []; result = nil; error = nil
+            pages = []; result = nil; error = nil; hasCategory = false; showCategory = false
             return
         }
         generation += 1
@@ -187,11 +210,15 @@ final class BrowseModel {
         result = nil
         page = 1
         error = nil
+        hasCategory = false
+        showCategory = false
         loading = true
         do {
             let pages = try await core.explorePages(key: source)
             guard gen == generation else { return }
             self.pages = pages
+            self.hasCategory = (try? await core.categoryPage(key: source)) != nil
+            guard gen == generation else { return }
             loading = false
             guard !pages.isEmpty else { return }
             await load(core, index: 0, page: 1, generation: gen)
@@ -202,8 +229,14 @@ final class BrowseModel {
         }
     }
 
+    /// Switches to the category page; a browse tab switches back.
+    func showCategoryPage(_ core: CoreClient) async {
+        showCategory = true
+    }
+
     /// Chooses another browse of the same source.
     func select(_ core: CoreClient, index: Int) async {
+        showCategory = false
         guard pages.indices.contains(index), index != self.index || result == nil else { return }
         generation += 1
         await load(core, index: index, page: 1, generation: generation)

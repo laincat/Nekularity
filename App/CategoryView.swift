@@ -1,0 +1,328 @@
+import NekularityKit
+import Observation
+import SwiftUI
+
+/// A source's category page: pick a value from each dimension, then read the
+/// list it returns.
+///
+/// A `random` dimension is not loaded at all. Its declared meaning is "take
+/// this many values and search for them", which is what `nhentai`'s Tags
+/// dimension does, so that dimension gets a button instead of a list.
+struct CategoryBrowser: View {
+    let source: String
+    @Environment(SourceLibrary.self) private var library
+    @State private var model = CategoryModel()
+
+    var body: some View {
+        Group {
+            if model.loading && model.page == nil {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let error = model.error, model.comics.isEmpty {
+                ContentUnavailableView {
+                    Label("加载失败", systemImage: "exclamationmark.triangle")
+                } description: { Text(error) } actions: {
+                    Button("重试") { Task { await model.reload(library.core) } }
+                }
+            } else if let page = model.page, page.parts.isEmpty {
+                ContentUnavailableView("这个源没有分类", systemImage: "square.grid.2x2")
+            } else if let page = model.page {
+                VStack(spacing: 0) {
+                    dimensions(page)
+                    Divider()
+                    list
+                }
+            }
+        }
+        .task(id: source) { await model.open(library.core, source: source) }
+    }
+
+    /// One row per dimension: the value it currently has selected, and for a
+    /// random dimension the button that searches instead.
+    private func dimensions(_ page: CategoryPage) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(page.parts.enumerated()), id: \.element.id) { i, part in
+                HStack(alignment: .top, spacing: 8) {
+                    Text(part.name)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 72, alignment: .leading)
+                    if part.isRandom || part.searchesInsteadOfLoading {
+                        Button(model.randomLabel(part)) {
+                            Task { await model.searchRandom(library.core, part: part) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(model.loading)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(part.categories, id: \.self) { value in
+                                    chip(value, selected: model.values[i] == value) {
+                                        Task { await model.select(library.core, part: i, value: value) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            if !model.options.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Text("选项").font(.caption).foregroundStyle(.secondary)
+                        .frame(width: 72, alignment: .leading)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(model.options.enumerated()), id: \.offset) { gi, group in
+                                ForEach(group.values, id: \.self) { value in
+                                    chip(model.optionLabel(group, value),
+                                         selected: (model.optionValues[safe: gi] ?? group.defaultKey) == value) {
+                                        Task { await model.setOption(library.core, group: gi, value: value) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal).padding(.vertical, 8)
+    }
+
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.callout)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
+                .foregroundStyle(selected ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var list: some View {
+        if model.comics.isEmpty && !model.loading {
+            ContentUnavailableView("这个分类没有内容", systemImage: "tray")
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let note = model.note {
+                        Text(note).font(.footnote).foregroundStyle(.secondary)
+                            .padding(.horizontal).padding(.top, 8)
+                    }
+                    ForEach(model.comics) { comic in
+                        NavigationLink(value: ComicRoute(source: source, comic: comic)) {
+                            BrowseRow(source: source, comic: comic)
+                        }
+                        .buttonStyle(.plain)
+                        Divider().padding(.leading, 76)
+                    }
+                    if model.maxPage > 0 {
+                        HStack {
+                            Text("第 \(model.page) / \(model.maxPage) 页").font(.footnote).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("上一页") { Task { await model.loadPage(library.core, page: model.page - 1) } }
+                                .disabled(model.page <= 1 || model.loading)
+                            Button("下一页") { Task { await model.loadPage(library.core, page: model.page + 1) } }
+                                .disabled(model.page >= model.maxPage || model.loading)
+                        }
+                        .padding(.horizontal).padding(.vertical, 12)
+                    }
+                }
+                .padding(.bottom, 24)
+            }
+            .refreshable { await model.reload(library.core) }
+        }
+    }
+}
+
+/// The category page of one source, the values chosen so far, and the list
+/// they produce.
+@MainActor @Observable
+final class CategoryModel {
+    private(set) var source = ""
+    private(set) var page: CategoryPage?
+    /// One chosen value per dimension.
+    private(set) var values: [String] = []
+    /// One chosen value per option group.
+    private(set) var optionValues: [String] = []
+    private(set) var comics: [Comic] = []
+    private(set) var pageNumber = 1
+    private(set) var maxPage = 0
+    /// Set when the list came from a random search rather than a dimension.
+    private(set) var note: String?
+    var loading = false
+    var error: String?
+
+    /// Bumped by every new load, so a slow answer for an old choice is dropped.
+    private var generation = 0
+
+    /// What a random dimension asks for: this many values, joined into one
+    /// search keyword.
+    func randomLabel(_ part: CategoryPart) -> String {
+        part.randomNumber.map { "随机 \($0) 个" } ?? "随机"
+    }
+
+    /// Values of the dimension currently chosen, for the interface to read.
+    var options: [SearchOptionGroup] { page?.options ?? [] }
+
+    func open(_ core: CoreClient, source: String) async {
+        guard !source.isEmpty else {
+            page = nil; comics = []; values = []; optionValues = []
+            return
+        }
+        generation += 1
+        let gen = generation
+        self.source = source
+        page = nil
+        comics = []
+        note = nil
+        error = nil
+        loading = true
+        do {
+            let page = try await core.categoryPage(key: source)
+            guard gen == generation else { return }
+            self.page = page
+            self.values = (page?.parts ?? []).map { $0.categories.first ?? "" }
+            self.optionValues = (page?.options ?? []).map(\.defaultSearchValue)
+            loading = false
+            guard let page, !page.parts.isEmpty else { return }
+            // The first dimension that can actually be loaded.
+            if let first = page.parts.firstIndex(where: { !$0.isRandom && !$0.searchesInsteadOfLoading }) {
+                await load(core, part: first, page: 1, generation: gen)
+            }
+        } catch {
+            guard gen == generation else { return }
+            loading = false
+            if (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
+        }
+    }
+
+    /// Picks another value of a dimension and reads page one again.
+    func select(_ core: CoreClient, part: Int, value: String) async {
+        guard let page, page.parts.indices.contains(part) else { return }
+        guard values.indices.contains(part), values[part] != value else { return }
+        values[part] = value
+        generation += 1
+        await load(core, part: part, page: 1, generation: generation)
+    }
+
+    /// One option changed: the list depends on it, so read it again.
+    func setOption(_ core: CoreClient, group: Int, value: String) async {
+        guard optionValues.indices.contains(group), optionValues[group] != value else { return }
+        optionValues[group] = value
+        guard let page, let part = page.parts.indices.first(where: {
+            !page.parts[$0].isRandom && !page.parts[$0].searchesInsteadOfLoading
+        }) else { return }
+        generation += 1
+        await load(core, part: part, page: 1, generation: generation)
+    }
+
+    func loadPage(_ core: CoreClient, page number: Int) async {
+        guard maxPage > 0, (1...maxPage).contains(number), number != pageNumber else { return }
+        guard let page, !page.parts.isEmpty else { return }
+        // The random search keeps its own pages, and a dimension reload starts
+        // from the dimension that produced the current list.
+        if note != nil {
+            guard let keyword = searchedKeyword else { return }
+            generation += 1
+            await search(core, keyword: keyword, page: number, generation: generation)
+            return
+        }
+        guard let part = activePart else { return }
+        generation += 1
+        await load(core, part: part, page: number, generation: generation)
+    }
+
+    func reload(_ core: CoreClient) async {
+        guard let page, !page.parts.isEmpty else { return }
+        generation += 1
+        if let keyword = searchedKeyword {
+            await search(core, keyword: keyword, page: pageNumber, generation: generation)
+            return
+        }
+        guard let part = activePart else { return }
+        await load(core, part: part, page: pageNumber, generation: generation)
+    }
+
+    /// Takes `randomNumber` of a random dimension's values and searches for
+    /// them, which is what the dimension declares.
+    func searchRandom(_ core: CoreClient, part: CategoryPart) async {
+        let count = part.randomNumber ?? 1
+        let keyword = Self.randomKeyword(from: part.categories, count: count)
+        guard !keyword.isEmpty else { return }
+        generation += 1
+        let gen = generation
+        searchedKeyword = keyword
+        note = "随机标签搜索：\(keyword)"
+        await search(core, keyword: keyword, page: 1, generation: gen)
+    }
+
+    /// Joins the first `count` values after shuffling; a list shorter than
+    /// that is used whole. Keywords join with a space, which is how a comic
+    /// search reads several tags at once.
+    static func randomKeyword(from values: [String], count: Int) -> String {
+        guard !values.isEmpty else { return "" }
+        let take = min(max(1, count), values.count)
+        return values.shuffled().prefix(take).joined(separator: " ")
+    }
+
+    private(set) var searchedKeyword: String?
+
+    /// The dimension whose value produced the current list; paging and
+    /// refreshing stay on it.
+    private(set) var activePart: Int?
+
+    private func load(_ core: CoreClient, part: Int, page number: Int, generation gen: Int) async {
+        guard let page, page.parts.indices.contains(part) else { return }
+        let p = page.parts[part]
+        let value = values[safe: part] ?? p.categories.first ?? ""
+        guard !value.isEmpty else { return }
+        loading = true
+        error = nil
+        note = nil
+        searchedKeyword = nil
+        activePart = part
+        do {
+            let result = try await core.categoryComics(key: source, category: value,
+                                                       param: p.param(for: value),
+                                                       options: optionValues, page: number)
+            guard gen == generation else { return }
+            comics = result.comics
+            pageNumber = number
+            maxPage = result.maxPage ?? 0
+            loading = false
+        } catch {
+            guard gen == generation else { return }
+            loading = false
+            if (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
+            comics = []
+        }
+    }
+
+    private func search(_ core: CoreClient, keyword: String, page number: Int, generation gen: Int) async {
+        loading = true
+        error = nil
+        activePart = nil
+        do {
+            let defaults = (try? await core.searchOptions(key: source))?.map(\.defaultSearchValue)
+                ?? (page?.options?.map(\.defaultSearchValue) ?? [])
+            let result = try await core.search(key: source, keyword: keyword, page: number, options: defaults)
+            guard gen == generation else { return }
+            comics = result.comics
+            pageNumber = number
+            maxPage = result.maxPage ?? 0
+            loading = false
+        } catch {
+            guard gen == generation else { return }
+            loading = false
+            if (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
+            comics = []
+        }
+    }
+}
+
+extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}

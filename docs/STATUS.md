@@ -238,3 +238,15 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 ## 待你决定的事
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
+
+## 分类浏览:界面已接,Mac 上还没跑过(2026-11-01,pin `26dc9a7`)
+
+桌面端早就能读源的分类页,iOS 一直没有,因为桥上没有入口。这轮补了三层:
+
+- **Core**:`mobile.Core.Category`(返回 `{"title","parts":[...],"options":[...]}`,与 `SearchOptions` 同形,客户端可以复用筛选代码)与 `mobile.Core.CategoryComics`(按 `callID` 可取消)。没有分类页的源返回 `{}` 而不是报错。Core 已发布,两个客户端的 pin 一起更新。
+- **Kit**:`CategoryPage`/`CategoryPart` 与 `CoreClient.categoryPage` / `categoryComics`。取值该映射成什么参数由这里决定,顺序是「每个取值自己的参数 > 维度的 `groupParam` > 取值本身」。
+- **App**:「浏览」页里,源声明了分类页就会多出一个「分类」标签,进去后每个维度一排取值、点选项重载、分页;`random` 维度给的是一个「随机 N 个」按钮,按源声明的数量抽值拼成关键词去搜索 —— **不经过分类加载**。
+
+`scripts/check-swift.py` 报的 77 个文件全部可解析;同时修掉一个**在 main 上就一直失败**的门禁:`MagpieUsage` 里有个属性叫 `each`,tree-sitter 把它当成参数包关键字,于是 `each = try …` 被读成语法错误。检查器现在把 `each` 按标识符处理(参数包在本仓库没有用到),门禁从「1 个问题」回到「79 个文件全部可解析」。
+
+**边界**:`swift build`、单测与 App 构建都还没在这台 Mac 上跑过,所以这只证明「语法可解析、逻辑已按 Core 契约写好」,不证明编译通过。真机上的分类页、random 搜索也都没有验证证据。

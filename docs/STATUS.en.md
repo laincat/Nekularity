@@ -289,3 +289,15 @@ cookies from the global jar into per-source partitions, the video playback archi
 reference provider packages ship with Core, and one end-to-end run with a real account. Each is on
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
+
+## Category browsing: wired up, not yet run on a Mac (2026-11-01, pin `26dc9a7`)
+
+The desktop could read a source's category page for a while; iOS could not, because the bridge had no entry for it. Three layers were added:
+
+- **Core**: `mobile.Core.Category` returns `{"title","parts":[...],"options":[...]}` — the same shape as `SearchOptions`, so a client reuses its filter code — and `mobile.Core.CategoryComics` loads one page, cancellable by `callID`. A source without a category page answers `{}` rather than failing. Core is published and both clients' pins moved with it.
+- **Kit**: `CategoryPage`/`CategoryPart` and `CoreClient.categoryPage` / `categoryComics`. What a value maps to is decided here, in the order per-value parameter, then the dimension's `groupParam`, then the value itself.
+- **App**: in the 浏览 tab a source that declares a category page grows a 分类 chip; inside, each dimension is a row of values, an option reloads the list, and pages work. A `random` dimension is a 随机 N 个 button that picks the declared number of values, joins them into a keyword and searches — **it is never loaded as a category**.
+
+`scripts/check-swift.py` parses all 79 files, and that round also fixed a gate that had been **failing on main all along**: `MagpieUsage` has a property named `each`, which tree-sitter reads as the parameter-pack keyword, so `each = try …` looked like a syntax error. The checker now treats `each` as an identifier (parameter packs do not appear in this codebase), taking the gate from "1 problem" back to "79 files parse".
+
+**Boundary**: `swift build`, the unit tests and an App build have not run on a Mac yet, so this shows the syntax parses and the logic follows Core's contract — not that it compiles. The category page and the random search on a device are unverified.

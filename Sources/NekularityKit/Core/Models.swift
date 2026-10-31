@@ -103,6 +103,48 @@ public struct ExploreResult: Sendable, Hashable {
 }
 
 /// One group of a source's search filters (`search.optionList`).
+/// One dimension of a source's category page.
+///
+/// A `fixed` part lists values the user picks from. A `random` part is not
+/// loaded at all: the interface takes `randomNumber` of its values and runs a
+/// search, which is what `itemType: "search"` means.
+public struct CategoryPart: Codable, Sendable, Hashable, Identifiable {
+    public var name: String
+    /// "fixed" or "random"; empty means "fixed".
+    public var type: String?
+    public var itemType: String?
+    public var categories: [String]
+    /// One parameter per value when the source maps them; empty otherwise.
+    public var params: [String]?
+    /// The name a loader expects when it looks up the value by this dimension
+    /// rather than by a per-value parameter.
+    public var groupParam: String?
+    public var randomNumber: Int?
+
+    public var id: String { name }
+    public var isRandom: Bool { type == "random" }
+    public var searchesInsteadOfLoading: Bool { itemType == "search" }
+
+    /// What `categoryComics.load` receives as its parameter: the per-value
+    /// parameter, else the dimension's own name, else the value itself.
+    public func param(for value: String) -> String {
+        if let params, params.count == categories.count,
+           let index = categories.firstIndex(of: value) {
+            return params[index]
+        }
+        if let groupParam, !groupParam.isEmpty { return groupParam }
+        return value
+    }
+}
+
+/// A source's category page: titled dimensions plus the option groups its
+/// loader takes.
+public struct CategoryPage: Codable, Sendable, Hashable {
+    public var title: String?
+    public var parts: [CategoryPart]
+    public var options: [SearchOptionGroup]?
+}
+
 public struct SearchOptionGroup: Codable, Sendable, Hashable {
     public var label: String
     /// "select" or "multi-select"; empty means "select".

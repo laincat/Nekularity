@@ -277,6 +277,33 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode(ComicPage.self, out)
     }
 
+    /// The source's category page; nil when it declares none.
+    public func categoryPage(key: String) async throws -> CategoryPage? {
+        let out = try await run(cancellable: false) { core, _ in try Self.call { core.category(key, error: $0) } }
+        if out.isEmpty || out == "{}" { return nil }
+        do {
+            return try Self.decode(CategoryPage.self, out)
+        } catch {
+            // A page with a title but no parts behaves as none.
+            if out.contains("\"parts\":[]") { return nil }
+            throw error
+        }
+    }
+
+    /// Loads one page of a category. `category` is the chosen value itself;
+    /// `param` is what that value maps to.
+    public func categoryComics(key: String, category: String, param: String,
+                               options: [String], page: Int) async throws -> ComicPage {
+        let optionsJSON = JSONValue.array(options.map(JSONValue.string)).jsonText
+        let out = try await run { core, id in
+            try Self.call {
+                core.categoryComics(id, key: key, category: category, param: param,
+                                    optionsJSON: optionsJSON, page: Int64(max(1, page)), error: $0)
+            }
+        }
+        return try Self.decode(ComicPage.self, out)
+    }
+
     /// The browses a source offers (its `explore` list); empty when it has
     /// none.
     public func explorePages(key: String) async throws -> [ExplorePage] {

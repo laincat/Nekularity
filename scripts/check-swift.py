@@ -56,6 +56,14 @@ except ValueError as exc:  # pragma: no cover - depends on the machine's Python
 # line numbers right and leaves the surrounding syntax to be checked.
 UNKNOWN_TOKENS = [b"nonisolated(unsafe)"]
 
+# tree-sitter-swift reads `each` as the parameter-pack keyword everywhere, so a
+# property named `each` in an assignment reads as an error — and MagpieUsage
+# has one, decoded from the usage JSON. Renaming it here keeps the columns and
+# the line numbers right while letting the grammar see a plain identifier.
+# Parameter packs do not appear in this codebase; if they ever do, this is the
+# line to revisit.
+IDENTIFIER_ALIASES = [(re.compile(rb"\beach\b"), b"eack")]
+
 SKIP_DIRS = {".build", "Vendor", "build", ".git", "DerivedData"}
 
 # Types gomobile generates live in their own module. A file that names one and
@@ -98,6 +106,8 @@ def errors_in(parser, source: bytes) -> list[tuple[int, str]]:
     """Returns (line, detail) for every ERROR or missing node."""
     for token in UNKNOWN_TOKENS:
         source = source.replace(token, b"")
+    for pattern, alias in IDENTIFIER_ALIASES:
+        source = pattern.sub(alias, source)
     tree = parser.parse(source)
     found: list[tuple[int, str]] = []
     stack = [tree.root_node]
