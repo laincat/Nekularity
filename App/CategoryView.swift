@@ -47,7 +47,7 @@ struct CategoryBrowser: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 72, alignment: .leading)
                     if part.isRandom || part.searchesInsteadOfLoading {
-                        Button(model.randomLabel(part)) {
+                        Button(model.randomLabel) {
                             Task { await model.searchRandom(library.core, part: part) }
                         }
                         .buttonStyle(.bordered)
@@ -158,11 +158,9 @@ final class CategoryModel {
     /// Bumped by every new load, so a slow answer for an old choice is dropped.
     private var generation = 0
 
-    /// What a random dimension asks for: this many values, joined into one
-    /// search keyword.
-    func randomLabel(_ part: CategoryPart) -> String {
-        part.randomNumber.map { "随机 \($0) 个" } ?? "随机"
-    }
+    /// A random dimension searches for one of its values; repeated taps pick
+    /// again. The source's `randomNumber` is not used here: see searchRandom.
+    let randomLabel = "随机一个标签"
 
     /// Values of the dimension currently chosen, for the interface to read.
     var options: [SearchOptionGroup] { page?.options ?? [] }
@@ -246,11 +244,16 @@ final class CategoryModel {
         await load(core, part: part, page: pageNumber, generation: generation)
     }
 
-    /// Takes `randomNumber` of a random dimension's values and searches for
-    /// them, which is what the dimension declares.
+    /// Searches for one value of a random dimension.
+    ///
+    /// `randomNumber` is not the number of values to join: the source's own
+    /// note reads "the number of comics to display at the same time", and a
+    /// comic search treats several tags as all-of-them. Joining twenty nhentai
+    /// tags asks for works carrying all twenty — measured on the live site,
+    /// eight tags still answered 20 comics, ten answered none, twenty were
+    /// rejected. One value per tap is what the site accepts.
     func searchRandom(_ core: CoreClient, part: CategoryPart) async {
-        let count = part.randomNumber ?? 1
-        let keyword = Self.randomKeyword(from: part.categories, count: count)
+        let keyword = Self.randomKeyword(from: part.categories)
         guard !keyword.isEmpty else { return }
         generation += 1
         let gen = generation
@@ -259,13 +262,9 @@ final class CategoryModel {
         await search(core, keyword: keyword, page: 1, generation: gen)
     }
 
-    /// Joins the first `count` values after shuffling; a list shorter than
-    /// that is used whole. Keywords join with a space, which is how a comic
-    /// search reads several tags at once.
-    static func randomKeyword(from values: [String], count: Int) -> String {
-        guard !values.isEmpty else { return "" }
-        let take = min(max(1, count), values.count)
-        return values.shuffled().prefix(take).joined(separator: " ")
+    /// One value, picked at random, used as the keyword.
+    static func randomKeyword(from values: [String]) -> String {
+        values.randomElement() ?? ""
     }
 
     private(set) var searchedKeyword: String?

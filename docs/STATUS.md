@@ -245,7 +245,7 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 - **Core**:`mobile.Core.Category`(返回 `{"title","parts":[...],"options":[...]}`,与 `SearchOptions` 同形,客户端可以复用筛选代码)与 `mobile.Core.CategoryComics`(按 `callID` 可取消)。没有分类页的源返回 `{}` 而不是报错。Core 已发布,两个客户端的 pin 一起更新。
 - **Kit**:`CategoryPage`/`CategoryPart` 与 `CoreClient.categoryPage` / `categoryComics`。取值该映射成什么参数由这里决定,顺序是「每个取值自己的参数 > 维度的 `groupParam` > 取值本身」。
-- **App**:「浏览」页里,源声明了分类页就会多出一个「分类」标签,进去后每个维度一排取值、点选项重载、分页;`random` 维度给的是一个「随机 N 个」按钮,按源声明的数量抽值拼成关键词去搜索 —— **不经过分类加载**。
+- **App**:「浏览」页里,源声明了分类页就会多出一个「分类」标签,进去后每个维度一排取值、点选项重载、分页;`random` 维度的按钮是「随机一个标签」,取**一个**取值去搜索 —— **不经过分类加载**,也不拼多个标签:源里的 `randomNumber` 是「同时显示多少部」,而漫画搜索把多个标签当「同时满足」,`nhentai` 实测拼 10 个就是 0 部、拼 20 个被站点拒绝。
 
 `scripts/check-swift.py` 报的 77 个文件全部可解析;同时修掉一个**在 main 上就一直失败**的门禁:`MagpieUsage` 里有个属性叫 `each`,tree-sitter 把它当成参数包关键字,于是 `each = try …` 被读成语法错误。检查器现在把 `each` 按标识符处理(参数包在本仓库没有用到),门禁从「1 个问题」回到「79 个文件全部可解析」。
 
