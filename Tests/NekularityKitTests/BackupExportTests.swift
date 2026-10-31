@@ -67,3 +67,26 @@ final class SourceLogTests: XCTestCase {
         XCTAssertTrue(Set(lines.map(\.id)).count == 2, "ids collide")
     }
 }
+
+
+/// Core normalises every browse shape into one wire form; the kit decodes that,
+/// not the source's shapes, so a cursor page and a numbered page read the same.
+final class ExploreWireTests: XCTestCase {
+    func testDecodesCursorPage() throws {
+        let json = """
+        {"sections":[{"title":"热门","comics":[{"id":"a1","title":"A"}]}],"maxPage":0,"next":"tok-2"}
+        """
+        let wire = try OrderedJSONDecoder.decode(ExplorePageWire.self, from: json)
+        XCTAssertEqual(wire.sections.count, 1)
+        XCTAssertEqual(wire.sections[0].title, "热门")
+        XCTAssertEqual(wire.next, "tok-2")
+        XCTAssertEqual(wire.maxPage, 0)
+
+        let numbered = """
+        {"sections":[],"maxPage":7,"next":""}
+        """
+        let page = try OrderedJSONDecoder.decode(ExplorePageWire.self, from: numbered)
+        XCTAssertEqual(page.maxPage, 7)
+        XCTAssertTrue(page.next.isEmpty)
+    }
+}

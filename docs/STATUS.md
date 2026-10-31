@@ -239,6 +239,16 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## iOS 的浏览页改用 Core 的共享实现(2026-11-01,pin `c855fd3`)
+
+上一节记的缺口在这轮修掉了:浏览页的**形状归一化**(四种类型 + `load`/`loadNext` 回退)移进 Core 的 `comic/js`,桌面端与 iOS 都只调用它,不再各自拼 `explore[i].load`。
+
+- **Core**:`js.Runtime.Explore` 统一四种形状并处理游标;`mobile.ComicExplore(callID, key, index, page, cursor)` 交给手机端。两处都有单测(形状、游标回退、越界索引)。
+- **Kit**:`explore(key:index:page:cursor:)` 走 `comicExplore`,不再自己拼路径;`ExploreResult.next` 带回游标。
+- **界面**:游标式浏览显示「第 N 批」而不是编造总页数;「上一页」在游标式下隐藏 —— 游标只向前发,回退需要另存历史,现在没有。
+
+**没有验证的**:iOS 侧仍是语法与键核对,没有 Mac 编译,也没有真机。
+
 ## iOS 的浏览页对游标式源仍是坏的(2026-11-01,pin `110b0d8`)
 
 桌面端查出 `ehentai` 三个浏览页全不可用(它只声明 `loadNext(next)`,客户端只调 `load`),Core 里已修「无 UI handler 时无返回值的 UI 调用不该报错」。

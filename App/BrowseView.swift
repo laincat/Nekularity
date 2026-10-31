@@ -132,22 +132,37 @@ struct BrowseView: View {
                             }
                         }
                     }
-                    if result.maxPage > 0 { pager(result) }
+                    if result.maxPage > 0 || !result.next.isEmpty { pager(result) }
                 }
                 .padding(.bottom, 24)
             }
         }
     }
 
-    /// Pages, for a browse that pages instead of listing everything.
+    /// Pages, for a browse that pages instead of listing everything. A browse
+    /// that pages by cursor has no total to show, so it says how many pages have
+    /// been read instead of inventing one.
     private func pager(_ result: ExploreResult) -> some View {
         HStack {
-            Text("第 \(model.page) / \(result.maxPage) 页").font(.footnote).foregroundStyle(.secondary)
+            if result.next.isEmpty {
+                Text("第 \(model.page) / \(result.maxPage) 页").font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text("第 \(model.page) 批").font(.footnote).foregroundStyle(.secondary)
+            }
             Spacer()
-            Button("上一页") { Task { await model.loadPage(library.core, page: model.page - 1) } }
-                .disabled(model.page <= 1 || model.loading)
-            Button("下一页") { Task { await model.loadPage(library.core, page: model.page + 1) } }
-                .disabled(model.page >= result.maxPage || model.loading)
+            // A cursor browse cannot go back: the tokens are not kept, and the
+            // source only ever hands out the next one.
+            if result.next.isEmpty {
+                Button("上一页") { Task { await model.loadPage(library.core, page: model.page - 1) } }
+                    .disabled(model.page <= 1 || model.loading)
+            }
+            if result.next.isEmpty {
+                Button("下一页") { Task { await model.loadPage(library.core, page: model.page + 1) } }
+                    .disabled(model.page >= result.maxPage || model.loading)
+            } else {
+                Button("下一页") { Task { await model.nextPage(library.core) } }
+                    .disabled(model.loading)
+            }
         }
         .padding(.horizontal).padding(.vertical, 12)
     }
@@ -246,11 +261,18 @@ final class BrowseModel {
         await load(core, index: index, page: 1, generation: generation)
     }
 
-    /// Moves to another page of a paging browse.
+    /// Moves to another page of a numbered browse.
     func loadPage(_ core: CoreClient, page: Int) async {
         guard let result, result.maxPage > 0, (1...result.maxPage).contains(page), page != self.page else { return }
         generation += 1
-        await load(core, index: index, page: page, generation: generation)
+        await load(core, index: index, page: page, generation: generation, cursor: "")
+    }
+
+    /// Asks a cursor browse for the page after this one.
+    func nextPage(_ core: CoreClient) async {
+        guard let result, !result.next.isEmpty else { return }
+        generation += 1
+        await load(core, index: index, page: page + 1, generation: generation, cursor: result.next)
     }
 
     /// Reads the chosen browse again, as pull-to-refresh asks.
@@ -260,12 +282,12 @@ final class BrowseModel {
         await load(core, index: index, page: page, generation: generation)
     }
 
-    private func load(_ core: CoreClient, index: Int, page: Int, generation gen: Int) async {
+    private func load(_ core: CoreClient, index: Int, page: Int, generation gen: Int, cursor: String = "") async {
         loading = true
         error = nil
         self.index = index
         do {
-            let result = try await core.explore(key: source, index: index, page: page)
+            let result = try await core.explore(key: source, index: index, page: page, cursor: cursor)
             guard gen == generation else { return }
             self.result = result
             self.page = page

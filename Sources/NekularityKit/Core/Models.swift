@@ -100,6 +100,27 @@ public struct ExploreResult: Sendable, Hashable {
     public var sections: [ExploreSection]
     /// For "multiPageComicList" browses; 0 when unknown.
     public var maxPage: Int
+    /// The token for the next page of a browse that pages by cursor, which has
+    /// no page numbers to ask for. Empty means there is no more.
+    public var next: String
+
+    public init(sections: [ExploreSection], maxPage: Int, next: String = "") {
+        self.sections = sections
+        self.maxPage = maxPage
+        self.next = next
+    }
+}
+
+/// What Core returns for one browse page, whatever shape the source declared.
+struct ExplorePageWire: Decodable {
+    struct Section: Decodable {
+        var title: String
+        var comics: [JSONValue]
+    }
+
+    var sections: [Section]
+    var maxPage: Int
+    var next: String
 }
 
 /// One group of a source's search filters (`search.optionList`).

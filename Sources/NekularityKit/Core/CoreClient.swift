@@ -504,65 +504,29 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode([ExplorePage].self, out)
     }
 
-    /// Loads one browse. `page` is the page number for
-    /// "multiPageComicList" browses and the index for "mixed" ones; the
-    /// other kinds ignore it.
-    public func explore(key: String, index: Int, page: Int = 1) async throws -> ExploreResult {
-        let pages = (try? await explorePages(key: key)) ?? []
-        let type = pages.indices.contains(index) ? pages[index].type : ""
-        let out = try await callComic(key: key, path: "explore[\(index)].load",
-                                      args: [.number(String(max(1, page)))])
-        return try Self.decodeExplore(type: type, out)
-    }
-
-    /// The shapes differ by browse type, so the decoding does too.
-    private static func decodeExplore(type: String, _ json: String) throws -> ExploreResult {
-        switch type {
-        case "multiPageComicList":
-            let page = try Self.decode(ComicPage.self, json)
-            return ExploreResult(sections: [ExploreSection(title: "", comics: page.comics)], maxPage: page.maxPage ?? 0)
-        case "mixed":
-            // {data: [Comic[] | {title, comics}], maxPage}
-            guard case .object(let o) = try JSONValue.parse(json) else { return ExploreResult(sections: [], maxPage: 0) }
-            var sections: [ExploreSection] = []
-            if case .array(let items)? = o["data"] {
-                sections = try exploreSections(items)
-            }
-            var maxPage = 0
-            if let n = o["maxPage"]?.stringValue, let v = Int(n) { maxPage = v }
-            return ExploreResult(sections: sections, maxPage: maxPage)
-        case "multiPartPage":
-            let parts = try JSONValue.parse(json).array ?? []
-            return ExploreResult(sections: try exploreSections(parts), maxPage: 0)
-        default:
-            // singlePageWithMultiPart: {partTitle: [comic, ...]}, in order.
-            guard case .object(let o) = try JSONValue.parse(json) else { return ExploreResult(sections: [], maxPage: 0) }
-            var sections: [ExploreSection] = []
-            for (title, value) in o.entries {
-                guard case .array(let items) = value else { continue }
-                let comics = items.compactMap { try? Comic(json: $0) }
-                if !comics.isEmpty { sections.append(ExploreSection(title: title, comics: comics)) }
-            }
-            return ExploreResult(sections: sections, maxPage: 0)
-        }
-    }
-
-    private static func exploreSections(_ items: [JSONValue]) throws -> [ExploreSection] {
-        var out: [ExploreSection] = []
-        for item in items {
-            switch item {
-            case .array(let comics):
-                let list = comics.compactMap { try? Comic(json: $0) }
-                if !list.isEmpty { out.append(ExploreSection(title: "", comics: list)) }
-            case .object(let o):
-                guard case .array(let comics)? = o["comics"] else { continue }
-                let list = comics.compactMap { try? Comic(json: $0) }
-                if !list.isEmpty { out.append(ExploreSection(title: o["title"]?.stringValue ?? "", comics: list)) }
-            default:
-                continue
+    /// Loads one browse page.
+    ///
+    /// A source pages a browse by number (`load(page)`) or by cursor
+    /// (`loadNext(next)`); Core handles both and this passes the cursor back on
+    /// the next call. Asking a cursor browse for `load` was the reason a source
+    /// like ehentai reported "source does not define this function" here while
+    /// the desktop worked.
+    public func explore(key: String, index: Int, page: Int = 1, cursor: String = "") async throws -> ExploreResult {
+        let out = try await run { core, id in
+            try Self.call {
+                core.comicExplore(id, key: key, index: Int64(index), page: Int64(max(1, page)),
+                                  cursor: cursor, error: $0)
             }
         }
-        return out
+        let wire = try Self.decode(ExplorePageWire.self, out)
+        var sections: [ExploreSection] = []
+        for section in wire.sections {
+            let comics = section.comics.compactMap { try? Comic(json: $0) }
+            if !comics.isEmpty {
+                sections.append(ExploreSection(title: section.title, comics: comics))
+            }
+        }
+        return ExploreResult(sections: sections, maxPage: wire.maxPage, next: wire.next)
     }
 
     /// `comic.loadInfo(id)`. Decoded with key order kept, because chapter

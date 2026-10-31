@@ -290,6 +290,16 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## The iOS browse page uses Core's shared implementation now (2026-11-01, pin `c855fd3`)
+
+The gap recorded in the previous section is closed: browse **shape normalisation** (the four types and the `load`/`loadNext` fallback) moved into Core's `comic/js`, and both the desktop and iOS call it instead of building `explore[i].load` themselves.
+
+- **Core**: `js.Runtime.Explore` normalises the four shapes and handles cursors; `mobile.ComicExplore(callID, key, index, page, cursor)` hands it to the phone. Both have tests (shapes, cursor fallback, an index past the end).
+- **Kit**: `explore(key:index:page:cursor:)` goes through `comicExplore` rather than building the path; `ExploreResult.next` carries the cursor back.
+- **Interface**: a cursor browse shows 第 N 批 instead of inventing a page count, and 上一页 is hidden there — the source only hands out the next token, and going back would need history this does not keep.
+
+**Not verified**: the iOS side is still syntax and key checks only; no Mac build, no device.
+
 ## On iOS the browse page is still broken for cursor sources (2026-11-01, pin `110b0d8`)
 
 The desktop sweep found all three of `ehentai`'s browses unusable — it declares only `loadNext(next)` and the client only called `load`. Core's part is fixed (a UI call with no result no longer fails without a handler).
