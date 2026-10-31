@@ -40,6 +40,8 @@ need "account screen" App/SourceSettingsView.swift 'private var accountSection: 
 need "favorites shape" Sources/NekularityKit/Core/CoreClient.swift 'public func favoritesSupport(key: String) async -> FavoritesSupport'
 need "favorites list" Sources/NekularityKit/Core/CoreClient.swift 'path: "favorites.loadComics"'
 need "favorites screen" App/SourcesView.swift 'SourceFavoritesView(source: current)'
+need "favorites toggle" Sources/NekularityKit/Core/CoreClient.swift 'path: "favorites.addOrDelFavorite"'
+need "favorite toggle state" App/ComicDetailView.swift 'final class SourceFavoriteState'
 # The UI strings a source declares for this locale.
 need "translations" Sources/NekularityKit/Core/CoreClient.swift 'public func translations(key: String) async throws -> [String: String]'
 need "translated titles" App/SourceSettingsView.swift 'translations[raw] ?? raw'

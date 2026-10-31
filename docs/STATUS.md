@@ -239,6 +239,14 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## 收藏到源:详情页也能加能删了(2026-11-01)
+
+与桌面端对齐:详情页在本地书架之外多一个「收藏到源」。源支持多收藏夹时给文件夹选择,已在该收藏夹时按钮变「已在源收藏」,再按一次移除;源抛的错误按原文显示。本地书架与源收藏是两份数据,各有各的控件。
+
+只声明了收藏夹切换、没有列表接口的源(`ehentai`)不出现在这里 —— 加进去也没有地方能看见。单收藏夹的源传 `nil` 而不是空串。
+
+Kit 新增 `setFavorite(key:comicID:folder:adding:)`;能力门禁 `scripts/check-capabilities.sh` 也加上了这条路径。
+
 ## 离线核对「Kit 调用的 Core 方法是否存在」(2026-11-01)
 
 这台机器上没有 Mac,`MobileCore` 的桥接层要 `fetch-core.sh` 在 Mac 上构建出来才存在,所以 Swift 里写 `core.categoryComics(...)` 这种**根本不存在的调用**,在编译前无任何反馈 —— 只有等 Mac。

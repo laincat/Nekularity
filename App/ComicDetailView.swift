@@ -7,6 +7,9 @@ struct ComicDetailView: View {
     @Environment(ShelfStore.self) private var shelf
     @State private var details: ComicDetails?
     @State private var error: String?
+    /// The source's own favorites: whether it keeps them, its folders, and
+    /// whether this comic is in one. A separate list from the local shelf.
+    @State private var sourceFavorites = SourceFavoriteState()
 
     var body: some View {
         Group {
@@ -28,8 +31,34 @@ struct ComicDetailView: View {
 
     private func load() async {
         error = nil
-        do { details = try await library.core.details(key: route.source, comicID: route.comic.id) } catch {
+        do {
+            details = try await library.core.details(key: route.source, comicID: route.comic.id)
+        } catch {
             if (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
+        }
+        await sourceFavorites.load(library.core, source: route.source, comicID: route.comic.id)
+    }
+
+    /// The source's own favorites, drawn only when the source keeps them.
+    @ViewBuilder private var sourceFavoriteRow: some View {
+        if sourceFavorites.support.supported {
+            VStack(alignment: .leading, spacing: 6) {
+                if sourceFavorites.support.folders, sourceFavorites.folders.count > 1 {
+                    Picker("收藏夹", selection: Binding(
+                        get: { sourceFavorites.folder ?? "" },
+                        set: { value in Task { await sourceFavorites.choose(value) } })) {
+                            ForEach(sourceFavorites.folderList, id: \.id) { Text($0.name).tag($0.id) }
+                        }
+                        .pickerStyle(.menu)
+                }
+                Button(sourceFavorites.isHeld ? "已在源收藏" : "收藏到源") {
+                    Task { await sourceFavorites.toggle(library.core, source: route.source, comicID: route.comic.id) }
+                }
+                .disabled(sourceFavorites.busy)
+                if let message = sourceFavorites.message {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
@@ -50,6 +79,7 @@ struct ComicDetailView: View {
                 if let desc = d.description, !desc.isEmpty {
                     Text(desc).font(.callout).textSelection(.enabled)
                 }
+                sourceFavoriteRow
                 ForEach(Array(d.tags.enumerated()), id: \.offset) { _, tag in
                     LabeledContent(tag.group) {
                         Text(tag.values.joined(separator: "、")).multilineTextAlignment(.trailing)
@@ -157,4 +187,68 @@ struct ReaderRoute: Hashable {
 
     var chapterID: String? { chapters.indices.contains(index) ? chapters[index].id : nil }
     var title: String { chapters.indices.contains(index) ? chapters[index].title : "阅读" }
+}
+
+/// The source's own favorites for the comic on screen: whether it keeps them,
+/// which folders it has, and whether this comic is already in one.
+///
+/// A separate list from the local shelf, so it gets its own control rather than
+/// sharing the shelf's bookmark.
+@MainActor @Observable
+final class SourceFavoriteState {
+    private(set) var support = FavoritesSupport(supported: false, multiFolder: false, folders: false, canLoad: false)
+    private(set) var folders: [String: String] = [:]
+    private(set) var folder: String?
+    private(set) var held: [String] = []
+    private(set) var busy = false
+    private(set) var message: String?
+
+    var isHeld: Bool { !held.isEmpty }
+    var folderList: [(id: String, name: String)] {
+        folders.keys.sorted().map { ($0, folders[$0] ?? $0) }
+    }
+
+    /// Reads what the source offers for this comic. A source that keeps no
+    /// favorites stays silent, and no control appears.
+    func load(_ core: CoreClient, source: String, comicID: String) async {
+        support = await core.favoritesSupport(key: source)
+        guard support.supported else { return }
+        guard support.folders else { return }
+        // A source that needs a session refuses here, and its own words are the
+        // reason worth showing.
+        if let (folders, favorited) = try? await core.favoriteFolders(key: source, comicID: comicID) {
+            self.folders = folders
+            held = favorited
+            folder = favorited.first ?? folderList.first?.id
+        }
+    }
+
+    func choose(_ value: String) async {
+        folder = value.isEmpty ? nil : value
+    }
+
+    /// Adds the comic to the chosen folder, or removes it when the source
+    /// already reports it there.
+    func toggle(_ core: CoreClient, source: String, comicID: String) async {
+        guard !busy else { return }
+        busy = true
+        message = nil
+        defer { busy = false }
+        let adding = held.isEmpty
+        do {
+            // A single-folder source takes no folder id at all.
+            let target = support.multiFolder ? folder : nil
+            try await core.setFavorite(key: source, comicID: comicID, folder: target, adding: adding)
+            if adding {
+                held = [target ?? ""]
+                message = "已加入源收藏"
+            } else {
+                held = []
+                message = "已从源收藏移除"
+            }
+        } catch {
+            // The source's own words: "Login expired", or whatever it chose.
+            message = error.localizedDescription
+        }
+    }
 }

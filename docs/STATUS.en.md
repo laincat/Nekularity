@@ -290,6 +290,14 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Favorite to the source: the details page can add and remove (2026-11-01)
+
+Matching the desktop: the details page carries 收藏到源 beside the local shelf. A source with several folders gets a picker, the button reads 已在源收藏 when the comic is already in the chosen one and removes it when pressed again, and whatever the source throws is shown as written. Two lists, two controls.
+
+A source with only a folder toggle and no list (`ehentai`) does not appear here — there would be nowhere to see the comic afterwards. A single-folder source is passed `nil`, not an empty string.
+
+The kit gained `setFavorite(key:comicID:folder:adding:)`, and `scripts/check-capabilities.sh` now guards that path too.
+
 ## Checking off-machine that every Core method the kit calls exists (2026-11-01)
 
 There is no Mac here, and the `MobileCore` bridge only exists once `fetch-core.sh` has built it there — so a Swift file naming `core.categoryComics(...)` when no such method exists gives **no feedback at all** until the Mac.

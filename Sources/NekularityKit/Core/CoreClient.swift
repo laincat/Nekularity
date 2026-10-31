@@ -353,6 +353,14 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode(ComicPage.self, out)
     }
 
+    /// Adds a comic to the source's favorites, or removes it. A single-folder
+    /// source takes no folder id, so pass nil for it.
+    public func setFavorite(key: String, comicID: String, folder: String?, adding: Bool) async throws {
+        let folderArg: JSONValue = folder.map { .string($0) } ?? .null
+        _ = try await callComic(key: key, path: "favorites.addOrDelFavorite",
+                                args: [.string(comicID), folderArg, .bool(adding)])
+    }
+
     /// Reads a declaration that is data rather than a function.
     ///
     /// `favorites.multiFolder` decides whether a folder id is expected at all,
