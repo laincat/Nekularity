@@ -239,6 +239,12 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## 键核对扩展到备份计划(2026-11-01)
+
+iOS 导入这轮才开始读 `entry.data`:如果 Core 那边的键名与 Swift 对不上,后果和这次修的 bug 一样 —— 静默地什么都不写。`check-json-keys.py` 的对照表新增 `backup.Plan ↔ BackupPlan`、`backup.SourceRestore ↔ BackupSource`,现在覆盖 9 个 payload。
+
+负向验证做了:把 Swift 里的 `data` 改名后,门禁报出「BackupSource reads "sourceDataRenamed", which Core's SourceRestore never sends」并以退出码 1 结束;复原后回到 ok。
+
 ## pin 到 `9013ca5`:导出不会写出自己读不开的文件(2026-11-01)
 
 Core 的写端原来只校验脚本大小,不校验 `comic_source/<key>.data`;而读端对每个 `comic_source/` 文件都有 16 MiB 上限。现在写端用同一上限,超限直接拒绝并点名源。iOS 这里只跟 pin,没有界面改动。

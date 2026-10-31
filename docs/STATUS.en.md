@@ -290,6 +290,12 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## The key check now covers the restore plan (2026-11-01)
+
+The importer only started reading `entry.data` this round: if Core spelled a key differently from Swift, the result would be the same bug being fixed — writing nothing, silently. `check-json-keys.py` gains `backup.Plan ↔ BackupPlan` and `backup.SourceRestore ↔ BackupSource`, and now compares 9 payloads.
+
+The negative check was run: renaming `data` in the Swift model makes the gate report "BackupSource reads \"sourceDataRenamed\", which Core's SourceRestore never sends" and exit 1; restoring the name returns it to ok.
+
 ## Pin `9013ca5`: an export can no longer be written into something unreadable (2026-11-01)
 
 Core's writer checked the script's size and not `comic_source/<key>.data`, while the reader caps every `comic_source/` file at 16 MiB. The writer now holds the same cap and refuses, naming the source. iOS only moves its pin here; no interface change.

@@ -37,6 +37,10 @@ TYPES: list[tuple[str, str]] = [
     ("SearchOptionGroup", "SearchOptionGroup"),
     ("Record", "PluginRecord"),
     ("SourceSetting", "SourceSetting"),
+    # The restore plan: the iOS importer now writes each source's values back,
+    # and a renamed key here would make that silently write nothing.
+    ("Plan", "BackupPlan"),
+    ("SourceRestore", "BackupSource"),
 ]
 
 GO_TAG = re.compile(r'json:"([^",]+)')
