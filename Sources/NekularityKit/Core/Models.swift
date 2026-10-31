@@ -192,6 +192,15 @@ public struct CategoryPart: Codable, Sendable, Hashable, Identifiable {
         if let groupParam, !groupParam.isEmpty { return groupParam }
         return value
     }
+
+    /// The same rule by position, for a caller that has not chosen a value yet
+    /// (a tapped tag names a parameter, not a label).
+    public func param(forValueAt index: Int) -> String {
+        guard categories.indices.contains(index) else { return "" }
+        if let params, params.count == categories.count { return params[index] }
+        if let groupParam, !groupParam.isEmpty { return groupParam }
+        return categories[index]
+    }
 }
 
 /// One entry of a source's ranking page.
@@ -287,6 +296,24 @@ public struct ComicComment: Decodable, Sendable, Hashable, Identifiable {
         self.replyCount = replyCount
         self.score = score
         self.isLiked = isLiked
+    }
+}
+
+/// What a source means by tapping one of its own tags.
+///
+/// The meaning belongs to the source: copy_manga turns an author into a search
+/// for "作者:<name>", manhuagui turns a 类型 into a category parameter. An empty
+/// action means the source has no opinion, which is different from a failure.
+public struct TagAction: Decodable, Sendable, Hashable {
+    /// "search" or "category"; empty when the source has no opinion.
+    public var action: String
+    public var keyword: String
+    public var param: String
+
+    public init(action: String, keyword: String = "", param: String = "") {
+        self.action = action
+        self.keyword = keyword
+        self.param = param
     }
 }
 
@@ -462,11 +489,16 @@ public struct ComicDetails: Decodable, Sendable {
         public var group: String?
     }
 
-    enum CodingKeys: String, CodingKey { case title, subtitle, subTitle, cover, description, tags, chapters, favoriteId }
+    enum CodingKeys: String, CodingKey {
+        case title, subtitle, subTitle, cover, description, tags, chapters, favoriteId, subId
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         favoriteId = c.lenientString(.favoriteId)
+        // A source uses this to place a comment thread under the right work; a
+        // declared but undecoded field would mean every thread got "" instead.
+        subId = c.lenientString(.subId)
         title = c.lenientString(.title) ?? ""
         subtitle = c.lenientString(.subtitle) ?? c.lenientString(.subTitle)
         cover = c.lenientString(.cover)

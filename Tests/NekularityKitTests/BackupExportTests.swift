@@ -122,3 +122,51 @@ final class CommentDecodingTests: XCTestCase {
         XCTAssertFalse(support.send)
     }
 }
+
+/// A tag's meaning is the source's: the kit decodes what Core sends and keeps an
+/// empty action distinct from a failure.
+final class TagActionTests: XCTestCase {
+    func testDecodesActions() throws {
+        let search = try OrderedJSONDecoder.decode(TagAction.self, from: #"{"action":"search","keyword":"作者:张三","param":""}"#)
+        XCTAssertEqual(search.action, "search")
+        XCTAssertEqual(search.keyword, "作者:张三")
+
+        let category = try OrderedJSONDecoder.decode(TagAction.self, from: #"{"action":"category","keyword":"","param":"action"}"#)
+        XCTAssertEqual(category.param, "action")
+
+        // No opinion is not a failure: the action is empty and nothing else says so.
+        let none = try OrderedJSONDecoder.decode(TagAction.self, from: #"{"action":"","keyword":"","param":""}"#)
+        XCTAssertTrue(none.action.isEmpty)
+    }
+
+    /// The category parameter a tag names is matched by the same rule the loader
+    /// uses: per-value params, else the dimension's param, else the value.
+    func testCategoryParamLookupFindsTheTagged() {
+        let part = CategoryPart(name: "类型", type: "fixed", itemType: "category",
+                                categories: ["热血", "恋爱"], params: ["action", "romance"],
+                                groupParam: nil, randomNumber: nil)
+        XCTAssertEqual(part.param(forValueAt: 0), "action")
+        XCTAssertEqual(part.param(forValueAt: 1), "romance")
+        let page = CategoryPage(title: "分类", parts: [part], options: [], ranking: nil)
+        let target = CategoryModel.paramTarget(page, "romance")
+        XCTAssertEqual(target?.part, 0)
+        XCTAssertEqual(target?.value, 1)
+        XCTAssertNil(CategoryModel.paramTarget(page, "not-there"))
+    }
+}
+
+/// `subId` places a comment thread under the right work. It is declared on
+/// ComicDetails, and a declared-but-undecoded field would mean every thread got
+/// an empty string — the same silent hole as a wrong key.
+final class DetailsSubIDTests: XCTestCase {
+    func testDecodesSubID() throws {
+        let json = """
+        {"title":"T","subId":77,"chapters":{}}
+        """
+        let details = try OrderedJSONDecoder.decode(ComicDetails.self, from: json)
+        XCTAssertEqual(details.subId, "77", "a numeric sub id must still travel")
+
+        let none = try OrderedJSONDecoder.decode(ComicDetails.self, from: #"{"title":"T"}"#)
+        XCTAssertNil(none.subId)
+    }
+}

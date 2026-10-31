@@ -239,6 +239,18 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## iOS 标签可点了(2026-11-01,pin `0c721f3`)
+
+上一轮记的缺口在这轮补上:详情页的标签不再是纯文本。
+
+- **Kit**:`clickTag(key:namespace:tag:)` 返回 `TagAction`(action / keyword / param);空 action 表示源没意见,**不是失败**。
+- **界面**:标签变成按钮(源没声明 `onClickTag` 时仍是文本)。源说「搜索」→ 打开 `SourceSearchSheet`(单源搜索结果页,支持页码与游标翻页,点进详情);源说「分类」→ 打开分类页并**选中源点名的那个参数值**;两者都不是 → 明说这个源没给「X」该做什么。
+- **分类参数定位**:`CategoryPart.param(forValueAt:)` 与 `CategoryModel.paramTarget` 复刻加载器的同一条规则(逐值参数 → `groupParam` → 值本身)。
+
+**自查抓到一处静默漏洞**:`ComicDetails.subId` 一直声明着、却**没写进 `CodingKeys`,也从未解码**,于是评论线程永远拿空串去定位作品。已补上解码,并加测试确认数字型 sub id 也能变成字符串。
+
+**未验证**:仍是语法、调用名与键核对;没有 Mac 编译与真机。
+
 ## pin 到 `0c721f3`:Core 提供标签点击语义,iOS 还没接(2026-11-01)
 
 Core 新增 `ClickTag`,把「这个标签对源意味着什么」交给客户端:搜索词,或分类参数,或空 action(源没意见)。**iOS 这轮只跟 pin**:标签目前仍是纯文本,点击后什么也不会发生。桌面端已能按源指的分类参数跳转。

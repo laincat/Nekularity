@@ -351,6 +351,16 @@ public final class CoreClient: @unchecked Sendable {
         return data
     }
 
+    /// What the source means by tapping one of its tags. A source without
+    /// `onClickTag` answers an empty action rather than an error: having no
+    /// opinion is not a failure.
+    public func clickTag(key: String, namespace: String, tag: String) async throws -> TagAction {
+        let json = try await run { core, id in
+            try Self.call { core.clickTag(id, key: key, namespace: namespace, tag: tag, error: $0) }
+        }
+        return try Self.decode(TagAction.self, json)
+    }
+
     /// Which comment functions the source declares.
     public func commentSupport(key: String) async throws -> CommentSupport {
         let json = try await run(cancellable: false) { core, _ in

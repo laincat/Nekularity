@@ -11,6 +11,8 @@ import SwiftUI
 struct CategoryBrowser: View {
     let source: String
     @Environment(SourceLibrary.self) private var library
+    /// A category parameter to open on, from a tapped tag.
+    var initialParam: String = ""
     @State private var model = CategoryModel()
 
     var body: some View {
@@ -33,7 +35,7 @@ struct CategoryBrowser: View {
                 }
             }
         }
-        .task(id: source) { await model.open(library.core, source: source) }
+        .task(id: source) { await model.open(library.core, source: source, param: initialParam) }
     }
 
     /// One row per dimension: the value it currently has selected, and for a
@@ -185,7 +187,10 @@ final class CategoryModel {
     /// Values of the dimension currently chosen, for the interface to read.
     var options: [SearchOptionGroup] { page?.options ?? [] }
 
-    func open(_ core: CoreClient, source: String) async {
+    /// Loads the declaration and, when the caller names a category parameter,
+    /// opens on the value that carries it — a tapped tag lands where the source
+    /// meant instead of on the first value.
+    func open(_ core: CoreClient, source: String, param: String = "") async {
         generation += 1
         guard !source.isEmpty else {
             self.source = ""; page = nil; comics = []; values = []; optionValues = []
@@ -207,6 +212,11 @@ final class CategoryModel {
             self.optionValues = (page?.options ?? []).map(\.defaultSearchValue)
             loading = false
             guard let page, !page.parts.isEmpty else { return }
+            if !param.isEmpty, let hit = Self.paramTarget(page, param) {
+                self.values[hit.part] = page.parts[hit.part].categories[hit.value]
+                await load(core, part: hit.part, page: 1, generation: gen)
+                return
+            }
             // The first dimension that can actually be loaded.
             if let first = page.parts.firstIndex(where: { !$0.isRandom && !$0.searchesInsteadOfLoading }) {
                 await load(core, part: first, page: 1, generation: gen)
@@ -216,6 +226,21 @@ final class CategoryModel {
             loading = false
             if (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
         }
+    }
+
+    /// The part and value whose parameter is param, using the same rule the
+    /// loader applies: a per-value parameter if the source maps them, else the
+    /// dimension's own parameter, else the value itself.
+    nonisolated static func paramTarget(_ page: CategoryPage, _ param: String) -> (part: Int, value: Int)? {
+        for (partIndex, part) in page.parts.enumerated() {
+            for valueIndex in part.categories.indices {
+                let candidate = part.param(forValueAt: valueIndex)
+                if candidate == param {
+                    return (partIndex, valueIndex)
+                }
+            }
+        }
+        return nil
     }
 
     /// Picks another value of a dimension and reads page one again.

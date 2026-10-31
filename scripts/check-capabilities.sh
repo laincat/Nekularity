@@ -48,6 +48,9 @@ need "browse cursor" Sources/NekularityKit/Core/CoreClient.swift 'cursor: String
 need "browse cursor paging" App/BrowseView.swift 'func nextPage(_ core: CoreClient) async'
 need "comment support" Sources/NekularityKit/Core/CoreClient.swift 'public func commentSupport(key: String)'
 need "comment thread" App/ComicCommentsView.swift 'struct ComicCommentsView: View'
+need "tag click" Sources/NekularityKit/Core/CoreClient.swift 'public func clickTag(key: String, namespace: String, tag: String)'
+need "tag search sheet" App/SourceSearchSheet.swift 'struct SourceSearchSheet: View'
+need "category param entry" App/CategoryView.swift 'var initialParam: String = ""'
 need "source log lines" Sources/NekularityKit/Core/CoreClient.swift 'public func logLines() async throws -> [SourceLogEntry]'
 need "favorite toggle state" App/ComicDetailView.swift 'final class SourceFavoriteState'
 # The UI strings a source declares for this locale.

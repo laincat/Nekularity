@@ -290,6 +290,18 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Tags are tappable on iOS now (2026-11-01, pin `0c721f3`)
+
+The gap recorded above is closed: a tag in the details view is no longer plain text.
+
+- **Kit**: `clickTag(key:namespace:tag:)` returns a `TagAction` (action / keyword / param); an empty action means the source has no opinion, **not a failure**.
+- **Interface**: a tag is a button when the source declares `onClickTag`, and stays text when it does not. "search" opens `SourceSearchSheet` (one source's results, with numbered and cursor paging, each row opening the comic); "category" opens the category page **with the parameter the source named selected**; anything else says plainly that the source did not say what the tag means.
+- **Parameter lookup**: `CategoryPart.param(forValueAt:)` and `CategoryModel.paramTarget` repeat the loader's own rule (per-value parameter, then `groupParam`, then the value).
+
+**A silent hole found while checking**: `ComicDetails.subId` was declared but **never in `CodingKeys` and never decoded**, so every comment thread looked its comic up by an empty string. The decode is in place, with a test that a numeric sub id still travels as text.
+
+**Not verified**: still syntax, call-name and key checks; no Mac build, no device.
+
 ## Pin `0c721f3`: Core answers what a tapped tag means; iOS does not ask yet (2026-11-01)
 
 Core gained `ClickTag`, which hands a client the source's own meaning for a tag — a search keyword, a category parameter, or an empty action for "no opinion". **iOS only moves its pin this round**: tags are still plain text there and a tap does nothing. The desktop now opens the category tab on the parameter the source names.
