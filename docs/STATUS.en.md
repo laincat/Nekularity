@@ -290,6 +290,12 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Removal needs the source's own handle (2026-11-01)
+
+The same fix as the desktop: iOS carries `favoriteId` now. Both `Comic` and `ComicDetails` decode it, and `setFavorite` always passes the fourth argument — the handle when there is one, `null` otherwise.
+
+Worth recording why: wnacg's delete URL is `users-fav_del-id-${favoriteId}.html`, so without the handle the request went to `del-id-undefined` and **answered 200 with the source reporting success** — it looked removed and was not. That class of failure is much harder to notice than an error.
+
 ## Favorite to the source: the details page can add and remove (2026-11-01)
 
 Matching the desktop: the details page carries 收藏到源 beside the local shelf. A source with several folders gets a picker, the button reads 已在源收藏 when the comic is already in the chosen one and removes it when pressed again, and whatever the source throws is shown as written. Two lists, two controls.

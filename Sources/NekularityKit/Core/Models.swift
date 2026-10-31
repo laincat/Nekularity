@@ -270,11 +270,17 @@ public struct Comic: Decodable, Sendable, Hashable, Identifiable {
     public var cover: String?
     public var tags: [String]
     public var description: String?
+    /// The source's own handle on this comic's favorite entry. Six official
+    /// sources take it as the fourth argument of favorites.addOrDelFavorite, and
+    /// wnacg builds its delete URL from it: without it the removal asks for
+    /// "del-id-undefined" and quietly does nothing.
+    public var favoriteId: String?
 
-    enum CodingKeys: String, CodingKey { case id, title, subtitle, subTitle, cover, tags, description }
+    enum CodingKeys: String, CodingKey { case id, title, subtitle, subTitle, cover, tags, description, favoriteId }
 
-    public init(id: String, title: String, subtitle: String? = nil, cover: String? = nil, tags: [String] = [], description: String? = nil) {
-        self.id = id; self.title = title; self.subtitle = subtitle; self.cover = cover; self.tags = tags; self.description = description
+    public init(id: String, title: String, subtitle: String? = nil, cover: String? = nil, tags: [String] = [], description: String? = nil, favoriteId: String? = nil) {
+        self.id = id; self.title = title; self.subtitle = subtitle; self.cover = cover; self.tags = tags
+        self.description = description; self.favoriteId = favoriteId
     }
 
     /// Builds a comic from an already parsed value, for browses.
@@ -291,6 +297,7 @@ public struct Comic: Decodable, Sendable, Hashable, Identifiable {
         cover = o["cover"]?.stringValue
         tags = o["tags"]?.array?.compactMap(\.stringValue) ?? []
         description = o["description"]?.stringValue
+        favoriteId = o["favoriteId"]?.stringValue
     }
 
     public init(from decoder: Decoder) throws {
@@ -304,6 +311,7 @@ public struct Comic: Decodable, Sendable, Hashable, Identifiable {
         cover = c.lenientString(.cover)
         tags = (try? c.decode([String].self, forKey: .tags)) ?? []
         description = c.lenientString(.description)
+        favoriteId = c.lenientString(.favoriteId)
     }
 }
 
@@ -336,6 +344,9 @@ public struct ComicDetails: Decodable, Sendable {
     /// Chapters in reading order. Grouped chapters are flattened, keeping
     /// the group name.
     public var chapters: [Chapter]
+    /// The source's handle on this comic's favorite entry, when loadInfo
+    /// reports one; removal needs it on some sources.
+    public var favoriteId: String?
 
     public struct Chapter: Sendable, Hashable, Identifiable {
         public var id: String
@@ -343,10 +354,11 @@ public struct ComicDetails: Decodable, Sendable {
         public var group: String?
     }
 
-    enum CodingKeys: String, CodingKey { case title, subtitle, subTitle, cover, description, tags, chapters }
+    enum CodingKeys: String, CodingKey { case title, subtitle, subTitle, cover, description, tags, chapters, favoriteId }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        favoriteId = c.lenientString(.favoriteId)
         title = c.lenientString(.title) ?? ""
         subtitle = c.lenientString(.subtitle) ?? c.lenientString(.subTitle)
         cover = c.lenientString(.cover)

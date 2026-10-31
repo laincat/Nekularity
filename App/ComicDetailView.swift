@@ -52,7 +52,9 @@ struct ComicDetailView: View {
                         .pickerStyle(.menu)
                 }
                 Button(sourceFavorites.isHeld ? "已在源收藏" : "收藏到源") {
-                    Task { await sourceFavorites.toggle(library.core, source: route.source, comicID: route.comic.id) }
+                    let handle = details?.favoriteId ?? route.comic.favoriteId
+                    Task { await sourceFavorites.toggle(library.core, source: route.source,
+                                                        comicID: route.comic.id, favoriteID: handle) }
                 }
                 .disabled(sourceFavorites.busy)
                 if let message = sourceFavorites.message {
@@ -229,7 +231,7 @@ final class SourceFavoriteState {
 
     /// Adds the comic to the chosen folder, or removes it when the source
     /// already reports it there.
-    func toggle(_ core: CoreClient, source: String, comicID: String) async {
+    func toggle(_ core: CoreClient, source: String, comicID: String, favoriteID: String?) async {
         guard !busy else { return }
         busy = true
         message = nil
@@ -238,7 +240,8 @@ final class SourceFavoriteState {
         do {
             // A single-folder source takes no folder id at all.
             let target = support.multiFolder ? folder : nil
-            try await core.setFavorite(key: source, comicID: comicID, folder: target, adding: adding)
+            try await core.setFavorite(key: source, comicID: comicID, folder: target,
+                                       favoriteID: favoriteID, adding: adding)
             if adding {
                 held = [target ?? ""]
                 message = "已加入源收藏"

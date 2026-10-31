@@ -353,12 +353,18 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode(ComicPage.self, out)
     }
 
-    /// Adds a comic to the source's favorites, or removes it. A single-folder
-    /// source takes no folder id, so pass nil for it.
-    public func setFavorite(key: String, comicID: String, folder: String?, adding: Bool) async throws {
+    /// Adds a comic to the source's favorites, or removes it.
+    ///
+    /// A single-folder source takes no folder id, so pass nil for it. The fourth
+    /// argument is the source's own handle on the entry: wnacg builds its delete
+    /// URL from it, so a removal without one asks for "del-id-undefined" and
+    /// quietly does nothing. Sources that do not use it ignore the null.
+    public func setFavorite(key: String, comicID: String, folder: String?,
+                            favoriteID: String? = nil, adding: Bool) async throws {
         let folderArg: JSONValue = folder.map { .string($0) } ?? .null
+        let handle: JSONValue = (favoriteID?.isEmpty == false) ? .string(favoriteID!) : .null
         _ = try await callComic(key: key, path: "favorites.addOrDelFavorite",
-                                args: [.string(comicID), folderArg, .bool(adding)])
+                                args: [.string(comicID), folderArg, .bool(adding), handle])
     }
 
     /// Reads a declaration that is data rather than a function.
