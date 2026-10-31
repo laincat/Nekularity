@@ -239,6 +239,10 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## 界面文字按源声明的翻译表显示(2026-11-01,pin `239221b`)
+
+源可以把自己的界面文字写在 `translation` 表里,设置项只写键名(`title: "domain"`)。iOS 现在也读这张表:`CoreClient.translations(key:)` 取当前 locale 的映射,源设置页的标题走 `model.title(setting)`,取不到才退回键名。Cookie 字段名不翻译 —— 那是 Cookie 名。
+
 ## 源账号:两端都接了(2026-11-01,pin `8d2e9db`)
 
 15 个官方源声明了 `account`,而且是**三种**不同方式:账号密码、网页内登录、Cookie 字段。桌面端按声明画面板(见桌面仓库的 `docs/STATUS.md` 表格与实测);iOS 现在也有了:

@@ -290,6 +290,10 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Interface text follows the source's own table (2026-11-01, pin `239221b`)
+
+A source may keep its interface text in a `translation` table and write only a key in a setting (`title: "domain"`). iOS reads that table too now: `CoreClient.translations(key:)` returns the mapping for the device's locale, and the settings screen resolves titles through `model.title(setting)`, falling back to the key. Cookie field names are not translated — those are cookie names.
+
 ## Source accounts: both clients now (2026-11-01, pin `8d2e9db`)
 
 Fifteen official sources declare an `account`, in **three** different styles: password, in-page login, and cookie fields. The desktop draws a panel per declaration (the table and measurements are in that repository's `docs/STATUS.md`); iOS has it now too:

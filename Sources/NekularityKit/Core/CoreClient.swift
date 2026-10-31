@@ -304,7 +304,20 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode(ComicPage.self, out)
     }
 
-    /// Which login styles a source declares. A source that needs no account
+    /// The UI strings a source declares for this device's locale.
+    ///
+    /// A source writes `title: "domain"` in its settings and supplies the
+    /// readable text in a translation table; without this the settings screen
+    /// shows the raw key.
+    public func translations(key: String) async throws -> [String: String] {
+        let out = try await run(cancellable: false) { core, _ in
+            try Self.call { core.translations(key, error: $0) }
+        }
+        if out.isEmpty || out == "{}" { return [:] }
+        return (try? Self.decode([String: String].self, out)) ?? [:]
+    }
+
+    /// Which login styles a source declares.    /// Which login styles a source declares. A source that needs no account
     /// reports none.
     public func accountStyles(key: String) async -> AccountStyles {
         func has(_ path: String) async -> Bool {

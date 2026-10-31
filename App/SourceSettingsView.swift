@@ -91,7 +91,7 @@ struct SourceSettingsView: View {
         switch setting.kind {
         case .choice:
             let options = setting.options ?? []
-            Picker(title(setting), selection: Binding(
+            Picker(model.title(setting), selection: Binding(
                 get: { model.choiceIndex(setting) },
                 set: { index in
                     guard options.indices.contains(index) else { return }
@@ -103,7 +103,7 @@ struct SourceSettingsView: View {
                 }
             }
         case .toggle:
-            Toggle(title(setting), isOn: Binding(
+            Toggle(model.title(setting), isOn: Binding(
                 get: { model.toggleValue(setting) },
                 set: { on in
                     Task { await model.save(library, key: source.key, setting: setting, value: .bool(on)) }
@@ -111,7 +111,7 @@ struct SourceSettingsView: View {
             ))
         case .text:
             VStack(alignment: .leading, spacing: 4) {
-                Text(title(setting)).font(.footnote).foregroundStyle(.secondary)
+                Text(model.title(setting)).font(.footnote).foregroundStyle(.secondary)
                 TextField(text(setting), text: Binding(
                     get: { model.textValue(setting) },
                     set: { model.texts[setting.key] = $0 }
@@ -126,13 +126,9 @@ struct SourceSettingsView: View {
                 }
             }
         case .action:
-            LabeledContent(title(setting), value: "源内的操作，客户端暂不支持")
+            LabeledContent(model.title(setting), value: "源内的操作，客户端暂不支持")
                 .foregroundStyle(.secondary)
         }
-    }
-
-    private func title(_ setting: SourceSetting) -> String {
-        setting.title.isEmpty ? setting.key : setting.title
     }
 
     private func text(_ setting: SourceSetting) -> String {
@@ -149,6 +145,17 @@ final class SettingsModel {
     var texts: [String: String] = [:]
     var loading = false
     var error: String?
+
+    /// The UI strings the source declares for this device's locale, so a
+    /// settings title shows 域名 where the source wrote "domain".
+    var translations: [String: String] = [:]
+
+    /// The title a source asks to be shown: its declared text, translated when
+    /// the source supplied one.
+    func title(_ setting: SourceSetting) -> String {
+        let raw = setting.title.isEmpty ? setting.key : setting.title
+        return translations[raw] ?? raw
+    }
 
     /// The source's own login: which styles it declares, and what came back.
     var account = AccountStyles(password: false, webview: false, cookies: false, logout: false)
@@ -168,6 +175,7 @@ final class SettingsModel {
         loading = true
         error = nil
         defer { loading = false }
+        translations = (try? await library.core.translations(key: key)) ?? [:]
         account = await library.core.accountStyles(key: key)
         if account.cookies {
             cookieFields = (try? await library.core.accountCookieFields(key: key)) ?? []
