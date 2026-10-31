@@ -7,7 +7,7 @@ import Foundation
 /// open a terminal. `scripts/check-core-pin.sh` fails when the two disagree —
 /// a stale constant would be worse than none.
 public enum CoreVersion {
-    public static let pinned = "70198444f0293cf5077ecbd8501cc81dafb54ebf"
+    public static let pinned = "110b0d8272c4777cb7a59672b82ff7a87e8df925"
 
     /// The first twelve characters: enough to identify a build, short enough to
     /// read in a footer.

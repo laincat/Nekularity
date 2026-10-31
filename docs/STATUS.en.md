@@ -290,6 +290,12 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## On iOS the browse page is still broken for cursor sources (2026-11-01, pin `110b0d8`)
+
+The desktop sweep found all three of `ehentai`'s browses unusable — it declares only `loadNext(next)` and the client only called `load`. Core's part is fixed (a UI call with no result no longer fails without a handler).
+
+**iOS only moves its pin this round**: `CoreClient.explore` builds `explore[i].load` itself and never goes through Core's cursor fallback, so a source like `ehentai` still fails there. That is a known gap, not something fixed.
+
 ## The iOS panel would have been empty in the same situation (2026-11-01, pin `7019844`)
 
 After the desktop started recording Core's own failures, the same check on iOS found that mobile's `CallComic` **recorded nothing either**. The most ordinary failure — a site answering 403 — would have left the iOS panel as empty as the desktop one was before the fix.
