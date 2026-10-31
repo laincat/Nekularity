@@ -23,7 +23,7 @@ struct CategoryBrowser: View {
                 } description: { Text(error) } actions: {
                     Button("重试") { Task { await model.reload(library.core) } }
                 }
-            } else if let page = model.page, page.parts.isEmpty {
+            } else if model.page == nil || model.page?.parts.isEmpty == true {
                 ContentUnavailableView("这个源没有分类", systemImage: "square.grid.2x2")
             } else if let page = model.page {
                 VStack(spacing: 0) {
@@ -60,6 +60,22 @@ struct CategoryBrowser: View {
                                     chip(value, selected: model.values[i] == value) {
                                         Task { await model.select(library.core, part: i, value: value) }
                                     }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            if let ranking = page.ranking, !ranking.options.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Text("排行").font(.caption).foregroundStyle(.secondary)
+                        .frame(width: 72, alignment: .leading)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(ranking.options) { option in
+                                chip(option.label, selected: model.rankOption == option.value) {
+                                    Task { await model.selectRanking(library.core, option: option.value) }
                                 }
                             }
                         }
@@ -120,12 +136,12 @@ struct CategoryBrowser: View {
                     }
                     if model.maxPage > 0 {
                         HStack {
-                            Text("第 \(model.page) / \(model.maxPage) 页").font(.footnote).foregroundStyle(.secondary)
+                            Text("第 \(model.pageNumber) / \(model.maxPage) 页").font(.footnote).foregroundStyle(.secondary)
                             Spacer()
-                            Button("上一页") { Task { await model.loadPage(library.core, page: model.page - 1) } }
-                                .disabled(model.page <= 1 || model.loading)
-                            Button("下一页") { Task { await model.loadPage(library.core, page: model.page + 1) } }
-                                .disabled(model.page >= model.maxPage || model.loading)
+                            Button("上一页") { Task { await model.loadPage(library.core, page: model.pageNumber - 1) } }
+                                .disabled(model.pageNumber <= 1 || model.loading)
+                            Button("下一页") { Task { await model.loadPage(library.core, page: model.pageNumber + 1) } }
+                                .disabled(model.pageNumber >= model.maxPage || model.loading)
                         }
                         .padding(.horizontal).padding(.vertical, 12)
                     }
@@ -152,6 +168,8 @@ final class CategoryModel {
     private(set) var maxPage = 0
     /// Set when the list came from a random search rather than a dimension.
     private(set) var note: String?
+    /// The ranking option whose list is showing; nil while a dimension is.
+    private(set) var rankOption: String?
     var loading = false
     var error: String?
 
@@ -166,11 +184,12 @@ final class CategoryModel {
     var options: [SearchOptionGroup] { page?.options ?? [] }
 
     func open(_ core: CoreClient, source: String) async {
+        generation += 1
         guard !source.isEmpty else {
-            page = nil; comics = []; values = []; optionValues = []
+            self.source = ""; page = nil; comics = []; values = []; optionValues = []
+            activePart = nil; searchedKeyword = nil; note = nil; error = nil; loading = false
             return
         }
-        generation += 1
         let gen = generation
         self.source = source
         page = nil
@@ -200,7 +219,7 @@ final class CategoryModel {
     /// Picks another value of a dimension and reads page one again.
     func select(_ core: CoreClient, part: Int, value: String) async {
         guard let page, page.parts.indices.contains(part) else { return }
-        guard values.indices.contains(part), values[part] != value else { return }
+        guard values.indices.contains(part), values[part] != value || activePart != part else { return }
         values[part] = value
         generation += 1
         await load(core, part: part, page: 1, generation: generation)
@@ -210,9 +229,7 @@ final class CategoryModel {
     func setOption(_ core: CoreClient, group: Int, value: String) async {
         guard optionValues.indices.contains(group), optionValues[group] != value else { return }
         optionValues[group] = value
-        guard let page, let part = page.parts.indices.first(where: {
-            !page.parts[$0].isRandom && !page.parts[$0].searchesInsteadOfLoading
-        }) else { return }
+        guard let part = activePart else { return }
         generation += 1
         await load(core, part: part, page: 1, generation: generation)
     }
@@ -228,6 +245,11 @@ final class CategoryModel {
             await search(core, keyword: keyword, page: number, generation: generation)
             return
         }
+        if let option = rankOption {
+            generation += 1
+            await loadRanking(core, option: option, page: number, generation: generation)
+            return
+        }
         guard let part = activePart else { return }
         generation += 1
         await load(core, part: part, page: number, generation: generation)
@@ -240,8 +262,42 @@ final class CategoryModel {
             await search(core, keyword: keyword, page: pageNumber, generation: generation)
             return
         }
+        if let option = rankOption {
+            await loadRanking(core, option: option, page: pageNumber, generation: generation)
+            return
+        }
         guard let part = activePart else { return }
         await load(core, part: part, page: pageNumber, generation: generation)
+    }
+
+    /// Reads one page of the source's ranking page, which is a flat option
+    /// list with its own loader rather than a dimension.
+    func selectRanking(_ core: CoreClient, option: String) async {
+        guard rankOption != option || comics.isEmpty else { return }
+        generation += 1
+        await loadRanking(core, option: option, page: 1, generation: generation)
+    }
+
+    private func loadRanking(_ core: CoreClient, option: String, page number: Int, generation gen: Int) async {
+        loading = true
+        error = nil
+        note = nil
+        searchedKeyword = nil
+        activePart = nil
+        rankOption = option
+        do {
+            let result = try await core.rankingComics(key: source, option: option, page: number)
+            guard gen == generation else { return }
+            comics = result.comics
+            pageNumber = number
+            maxPage = result.maxPage ?? 0
+            loading = false
+        } catch {
+            guard gen == generation else { return }
+            loading = false
+            if (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
+            comics = []
+        }
     }
 
     /// Searches for one value of a random dimension.
@@ -282,6 +338,7 @@ final class CategoryModel {
         error = nil
         note = nil
         searchedKeyword = nil
+        rankOption = nil
         activePart = part
         do {
             let result = try await core.categoryComics(key: source, category: value,
@@ -304,6 +361,7 @@ final class CategoryModel {
         loading = true
         error = nil
         activePart = nil
+        rankOption = nil
         do {
             let defaults = (try? await core.searchOptions(key: source))?.map(\.defaultSearchValue)
                 ?? (page?.options?.map(\.defaultSearchValue) ?? [])

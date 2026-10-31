@@ -198,11 +198,12 @@ final class BrowseModel {
 
     /// Opens a source: reads its browses, then the first one.
     func open(_ core: CoreClient, source: String) async {
+        generation += 1
         guard !source.isEmpty else {
-            pages = []; result = nil; error = nil; hasCategory = false; showCategory = false
+            self.source = ""; pages = []; result = nil; error = nil
+            hasCategory = false; showCategory = false; loading = false
             return
         }
-        generation += 1
         let gen = generation
         self.source = source
         pages = []
@@ -220,7 +221,10 @@ final class BrowseModel {
             self.hasCategory = (try? await core.categoryPage(key: source)) != nil
             guard gen == generation else { return }
             loading = false
-            guard !pages.isEmpty else { return }
+            guard !pages.isEmpty else {
+                showCategory = hasCategory
+                return
+            }
             await load(core, index: 0, page: 1, generation: gen)
         } catch {
             guard gen == generation else { return }

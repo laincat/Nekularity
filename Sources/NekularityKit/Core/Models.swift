@@ -137,12 +137,27 @@ public struct CategoryPart: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// A source's category page: titled dimensions plus the option groups its
-/// loader takes.
+/// One entry of a source's ranking page.
+public struct RankingOption: Codable, Sendable, Hashable, Identifiable {
+    public var value: String
+    public var label: String
+
+    public var id: String { value }
+}
+
+/// A source's ranking page: a flat option list and its own loader, separate
+/// from the category dimensions.
+public struct RankingPage: Codable, Sendable, Hashable {
+    public var options: [RankingOption]
+}
+
+/// A source's category page: titled dimensions, the option groups its loader
+/// takes, and the ranking page when it declares one.
 public struct CategoryPage: Codable, Sendable, Hashable {
     public var title: String?
     public var parts: [CategoryPart]
     public var options: [SearchOptionGroup]?
+    public var ranking: RankingPage?
 }
 
 public struct SearchOptionGroup: Codable, Sendable, Hashable {

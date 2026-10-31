@@ -53,6 +53,28 @@ final class CategoryPartTests: XCTestCase {
         XCTAssertEqual(part.randomNumber, 20)
     }
 
+    /// A ranking page is a separate surface: a flat option list, not a
+    /// dimension, so nine official sources' rankings were unreachable while the
+    /// page decoded without it.
+    func testRankingPageDecodes() throws {
+        let page = try decode("""
+        {"parts":[],"ranking":{"options":[
+        {"value":"date","label":"Recent"},{"value":"week","label":"Popular Week"}]}}
+        """)
+        let ranking = try XCTUnwrap(page.ranking)
+        XCTAssertEqual(ranking.options.map(\.value), ["date", "week"])
+        XCTAssertEqual(ranking.options.first?.label, "Recent")
+        XCTAssertEqual(ranking.options.first?.id, "date")
+    }
+
+    /// A page that declares no ranking reports none rather than an empty one.
+    func testNoRankingIsNil() throws {
+        let page = try decode("""
+        {"parts":[{"name":"类型","categories":["全部"]}]}
+        """)
+        XCTAssertNil(page.ranking)
+    }
+
     /// A source that declares a title but no dimensions has nothing to show.
     func testAPageWithoutPartsIsEmpty() throws {
         let page = try decode("""

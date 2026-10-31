@@ -304,6 +304,14 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode(ComicPage.self, out)
     }
 
+    /// Loads one page of a source's ranking page. The option comes from
+    /// `CategoryPage.ranking`.
+    public func rankingComics(key: String, option: String, page: Int) async throws -> ComicPage {
+        let out = try await callComic(key: key, path: "categoryComics.ranking.load",
+                                      args: [.string(option), .number(String(max(1, page)))])
+        return try Self.decode(ComicPage.self, out)
+    }
+
     /// The browses a source offers (its `explore` list); empty when it has
     /// none.
     public func explorePages(key: String) async throws -> [ExplorePage] {

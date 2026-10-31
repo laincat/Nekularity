@@ -239,6 +239,12 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## 排行页也接上了(2026-11-01,pin `c22a944`)
+
+源的 `enableRankingPage` 配 `categoryComics.ranking` 是**另一个独立入口**,九个官方源都有,之前两端都没读。现在 Kit 的 `CategoryPage.ranking` 带着一份扁平选项表(`RankingOption{value,label}`),`CoreClient.rankingComics` 调 `categoryComics.ranking.load`;分类界面多一行「排行」,选中后走同一套列表和分页(`rankOption` 记住当前是排行、维度还是随机搜索)。
+
+Core 侧这轮也发布了 `c22a944`,pin 从 `26dc9a7` 跟上 —— **注意 Core 是单提交历史,旧 pin 会被替换掉**,不更新就等于指向一个不存在的提交。
+
 ## 分类浏览:界面已接,Mac 上还没跑过(2026-11-01,pin `26dc9a7`)
 
 桌面端早就能读源的分类页,iOS 一直没有,因为桥上没有入口。这轮补了三层:
