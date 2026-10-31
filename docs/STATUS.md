@@ -239,6 +239,10 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## pin 到 `9013ca5`:导出不会写出自己读不开的文件(2026-11-01)
+
+Core 的写端原来只校验脚本大小,不校验 `comic_source/<key>.data`;而读端对每个 `comic_source/` 文件都有 16 MiB 上限。现在写端用同一上限,超限直接拒绝并点名源。iOS 这里只跟 pin,没有界面改动。
+
 ## iOS 导入原来根本没写源数据(2026-11-01)
 
 桌面端修好 `.data` 之后核对 iOS,发现更严重的一处:**`BackupImporter` 从头到尾没有读过 `entry.data`** —— 导入的源只有脚本,数据与设置全丢,而且没有任何提示。桌面端至少还会写数据。

@@ -290,6 +290,10 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Pin `9013ca5`: an export can no longer be written into something unreadable (2026-11-01)
+
+Core's writer checked the script's size and not `comic_source/<key>.data`, while the reader caps every `comic_source/` file at 16 MiB. The writer now holds the same cap and refuses, naming the source. iOS only moves its pin here; no interface change.
+
 ## The iOS import never wrote a source's data at all (2026-11-01)
 
 After fixing `.data` on the desktop, checking iOS turned up something worse: **`BackupImporter` never read `entry.data`** — an imported source got its script and lost its data and settings, with no notice. The desktop, at least, wrote the data.
