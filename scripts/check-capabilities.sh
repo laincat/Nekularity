@@ -58,7 +58,7 @@ need "test handle: callback" App/SourceSettingsView.swift '.accessibilityIdentif
 need "test handle: comments" App/ComicDetailView.swift '.accessibilityIdentifier("detail.comments")'
 # Sources compare minAppVersion with the level the client reports. Reporting the
 # app's own version (0.1.0) made Core refuse every official source.
-need "source API level" App/NekularityApp.swift 'static let sourceLevel = "1.6.3"'
+need "source API level" Sources/NekularityKit/Core/SourceAPI.swift 'public static let level = "1.6.3"'
 need "source API level used" App/NekularityApp.swift 'CoreConfig(appVersion: Self.sourceLevel'
 # The source's own favorites, in one folder or several.
 need "favorites shape" Sources/NekularityKit/Core/CoreClient.swift 'public func favoritesSupport(key: String) async -> FavoritesSupport'

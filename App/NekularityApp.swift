@@ -123,17 +123,8 @@ final class AppModel {
         }
     }
 
-    /// The source API level this client implements, which is what sources see
-    /// through `getAppVersion()` and what `minAppVersion` is compared with.
-    ///
-    /// It is deliberately not the app's own version: every official source
-    /// declares `minAppVersion = "1.0.0"` or higher, so reporting 0.1.0 made Core
-    /// refuse all of them with "minAppVersion 1.0.0 is required" and the app
-    /// shipped with an empty source list. The desktop client names the same level
-    /// in internal/sourceapi, and a source that needs an interface this client
-    /// lacks still fails at the call that needs it, which is what its own error
-    /// says.
-    static let sourceLevel = "1.6.3"
+    /// The source API level, named once in the kit so a test can check it.
+    static let sourceLevel = SourceAPI.level
 
     /// A Safari-like User-Agent. Sites block unknown agents, and the
     /// verification WebView reports its own.
