@@ -74,6 +74,11 @@ final class NekularityUITests: XCTestCase {
             throw XCTSkip("no sources seeded: run scripts/seed-simulator.sh first")
         }
         XCTAssertTrue(element(app, "source.Komiic").exists, "a second seeded source is missing")
+        // The repository's own source is in the seed too: the callback and tag
+        // cases press it, and a device still holding an older seed would make them
+        // skip for a reason that has nothing to do with the client.
+        XCTAssertTrue(element(app, "source.callback_probe").exists,
+                      "the test source is not seeded; run scripts/seed-simulator.sh with the current seed")
     }
 
     /// A source that logs in on its own page must offer that, not a sentence
