@@ -145,15 +145,24 @@ struct SourceSettingsView: View {
             // ask it to run and report what came back.
             VStack(alignment: .leading, spacing: 4) {
                 LabeledContent(model.title(setting)) {
-                    if model.callbackBusy == setting.key {
-                        ProgressView()
-                    } else {
+                    // The button stays on screen while the source runs: replacing it
+                    // with a spinner takes away the control and its identifier, so a
+                    // slow callback looks like a press that did nothing.
+                    HStack(spacing: 6) {
+                        if model.callbackBusy == setting.key {
+                            ProgressView().controlSize(.small)
+                        }
                         Button(setting.buttonText.flatMap { $0.isEmpty ? nil : $0 } ?? "执行") {
                             Task { await model.runCallback(library, key: source.key, setting: setting.key) }
                         }
                         .buttonStyle(.bordered)
+                        .disabled(model.callbackBusy != nil)
                         .accessibilityIdentifier("setting.callback.\(setting.key)")
                     }
+                }
+                if model.callbackBusy == setting.key {
+                    Text("正在执行…").font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("setting.running.\(setting.key)")
                 }
                 if let answer = model.callbackAnswers[setting.key], !answer.isEmpty {
                     Text(answer).font(.footnote).foregroundStyle(.secondary)

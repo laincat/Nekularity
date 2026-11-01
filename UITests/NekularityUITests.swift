@@ -102,6 +102,12 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(run.waitForExistence(timeout: 25), "the declared callback button is missing")
         run.tap()
 
+        // First prove the press reached the client: the control goes busy at once.
+        // Without this step a silent failure and a slow source look the same.
+        let busy = element(app, "setting.running.refreshDomains")
+        let started = busy.waitForExistence(timeout: 10) || !element(app, "setting.callback.refreshDomains").isEnabled
+        XCTAssertTrue(started, "the press never reached the client")
+
         // The source names the dialog itself, so the title is matched loosely: it
         // reports success or failure depending on what the site answered.
         let dialog = app.navigationBars
