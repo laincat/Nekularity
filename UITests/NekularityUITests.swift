@@ -576,15 +576,26 @@ final class NekularityUITests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.tabBars.buttons["书架"].tap()
 
-        let row = app.staticTexts["Probe Comic"].firstMatch
-        let listed = row.waitForExistence(timeout: 30)
-        if !listed {
+        // The comic's title also appears on the detail page, so a tab switch that
+        // silently failed would leave it on screen and make a title-only assertion
+        // pass for the wrong reason. The shelf's own header comes first.
+        let onShelf = app.navigationBars["书架"].waitForExistence(timeout: 20)
+        // The row's second line is the shelf's: chapter, then page, then how long
+        // ago — the detail page draws no such line.
+        let progress = app.staticTexts
+            .matching(NSPredicate(format: "label CONTAINS 'Chapter 1' AND label CONTAINS '第 1 页'"))
+            .firstMatch
+        let listed = app.staticTexts["Probe Comic"].firstMatch.waitForExistence(timeout: 30)
+        let progressShown = progress.waitForExistence(timeout: 20)
+        if !(onShelf && listed && progressShown) {
             let tree = XCTAttachment(string: app.debugDescription)
             tree.name = "shelf-tree"
             tree.lifetime = .keepAlways
             add(tree)
         }
+        XCTAssertTrue(onShelf, "the shelf tab did not open")
         XCTAssertTrue(listed, "reading the chapter did not put the comic on the shelf")
+        XCTAssertTrue(progressShown, "the shelf row does not say where reading stopped")
 
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "shelf-after-reading"
