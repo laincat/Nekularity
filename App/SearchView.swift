@@ -90,7 +90,7 @@ struct SearchView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.5)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
         .padding(.horizontal, 16)
         .padding(.top, 8)
     }

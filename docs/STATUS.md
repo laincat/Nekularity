@@ -14,6 +14,12 @@
 
 **最新一轮(2026-11-01,树 `7bc5ab4`,Core pin `9701b589`)**:`scripts/verify-ios.sh` **EXIT=0** —— 8 项离线门禁全 PASS、`swift test` **225 tests / 42 suites passed**、`xcodegen generate` PASS、`xcodebuild` 的 iOS 不签名构建 **BUILD SUCCEEDED**;`check-swift.py` 因树机没有 tree-sitter 而 SKIP,UI 测试按约定未跑。传输两侧 md5 都核过,`git rev-parse HEAD` 与声明一致、工作树干净。
 
+**无障碍树揪出两个真实缺陷(2026-11-01,树 `9e8f84c`)**:连续几轮 UI 用例失败,最后靠测试在 SKIP/FAIL 时导出的整棵无障碍树定位到客户端问题,而不是测试写法。
+- **「搜索」页在 iOS 27 上没有输入框**。树里导航栏只有「范围」「漫画源」两个 picker 与标题,内容区只有「最近搜索」,没有任何可输入的元素——`.searchable` 在这个布局下没有画出输入框,用户无从输入关键词。现在改成页面自带的 `TextField`(`search.field`),提交走 `onSubmit`。
+- **回调按钮看得见、按不动**。树里 `setting.callback.run` 存在且未禁用,但点击后忙碌态、对话框、答案都没有出现;根因是 `LabeledContent` 给按钮的命中区域不接收点击。改成普通 `HStack` + `contentShape` 后,按钮保持标识符不变。
+
+这两条都说明:UI 测试失败时要先取树,再判断是客户端还是测试——前几轮我把它们误判成测试写法问题,代价是多跑了三轮。
+
 **模拟器 UI 测试第一次真正跑起来(2026-11-01,树 `177f69e`)**:种子里的四个源都写进了设备(`Callback Probe` 出现在 App 源列表,测试进入了它的设置页),`swift test` **229 tests / 43 suites passed**,iOS 不签名构建与 `xcodebuild build-for-testing` 都通过;UI 用例 **4 PASS / 1 FAIL / 1 SKIP**。通过的是 tab、种子源可见、网页登录 sheet、浏览页;失败的是回调用例,原因是**我的断言写错了**:夹具源的回调会立刻弹出对话框,而弹出 sheet 后底层设置页不在无障碍树里,所以「等忙碌标记」这种断言永远不会成立——它并不表示点击没到达客户端。现在改为「忙碌标记 / 源对话框 / 内联答案」三者任一成立即算到达,三者都没有时自动附上整棵无障碍树。SKIP 的是搜索:`.searchable` 在 iOS 27 上没有以 `searchFields` 出现,正在按占位符与工具栏按钮两种方式找,并在 SKIP 时导出树。
 
 **UI 用例不再依赖外部站点(2026-11-01,树 `6a1df9f`)**:回调那条用例原来按 `wnacg` 的「刷新域名列表」按钮,而 `wnacg` 的 `init` 里会先联网抓域名列表,于是在打不开那个主机的机器上,按钮根本没机会跑,测到的是站点而不是客户端。现在改按自带源 `UITests/Fixtures/callback_probe.js` 的按钮:它没有任何网络,回调先弹自己的对话框再返回字符串,失败就只能是客户端的错。这个源先在桌面的 Core 上验证过合法(`cbprobe` 得到 `ANSWER callback_probe.run 0s "ran"`),同一轮也把搜索框定位从「必须是 `searchFields`」改成按占位符 `关键词` 找。另一个真实卡点是种子:`verify-ios.sh` 调种子脚本时不传 `--replace`,设备上已有旧种子时会打印「已有存储被保留」并以 rc=2 退出,测试却会在**旧种子**上继续跑——现在加 `NK_UI_SEED_REPLACE=1` 才允许覆盖,默认仍保守。
