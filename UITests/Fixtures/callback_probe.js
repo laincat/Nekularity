@@ -45,11 +45,21 @@ class CallbackProbe extends ComicSource {
 
     // A browse section as well: the browse tab draws a source's own sections, and
     // without one the test can only skip. This keeps it independent of a site.
-    explore = [{
-        title: "Probe Shelf",
-        type: "multiPageComicList",
-        load: async () => ({comics: [{id: "1", title: "Probe Comic"}], maxPage: 1}),
-    }]
+    // Two sections on purpose: the client draws its section chips only when a
+    // source offers more than one (or a category), so a single one would leave the
+    // chip row untested.
+    explore = [
+        {
+            title: "Probe Shelf",
+            type: "multiPageComicList",
+            load: async () => ({comics: [{id: "1", title: "Probe Comic"}], maxPage: 1}),
+        },
+        {
+            title: "Probe Second",
+            type: "multiPageComicList",
+            load: async () => ({comics: [{id: "2", title: "Probe Other"}], maxPage: 1}),
+        },
+    ]
 
     comic = {
         loadInfo: async (id) => ({

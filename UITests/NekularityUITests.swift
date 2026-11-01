@@ -378,32 +378,49 @@ final class NekularityUITests: XCTestCase {
         add(shot)
     }
 
-    /// The browse tab draws the sections a source declares.
+    /// The browse tab lists a source's sections and switches between them.
     ///
-    /// This used to look for a 分类 entry, which only a source with categories
-    /// provides; the source the app had remembered had none, so the case skipped.
-    /// The repository's own source declares a section, which makes this an assertion
-    /// about the screen rather than about a site.
+    /// This used to assert a section chip on a source with a single section, which
+    /// the client deliberately does not draw: with one section it goes straight to
+    /// the comics. The source now declares two, so the chips are part of what is
+    /// being checked, along with the switch between them.
     func testBrowseLoadsSections() throws {
         let app = launch()
         app.tabBars.buttons["浏览"].tap()
         try chooseSource(app, "Callback Probe")
 
-        let section = app.buttons["Probe Shelf"].firstMatch
-        guard section.waitForExistence(timeout: 30) else {
+        let shelf = app.buttons["Probe Shelf"].firstMatch
+        guard shelf.waitForExistence(timeout: 30) else {
             let tree = XCTAttachment(string: app.debugDescription)
             tree.name = "browse-tree"
             tree.lifetime = .keepAlways
             add(tree)
-            XCTFail("the browse tab drew no section")
+            XCTFail("the browse tab drew no section chip")
             return
         }
-        // The section's own comics have to arrive too: a titled button with an empty
-        // list is a section that did not load.
+        XCTAssertTrue(app.buttons["Probe Second"].firstMatch.exists,
+                      "a source with two sections offered one chip")
+
+        // The first section's comic: a chip row over an empty list is a section
+        // that did not load.
         let comic = app.staticTexts["Probe Comic"].firstMatch
         let comicShown = comic.waitForExistence(timeout: 30)
             || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch.exists
-        XCTAssertTrue(comicShown, "the section loaded no comic")
+        XCTAssertTrue(comicShown, "the first section loaded no comic")
+
+        // Switching sections has to change the list, not only the selection.
+        let second = app.buttons["Probe Second"].firstMatch
+        second.tap()
+        let other = app.staticTexts["Probe Other"].firstMatch
+        let otherShown = other.waitForExistence(timeout: 30)
+            || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Probe Other'")).firstMatch.exists
+        if !otherShown {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "browse-second-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+        XCTAssertTrue(otherShown, "switching sections did not load the other section")
 
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "browse-sections"
