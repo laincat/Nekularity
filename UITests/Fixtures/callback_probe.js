@@ -72,6 +72,11 @@ class CallbackProbe extends ComicSource {
         // One page, served by the test runner on loopback (see
         // UITests/LocalImageServer.swift): the reader gets a real picture
         // without a site, an account or the network.
+        //
+        // Outside that runner the port is dead on purpose, so this chapter has an
+        // address but no page. Measured with the desktop reader check: it reports
+        // `images=1 decoded=0` and stops, which is why no desktop probe opens a
+        // chapter of this source.
         loadEp: async () => ({images: ["http://127.0.0.1:18731/page.png"]}),
         // A thread, so the comments screen can be checked without a site. Real
         // sources declare these on the comic object too, under the same names.
