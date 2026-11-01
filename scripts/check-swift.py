@@ -243,6 +243,32 @@ def duplicate_test_names(root: pathlib.Path, files: list[pathlib.Path]) -> list[
     return problems
 
 
+
+def stored_predicates(root: pathlib.Path, files: list[pathlib.Path]) -> list[tuple[str, str]]:
+    """An NSPredicate kept in a variable and passed to `matching`.
+
+    That reads fine and fails on a Mac under Swift 6: NSPredicate is not Sendable,
+    so handing a stored one to a main-actor-isolated method is a data-race
+    diagnostic. Building it at the call site has no such problem, and this file
+    cannot see the error any other way — the interface tests are the one part of
+    the tree the Windows machine never type-checks.
+    """
+    stored = re.compile(r"\s*(?:let|var)\s+(\w+)\s*(?::\s*NSPredicate\s*)?=\s*NSPredicate\(")
+    problems: list[tuple[str, str]] = []
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        names = set()
+        for line in text.splitlines():
+            match = stored.match(line)
+            if match:
+                names.add(match.group(1))
+        if not names:
+            continue
+        for name in sorted(names):
+            if re.search(r"matching\(\s*" + name + r"\s*\)", text):
+                problems.append((str(path.relative_to(root)), f"stores NSPredicate {name} and passes it to matching"))
+    return problems
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quiet", action="store_true", help="only print the summary")
@@ -288,6 +314,10 @@ def main() -> int:
     for rel, detail in duplicate_test_names(root, files):
         failed += 1
         print(f"{rel}: {detail} is declared twice")
+
+    for rel, detail in stored_predicates(root, files):
+        failed += 1
+        print(f"{rel}: {detail}; build it at the call site")
 
     if failed:
         print(f"check-swift: {failed} problem(s) across {len(files)} files")
