@@ -36,5 +36,21 @@ class CallbackProbe extends ComicSource {
         },
     }
 
-    search = { load: async () => ({comics: [], maxPage: 1}) }
+    // One comic, so the interface tests can reach a detail page and a tag without
+    // a site answering. The tag carries an action, which is what makes a tag a
+    // control rather than a word: `comic.onClickTag` says what tapping it means.
+    search = {
+        load: async () => ({comics: [{id: "1", title: "Probe Comic"}], maxPage: 1}),
+    }
+
+    comic = {
+        loadInfo: async (id) => ({
+            id: id,
+            title: "Probe Comic",
+            tags: {"Genre": ["probe", "test"]},
+            chapters: {"1": "Chapter 1"},
+        }),
+        onClickTag: (namespace, tag) => ({action: "search", keyword: tag}),
+        loadEp: async () => ({images: []}),
+    }
 }
