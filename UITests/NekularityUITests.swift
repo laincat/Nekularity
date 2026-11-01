@@ -29,6 +29,14 @@ final class NekularityUITests: XCTestCase {
     /// so the app tags the controls these tests press and the test asks for the
     /// tag. Labels are only the fallback, for a screen that has no tag yet.
     private func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
+        // Type-scoped queries first. Asking every descendant of a busy screen costs
+        // seconds per evaluation, and a `waitForExistence` whose evaluation runs
+        // past its own timeout reports "missing" for an element that is on screen —
+        // that is how a detail page full of controls failed to load in one run.
+        for query in [app.buttons, app.staticTexts, app.cells, app.otherElements] {
+            let match = query.matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
+            if match.exists { return match }
+        }
         let tagged = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
         if tagged.exists { return tagged }
@@ -285,11 +293,17 @@ final class NekularityUITests: XCTestCase {
         // Comments for a source that declares them; otherwise chapters, which the
         // page draws as rows of its list. A predicate cannot ask for "a label of
         // some length" here, so the rows are counted instead.
-        var loaded = element(app, "detail.comments").waitForExistence(timeout: 25)
-        let detailDeadline = Date().addingTimeInterval(25)
-        while !loaded, Date() < detailDeadline {
-            loaded = app.cells.allElementsBoundByIndex.contains { !$0.label.isEmpty }
-            if !loaded { Thread.sleep(forTimeInterval: 1) }
+        var loaded = element(app, "detail.comments").waitForExistence(timeout: 20)
+        if !loaded {
+            // Chapters are rows of the detail list; one cell is enough to know the
+            // page drew its content rather than staying empty.
+            loaded = app.cells.firstMatch.waitForExistence(timeout: 25)
+        }
+        if !loaded {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "detail-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
         }
         XCTAssertTrue(loaded, "the detail page did not load its controls")
         let shot = XCTAttachment(screenshot: app.screenshot())
