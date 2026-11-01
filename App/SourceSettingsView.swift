@@ -54,6 +54,7 @@ struct SourceSettingsView: View {
                     Button("在网页里登录") {
                         Task { await model.openWebviewLogin(library, key: source.key) }
                     }
+                    .accessibilityIdentifier("account.webviewLogin")
                     .disabled(model.accountBusy)
                 }
                 if model.account.onlyInPage {
@@ -151,6 +152,7 @@ struct SourceSettingsView: View {
                             Task { await model.runCallback(library, key: source.key, setting: setting.key) }
                         }
                         .buttonStyle(.bordered)
+                        .accessibilityIdentifier("setting.callback.\(setting.key)")
                     }
                 }
                 if let answer = model.callbackAnswers[setting.key], !answer.isEmpty {

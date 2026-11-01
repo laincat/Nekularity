@@ -22,27 +22,31 @@ final class NekularityUITests: XCTestCase {
         return app
     }
 
-    /// The first element carrying this label, whatever kind it is.
+    /// The element with this identifier, whatever kind it is.
     ///
     /// A `NavigationLink { Label(…) }` becomes a cell on one iOS version and a
-    /// button on another, so pinning a kind makes the test fail for a reason that
-    /// is not a defect.
-    private func element(_ app: XCUIApplication, _ label: String) -> XCUIElement {
-        let exact = NSPredicate(format: "label == %@", label)
-        return app.descendants(matching: .any).matching(exact).firstMatch
+    /// button on another, and a label is localized and can be renamed by a source,
+    /// so the app tags the controls these tests press and the test asks for the
+    /// tag. Labels are only the fallback, for a screen that has no tag yet.
+    private func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
+        let tagged = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
+        if tagged.exists { return tagged }
+        return app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", identifier)).firstMatch
     }
 
     /// Opens 漫画源 → source → 设置 and hands back the settings screen.
-    private func openSettings(_ app: XCUIApplication, source name: String) throws {
+    private func openSettings(_ app: XCUIApplication, source key: String) throws {
         app.tabBars.buttons["漫画源"].tap()
-        let row = element(app, name)
+        let row = element(app, "source.\(key)")
         guard row.waitForExistence(timeout: 25) else {
             throw XCTSkip("no sources seeded: run scripts/seed-simulator.sh first")
         }
         row.tap()
-        let settings = element(app, "设置")
+        let settings = element(app, "source.settings")
         guard settings.waitForExistence(timeout: 20) else {
-            throw XCTSkip("\(name) has no settings row")
+            throw XCTSkip("\(key) has no settings row")
         }
         settings.tap()
     }
@@ -60,10 +64,10 @@ final class NekularityUITests: XCTestCase {
     func testSeededSourcesAppear() throws {
         let app = launch()
         app.tabBars.buttons["漫画源"].tap()
-        guard element(app, "nhentai").waitForExistence(timeout: 25) else {
+        guard element(app, "source.nhentai").waitForExistence(timeout: 25) else {
             throw XCTSkip("no sources seeded: run scripts/seed-simulator.sh first")
         }
-        XCTAssertTrue(element(app, "Komiic").exists, "a second seeded source is missing")
+        XCTAssertTrue(element(app, "source.Komiic").exists, "a second seeded source is missing")
     }
 
     /// A source that logs in on its own page must offer that, not a sentence
@@ -72,7 +76,7 @@ final class NekularityUITests: XCTestCase {
         let app = launch()
         try openSettings(app, source: "nhentai")
 
-        let login = app.buttons["在网页里登录"]
+        let login = element(app, "account.webviewLogin")
         XCTAssertTrue(login.waitForExistence(timeout: 25), "the in-page login button is missing")
         login.tap()
         // The sheet loads the site and titles itself after the source.
@@ -89,9 +93,9 @@ final class NekularityUITests: XCTestCase {
     /// reach the source rather than report that the client cannot do it.
     func testCallbackSettingRuns() throws {
         let app = launch()
-        try openSettings(app, source: "紳士漫畫")
+        try openSettings(app, source: "wnacg")
 
-        let run = app.buttons["Refresh"]
+        let run = element(app, "setting.callback.refreshDomains")
         guard run.waitForExistence(timeout: 25) else {
             throw XCTSkip("this source declared no callback setting")
         }
@@ -122,7 +126,7 @@ final class NekularityUITests: XCTestCase {
         }
         firstResult.tap()
 
-        let comments = element(app, "评论")
+        let comments = element(app, "detail.comments")
         let tags = app.buttons.count
         XCTAssertTrue(comments.waitForExistence(timeout: 40) || tags > 20,
                       "the detail page did not load its controls")

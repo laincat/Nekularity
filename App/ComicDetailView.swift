@@ -125,6 +125,7 @@ struct ComicDetailView: View {
             } label: {
                 Label("评论", systemImage: "text.bubble")
             }
+            .accessibilityIdentifier("detail.comments")
         }
     }
 

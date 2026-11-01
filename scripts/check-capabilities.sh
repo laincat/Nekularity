@@ -49,6 +49,13 @@ need "account logout" App/SourceSettingsView.swift 'if model.account.logout {'
 need "setting callback" Sources/NekularityKit/Core/CoreClient.swift 'public func callSettingCallback(key: String, setting: String) async throws -> String'
 need "setting callback button" App/SourceSettingsView.swift 'await model.runCallback(library, key: source.key, setting: setting.key)'
 need "setting button text" Sources/NekularityKit/Core/Models.swift 'public var buttonText: String?'
+# The interface tests press these controls, so each needs a stable handle: a
+# label is localized, and a source renames itself.
+need "test handle: source row" App/SourcesView.swift '.accessibilityIdentifier("source.\(source.key)")'
+need "test handle: settings" App/SourcesView.swift '.accessibilityIdentifier("source.settings")'
+need "test handle: in-page login" App/SourceSettingsView.swift '.accessibilityIdentifier("account.webviewLogin")'
+need "test handle: callback" App/SourceSettingsView.swift '.accessibilityIdentifier("setting.callback.\(setting.key)")'
+need "test handle: comments" App/ComicDetailView.swift '.accessibilityIdentifier("detail.comments")'
 # The source's own favorites, in one folder or several.
 need "favorites shape" Sources/NekularityKit/Core/CoreClient.swift 'public func favoritesSupport(key: String) async -> FavoritesSupport'
 need "favorites list" Sources/NekularityKit/Core/CoreClient.swift 'path: "favorites.loadComics"'

@@ -36,6 +36,9 @@ struct SourcesView: View {
                 Section {
                     ForEach(library.comicSources) { source in
                         NavigationLink(value: source) { SourceRow(source: source) }
+                            // A stable handle for the interface tests: a label is
+                            // localized and a source renames itself.
+                            .accessibilityIdentifier("source.\(source.key)")
                     }
                     .onDelete { offsets in
                         let keys = offsets.map { library.comicSources[$0].key }
@@ -267,6 +270,7 @@ struct SourceDetailView: View {
                 } label: {
                     Label("设置", systemImage: "slider.horizontal.3")
                 }
+                .accessibilityIdentifier("source.settings")
                 NavigationLink {
                     SourceFavoritesView(source: current)
                 } label: {
