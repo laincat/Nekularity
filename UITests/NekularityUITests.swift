@@ -172,7 +172,10 @@ final class NekularityUITests: XCTestCase {
 
         // The tab searches the source picked in the toolbar, and the first one is
         // whichever the device had; this case needs the one that never changes.
-        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '漫画源'")).firstMatch
+        // In the navigation bar, not anywhere: the tab bar has a button labelled
+        // 漫画源 too, and matching it switched tabs instead of picking a source.
+        let picker = app.navigationBars.buttons
+            .matching(NSPredicate(format: "label BEGINSWITH '漫画源'")).firstMatch
         if picker.waitForExistence(timeout: 10) {
             picker.tap()
             let target = app.buttons["Callback Probe"].firstMatch
@@ -187,7 +190,8 @@ final class NekularityUITests: XCTestCase {
 
         // Results are cards in a grid, not rows in a list: the link is a button
         // whose label carries the comic's title.
-        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
+        let card = app.scrollViews.buttons
+            .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
         guard card.waitForExistence(timeout: 60) else {
             let tree = XCTAttachment(string: app.debugDescription)
             tree.name = "tag-search-tree"
@@ -244,7 +248,7 @@ final class NekularityUITests: XCTestCase {
         var firstResult: XCUIElement?
         let deadline = Date().addingTimeInterval(90)
         while Date() < deadline {
-            firstResult = app.buttons.allElementsBoundByIndex.first { $0.label.count > 4 }
+            firstResult = app.scrollViews.buttons.allElementsBoundByIndex.first { $0.label.count > 4 }
             if firstResult == nil {
                 firstResult = app.cells.allElementsBoundByIndex.first { !$0.label.isEmpty }
             }
