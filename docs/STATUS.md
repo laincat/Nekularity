@@ -64,6 +64,21 @@
 | 静态检查(测试替身) | `check-swift.py` 会核对 `Tests/` 里 conform `MagpieRunner.Core` 的替身是否缺方法。协议新增方法时,这类缺失在 Windows 上是静默的、在 Mac 上是 `swift test` 编译错误 —— 代价是一整轮验证。用删掉 stub 的副本反向验证过,它会准确报出 `RefusingCore lacks readPackageArchive` |
 | 分类浏览 | `CoreClient.explorePages` 与 `explore` 支持四种 browse 类型(单页多分区、多页列表、混合、多分区页);`BrowseView` 用标签切换分类、分区标题吸顶、分页、下拉刷新 |
 
+## Core 的 Apple CI 现在有第三方证据(2026-11-01,提交 `d81445f`)
+
+之前说「xcframework 能出、Swift 冒烟能过」,靠的是本机和 Mac worker 的记录。现在 GitHub 自己在 macOS 26 / Xcode 26.6 runner 上跑完了,四个 job 全绿,而且核对了日志而不只是状态色:
+
+```
+RESULT gofmt=ok / vet=ok / test=ok / bind=ok
+RESULT bind_seconds=347
+RESULT xcframework_total=101M
+RESULT slice_ios-arm64_x86_64-simulator= 40M / slice_ios-arm64= 21M / slice_macos-arm64_x86_64= 40M
+RESULT device_binary_stripped= 21M / device_binary_gzip=7.5M
+Swift 冒烟(macOS)8 项通过;Swift 冒烟(iOS 模拟器)8 项通过,** TEST SUCCEEDED **
+```
+
+这意味着 Core 的 Apple 导出面不是「只在我这台机器上能编译」——有独立环境复现。
+
 ## 整轮门禁第一次 exit 0(2026-11-01,树 `848d748`,Core `d81445f`)
 
 `sh scripts/verify-ios.sh` 第一次**整体通过**:七个 UI 用例 **6 PASS / 1 SKIP / 0 FAIL**,`check-core-pin: ok (d81445fbcf04)`,Core 按新 pin 重新拉取并重建 framework,`swift test` 229 / 43。

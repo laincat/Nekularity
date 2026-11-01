@@ -64,6 +64,21 @@ On 2026-10-30 one real run happened on macOS 27 / Xcode 27 / Swift 6.4, with no 
 | Static check (test doubles) | `check-swift.py` checks that `Tests/` doubles conforming to `MagpieRunner.Core` have every method. When the protocol gains one, the gap is silent on Windows and a `swift test` compile error on the Mac — a whole validation round. Verified against a copy with the stub removed: it reports `RefusingCore lacks readPackageArchive` |
 | Browsing | `CoreClient.explorePages` and `explore` cover the four browse kinds (single page with parts, multi-page list, mixed, multi-part page); `BrowseView` switches between browses with chips, pins section headers, pages, and refreshes by pulling |
 
+## Core's Apple CI is now third-party evidence (2026-11-01, commit `d81445f`)
+
+"the xcframework builds and the Swift smoke tests pass" used to rest on this machine and on the Mac worker. GitHub has now run it on its own macOS 26 / Xcode 26.6 runner: four jobs green, and the log was read rather than the colour:
+
+```
+RESULT gofmt=ok / vet=ok / test=ok / bind=ok
+RESULT bind_seconds=347
+RESULT xcframework_total=101M
+RESULT slice_ios-arm64_x86_64-simulator= 40M / slice_ios-arm64= 21M / slice_macos-arm64_x86_64= 40M
+RESULT device_binary_stripped= 21M / device_binary_gzip=7.5M
+Swift smoke (macOS) 8 passed; Swift smoke (iOS simulator) 8 passed, ** TEST SUCCEEDED **
+```
+
+So Core's Apple surface is not "it compiles on my machine": an environment I do not control reproduces it.
+
 ## The whole gate exited 0 for the first time (2026-11-01, tree `848d748`, Core `d81445f`)
 
 `sh scripts/verify-ios.sh` passed as a whole: seven interface cases **6 PASS / 1 SKIP / 0 FAIL**, `check-core-pin: ok (d81445fbcf04)`, Core re-fetched at the new pin and the framework rebuilt, `swift test` 229 / 43.
