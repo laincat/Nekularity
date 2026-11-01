@@ -58,6 +58,18 @@ swift test                 # macOS,需先运行 scripts/fetch-core.sh
 - 让错写不成立(`restore(source:)` 内部加前缀),而不是靠「记得用助手」;
 - 回归用例同时断言**正确位置有、错误位置没有** —— 只断言「有」的用例换个假设也能通过。
 
+## 界面用例不碰网络,包括图片
+
+界面用例跑的都是仓库自带的测试源(`UITests/Fixtures/callback_probe.js`),它自己回答搜索、详情、章节、评论和收藏。**阅读器需要图片,而图片以前必须有站点**——现在不需要了:测试 runner 和 App 是同一个模拟器上的两个进程,**共用 loopback**,所以 `UITests/LocalImageServer.swift` 在 runner 里起一个只回一张 PNG 的 HTTP 服务,夹具的章节指向 `http://127.0.0.1:18731/page.png`。
+
+三条要记住:
+
+- **那个端口只在 runner 里活**。在别处用这个夹具读章节,会得到 `images=1 decoded=0`(用桌面 `cmd/readercheck` 实测过),所以没有桌面探针去读它。
+- PNG 是**运行时画出来的**,不是手敲的 base64。手敲的 blob 解码失败时看起来跟客户端 bug 一模一样。
+- 测试 target 也继承 `SWIFT_STRICT_CONCURRENCY: complete`,所以那个服务必须自己处理 Sendable:`NWListener` 的 handler 是 `@Sendable`,在里面改捕获的 `var` 或捕获非 Sendable 的 `self` 都是编译错误。现在用 `@unchecked Sendable`(所有存储属性是 `let`)+ 一个自带锁的 `Signal` 传递启动结果。
+
+判据也要选得可证伪:阅读器在没页面时会把「收藏本页」置灰,所以「按钮变为可用」才是「图片真的到了」;只是「阅读器打开了」什么都证明不了。
+
 ## 验证前先清构建产物
 
 解包出来的文件 mtime 是 0(1970),`swift build` 会认为它们比 `.build` 里的旧,于是**新用例没被编译却显示全绿**。验证前先 `touch` 相关文件并 `rm -rf .build`,或者干脆只信一次干净构建的结果。这不是理论风险: 打包成 tar 时故意把 mtime 归零是为了可复现,代价就是这个。

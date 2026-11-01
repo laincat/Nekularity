@@ -72,6 +72,18 @@ fine — the case was confirming a misunderstanding. What catches it:
 - have the regression case assert **the right place has it and the wrong place does not** — a case
   that only asserts presence passes under a different wrong assumption too.
 
+## Interface cases touch no network, images included
+
+The interface cases run against the repository's own test source (`UITests/Fixtures/callback_probe.js`), which answers search, details, chapters, comments and favourites itself. **The reader needs images, and images used to need a site** — they no longer do: the test runner and the app are two processes on the same simulator and **share loopback**, so `UITests/LocalImageServer.swift` starts an HTTP server in the runner that answers with one PNG, and the fixture's chapter points at `http://127.0.0.1:18731/page.png`.
+
+Three things to keep in mind:
+
+- **That port is only alive inside the runner.** Reading the chapter anywhere else yields `images=1 decoded=0` (measured with the desktop `cmd/readercheck`), which is why no desktop probe opens a chapter of this source.
+- The PNG is **drawn at runtime**, not pasted as base64. A hand-typed blob that fails to decode looks exactly like a client bug.
+- The test target inherits `SWIFT_STRICT_CONCURRENCY: complete`, so that server has to deal with Sendable itself: `NWListener`'s handlers are `@Sendable`, and mutating a captured `var` or capturing a non-Sendable `self` inside them is a compile error. It now uses `@unchecked Sendable` (every stored property is a `let`) plus a locked `Signal` to carry the start result.
+
+Pick a criterion that can fail, too: the reader greys out 收藏本页 while it has no pages, so "the button became enabled" is what proves an image arrived; "the reader opened" proves nothing.
+
 ## Clear the build products before verifying
 
 Files unpacked from an archive carry an mtime of 0 (1970), so `swift build` treats them as older than what is in `.build` — and **new tests are never compiled while the run looks green**. `touch` the files and `rm -rf .build` first, or trust only a clean build. This is not hypothetical: the tar is built with zeroed mtimes for reproducibility, and this is the price.
