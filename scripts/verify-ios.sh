@@ -214,4 +214,57 @@ else
 	fail "swiftc -typecheck App/*.swift (iOS)" "$out/app-typecheck.log"
 fi
 
+# 6. The interface itself, when a simulator is available.
+#
+# The Windows machine cannot draw a window, so "the button works" was checked by
+# hand on the Mac until these tests existed. The app has to be installed before it
+# can be seeded, and xcodebuild installs it as part of `test`, so the order is:
+# build for testing, install, seed the client's own store, then test without
+# building. Without NK_UI_SEED the tests still run and skip the checks that need a
+# source, which is enough to catch a missing tab.
+if command -v xcodegen >/dev/null 2>&1; then
+	device=$(xcrun simctl list devices available 2>/dev/null |
+		sed -n 's/^ *\(iPhone[^(]*\) (.*/\1/p' | head -1 | sed 's/ *$//')
+	if [ -z "${device:-}" ]; then
+		say "SKIP  xcodebuild test (no iPhone simulator available)"
+	elif ! xcodegen generate >"$out/xcodegen.log" 2>&1; then
+		fail "xcodegen generate" "$out/xcodegen.log"
+	else
+		ui="$out/ui"
+		mkdir -p "$ui"
+		if xcodebuild build-for-testing -scheme Nekularity \
+			-destination "platform=iOS Simulator,name=$device" \
+			-derivedDataPath "$ui/dd" >"$ui/build-for-testing.log" 2>&1; then
+			pass "xcodebuild build-for-testing -scheme Nekularity" "$ui/build-for-testing.log"
+			app=$(find "$ui/dd/Build/Products" -maxdepth 2 -name 'Nekularity.app' -print -quit 2>/dev/null || true)
+			xcrun simctl boot "$device" >"$ui/sim-boot.log" 2>&1 || true
+			xcrun simctl bootstatus "$device" -b >>"$ui/sim-boot.log" 2>&1 || true
+			if [ -n "${app:-}" ] && xcrun simctl install "$device" "$app" >>"$ui/sim-boot.log" 2>&1; then
+				pass "xcrun simctl install ($device)" "$ui/sim-boot.log"
+				if [ -n "${NK_UI_SEED:-}" ]; then
+					# The store is the client's own file, written before launch.
+					if sh scripts/seed-simulator.sh "$NK_UI_SEED" >"$ui/seed.log" 2>&1; then
+						pass "scripts/seed-simulator.sh" "$ui/seed.log"
+					else
+						fail "scripts/seed-simulator.sh" "$ui/seed.log"
+					fi
+				fi
+				if xcodebuild test-without-building -scheme Nekularity \
+					-destination "platform=iOS Simulator,name=$device" \
+					-derivedDataPath "$ui/dd" >"$ui/tests.log" 2>&1; then
+					pass "xcodebuild test-without-building ($device)" "$ui/tests.log"
+				else
+					fail "xcodebuild test-without-building ($device)" "$ui/tests.log"
+				fi
+			else
+				say "SKIP  xcodebuild test-without-building (the app could not be installed)"
+			fi
+		else
+			fail "xcodebuild build-for-testing -scheme Nekularity" "$ui/build-for-testing.log"
+		fi
+	fi
+else
+	say "SKIP  xcodebuild test (XcodeGen is not on PATH)"
+fi
+
 say "note  XcodeGen is not installed, so no app bundle was built; the screens were type checked only"
