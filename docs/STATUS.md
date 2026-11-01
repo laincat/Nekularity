@@ -79,6 +79,19 @@ UI: 8 PASS / 0 FAIL / 0 SKIP
 
 **界线不变**:浏览、评论、callback 的通过来自仓库自带的测试源;登录用例只证明 sheet 会打开,**没有提交过真实账号**。真机、真实账号、锁屏后台仍然没有证据。
 
+## `check-swift.py` 在 Mac 上不再整套跳过(2026-11-01)
+
+Mac worker 的门禁每次都有一个 SKIP:`check-swift.py` 因为那台机器没有 Python 的 tree-sitter 而退出 3。**恰好是最能编译的机器不跑这条检查。**
+
+查下来只有「语法解析」那一步需要 tree-sitter,其余规则(必须 `import VeneraCatCore` / `import NekularityKit`、重复用例名、未闭合字符串、未知标识符、谓词写法)都是纯文本判断。所以缺 parser 时改成**降级为只跑规则并说明**,而不是退出:
+
+```
+check-swift.py --quiet --no-parser     → exit 0(规则全跑,解析跳过)
+```
+
+负向验证:临时放一个命名 `MobileCore` 却没 import 的文件,`--no-parser` 立刻报
+`names MobileCore but does not import VeneraCatCore`,退出码 1;删掉后回到 0。
+
 ## 九个界面用例各自证明什么(2026-11-01)
 
 用例多了以后,「跑过了」很容易被当成「都验证了」。这张表说明每一例到底压在什么上,以及它证明的是客户端还是站点。

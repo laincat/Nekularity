@@ -79,6 +79,18 @@ Interface evidence: five captures — browse, the callback dialog, the comment t
 
 **The line is unchanged**: browse, comments and callback pass against the repository's own test source; the login case only proves the sheet opens, and **no real account was ever submitted**. A device, a real account and background playback still have no evidence.
 
+## `check-swift.py` no longer skips on the Mac (2026-11-01)
+
+Every gate run on the Mac carried one SKIP: `check-swift.py` exited 3 because that machine has no Python tree-sitter. That left the check not running on **the one machine that can actually compile the tree**.
+
+Only the syntax parse needs tree-sitter; the rules (must import `VeneraCatCore` / `NekularityKit`, duplicate test names, unterminated strings, unknown identifiers, predicate shapes) are all plain text. So a missing parser now downgrades to the rules and says so, rather than exiting:
+
+```
+check-swift.py --quiet --no-parser     → exit 0 (rules run, parsing skipped)
+```
+
+Negative validation: a temporary file naming `MobileCore` without the import made `--no-parser` report `names MobileCore but does not import VeneraCatCore` and exit 1; removing it returned to 0.
+
 ## What each of the nine interface cases proves (2026-11-01)
 
 With this many cases, "it ran" is easy to hear as "it is all verified". This table says what each one rests on, and whether it proves the client or a site.

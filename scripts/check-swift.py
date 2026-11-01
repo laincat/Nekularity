@@ -25,32 +25,35 @@ import pathlib
 import re
 import sys
 
+# The parse needs tree-sitter; every rule below it does not. A machine that
+# compiles the tree (a Mac with Xcode) often has no Python tree-sitter, and
+# skipping the whole check there would lose the rules exactly where they are
+# cheapest to apply — so a missing parser downgrades this to the rule checks and
+# says so, instead of exiting.
+PARSER_NOTE = ""
+
 try:
     import tree_sitter
     import tree_sitter_swift
-    # The grammar is compiled for a specific tree-sitter ABI. A Python too old to
-    # install a new enough tree-sitter cannot load it, and that is an environment
-    # limit, not a broken tree: the Mac has the real compiler, so the runner turns
-    # this into a skip instead of a failure. Exit code 3 is how it says so.
-    # Constructing a Parser is what actually raises for a grammar built against a
-    # newer ABI; the Language object alone does not.
+    # The grammar is compiled for a specific tree-sitter ABI. Constructing a
+    # Parser is what actually raises for a grammar built against a newer ABI; the
+    # Language object alone does not.
     tree_sitter.Parser(tree_sitter.Language(tree_sitter_swift.language()))
-except ImportError:  # pragma: no cover - the message is the point
-    print(
-        "check-swift: tree-sitter is not installed; run\n"
-        "  python3 -m pip install tree-sitter tree-sitter-swift",
-        file=sys.stderr,
+    HAVE_PARSER = True
+except ImportError:
+    HAVE_PARSER = False
+    PARSER_NOTE = (
+        "check-swift: tree-sitter is not installed, so files are not parsed for "
+        "syntax; the rule checks still run.\n"
+        "  python3 -m pip install tree-sitter tree-sitter-swift"
     )
-    sys.exit(2)
-except ValueError as exc:  # pragma: no cover - depends on the machine's Python
-    print(
-        f"check-swift: the Swift grammar cannot load here ({exc});\n"
-        "  a Python 3.10+ with tree-sitter>=0.24 is needed",
-        file=sys.stderr,
+except ValueError as exc:
+    HAVE_PARSER = False
+    PARSER_NOTE = (
+        f"check-swift: the Swift grammar cannot load here ({exc}), so files are not "
+        "parsed for syntax; the rule checks still run.\n"
+        "  a Python 3.10+ with tree-sitter>=0.24 is needed"
     )
-    # 3 means "this machine cannot run the check", which is not the same as
-    # "the tree is broken" — a machine with the real compiler may treat it as a skip.
-    sys.exit(3)
 
 # Tokens newer than the grammar. Each is replaced by nothing, which keeps
 # line numbers right and leaves the surrounding syntax to be checked.
@@ -354,6 +357,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quiet", action="store_true", help="only print the summary")
     ap.add_argument("--root", default=".", help="where to look for .swift files")
+    ap.add_argument("--no-parser", action="store_true",
+                    help="run the rule checks without parsing (no tree-sitter needed)")
     args = ap.parse_args()
 
     root = pathlib.Path(args.root).resolve()
@@ -362,23 +367,27 @@ def main() -> int:
         print("check-swift: no .swift files", file=sys.stderr)
         return 1
 
-    parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_swift.language()))
     failed = 0
-    for path in files:
-        rel = path.relative_to(root)
-        try:
-            problems = errors_in(parser, path.read_bytes())
-        except Exception as err:  # pragma: no cover - unreadable file
+    parse = HAVE_PARSER and not args.no_parser
+    if parse:
+        parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_swift.language()))
+        for path in files:
+            rel = path.relative_to(root)
+            try:
+                problems = errors_in(parser, path.read_bytes())
+            except Exception as err:  # pragma: no cover - unreadable file
+                failed += 1
+                print(f"{rel}: {err}")
+                continue
+            if not problems:
+                continue
             failed += 1
-            print(f"{rel}: {err}")
-            continue
-        if not problems:
-            continue
-        failed += 1
-        for line, detail in problems[:10]:
-            print(f"{rel}:{line}: {detail}")
-        if len(problems) > 10:
-            print(f"{rel}: … {len(problems) - 10} more")
+            for line, detail in problems[:10]:
+                print(f"{rel}:{line}: {detail}")
+            if len(problems) > 10:
+                print(f"{rel}: … {len(problems) - 10} more")
+    elif PARSER_NOTE:
+        print(PARSER_NOTE, file=sys.stderr)
 
     for rel, name in missing_core_imports(root, files):
         failed += 1
@@ -416,7 +425,10 @@ def main() -> int:
         print(f"check-swift: {failed} problem(s) across {len(files)} files")
         return 1
     if not args.quiet:
-        print(f"check-swift: {len(files)} files parse")
+        if parse:
+            print(f"check-swift: {len(files)} files parse")
+        else:
+            print(f"check-swift: {len(files)} files checked by the rules only")
     return 0
 
 
