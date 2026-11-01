@@ -89,6 +89,11 @@ final class NekularityUITests: XCTestCase {
 
     /// A callback setting is a button the source names itself; pressing it must
     /// reach the source rather than report that the client cannot do it.
+    ///
+    /// `wnacg`'s callback calls `UI.showDialog` with its own title, so the result
+    /// arrives as a sheet and the call only returns once that sheet is answered.
+    /// Waiting for inline text alone would sit there while a dialog waits for a
+    /// person, which is exactly what went wrong the first time this ran.
     func testCallbackSettingRuns() throws {
         let app = launch()
         try openSettings(app, source: "wnacg")
@@ -96,10 +101,25 @@ final class NekularityUITests: XCTestCase {
         let run = element(app, "setting.callback.refreshDomains")
         XCTAssertTrue(run.waitForExistence(timeout: 25), "the declared callback button is missing")
         run.tap()
-        // An answer can be a source error; the callback must still finish and
-        // present its result rather than leaving an inert button.
+
+        // The source names the dialog itself, so the title is matched loosely: it
+        // reports success or failure depending on what the site answered.
+        let dialog = app.navigationBars
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'Update'")).firstMatch
         let answer = app.staticTexts["setting.answer.refreshDomains"]
-        XCTAssertTrue(answer.waitForExistence(timeout: 90), "the callback did not report a result")
+        guard dialog.waitForExistence(timeout: 90) || answer.waitForExistence(timeout: 5) else {
+            XCTFail("the callback neither reported a result nor asked anything")
+            return
+        }
+        if dialog.exists {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "callback-dialog"
+            shot.lifetime = .keepAlways
+            add(shot)
+            app.sheets.firstMatch.buttons.element(boundBy: 0).tap()
+        }
+        // Once the dialog is answered the call returns, and the screen says so.
+        XCTAssertTrue(answer.waitForExistence(timeout: 60), "the callback did not report a result")
     }
 
     /// Searching from the search tab reaches a comic's detail page with tags,
@@ -107,8 +127,20 @@ final class NekularityUITests: XCTestCase {
     func testSearchReachesDetailWithTags() throws {
         let app = launch()
         app.tabBars.buttons["搜索"].tap()
-        let field = app.searchFields.firstMatch
-        guard field.waitForExistence(timeout: 30) else {
+        // Newer iOS keeps the field behind a search button until it is asked for,
+        // so looking for the field straight away can miss a screen that is ready.
+        var field = app.searchFields.firstMatch
+        if !field.waitForExistence(timeout: 8) {
+            for name in ["搜索", "Search"] {
+                let opener = app.buttons[name].firstMatch
+                if opener.exists {
+                    opener.tap()
+                    break
+                }
+            }
+            field = app.searchFields.firstMatch
+        }
+        guard field.waitForExistence(timeout: 15) else {
             throw XCTSkip("no search field on the search tab")
         }
         field.tap()
