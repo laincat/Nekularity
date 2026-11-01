@@ -378,6 +378,49 @@ final class NekularityUITests: XCTestCase {
         add(shot)
     }
 
+    /// A search a reader made is still there after the app is opened again.
+    ///
+    /// This is the one thing about the history that a unit test cannot show: the
+    /// store can be correct and the app can still fail to write it, or to read it
+    /// back on the next launch.
+    func testSearchHistorySurvivesRelaunch() throws {
+        let app = launch()
+        app.tabBars.buttons["搜索"].tap()
+        try chooseSource(app, "Callback Probe")
+
+        let field = element(app, "search.field")
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "the search tab has no field")
+        field.tap()
+        field.typeText("probe")
+        app.typeText("\n")
+
+        // Wait for the search to have run: the history is written with it, so
+        // reopening before this would test nothing.
+        let card = app.scrollViews.buttons
+            .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
+        guard card.waitForExistence(timeout: 60) else {
+            throw XCTSkip("the source did not answer search, so nothing was recorded")
+        }
+
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["搜索"].tap()
+
+        // The word comes back as a chip above the results. With an empty field the
+        // screen shows the recent searches, which is where it has to appear.
+        let chip = app.buttons["probe"].firstMatch
+        let shown = chip.waitForExistence(timeout: 30)
+        if !shown {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "history-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+        XCTAssertTrue(app.staticTexts["最近搜索"].exists,
+                      "the search screen came back without its recent searches")
+        XCTAssertTrue(shown, "the keyword was not kept across a relaunch")
+    }
+
     /// The browse tab lists a source's sections and switches between them.
     ///
     /// This used to assert a section chip on a source with a single section, which
