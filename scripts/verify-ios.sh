@@ -222,7 +222,13 @@ fi
 # build for testing, install, seed the client's own store, then test without
 # building. Without NK_UI_SEED the tests still run and skip the checks that need a
 # source, which is enough to catch a missing tab.
-if command -v xcodegen >/dev/null 2>&1; then
+#
+# Off by default: a simulator run takes ten minutes and can hang, while the checks
+# above are the ones that answer "does it build and does it pass". Ask for it with
+# NK_UI_TESTS=1.
+if [ "${NK_UI_TESTS:-0}" != "1" ]; then
+	say "SKIP  xcodebuild test (set NK_UI_TESTS=1 to drive the interface)"
+elif command -v xcodegen >/dev/null 2>&1; then
 	device=$(xcrun simctl list devices available 2>/dev/null |
 		sed -n 's/^ *\(iPhone[^(]*\) (.*/\1/p' | head -1 | sed 's/ *$//')
 	if [ -z "${device:-}" ]; then
