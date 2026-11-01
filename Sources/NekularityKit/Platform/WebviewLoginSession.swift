@@ -113,16 +113,26 @@ public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
     /// that exact host, and no domain at all means the page that set it.
     private func store() async throws -> Int {
         let all = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-        guard let host = URL(string: login.url)?.host()?.lowercased() else {
+        guard let start = URL(string: login.url)?.host()?.lowercased() else {
             throw CoreError("this source's login page is not a web address")
+        }
+        // A login can finish on another host than it started on (manga_dex goes
+        // from forums.mangadex.org back to mangadex.org), so both count.
+        var hosts = [start]
+        if let done = webView.url?.host()?.lowercased(), !hosts.contains(done) {
+            hosts.append(done)
         }
         let mine = all.filter { cookie in
             let domain = cookie.domain.lowercased().trimmingCharacters(in: .whitespaces)
             if domain.isEmpty { return true }
-            if domain.hasPrefix(".") {
-                return host == String(domain.dropFirst()) || host.hasSuffix(domain)
+            for host in hosts {
+                if domain.hasPrefix(".") {
+                    if host == String(domain.dropFirst()) || host.hasSuffix(domain) { return true }
+                } else if host == domain {
+                    return true
+                }
             }
-            return host == domain
+            return false
         }
         guard !mine.isEmpty else {
             throw CoreError("the login page set no cookies to keep")
