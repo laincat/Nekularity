@@ -123,7 +123,7 @@ check-swift.py --quiet --no-parser     → exit 0 (rules run, parsing skipped)
 
 Negative validation: a temporary file naming `MobileCore` without the import made `--no-parser` report `names MobileCore but does not import VeneraCatCore` and exit 1; removing it returned to 0.
 
-## What each of the ten interface cases proves (2026-11-01)
+## What each of the twelve interface cases proves (2026-11-01)
 
 With this many cases, "it ran" is easy to hear as "it is all verified". This table says what each one rests on, and whether it proves the client or a site.
 
@@ -139,6 +139,8 @@ With this many cases, "it ran" is easy to hear as "it is all verified". This tab
 | `testCommentsShowTheSourcesThread` | the comments entry appears only when the source declares it, and the thread shows its author and body | the test source |
 | `testSearchHistorySurvivesRelaunch` | a searched word is still there after the app is closed and opened again (writing and reading that file back is the app's job, and a unit test cannot show it) | the test source |
 | `testSourceFavoritesShowWhatTheSourceKeeps` | the favourites a source keeps are listed (they live in a **top-level** `favorites` block, not inside `comic`; putting them in the wrong place yields an empty page rather than an error) | the test source |
+| `testReaderDrawsTheChaptersPage` | the chapter's image really decodes into a page (the criterion is 收藏本页 going from disabled to enabled, not "the reader opened") | the test source plus the loopback server in the test runner |
+| `testReadingPutsTheComicOnTheShelf` | after reading, the shelf remembers the comic (the reader writes progress and the shelf reads it back; a unit test cannot show that) | the same |
 
 **Not one of them uses a real site.** They prove the client presents what a source declares; whether real sites search, log in and browse is what the desktop's live sweep and live tests are for. A device, a real account and background playback still have no evidence at all.
 

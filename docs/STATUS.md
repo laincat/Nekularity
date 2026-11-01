@@ -124,7 +124,7 @@ check-swift.py --quiet --no-parser     → exit 0(规则全跑,解析跳过)
 负向验证:临时放一个命名 `MobileCore` 却没 import 的文件,`--no-parser` 立刻报
 `names MobileCore but does not import VeneraCatCore`,退出码 1;删掉后回到 0。
 
-## 十个界面用例各自证明什么(2026-11-01)
+## 十二个界面用例各自证明什么(2026-11-01)
 
 用例多了以后,「跑过了」很容易被当成「都验证了」。这张表说明每一例到底压在什么上,以及它证明的是客户端还是站点。
 
@@ -140,6 +140,8 @@ check-swift.py --quiet --no-parser     → exit 0(规则全跑,解析跳过)
 | `testCommentsShowTheSourcesThread` | 评论入口只在源声明时出现,且线程里作者与正文都在 | 测试源 |
 | `testSearchHistorySurvivesRelaunch` | 关掉再打开,搜索过的词还在(写盘与读回都是 App 的事,单测证明不了) | 测试源 |
 | `testSourceFavoritesShowWhatTheSourceKeeps` | 源自己保存的收藏能列出来(收藏是**顶层** `favorites` 块,不在 `comic` 里;写错位置只会得到空页面,不会报错) | 测试源 |
+| `testReaderDrawsTheChaptersPage` | 章节的图片真的解码成页面(判据是「收藏本页」由置灰变为可用,而不是「阅读器打开了」) | 测试源 + runner 内的 loopback 服务 |
+| `testReadingPutsTheComicOnTheShelf` | 读过之后书架记下这本漫画(阅读器写进度、书架读回,单测证明不了) | 同上 |
 
 **没有任何一例使用真实站点。** 它们证明的是「客户端把源声明的能力正确呈现」;真实站点的搜索、登录、浏览由桌面端的真实源巡检与活体测试负责。真机、真实账号、锁屏后台仍无证据。
 
