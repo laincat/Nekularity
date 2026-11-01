@@ -77,7 +77,7 @@ final class AppModel {
                 print("[\(level)] \(title): \(content)")
                 #endif
             })
-            let config = CoreConfig(appVersion: Self.appVersion, locale: Locale.current.identifier, defaultUserAgent: ua,
+            let config = CoreConfig(appVersion: Self.sourceLevel, locale: Locale.current.identifier, defaultUserAgent: ua,
                                     memoryLimitBytes: 256 << 20)
             // Core start-up parses and compiles the prelude; keep it off the
             // main thread.
@@ -123,9 +123,17 @@ final class AppModel {
         }
     }
 
-    static var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
-    }
+    /// The source API level this client implements, which is what sources see
+    /// through `getAppVersion()` and what `minAppVersion` is compared with.
+    ///
+    /// It is deliberately not the app's own version: every official source
+    /// declares `minAppVersion = "1.0.0"` or higher, so reporting 0.1.0 made Core
+    /// refuse all of them with "minAppVersion 1.0.0 is required" and the app
+    /// shipped with an empty source list. The desktop client names the same level
+    /// in internal/sourceapi, and a source that needs an interface this client
+    /// lacks still fails at the call that needs it, which is what its own error
+    /// says.
+    static let sourceLevel = "1.6.3"
 
     /// A Safari-like User-Agent. Sites block unknown agents, and the
     /// verification WebView reports its own.
