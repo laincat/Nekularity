@@ -64,6 +64,25 @@
 | 静态检查(测试替身) | `check-swift.py` 会核对 `Tests/` 里 conform `MagpieRunner.Core` 的替身是否缺方法。协议新增方法时,这类缺失在 Windows 上是静默的、在 Mac 上是 `swift test` 编译错误 —— 代价是一整轮验证。用删掉 stub 的副本反向验证过,它会准确报出 `RefusingCore lacks readPackageArchive` |
 | 分类浏览 | `CoreClient.explorePages` 与 `explore` 支持四种 browse 类型(单页多分区、多页列表、混合、多分区页);`BrowseView` 用标签切换分类、分区标题吸顶、分页、下拉刷新 |
 
+## 八个界面用例各自证明什么(2026-11-01)
+
+用例多了以后,「跑过了」很容易被当成「都验证了」。这张表说明每一例到底压在什么上,以及它证明的是客户端还是站点。
+
+| 用例 | 证明什么 | 依赖 |
+|---|---|---|
+| `testTabsExist` | 四个 tab 都在 | 无 |
+| `testSeededSourcesAppear` | 种子进了设备且被解析;含测试源,否则回调/标签用例会莫名跳过 | 种子 |
+| `testSourceOffersInPageLogin` | 源声明网页登录时能打开登录 sheet | 种子(不提交登录) |
+| `testCallbackSettingRuns` | 源自定义按钮能按、结论回到界面 | 测试源 |
+| `testSearchReachesDetailWithTags` | 搜索 → 结果 → 详情,标签与章节都画出来 | 测试源 |
+| `testTagTapOpensTheSourcesRule` | 点标签走的是源自己的规则,不是客户端猜的 | 测试源 |
+| `testBrowseLoadsSections` | 分区标签行、首分区内容、切换分区后列表真的换 | 测试源(需两个分区) |
+| `testCommentsShowTheSourcesThread` | 评论入口只在源声明时出现,且线程里作者与正文都在 | 测试源 |
+
+**没有任何一例使用真实站点。** 它们证明的是「客户端把源声明的能力正确呈现」;真实站点的搜索、登录、浏览由桌面端的真实源巡检与活体测试负责。真机、真实账号、锁屏后台仍无证据。
+
+这条界线不是自谦:第十二阶段就有一个例子——浏览用例失败,看起来像客户端没画分区,查下去是我要求了一个按设计不该出现的元素(单分区时不画标签行)。**断言写错和实现写错,在屏幕上长得一模一样**,所以每例都得说得出它压在哪个设计决定上。
+
 ## Core 的 Apple CI 现在有第三方证据(2026-11-01,提交 `d81445f`)
 
 之前说「xcframework 能出、Swift 冒烟能过」,靠的是本机和 Mac worker 的记录。现在 GitHub 自己在 macOS 26 / Xcode 26.6 runner 上跑完了,四个 job 全绿,而且核对了日志而不只是状态色:

@@ -64,6 +64,25 @@ On 2026-10-30 one real run happened on macOS 27 / Xcode 27 / Swift 6.4, with no 
 | Static check (test doubles) | `check-swift.py` checks that `Tests/` doubles conforming to `MagpieRunner.Core` have every method. When the protocol gains one, the gap is silent on Windows and a `swift test` compile error on the Mac — a whole validation round. Verified against a copy with the stub removed: it reports `RefusingCore lacks readPackageArchive` |
 | Browsing | `CoreClient.explorePages` and `explore` cover the four browse kinds (single page with parts, multi-page list, mixed, multi-part page); `BrowseView` switches between browses with chips, pins section headers, pages, and refreshes by pulling |
 
+## What each of the eight interface cases proves (2026-11-01)
+
+With this many cases, "it ran" is easy to hear as "it is all verified". This table says what each one rests on, and whether it proves the client or a site.
+
+| Case | What it proves | Depends on |
+|---|---|---|
+| `testTabsExist` | the four tabs are there | nothing |
+| `testSeededSourcesAppear` | the seed reached the device and parsed; includes the test source, without which the callback and tag cases skip for no good reason | the seed |
+| `testSourceOffersInPageLogin` | a source that declares web login opens its login sheet | the seed (no login is submitted) |
+| `testCallbackSettingRuns` | a source's own button can be pressed and its answer reaches the screen | the test source |
+| `testSearchReachesDetailWithTags` | search → results → detail, with tags and chapters drawn | the test source |
+| `testTagTapOpensTheSourcesRule` | a tag tap follows the source's rule rather than a guess by the client | the test source |
+| `testBrowseLoadsSections` | the section chips, the first section's comics, and that switching changes the list | the test source (two sections) |
+| `testCommentsShowTheSourcesThread` | the comments entry appears only when the source declares it, and the thread shows its author and body | the test source |
+
+**Not one of them uses a real site.** They prove the client presents what a source declares; whether real sites search, log in and browse is what the desktop's live sweep and live tests are for. A device, a real account and background playback still have no evidence at all.
+
+That line is not modesty: stage 12 is the example. The browse case failed and looked like the client drawing no sections; tracing it showed the test demanded an element the client deliberately does not draw for a single-section source. **A wrong assertion and a wrong implementation look identical on a screen**, so every case has to name the design decision it rests on.
+
 ## Core's Apple CI is now third-party evidence (2026-11-01, commit `d81445f`)
 
 "the xcframework builds and the Swift smoke tests pass" used to rest on this machine and on the Mac worker. GitHub has now run it on its own macOS 26 / Xcode 26.6 runner: four jobs green, and the log was read rather than the colour:
