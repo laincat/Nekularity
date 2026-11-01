@@ -48,9 +48,20 @@ public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
             throw CoreError("this source's login page is not a web address")
         }
-        return try await withCheckedThrowingContinuation { k in
-            continuation = k
-            webView.load(URLRequest(url: url))
+        // The view can disappear without the user pressing 取消 — a caller that
+        // drops the task would otherwise leave this continuation waiting for a
+        // page nobody is looking at.
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { k in
+                if Task.isCancelled {
+                    k.resume(throwing: CancellationError())
+                    return
+                }
+                continuation = k
+                webView.load(URLRequest(url: url))
+            }
+        } onCancel: {
+            Task { @MainActor in self.finish(.failure(CancellationError())) }
         }
     }
 
@@ -70,6 +81,10 @@ public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
         continuation = nil
     }
 
+    public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        generation += 1
+    }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         generation += 1
         let mine = generation
@@ -81,27 +96,36 @@ public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
     private func poll(_ mine: Int) async {
         for _ in 0..<90 {
             if finished || mine != generation { return }
-            if await check() { return }
+            if await check(mine) { return }
             try? await Task.sleep(for: .seconds(1))
         }
     }
 
-    private func check() async -> Bool {
+    private func check(_ mine: Int) async -> Bool {
         guard let url = webView.url?.absoluteString else { return false }
         let title = (try? await webView.evaluateJavaScript("document.title") as? String) ?? ""
+        guard !finished, mine == generation else { return true }
         guard let done = try? await core.webviewStatus(key: key, handle: login.handle,
-                                                       pageURL: url, title: title ?? ""),
+                                                       pageURL: url, title: title),
               done else { return false }
+        guard !finished, mine == generation else { return true }
+        let count: Int
         do {
-            let count = try await store()
-            try? await core.webviewLoginDone(key: key, handle: login.handle)
-            finish(.success(count))
-            return true
+            count = try await store(generation: mine)
         } catch {
-            // The page may say "logged in" a moment before the cookies settle:
-            // keep polling rather than failing the login.
-            return false
+            // The cookies can arrive after checkStatus first succeeds.
+            return finished || mine != generation
         }
+        guard !finished, mine == generation else { return true }
+        do {
+            try await core.webviewLoginDone(key: key, handle: login.handle)
+            guard !finished else { return true }
+            finish(.success(count))
+        } catch {
+            // Cookies have already been stored; report the callback failure.
+            finish(.failure(error))
+        }
+        return true
     }
 
     /// The cookies that belong to the login site, out of everything the page set.
@@ -134,8 +158,9 @@ public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
     /// cookies are not part of a login the source asked for. The rule is the
     /// browser's — a leading dot means the host and its subdomains, no dot means
     /// that exact host, and no domain at all means the page that set it.
-    private func store() async throws -> Int {
+    private func store(generation mine: Int) async throws -> Int {
         let all = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+        guard !finished, mine == generation else { throw CancellationError() }
         guard let start = URL(string: login.url)?.host()?.lowercased() else {
             throw CoreError("this source's login page is not a web address")
         }

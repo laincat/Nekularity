@@ -32,12 +32,11 @@ struct WebviewLoginView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") {
                         session?.cancel()
-                        onFinish(.failure(CoreError("login cancelled")))
-                        dismiss()
                     }
                 }
             }
         }
+        .interactiveDismissDisabled()
         .task {
             guard !started else { return }
             started = true
