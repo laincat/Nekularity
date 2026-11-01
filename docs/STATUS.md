@@ -200,7 +200,7 @@ SKIP 的是浏览用例,原因不是 App 而是**测试隔离**:App 会记住上
 ## 未验证
 
 - **ATS 策略已定**:`App/Info.plist` 里 `NSAllowsArbitraryLoads = true`。漫画源由用户自行安装,主机无法预知,逐主机例外做不到;上架理由写在该文件与 README 里。已在读到的四个真实源上确认它们全走 https(0 处 http),放行只是不挡未来的 http 源。这个改动**已经过真正的 Xcode 构建验证**(2026-10-31,同一台 Mac):XcodeGen 从官方发布页的二进制包取用(2.46.0,放在 `/tmp/xcg`,**没有装 Homebrew、没有进系统 PATH**),`xcodegen generate` → `xcodebuild -scheme Nekularity build` 得到 `BUILD SUCCEEDED`;产物 `Nekularity.app/Info.plist` 里读出 `NSAllowsArbitraryLoads = true`,`-showBuildSettings` 回显 `INFOPLIST_FILE = App/Info.plist` 与 `GENERATE_INFOPLIST_FILE = NO`,`Copy Bundle Resources` 相关报错 0 次(即 `excludes: [Info.plist]` 生效)。`scripts/verify-ats.sh` 把这条链路写成脚本并接进 `verify-ios.sh`,现在每次整树验证都会跑真实 App 构建而不是退化成类型检查。
-- **真机**:没有在 iPhone 真机上跑过。模拟器上主线已经走通(tab、装源、搜索到详情、标签、浏览、评论、收藏、回调、搜索历史跨重启,共 10 个用例);**阅读与书架仍只在桌面上验证过**,iOS 端没有同等证据。真机、真实账号、锁屏后台都没有数据。
+- **真机**:没有在 iPhone 真机上跑过。模拟器上主线**全部走通**:tab、装源、搜索到详情、标签、浏览分区、评论、收藏、回调、搜索历史跨重启,以及**阅读与阅读后书架**,共 12 个用例。真机、真实账号、锁屏后台都没有数据。
 - **签名与归档**:XcodeGen 现在是门禁的一部分(`xcodegen generate` 每次都跑),`xcodebuild` 会在 generic/platform=iOS 上产出**不签名的 `Nekularity.app`**,`build-for-testing` 也通过。但签名、归档与安装到真机没有做过:`** BUILD SUCCEEDED **` 只证明能编译与打包,不证明能装到设备上。
 - **真实供应商账号**:Magpie 的登录、模型列表、用量、流式与取消都只在自己的假服务与固定回答上验过;没有任何一个真实厂商账号在设备上走完授权。
 - **真实漫画源**:由桌面端的 `TestLiveSource` 在仓库外验证(见 Nekophage),iOS 端没有同等的真源用例。
