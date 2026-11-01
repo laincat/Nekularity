@@ -104,15 +104,31 @@ public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
         }
     }
 
-    /// Moves the browser's cookies into the source's partition, which is what
+    /// Moves the login site's cookies into the source's partition, which is what
     /// every later request reads.
+    ///
+    /// Only that site's cookies: the page also loads third parties, and their
+    /// cookies are not part of a login the source asked for. The rule is the
+    /// browser's — a leading dot means the host and its subdomains, no dot means
+    /// that exact host, and no domain at all means the page that set it.
     private func store() async throws -> Int {
         let all = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-        guard !all.isEmpty else {
+        guard let host = URL(string: login.url)?.host()?.lowercased() else {
+            throw CoreError("this source's login page is not a web address")
+        }
+        let mine = all.filter { cookie in
+            let domain = cookie.domain.lowercased().trimmingCharacters(in: .whitespaces)
+            if domain.isEmpty { return true }
+            if domain.hasPrefix(".") {
+                return host == String(domain.dropFirst()) || host.hasSuffix(domain)
+            }
+            return host == domain
+        }
+        guard !mine.isEmpty else {
             throw CoreError("the login page set no cookies to keep")
         }
-        jars.importCookies(partition: partition, all)
-        return all.count
+        jars.importCookies(partition: partition, mine)
+        return mine.count
     }
 }
 #endif
