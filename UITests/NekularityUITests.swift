@@ -151,6 +151,62 @@ final class NekularityUITests: XCTestCase {
         XCTAssertEqual(answer.label, "ran", "the source's own answer was not shown")
     }
 
+    /// A tag the source has an opinion about is a control, not a word.
+    ///
+    /// The tag used to sit inside a `LabeledContent`, which gave it a hit area that
+    /// did not take a press: the row was visible and tapping it did nothing, so the
+    /// source's own `comic.onClickTag` could never run. This uses the repository's
+    /// own source, so the answer depends on the client and not on a site.
+    func testTagTapOpensTheSourcesRule() throws {
+        let app = launch()
+        app.tabBars.buttons["搜索"].tap()
+
+        // The tab searches the source picked in the toolbar, and the first one is
+        // whichever the device had; this case needs the one that never changes.
+        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '漫画源'")).firstMatch
+        if picker.waitForExistence(timeout: 10) {
+            picker.tap()
+            let target = app.buttons["Callback Probe"].firstMatch
+            if target.waitForExistence(timeout: 5) { target.tap() }
+        }
+
+        let field = element(app, "search.field")
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "the search tab has no field")
+        field.tap()
+        field.typeText("probe")
+        app.typeText("
+")
+
+        let firstResult = app.cells
+            .matching(NSPredicate(format: "label.length > 0"))
+            .firstMatch
+        guard firstResult.waitForExistence(timeout: 60) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "tag-search-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("the test source returned no comic")
+            return
+        }
+        firstResult.tap()
+
+        let tag = app.buttons["probe"].firstMatch
+        guard tag.waitForExistence(timeout: 30) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "tag-detail-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("the detail page drew no tappable tag")
+            return
+        }
+        tag.tap()
+
+        // The source maps that tag to a search, and the client opens its own search
+        // sheet on the keyword the source chose.
+        let sheet = app.navigationBars["callback_probe · probe"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 30), "the tag tap did not reach the source's rule")
+    }
+
     /// Searching from the search tab reaches a comic's detail page with tags,
     /// which is the path the reading flow depends on.
     func testSearchReachesDetailWithTags() throws {
