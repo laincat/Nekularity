@@ -133,18 +133,24 @@ final class NekularityUITests: XCTestCase {
     func testSearchReachesDetailWithTags() throws {
         let app = launch()
         app.tabBars.buttons["搜索"].tap()
-        // Newer iOS keeps the field behind a search button until it is asked for,
-        // so looking for the field straight away can miss a screen that is ready.
+        // Newer iOS may keep the field behind a search button, and the field is
+        // not always exposed as a searchField: an element whose placeholder is
+        // the prompt works either way. Looking for the prompt rather than the
+        // element type is what makes this independent of how the bar is drawn.
+        let prompt = NSPredicate(format: "placeholderValue == %@", "关键词")
         var field = app.searchFields.firstMatch
         if !field.waitForExistence(timeout: 8) {
             for name in ["搜索", "Search"] {
-                let opener = app.buttons[name].firstMatch
+                let opener = app.tabBars.buttons[name].firstMatch
                 if opener.exists {
                     opener.tap()
                     break
                 }
             }
-            field = app.searchFields.firstMatch
+            field = app.textFields.matching(prompt).firstMatch
+            if !field.exists {
+                field = app.descendants(matching: .any).matching(prompt).firstMatch
+            }
         }
         guard field.waitForExistence(timeout: 15) else {
             throw XCTSkip("no search field on the search tab")
