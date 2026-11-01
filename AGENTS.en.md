@@ -137,7 +137,7 @@ sh scripts/make-tree-transfer.sh /tmp/nk /path/to/seed-ios9.json
 tree <sha> (141 files) / bundle md5 / b64 md5 / and a message block to paste
 ```
 
-That comes from a real loss: the machine unpacked the package, found only a seed, and — since a payload has no `.git` — could not fetch the tree itself.
+That comes from a real loss: the machine unpacked the package, found only a seed, and — since a payload has no `.git` — could not fetch the tree itself. The script now **uploads the seed too** when one is given, printing its raw URL and both hashes: a message that named a seed and its md5 but no address left the other machine waiting, and `check-seed.sh` compares seed against tree — it cannot fetch the seed for the receiver.
 
 **Run one case**: `NK_UI_ONLY=testReaderDrawsTheChaptersPage` adds `-only-testing:` to `xcodebuild`. Twelve cases take minutes, and when one of them fails there is no reason to re-run the eleven that passed — the gate's label says which case ran.
 
