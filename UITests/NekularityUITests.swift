@@ -104,24 +104,49 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(run.waitForExistence(timeout: 25), "the declared callback button is missing")
         run.tap()
 
-        // First prove the press reached the client: the control goes busy at once.
-        // Without this step a silent failure and a slow source look the same.
+        // Three things can prove the press reached the client, and any one is
+        // enough: the control going busy, the source's dialog, or its answer.
+        // Waiting for the busy marker alone was wrong: this source asks its
+        // question immediately, and presenting a sheet can take the settings
+        // screen out of the accessibility tree, so the marker is never visible.
         let busy = element(app, "setting.running.run")
-        let started = busy.waitForExistence(timeout: 10) || !element(app, "setting.callback.run").isEnabled
-        XCTAssertTrue(started, "the press never reached the client")
-
-        // The source talks to the user before returning; the answer can only
-        // appear after that dialog is answered.
         let dialog = app.navigationBars["Probe Result"].firstMatch
-        XCTAssertTrue(dialog.waitForExistence(timeout: 30), "the source's dialog never appeared")
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "callback-dialog"
-        shot.lifetime = .keepAlways
-        add(shot)
-        app.sheets.firstMatch.buttons.element(boundBy: 0).tap()
+        let answer = app.staticTexts["setting.answer.run"]
+        var reached = false
+        let deadline = Date().addingTimeInterval(40)
+        while Date() < deadline {
+            if busy.exists || dialog.exists || answer.exists {
+                reached = true
+                break
+            }
+            if !element(app, "setting.callback.run").isEnabled {
+                reached = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        guard reached else {
+            // The tree is what says why: a press that lands nowhere and one that
+            // hangs look the same from here.
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "callback-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("the press never reached the client")
+            return
+        }
+
+        // A source may ask before answering; the answer can only appear once that
+        // dialog is dealt with.
+        if dialog.exists {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "callback-dialog"
+            shot.lifetime = .keepAlways
+            add(shot)
+            app.sheets.firstMatch.buttons.element(boundBy: 0).tap()
+        }
 
         // Once the dialog is answered the call returns, and the screen says so.
-        let answer = app.staticTexts["setting.answer.run"]
         XCTAssertTrue(answer.waitForExistence(timeout: 30), "the callback did not report a result")
         XCTAssertEqual(answer.label, "ran", "the source's own answer was not shown")
     }
@@ -141,20 +166,36 @@ final class NekularityUITests: XCTestCase {
         // error, because NSPredicate is not Sendable.
         var field = app.searchFields.firstMatch
         if !field.waitForExistence(timeout: 8) {
-            for name in ["搜索", "Search"] {
-                let opener = app.tabBars.buttons[name].firstMatch
-                if opener.exists {
-                    opener.tap()
-                    break
-                }
+            // The field can be behind a button rather than on the screen: a
+            // search tab, a toolbar button, a navigation-bar button. Each is
+            // tried once, because which one exists depends on the iOS version.
+            let openers = [
+                app.navigationBars.buttons["搜索"].firstMatch,
+                app.navigationBars.buttons["Search"].firstMatch,
+                app.buttons["搜索"].firstMatch,
+                app.buttons["Search"].firstMatch,
+                app.tabBars.buttons["搜索"].firstMatch,
+            ]
+            for opener in openers where opener.exists {
+                opener.tap()
+                if app.searchFields.firstMatch.waitForExistence(timeout: 3) { break }
             }
-            field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "关键词")).firstMatch
+            field = app.searchFields.firstMatch
+            if !field.exists {
+                field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "关键词")).firstMatch
+            }
             if !field.exists {
                 field = app.descendants(matching: .any)
                     .matching(NSPredicate(format: "placeholderValue == %@", "关键词")).firstMatch
             }
         }
         guard field.waitForExistence(timeout: 15) else {
+            // What the screen really holds, so the next round does not have to
+            // guess at which control the search bar became.
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "search-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
             throw XCTSkip("no search field on the search tab")
         }
         field.tap()
