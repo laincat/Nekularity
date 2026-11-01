@@ -149,7 +149,14 @@ struct ComicDetailView: View {
                 commentRow
                 sourceFavoriteRow
                 ForEach(Array(d.tags.enumerated()), id: \.offset) { _, tag in
-                    LabeledContent(tag.group) {
+                    // A plain row, not `LabeledContent`: that container gives its
+                    // content a hit area that does not take a press, which is how a
+                    // callback button in the settings screen ended up visible but
+                    // unpressable. A tag has to be tappable — that is the whole point
+                    // of a source declaring what the tap means.
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(tag.group).foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
                         // A tag is a way out of the comic when the source says
                         // what tapping it means; a source with no opinion leaves
                         // it as text rather than pretending otherwise.
