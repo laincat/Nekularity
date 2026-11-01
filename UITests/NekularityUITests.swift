@@ -176,10 +176,29 @@ final class NekularityUITests: XCTestCase {
         // 漫画源 too, and matching it switched tabs instead of picking a source.
         let picker = app.navigationBars.buttons
             .matching(NSPredicate(format: "label BEGINSWITH '漫画源'")).firstMatch
-        if picker.waitForExistence(timeout: 10) {
-            picker.tap()
-            let target = app.buttons["Callback Probe"].firstMatch
-            if target.waitForExistence(timeout: 5) { target.tap() }
+        guard picker.waitForExistence(timeout: 15) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "tag-picker-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("the search tab has no source picker")
+            return
+        }
+        picker.tap()
+        let target = app.buttons["Callback Probe"].firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 10), "the source list did not offer the test source")
+        target.tap()
+        // Prove the switch happened before searching: otherwise the case fails
+        // later for a reason that has nothing to do with tags.
+        let switched = app.navigationBars.buttons
+            .matching(NSPredicate(format: "label CONTAINS 'Callback Probe'")).firstMatch
+        guard switched.waitForExistence(timeout: 15) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "tag-source-not-switched"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("the source picker did not switch to the test source")
+            return
         }
 
         let field = element(app, "search.field")
