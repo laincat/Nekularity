@@ -36,6 +36,12 @@ need "ranking entry" App/CategoryView.swift 'func selectRanking(_ core: CoreClie
 need "login styles" Sources/NekularityKit/Core/CoreClient.swift 'account.loginWithCookies.validate'
 need "password login" Sources/NekularityKit/Core/CoreClient.swift 'path: "account.login"'
 need "account screen" App/SourceSettingsView.swift 'private var accountSection: some View'
+# The in-page login: five sources log in on their own site, and the page's own
+# checkStatus decides when it finished.
+need "webview login" Sources/NekularityKit/Core/CoreClient.swift 'public func webviewLogin(key: String) async throws -> WebviewLogin'
+need "webview login status" Sources/NekularityKit/Core/CoreClient.swift 'public func webviewStatus(key: String, handle: String,'
+need "webview login session" Sources/NekularityKit/Platform/WebviewLoginSession.swift 'public final class WebviewLoginSession: NSObject, WKNavigationDelegate'
+need "webview login sheet" App/WebviewLoginView.swift 'WebviewLoginSession(login: login, key: key,'
 # The source's own favorites, in one folder or several.
 need "favorites shape" Sources/NekularityKit/Core/CoreClient.swift 'public func favoritesSupport(key: String) async -> FavoritesSupport'
 need "favorites list" Sources/NekularityKit/Core/CoreClient.swift 'path: "favorites.loadComics"'

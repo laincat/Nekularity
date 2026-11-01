@@ -382,6 +382,45 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode(TagAction.self, json)
     }
 
+    /// The login a source declares on its own page, or an empty one when it
+    /// logs in another way.
+    ///
+    /// The two callbacks cannot cross the language boundary, so `handle` names
+    /// them inside the source's runtime and is passed back to the two calls
+    /// below. `{}` from Core means this source has no browser login, which is
+    /// how a client tells the three styles apart.
+    public func webviewLogin(key: String) async throws -> WebviewLogin {
+        let json = try await run(cancellable: false) { core, _ in
+            try Self.call { core.accountWebviewLogin(key, error: $0) }
+        }
+        return try Self.decode(WebviewLogin.self, json)
+    }
+
+    /// Asks the source whether the page the browser is showing means "logged
+    /// in". Only the source knows: five of them test the title, and a client
+    /// that guessed would store a half-finished login.
+    public func webviewStatus(key: String, handle: String,
+                              pageURL: String, title: String) async throws -> Bool {
+        let json = try await run { core, id in
+            try Self.call {
+                core.webviewStatus(id, key: key, handle: handle,
+                                   pageURL: pageURL, title: title, error: $0)
+            }
+        }
+        struct Status: Decodable { var done: Bool }
+        return try Self.decode(Status.self, json).done
+    }
+
+    /// Runs the source's onLoginSuccess once the browser's cookies are stored.
+    /// A source without that callback finishes normally: the cookies are what
+    /// matters, the callback only refreshes something else.
+    public func webviewLoginDone(key: String, handle: String) async throws {
+        try await run { core, id in
+            _ = try core.webviewLoginDone(id, key: key, handle: handle)
+            return ""
+        }
+    }
+
     /// Which comment functions the source declares.
     public func commentSupport(key: String) async throws -> CommentSupport {
         let json = try await run(cancellable: false) { core, _ in

@@ -148,6 +148,26 @@ public struct FavoritesSupport: Sendable, Hashable {
     public var hasList: Bool { supported && canLoad }
 }
 
+/// A login a source performs on its own page.
+///
+/// The page is data; the two callbacks are named by `handle` inside the
+/// source's runtime, because a function cannot cross into JSON. An empty
+/// `handle` means the source logs in another way.
+public struct WebviewLogin: Decodable, Sendable, Hashable {
+    public var url: String
+    public var handle: String
+    public var callbacks: [String]?
+
+    public init(url: String = "", handle: String = "", callbacks: [String]? = nil) {
+        self.url = url
+        self.handle = handle
+        self.callbacks = callbacks
+    }
+
+    /// The source declared a page to log in on.
+    public var isDeclared: Bool { !url.isEmpty && !handle.isEmpty }
+}
+
 /// How a source logs in.
 ///
 /// Three styles exist among the official sources and they do not overlap:

@@ -1,0 +1,118 @@
+import Foundation
+#if canImport(WebKit)
+import WebKit
+
+/// Runs a source's own login page in a WKWebView.
+///
+/// Five official sources log in on their site rather than with a form, and the
+/// client cannot know which page means "logged in": the source does, through
+/// `checkStatus(url, title)`. So the session polls the page and asks Core, then
+/// moves the cookies it earned into the source's partition and runs
+/// `onLoginSuccess`.
+///
+/// The data store is non-persistent, so this page starts clean and its cookies
+/// cannot leak into another source's verification. Whatever the user typed stays
+/// in the WebView until the session reports back.
+@MainActor
+public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
+    public let login: WebviewLogin
+    /// The page, so a view can show it.
+    public let webView: WKWebView
+    private let key: String
+    private let partition: String
+    private let core: CoreClient
+    private let jars: CookieJars
+    private var continuation: CheckedContinuation<Int, Error>?
+    private var finished = false
+    /// Bumped on every navigation so an older poll cannot report a newer page.
+    private var generation = 0
+
+    public init(login: WebviewLogin, key: String, partition: String,
+                core: CoreClient, jars: CookieJars) {
+        self.login = login
+        self.key = key
+        self.partition = partition
+        self.core = core
+        self.jars = jars
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        webView = WKWebView(frame: .zero, configuration: config)
+        super.init()
+        webView.navigationDelegate = self
+    }
+
+    /// Loads the page and waits until the source says it is logged in. Returns
+    /// the number of cookies kept, so the caller can say what happened.
+    public func run() async throws -> Int {
+        guard let url = URL(string: login.url),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            throw CoreError("this source's login page is not a web address")
+        }
+        return try await withCheckedThrowingContinuation { k in
+            continuation = k
+            webView.load(URLRequest(url: url))
+        }
+    }
+
+    /// The user gave up: nothing is stored, and the window can close.
+    public func cancel() {
+        finish(.failure(CoreError("login cancelled")))
+    }
+
+    private func finish(_ result: Result<Int, Error>) {
+        guard !finished else { return }
+        finished = true
+        webView.stopLoading()
+        switch result {
+        case .success(let count): continuation?.resume(returning: count)
+        case .failure(let error): continuation?.resume(throwing: error)
+        }
+        continuation = nil
+    }
+
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        generation += 1
+        let mine = generation
+        Task { await poll(mine) }
+    }
+
+    /// Some login pages swap the title without navigating, so the check repeats
+    /// for a while after each load instead of running once.
+    private func poll(_ mine: Int) async {
+        for _ in 0..<90 {
+            if finished || mine != generation { return }
+            if await check() { return }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    private func check() async -> Bool {
+        guard let url = webView.url?.absoluteString else { return false }
+        let title = (try? await webView.evaluateJavaScript("document.title") as? String) ?? ""
+        guard let done = try? await core.webviewStatus(key: key, handle: login.handle,
+                                                       pageURL: url, title: title ?? ""),
+              done else { return false }
+        do {
+            let count = try await store()
+            try? await core.webviewLoginDone(key: key, handle: login.handle)
+            finish(.success(count))
+            return true
+        } catch {
+            // The page may say "logged in" a moment before the cookies settle:
+            // keep polling rather than failing the login.
+            return false
+        }
+    }
+
+    /// Moves the browser's cookies into the source's partition, which is what
+    /// every later request reads.
+    private func store() async throws -> Int {
+        let all = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+        guard !all.isEmpty else {
+            throw CoreError("the login page set no cookies to keep")
+        }
+        jars.importCookies(partition: partition, all)
+        return all.count
+    }
+}
+#endif

@@ -36,6 +36,13 @@ struct SourceSettingsView: View {
         .navigationTitle("\(source.name) 的设置")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: source.key) { await model.load(library, key: source.key) }
+        .sheet(isPresented: $model.webviewSheet) {
+            if let login = model.webviewLogin {
+                WebviewLoginView(login: login, key: source.key, library: library) { result in
+                    model.webviewLoginFinished(result)
+                }
+            }
+        }
     }
 
     /// The source's own login, in whichever of the three styles it declares.
@@ -43,8 +50,14 @@ struct SourceSettingsView: View {
     @ViewBuilder private var accountSection: some View {
         if model.account.needsAccount {
             Section("账号") {
+                if model.account.webview {
+                    Button("在网页里登录") {
+                        Task { await model.openWebviewLogin(library, key: source.key) }
+                    }
+                    .disabled(model.accountBusy)
+                }
                 if model.account.onlyInPage {
-                    Text("这个源只提供网页内登录，iOS 端暂不支持。")
+                    Text("这个源只提供网页内登录,登录后窗口会自动关闭。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if model.account.cookies, !model.cookieFields.isEmpty {
@@ -165,6 +178,10 @@ final class SettingsModel {
     var accountPassword = ""
     var accountBusy = false
     var accountMessage = ""
+    /// The source's own login page, when it declares one. Drawn as a sheet so
+    /// the user can log in on the site itself.
+    var webviewLogin: WebviewLogin?
+    var webviewSheet = false
 
     func setCookie(_ value: String, at index: Int) {
         guard cookieValues.indices.contains(index) else { return }
@@ -275,6 +292,38 @@ extension SettingsModel {
             let ok = try await library.core.loginWithCookies(key: key, values: cookieValues)
             accountMessage = ok ? "登录：已保存" : "源校验未通过：这组 Cookie 不能用。"
         } catch {
+            accountMessage = error.localizedDescription
+        }
+    }
+
+    /// Reads the source's declared login page and shows it. A source that
+    /// declares none says so instead of opening an empty window.
+    func openWebviewLogin(_ library: SourceLibrary, key: String) async {
+        accountBusy = true
+        accountMessage = ""
+        defer { accountBusy = false }
+        do {
+            let decl = try await library.core.webviewLogin(key: key)
+            guard decl.isDeclared else {
+                accountMessage = "这个源没有声明网页登录。"
+                return
+            }
+            webviewLogin = decl
+            webviewSheet = true
+        } catch {
+            accountMessage = error.localizedDescription
+        }
+    }
+
+    /// Called when the login window closes: the cookies are already stored, so
+    /// this only reports what happened.
+    func webviewLoginFinished(_ result: Result<Int, Error>) {
+        webviewSheet = false
+        webviewLogin = nil
+        switch result {
+        case .success(let count):
+            accountMessage = "登录状态已保存(\(count) 个 Cookie)"
+        case .failure(let error):
             accountMessage = error.localizedDescription
         }
     }
