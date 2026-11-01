@@ -13,6 +13,12 @@ For people and AI assistants working on the code. Read before changing it.
 - JSON keeps key order and number text: decode Core results with `OrderedJSONDecoder` or `JSONValue.parse`, never through `JSONSerialization` or Double.
 - Do not copy code from AGPL projects (Animeko, AnimeFlow) or unlicensed ones (AniCh). Do not add third-party credentials, accounts or site keys.
 
+## Scope problems do not show up locally
+
+`check-swift.py` parses and runs a few textual rules; it **does no scope or type checking**. Using an `@Environment` value like `library` or an `@State` value like `model` inside a different type is perfectly valid syntax and only fails when the Mac compiles it — which happened this round: a helper ended up inside `SearchModel`, which has no `library`.
+
+It was tried as a rule and rejected: the heuristic reported 12 candidates across the repository and **every one was a false positive** (parameters and locals that share the name). The workable substitute is to count by hand after touching a view: wherever `model.` or `library.` is used, does that type declare it?
+
 ## Repository conventions
 
 - The root holds only files that tools or conventions require there.

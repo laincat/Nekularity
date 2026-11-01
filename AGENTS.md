@@ -39,6 +39,12 @@ swift test                 # macOS,需先运行 scripts/fetch-core.sh
 或 CI。它用的 tree-sitter 语法比 Swift 6 落后一点,`scripts/check-swift.py` 里
 列出了要先抹掉的记号。
 
+## 作用域问题本地查不出来
+
+`check-swift.py` 只做语法与几条文本规则,**不做作用域/类型检查**。把 `@Environment` 的 `library`、`@State` 的 `model` 用到另一个类型里,语法完全合法,只有 Mac 上编译才会炸——这一轮就发生过一次(辅助方法落进了 `SearchModel`,而它没有 `library`)。
+
+试过把它写成规则,但启发式在整个仓库报出 12 处候选、**全部是误报**(参数与局部变量同名),所以没有加。可行的替代是:改动某个 View 后,自己在改动涉及的类型块里数一遍——用到 `model.` / `library.` 的地方,那个类型里有没有相应的声明。
+
 ## 改一处、通读一遍
 
 改一个字段的可选性、一个方法的访问级别、或者把一段代码搬进另一个 suite 时,**把同一函数、同一类型里所有用到它的地方一次看完**。这几类错误语法上完全合法,`check-swift` 抓不到,只能在 macOS 上炸:
