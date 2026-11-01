@@ -63,6 +63,22 @@ On 2026-10-30 one real run happened on macOS 27 / Xcode 27 / Swift 6.4, with no 
 | Static check (test doubles) | `check-swift.py` checks that `Tests/` doubles conforming to `MagpieRunner.Core` have every method. When the protocol gains one, the gap is silent on Windows and a `swift test` compile error on the Mac — a whole validation round. Verified against a copy with the stub removed: it reports `RefusingCore lacks readPackageArchive` |
 | Browsing | `CoreClient.explorePages` and `explore` cover the four browse kinds (single page with parts, multi-page list, mixed, multi-part page); `BrowseView` switches between browses with chips, pins section headers, pages, and refreshes by pulling |
 
+## What each claim rests on (2026-11-01)
+
+"Passing" means different things at different levels, so the current claims are listed by the evidence behind them. The point is to keep a compile from being read as a run.
+
+| Claim | Level of evidence | Note |
+|---|---|---|
+| Core surface and Kit calls agree | Static, plus a Mac compile | `check-kit-core-calls.py`, `check-core-surface.sh`, and `swift build`/`swift test` actually running on the Mac |
+| Unit tests pass | A Mac run | `swift test` 229 tests / 43 suites, executed inside `verify-ios.sh` |
+| The app builds | A Mac run | Unsigned `xcodebuild build` and `build-for-testing` both succeeded |
+| The seed reaches the device | A Mac run | 127,249 bytes written, the device file md5 matches the seed, four records parse |
+| Tabs, seeded sources, login sheet, browse screen | Simulator interaction | UI cases passed, with captures and a recording |
+| The search field exists | **Fixed, unverified** | The accessibility tree proved there was no field; the new one has not run anywhere yet |
+| The callback button can be pressed | **Fixed, unverified** | The tree proved the button existed but took no press; the `HStack` row has not run yet |
+| Tags can be tapped | **Fixed, unverified** | Same container problem; a new offline case is waiting to run |
+| Devices, real accounts, background lock | Nothing | No evidence at all |
+
 ## Not verified
 
 **This change has been through a real Xcode build** (2026-10-31, the same Mac): XcodeGen came from the release page binary (2.46.0, in `/tmp/xcg`, **no Homebrew and not on the system PATH**), `xcodegen generate` → `xcodebuild -scheme Nekularity build` reported `BUILD SUCCEEDED`, and the built `Nekularity.app/Info.plist` carries `NSAllowsArbitraryLoads = true`; `-showBuildSettings` echoes `INFOPLIST_FILE = App/Info.plist` and `GENERATE_INFOPLIST_FILE = NO`, with zero `Copy Bundle Resources` complaints, so `excludes: [Info.plist]` works. `scripts/verify-ats.sh` runs this chain and is part of `verify-ios.sh`, so every whole-tree run now really builds the app instead of falling back to type checking.

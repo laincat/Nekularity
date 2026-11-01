@@ -63,6 +63,22 @@
 | 静态检查(测试替身) | `check-swift.py` 会核对 `Tests/` 里 conform `MagpieRunner.Core` 的替身是否缺方法。协议新增方法时,这类缺失在 Windows 上是静默的、在 Mac 上是 `swift test` 编译错误 —— 代价是一整轮验证。用删掉 stub 的副本反向验证过,它会准确报出 `RefusingCore lacks readPackageArchive` |
 | 分类浏览 | `CoreClient.explorePages` 与 `explore` 支持四种 browse 类型(单页多分区、多页列表、混合、多分区页);`BrowseView` 用标签切换分类、分区标题吸顶、分页、下拉刷新 |
 
+## 证据分级(2026-11-01)
+
+同一个「通过了」在不同层级含义不同,下表按层级列出当前结论,避免把编译通过当成运行验证。
+
+| 结论 | 证据层级 | 说明 |
+|---|---|---|
+| Core 接口与 Kit 调用一致 | 静态 + Mac 编译 | `check-kit-core-calls.py`、`check-core-surface.sh`、`swift build`/`swift test` 在 Mac 上真实执行 |
+| 单元测试全绿 | Mac 运行 | `swift test` 229 tests / 43 suites,同步跑在 `verify-ios.sh` 里 |
+| App 能构建 | Mac 运行 | 不签名 `xcodebuild build` 与 `build-for-testing` 均成功 |
+| 种子能进设备 | Mac 运行 | 写 127,249 字节,设备文件 md5 与种子一致,解析出四条记录 |
+| tab / 种子源 / 网页登录 sheet / 浏览页 | 模拟器交互 | UI 用例 PASS,带截图与录屏 |
+| 搜索框存在 | **已修复,未验证** | 无障碍树证明原来没有输入框;新字段尚未在任何模拟器上跑过 |
+| 回调按钮可点 | **已修复,未验证** | 树证明按钮存在但按不动;改为 `HStack` 后未跑过 |
+| 标签可点 | **已修复,未验证** | 同类容器问题;新增离线用例待跑 |
+| 真机、真实账号、锁屏后台 | 无 | 仍无任何证据 |
+
 ## 未验证
 
 - **ATS 策略已定**:`App/Info.plist` 里 `NSAllowsArbitraryLoads = true`。漫画源由用户自行安装,主机无法预知,逐主机例外做不到;上架理由写在该文件与 README 里。已在读到的四个真实源上确认它们全走 https(0 处 http),放行只是不挡未来的 http 源。这个改动**已经过真正的 Xcode 构建验证**(2026-10-31,同一台 Mac):XcodeGen 从官方发布页的二进制包取用(2.46.0,放在 `/tmp/xcg`,**没有装 Homebrew、没有进系统 PATH**),`xcodegen generate` → `xcodebuild -scheme Nekularity build` 得到 `BUILD SUCCEEDED`;产物 `Nekularity.app/Info.plist` 里读出 `NSAllowsArbitraryLoads = true`,`-showBuildSettings` 回显 `INFOPLIST_FILE = App/Info.plist` 与 `GENERATE_INFOPLIST_FILE = NO`,`Copy Bundle Resources` 相关报错 0 次(即 `excludes: [Info.plist]` 生效)。`scripts/verify-ats.sh` 把这条链路写成脚本并接进 `verify-ios.sh`,现在每次整树验证都会跑真实 App 构建而不是退化成类型检查。
