@@ -132,7 +132,13 @@ fi
 # 2. Swift syntax, which needs no macOS at all.
 python3 scripts/check-swift.py >"$out/syntax.log" 2>&1 && syntax=$? || syntax=$?
 if [ "$syntax" -eq 0 ]; then
-	pass "python3 scripts/check-swift.py" "$out/syntax.log"
+	# Without a parser the rules still ran and found nothing; saying only "PASS"
+	# would hide that the files were not parsed on this machine.
+	if grep -q 'the rule checks still run' "$out/syntax.log" 2>/dev/null; then
+		pass "python3 scripts/check-swift.py (rules only: no parser here)" "$out/syntax.log"
+	else
+		pass "python3 scripts/check-swift.py" "$out/syntax.log"
+	fi
 elif [ "$syntax" -eq 2 ] || [ "$syntax" -eq 3 ]; then
 	# 2: tree-sitter is not installed. 3: it is installed but cannot load this
 	# machine's grammar version. Both are limits of the machine, not of the tree, and
