@@ -90,42 +90,40 @@ final class NekularityUITests: XCTestCase {
     /// A callback setting is a button the source names itself; pressing it must
     /// reach the source rather than report that the client cannot do it.
     ///
-    /// `wnacg`'s callback calls `UI.showDialog` with its own title, so the result
-    /// arrives as a sheet and the call only returns once that sheet is answered.
-    /// Waiting for inline text alone would sit there while a dialog waits for a
-    /// person, which is exactly what went wrong the first time this ran.
+    /// This preuses a source that has no network in it, deliberately. The first
+    /// version pressed `wnacg`'s refresh button, and that source refreshes its
+    /// domain list over the network from `init`, so on a machine that cannot reach
+    /// that host the button never ran and the test measured the site. A callback
+    /// that reports what it did, with nobody's network in the way, is what makes a
+    /// failure here a failure of the client.
     func testCallbackSettingRuns() throws {
         let app = launch()
-        try openSettings(app, source: "wnacg")
+        try openSettings(app, source: "callback_probe")
 
-        let run = element(app, "setting.callback.refreshDomains")
+        let run = element(app, "setting.callback.run")
         XCTAssertTrue(run.waitForExistence(timeout: 25), "the declared callback button is missing")
         run.tap()
 
         // First prove the press reached the client: the control goes busy at once.
         // Without this step a silent failure and a slow source look the same.
-        let busy = element(app, "setting.running.refreshDomains")
-        let started = busy.waitForExistence(timeout: 10) || !element(app, "setting.callback.refreshDomains").isEnabled
+        let busy = element(app, "setting.running.run")
+        let started = busy.waitForExistence(timeout: 10) || !element(app, "setting.callback.run").isEnabled
         XCTAssertTrue(started, "the press never reached the client")
 
-        // The source names the dialog itself, so the title is matched loosely: it
-        // reports success or failure depending on what the site answered.
-        let dialog = app.navigationBars
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'Update'")).firstMatch
-        let answer = app.staticTexts["setting.answer.refreshDomains"]
-        guard dialog.waitForExistence(timeout: 90) || answer.waitForExistence(timeout: 5) else {
-            XCTFail("the callback neither reported a result nor asked anything")
-            return
-        }
-        if dialog.exists {
-            let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = "callback-dialog"
-            shot.lifetime = .keepAlways
-            add(shot)
-            app.sheets.firstMatch.buttons.element(boundBy: 0).tap()
-        }
+        // The source talks to the user before returning; the answer can only
+        // appear after that dialog is answered.
+        let dialog = app.navigationBars["Probe Result"].firstMatch
+        XCTAssertTrue(dialog.waitForExistence(timeout: 30), "the source's dialog never appeared")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "callback-dialog"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.sheets.firstMatch.buttons.element(boundBy: 0).tap()
+
         // Once the dialog is answered the call returns, and the screen says so.
-        XCTAssertTrue(answer.waitForExistence(timeout: 60), "the callback did not report a result")
+        let answer = app.staticTexts["setting.answer.run"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 30), "the callback did not report a result")
+        XCTAssertEqual(answer.label, "ran", "the source's own answer was not shown")
     }
 
     /// Searching from the search tab reaches a comic's detail page with tags,

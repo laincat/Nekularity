@@ -1,0 +1,40 @@
+// A source whose only job is to press a callback and be seen doing it.
+//
+// The UI test that presses `wnacg`'s refresh button depends on a site being
+// reachable: `wnacg`'s `init` refreshes its domain list over the network, so on a
+// machine that cannot reach that host the source is busy before the button is
+// pressed and the test measures the site, not the client. This source has no
+// network in it at all, so a failure here is a failure of the client.
+//
+// The real-source path stays covered by `scripts/callback-probe.sh` on the
+// desktop, which runs the callbacks the official sources declare.
+class CallbackProbe extends ComicSource {
+    name = "Callback Probe"
+    key = "callback_probe"
+    version = "1.0.0"
+
+    settings = {
+        run: {
+            title: "Run the probe callback",
+            type: "callback",
+            buttonText: "Run",
+            // A source's callback may talk to the user before it returns, which is
+            // what `wnacg` does: the client must show the dialog, wait for it, and
+            // only then show the answer.
+            callback: () => {
+                UI.showDialog("Probe Result", "the callback ran", [{text: "OK", style: "filled"}])
+                return "ran"
+            },
+        },
+        quiet: {
+            title: "Return without a dialog",
+            type: "callback",
+            buttonText: "Quiet",
+            // No return value on purpose: a client that prints the JSON literal
+            // "null" tells the user the source said "null".
+            callback: () => {},
+        },
+    }
+
+    search = { load: async () => ({comics: [], maxPage: 1}) }
+}
