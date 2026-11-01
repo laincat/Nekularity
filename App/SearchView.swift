@@ -68,6 +68,13 @@ struct SearchView: View {
         }
     }
 
+    /// The failed sources by name, for the footer and for the empty state.
+    private var failedSourceNames: String {
+        model.failedSources
+            .map { key in library.sources.first { $0.key == key }?.name ?? key }
+            .joined(separator: "、")
+    }
+
     /// Where the keyword is typed.
     @ViewBuilder private var field: some View {
         HStack(spacing: 8) {
@@ -143,7 +150,21 @@ struct SearchView: View {
             } description: { Text(error) } actions: { Button("重试") { start() } }
         } else if model.hits.isEmpty {
             if model.loading { ProgressView() }
-            else if model.searched { ContentUnavailableView.search(text: model.keyword) }
+            else if model.searched {
+                // A source that failed is not a source that found nothing. With an
+                // empty screen the generic "no results" reads as "the sites have
+                // nothing", so the ones that did not answer are named here — the
+                // desktop client makes the same distinction.
+                if model.failedSources.isEmpty {
+                    ContentUnavailableView.search(text: model.keyword)
+                } else {
+                    ContentUnavailableView {
+                        Label("没有结果", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("这些源没有返回:" + failedSourceNames + ";其余源没有匹配「\(model.keyword)」")
+                    }
+                }
+            }
             else if searches.queries.isEmpty {
                 ContentUnavailableView("输入关键词开始搜索", systemImage: "magnifyingglass")
             } else {
@@ -170,9 +191,7 @@ struct SearchView: View {
                 .padding()
                 if model.loading { ProgressView().padding() }
                 if !model.failedSources.isEmpty {
-                    Text("这些源没有返回:" + model.failedSources.map { key in
-                        library.sources.first { $0.key == key }?.name ?? key
-                    }.joined(separator: "、"))
+                    Text("这些源没有返回:" + failedSourceNames)
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
                 }
                 if let error = model.error { Text(error).font(.footnote).foregroundStyle(.secondary).padding() }
