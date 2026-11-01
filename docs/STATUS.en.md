@@ -12,7 +12,7 @@ Every Kit member the UI calls was checked the same way: `library.comicSources / 
 
 ## What a Mac has already run
 
-**Newest round (2026-11-01, tree `7bc5ab4`, Core pin `9701b589`)**: `scripts/verify-ios.sh` **EXIT=0** — all eight offline gates PASS, `swift test` **225 tests / 42 suites passed**, `xcodegen generate` PASS, and the unsigned iOS `xcodebuild` **BUILD SUCCEEDED**; `check-swift.py` is SKIP because that machine has no tree-sitter, and the UI tests were not run by agreement. Both md5s were checked across the transfer, `git rev-parse HEAD` matched the declared tree and the working copy was clean.
+**Newest round (2026-11-01, tree `7bc5ab4`, Core pin `d81445fb`)**: `scripts/verify-ios.sh` **EXIT=0** — all eight offline gates PASS, `swift test` **225 tests / 42 suites passed**, `xcodegen generate` PASS, and the unsigned iOS `xcodebuild` **BUILD SUCCEEDED**; `check-swift.py` is SKIP because that machine has no tree-sitter, and the UI tests were not run by agreement. Both md5s were checked across the transfer, `git rev-parse HEAD` matched the declared tree and the working copy was clean.
 
 **The accessibility tree found two real defects (2026-11-01, tree `9e8f84c`)**: after several rounds of failing interface cases, the tree the test exports on SKIP/FAIL is what located the problems — in the client, not in the test.
 - **The search tab had no input field on iOS 27.** The tree shows a navigation bar with the two pickers and the title, a content area with 最近搜索, and nothing that accepts typing, so `.searchable` was drawing no field on this layout and a person could not enter a keyword at all. The screen now carries its own `TextField` (`search.field`) and submits through `onSubmit`.

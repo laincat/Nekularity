@@ -12,7 +12,7 @@
 
 ## Mac 上已经跑过的检查
 
-**最新一轮(2026-11-01,树 `7bc5ab4`,Core pin `9701b589`)**:`scripts/verify-ios.sh` **EXIT=0** —— 8 项离线门禁全 PASS、`swift test` **225 tests / 42 suites passed**、`xcodegen generate` PASS、`xcodebuild` 的 iOS 不签名构建 **BUILD SUCCEEDED**;`check-swift.py` 因树机没有 tree-sitter 而 SKIP,UI 测试按约定未跑。传输两侧 md5 都核过,`git rev-parse HEAD` 与声明一致、工作树干净。
+**最新一轮(2026-11-01,树 `7bc5ab4`,Core pin `d81445fb`)**:`scripts/verify-ios.sh` **EXIT=0** —— 8 项离线门禁全 PASS、`swift test` **225 tests / 42 suites passed**、`xcodegen generate` PASS、`xcodebuild` 的 iOS 不签名构建 **BUILD SUCCEEDED**;`check-swift.py` 因树机没有 tree-sitter 而 SKIP,UI 测试按约定未跑。传输两侧 md5 都核过,`git rev-parse HEAD` 与声明一致、工作树干净。
 
 **无障碍树揪出两个真实缺陷(2026-11-01,树 `9e8f84c`)**:连续几轮 UI 用例失败,最后靠测试在 SKIP/FAIL 时导出的整棵无障碍树定位到客户端问题,而不是测试写法。
 - **「搜索」页在 iOS 27 上没有输入框**。树里导航栏只有「范围」「漫画源」两个 picker 与标题,内容区只有「最近搜索」,没有任何可输入的元素——`.searchable` 在这个布局下没有画出输入框,用户无从输入关键词。现在改成页面自带的 `TextField`(`search.field`),提交走 `onSubmit`。
