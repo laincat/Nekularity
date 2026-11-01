@@ -171,8 +171,7 @@ if command -v xcodegen >/dev/null 2>&1; then
 	else
 		fail "xcodebuild ... build (iOS, no signing)" "$out/app-build.log"
 	fi
-	exit 0
-fi
+else
 
 # 4b. No XcodeGen: build the Kit for iOS, then type check the screens against
 # it. SwiftPM names its scheme "<Package>-Package" when the package has no
@@ -213,6 +212,8 @@ if swiftc -typecheck -swift-version 6 -sdk "$sdk" -target arm64-apple-ios26.0 \
 else
 	fail "swiftc -typecheck App/*.swift (iOS)" "$out/app-typecheck.log"
 fi
+say "note  XcodeGen is not installed, so no app bundle was built; the screens were type checked only"
+fi
 
 # 6. The interface itself, when a simulator is available.
 #
@@ -229,17 +230,26 @@ fi
 if [ "${NK_UI_TESTS:-0}" != "1" ]; then
 	say "SKIP  xcodebuild test (set NK_UI_TESTS=1 to drive the interface)"
 elif command -v xcodegen >/dev/null 2>&1; then
-	device=$(xcrun simctl list devices available 2>/dev/null |
-		sed -n 's/^ *\(iPhone[^(]*\) (.*/\1/p' | head -1 | sed 's/ *$//')
+	device=$(xcrun simctl list devices available --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    devices = [d for group in data.get("devices", {}).values() for d in group
+               if d.get("isAvailable") and d.get("name", "").startswith("iPhone")]
+    devices.sort(key=lambda d: d.get("state") != "Booted")
+    print(devices[0]["udid"] if devices else "")
+except (ValueError, KeyError):
+    print("")
+')
 	if [ -z "${device:-}" ]; then
-		say "SKIP  xcodebuild test (no iPhone simulator available)"
+		fail "xcodebuild test (no iPhone simulator available)" "$out/ui-tests.log"
 	elif ! xcodegen generate >"$out/xcodegen.log" 2>&1; then
 		fail "xcodegen generate" "$out/xcodegen.log"
 	else
 		ui="$out/ui"
 		mkdir -p "$ui"
 		if xcodebuild build-for-testing -scheme Nekularity \
-			-destination "platform=iOS Simulator,name=$device" \
+			-destination "platform=iOS Simulator,id=$device" \
 			-derivedDataPath "$ui/dd" >"$ui/build-for-testing.log" 2>&1; then
 			pass "xcodebuild build-for-testing -scheme Nekularity" "$ui/build-for-testing.log"
 			app=$(find "$ui/dd/Build/Products" -maxdepth 2 -name 'Nekularity.app' -print -quit 2>/dev/null || true)
@@ -249,28 +259,26 @@ elif command -v xcodegen >/dev/null 2>&1; then
 				pass "xcrun simctl install ($device)" "$ui/sim-boot.log"
 				if [ -n "${NK_UI_SEED:-}" ]; then
 					# The store is the client's own file, written before launch.
-					if sh scripts/seed-simulator.sh "$NK_UI_SEED" >"$ui/seed.log" 2>&1; then
+					if sh scripts/seed-simulator.sh "$NK_UI_SEED" com.laincat.nekularity "$device" >"$ui/seed.log" 2>&1; then
 						pass "scripts/seed-simulator.sh" "$ui/seed.log"
 					else
 						fail "scripts/seed-simulator.sh" "$ui/seed.log"
 					fi
 				fi
 				if xcodebuild test-without-building -scheme Nekularity \
-					-destination "platform=iOS Simulator,name=$device" \
+					-destination "platform=iOS Simulator,id=$device" \
 					-derivedDataPath "$ui/dd" >"$ui/tests.log" 2>&1; then
 					pass "xcodebuild test-without-building ($device)" "$ui/tests.log"
 				else
 					fail "xcodebuild test-without-building ($device)" "$ui/tests.log"
 				fi
 			else
-				say "SKIP  xcodebuild test-without-building (the app could not be installed)"
+				fail "xcrun simctl install ($device)" "$ui/sim-boot.log"
 			fi
 		else
 			fail "xcodebuild build-for-testing -scheme Nekularity" "$ui/build-for-testing.log"
 		fi
 	fi
 else
-	say "SKIP  xcodebuild test (XcodeGen is not on PATH)"
+	fail "xcodebuild test (XcodeGen is not on PATH)" "$out/xcodegen.log"
 fi
-
-say "note  XcodeGen is not installed, so no app bundle was built; the screens were type checked only"

@@ -2,7 +2,8 @@
 # Puts sources into a booted simulator's app container, so a UI test opens on a
 # client that already has them.
 #
-#   scripts/seed-simulator.sh SEED.json [BUNDLE_ID]
+#   scripts/seed-simulator.sh SEED.json [BUNDLE_ID] [DEVICE_UDID] [--replace]
+# Existing source data is preserved unless --replace is supplied.
 #
 # The file is the same one a client writes after installing sources by hand: Core
 # records, script bodies included. It is placed where the client restores from at
@@ -22,6 +23,8 @@ fi
 
 seed=$1
 bundle=${2:-com.laincat.nekularity}
+device=${3:-booted}
+replace=${4:-}
 
 if [ ! -f "$seed" ]; then
 	printf 'seed-simulator: no such file: %s\n' "$seed" >&2
@@ -36,7 +39,7 @@ fi
 
 # The container only exists once the app is installed, so the caller installs
 # first. Getting this wrong silently seeds nothing, hence the explicit failure.
-if ! container=$(xcrun simctl get_app_container booted "$bundle" data 2>/dev/null); then
+if ! container=$(xcrun simctl get_app_container "$device" "$bundle" data 2>/dev/null); then
 	printf 'seed-simulator: %s is not installed on the booted simulator\n' "$bundle" >&2
 	printf '  install it first: xcrun simctl install booted <path to Nekularity.app>\n' >&2
 	exit 2
@@ -44,5 +47,14 @@ fi
 
 target="$container/Library/Application Support/Nekularity"
 mkdir -p "$target"
+if [ -e "$target/plugins.json" ] && [ "$replace" != "--replace" ]; then
+	if cmp -s "$seed" "$target/plugins.json"; then
+		printf 'seed-simulator: matching seed already present: %s\n' "$target/plugins.json"
+		exit 0
+	fi
+	printf 'seed-simulator: existing source store preserved: %s\n' "$target/plugins.json" >&2
+	printf '  pass --replace only when the simulator data may be overwritten\n' >&2
+	exit 2
+fi
 cp "$seed" "$target/plugins.json"
 printf 'seed-simulator: wrote %s (%s bytes)\n' "$target/plugins.json" "$(wc -c <"$seed" | tr -d ' ')"

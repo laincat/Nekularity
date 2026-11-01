@@ -157,6 +157,7 @@ struct SourceSettingsView: View {
                 }
                 if let answer = model.callbackAnswers[setting.key], !answer.isEmpty {
                     Text(answer).font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("setting.answer.\(setting.key)")
                 }
             }
         }

@@ -45,9 +45,7 @@ final class NekularityUITests: XCTestCase {
         }
         row.tap()
         let settings = element(app, "source.settings")
-        guard settings.waitForExistence(timeout: 20) else {
-            throw XCTSkip("\(key) has no settings row")
-        }
+        XCTAssertTrue(settings.waitForExistence(timeout: 20), "\(key) has no settings row")
         settings.tap()
     }
 
@@ -96,14 +94,12 @@ final class NekularityUITests: XCTestCase {
         try openSettings(app, source: "wnacg")
 
         let run = element(app, "setting.callback.refreshDomains")
-        guard run.waitForExistence(timeout: 25) else {
-            throw XCTSkip("this source declared no callback setting")
-        }
+        XCTAssertTrue(run.waitForExistence(timeout: 25), "the declared callback button is missing")
         run.tap()
-        // The answer may be the source's own refusal ("login first"); what it
-        // must not be is the old "not supported" sentence, which no longer exists.
-        XCTAssertFalse(app.staticTexts["源内的操作，客户端暂不支持"].exists,
-                       "the settings screen still refuses callbacks")
+        // An answer can be a source error; the callback must still finish and
+        // present its result rather than leaving an inert button.
+        let answer = app.staticTexts["setting.answer.refreshDomains"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 90), "the callback did not report a result")
     }
 
     /// Searching from the search tab reaches a comic's detail page with tags,
