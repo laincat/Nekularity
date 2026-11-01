@@ -12,7 +12,7 @@
 
 ## Mac 上已经跑过的检查
 
-**最新一轮(2026-11-01,树 `27e1c5b`,Core pin `d81445f`)**:`scripts/verify-ios.sh` **EXIT=0**,**9 个 UI 用例全部 PASS(0 FAIL / 0 SKIP)**;`swift test` **229 tests / 43 suites passed**,`check-core-pin: ok (d81445fbcf04)`,Core 按新 pin 重建,未签名 App 构建、build-for-testing、安装、种子写入均通过。这一轮新增的是**搜索历史跨重启**:在测试源拿到结果后终止 App 再启动,搜索词仍在「最近搜索」里——写盘与读回是 App 的事,单测证明不了。
+**最新一轮(2026-11-01,树 `9af5861`,Core pin `d81445f`)**:`scripts/verify-ios.sh` **EXIT=0**,**10 个 UI 用例全部 PASS(0 FAIL / 0 SKIP)**;`swift test` **229 tests / 43 suites passed**,Core 按新 pin 重建,未签名 App 构建、build-for-testing、安装、种子写入均通过。这一轮新增**源收藏**:进入源的收藏页并断言列出 `Probe Comic`——收藏声明在顶层 `favorites` 块,放错位置只会得到空页面。**另一处变化**:`check-swift.py` 在验证机上第一次是 **PASS**(95 个文件的规则检查),不再是 SKIP;那台机器没有 tree-sitter,语法解析仍由真编译器负责。
 
 **无障碍树揪出两个真实缺陷(2026-11-01,树 `9e8f84c`)**:连续几轮 UI 用例失败,最后靠测试在 SKIP/FAIL 时导出的整棵无障碍树定位到客户端问题,而不是测试写法。
 - **「搜索」页在 iOS 27 上没有输入框**。树里导航栏只有「范围」「漫画源」两个 picker 与标题,内容区只有「最近搜索」,没有任何可输入的元素——`.searchable` 在这个布局下没有画出输入框,用户无从输入关键词。现在改成页面自带的 `TextField`(`search.field`),提交走 `onSubmit`。
