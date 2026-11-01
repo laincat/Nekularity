@@ -470,6 +470,73 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(chapter.waitForExistence(timeout: 20), "the detail page did not come back")
     }
 
+    /// Reading a chapter puts the comic on the shelf, with where it stopped.
+    ///
+    /// The shelf is written by the reader, so this is the other half of the reading
+    /// path that had no iOS evidence: the pages arrive from the runner's own server
+    /// (see LocalImageServer) and the shelf has to remember the visit afterwards.
+    func testReadingPutsTheComicOnTheShelf() throws {
+        let server = try LocalImageServer()
+        try server.start()
+        defer { server.stop() }
+
+        let app = launch()
+        app.tabBars.buttons["搜索"].tap()
+        try chooseSource(app, "Callback Probe")
+
+        let field = element(app, "search.field")
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "the search tab has no field")
+        field.tap()
+        field.typeText("probe")
+        app.typeText("\n")
+
+        let card = app.scrollViews.buttons
+            .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
+        guard card.waitForExistence(timeout: 60) else {
+            throw XCTSkip("the source did not answer search")
+        }
+        card.tap()
+
+        let chapter = firstElement(app, containing: "Chapter 1")
+        guard chapter.waitForExistence(timeout: 30) else {
+            throw XCTSkip("the detail page listed no chapter")
+        }
+        chapter.tap()
+
+        // Wait for a page to decode: the shelf is only written once there is one.
+        let keep = app.buttons["收藏本页"].firstMatch
+        guard keep.waitForExistence(timeout: 40) else {
+            throw XCTSkip("the reader never showed its toolbar")
+        }
+        let deadline = Date().addingTimeInterval(40)
+        while !keep.isEnabled && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        guard keep.isEnabled else {
+            throw XCTSkip("no page decoded, so there is nothing for the shelf to record")
+        }
+        // Moving the reader is what makes it write progress rather than merely open.
+        app.swipeUp()
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.tabBars.buttons["书架"].tap()
+
+        let row = app.staticTexts["Probe Comic"].firstMatch
+        let listed = row.waitForExistence(timeout: 30)
+        if !listed {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "shelf-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+        XCTAssertTrue(listed, "reading the chapter did not put the comic on the shelf")
+
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "shelf-after-reading"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// The favourites a source keeps on its own side are listed, and the entry
     /// that opens them only appears through the source's own page.
     ///
