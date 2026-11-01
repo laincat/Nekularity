@@ -521,7 +521,7 @@ A source may keep its interface text in a `translation` table and write only a k
 Fifteen official sources declare an `account`, in **three** different styles: password, in-page login, and cookie fields. The desktop draws a panel per declaration (the table and measurements are in that repository's `docs/STATUS.md`); iOS has it now too:
 
 - **Kit**: `AccountStyles{password,webview,cookies,logout}` comes from `accountStyles(key:)`, which asks Core once per style with `hasComic` instead of guessing; `accountCookieFields` uses a new Core bridge entry, because the cookie names are **data** that `CallComic` cannot reach; `loginAccount` / `loginWithCookies` / `logoutAccount` run through the existing `CallComic`.
-- **Interface**: the source settings screen grows an 账号 section — account, password, 登录 and 登出 for the password style; one field per declared cookie name plus 校验并保存, letting the source's own `validate` decide; the source's error text is shown as written; a source that only offers in-page login (`nhentai`) says iOS 端暂不支持. A source that needs no account grows no section at all.
+- **Interface**: the source settings screen grows an 账号 section — account, password, 登录 and 登出 for the password style; one field per declared cookie name plus 校验并保存, letting the source's own `validate` decide; the source's error text is shown as written; a source that only offered in-page login (`nhentai`) could only say iOS 端暂不支持 at the time — **that was fixed later**, see the in-page login section below. A source that needs no account grows no section at all.
 
 Core published `8d2e9db` (the `AccountCookieFields` bridge entry) and the pin follows — Core keeps a single-commit history, so an old pin is replaced rather than kept.
 
@@ -542,3 +542,13 @@ The desktop could read a source's category page for a while; iOS could not, beca
 `scripts/check-swift.py` parses all 79 files, and that round also fixed a gate that had been **failing on main all along**: `MagpieUsage` has a property named `each`, which tree-sitter reads as the parameter-pack keyword, so `each = try …` looked like a syntax error. The checker now treats `each` as an identifier (parameter packs do not appear in this codebase), taking the gate from "1 problem" back to "79 files parse".
 
 **Boundary**: `swift build`, the unit tests and an App build have not run on a Mac yet, so this shows the syntax parses and the logic follows Core's contract — not that it compiles. The category page and the random search on a device are unverified.
+
+**In-page login and the source API level: the app could install no official source, and its login buttons did nothing (2026-11-01, pin `9701b58`)**: both were fixed this round, and both were reproduced before being changed.
+
+1. **Source API level**: the client reported its **own** version `0.1.0` as the source API level, while every official source declares `minAppVersion = "1.0.0"` or higher, so Core refused all of them — `js: invalid source: minAppVersion 1.0.0 is required` — and the source list was permanently empty. The desktop client had already separated the two (`internal/sourceapi.Level = 1.6.3`); iOS now does too, with the level in the kit as `SourceAPI.level` and three tests pinning the behaviour: the reported level installs an official source, the app's own version does not, and a source that asks for `9.0.0` is still refused, so the level is a bounded claim rather than a bypass.
+
+2. **In-page login**: `nhentai`, `ehentai`, `ccc`, `mycomic` and `manga_dex` declare `account.loginWithWebview`, whose two callbacks are functions and cannot cross the language boundary, so Core names them with a handle. iOS gains `WebviewLoginSession` (a non-persistent WKWebView, so it cannot see another source's session) and `WebviewLoginView`: after every navigation it asks the source's own `checkStatus(url, title)`, and once that agrees it imports only the **login site's** cookies (starting and finishing host alike) into the source's partition and runs `onLoginSuccess`.
+
+The same round fixed two things beside it: the logout button sat inside the password branch, so a source that only logs in on its page could not log out; and a `type: "callback"` setting said "a source-side action the client does not support", where it now draws the source's own `buttonText` and runs it.
+
+Verification boundary: this Swift code has no compiler on the machine it was written on, so only syntax, Core call names and JSON keys were checked offline; compiling, unit tests and simulator runs happen on the Mac and are recorded separately.

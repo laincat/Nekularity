@@ -470,7 +470,7 @@ Kit 新增 `setFavorite(key:comicID:folder:adding:)`;能力门禁 `scripts/check
 15 个官方源声明了 `account`,而且是**三种**不同方式:账号密码、网页内登录、Cookie 字段。桌面端按声明画面板(见桌面仓库的 `docs/STATUS.md` 表格与实测);iOS 现在也有了:
 
 - **Kit**:`AccountStyles{password,webview,cookies,logout}` 由 `accountStyles(key:)` 用 `hasComic` 逐条探测得出,不做猜测;`accountCookieFields` 走 Core 新加的桥接入口(Cookie 名单是**数据**,`CallComic` 到不了);`loginAccount` / `loginWithCookies` / `logoutAccount` 走现成的 `CallComic`。
-- **界面**:源设置页顶部多一个「账号」区 —— 密码方式给账号/密码/登录/登出,Cookie 方式按声明的字段逐个输入框 + 「校验并保存」,由源自己的 `validate` 判断;源抛出的错误按原文显示;只提供网页内登录的源(`nhentai`)写明「iOS 端暂不支持」。源不需要账号时这一区根本不出现。
+- **界面**:源设置页顶部多一个「账号」区 —— 密码方式给账号/密码/登录/登出,Cookie 方式按声明的字段逐个输入框 + 「校验并保存」,由源自己的 `validate` 判断;源抛出的错误按原文显示;只提供网页内登录的源(`nhentai`)当时只能写明「iOS 端暂不支持」——**这一条后来补上了**,见下面「网页内登录与源 API 级别」一节。源不需要账号时这一区根本不出现。
 
 Core 这轮发布 `8d2e9db`(新增 `AccountCookieFields` 桥接入口),pin 跟到它 —— Core 是单提交历史,旧 pin 会被替换。
 
@@ -491,3 +491,13 @@ Core 侧这轮也发布了 `c22a944`,pin 从 `26dc9a7` 跟上 —— **注意 Co
 `scripts/check-swift.py` 报的 77 个文件全部可解析;同时修掉一个**在 main 上就一直失败**的门禁:`MagpieUsage` 里有个属性叫 `each`,tree-sitter 把它当成参数包关键字,于是 `each = try …` 被读成语法错误。检查器现在把 `each` 按标识符处理(参数包在本仓库没有用到),门禁从「1 个问题」回到「79 个文件全部可解析」。
 
 **边界**:`swift build`、单测与 App 构建都还没在这台 Mac 上跑过,所以这只证明「语法可解析、逻辑已按 Core 契约写好」,不证明编译通过。真机上的分类页、random 搜索也都没有验证证据。
+
+**网页内登录与源 API 级别:iOS 原本既装不上官方源,也点不了网页登录(2026-11-01,pin `9701b58`)**:两件事都在这轮补上,而且都是先复现再改。
+
+1. **源 API 级别**:客户端把**自己的版本** `0.1.0` 当成源 API 级别报给 Core,而所有官方源都声明 `minAppVersion = "1.0.0"` 以上,于是 Core 一律拒绝 —— `js: invalid source: minAppVersion 1.0.0 is required`,源列表永远是空的。桌面端早已把两者分开(`internal/sourceapi.Level = 1.6.3`),iOS 现在也这样:级别放在 Kit 的 `SourceAPI.level`,并有三条单测固定行为 —— 报出的级别能装官方源、应用自身版本不能、要求 `9.0.0` 的源**仍然**被拒(级别是有边界的声明,不是绕过检查)。
+
+2. **网页内登录**:`nhentai`、`ehentai`、`ccc`、`mycomic`、`manga_dex` 声明 `account.loginWithWebview`,两个回调是函数、跨不了语言边界,所以 Core 用 handle 命名它们。iOS 新增 `WebviewLoginSession`(非持久 WKWebView,避免看到别的源的会话)与 `WebviewLoginView`:每次导航后问源自己的 `checkStatus(url, title)`,成功后只把**登录站点自己**的 Cookie(开始页与结束页都算)导入该源分区,再跑 `onLoginSuccess`。
+
+同一轮里还修掉:登出按钮原本嵌在密码方式分支里,`nhentai` 这种纯网页登录源无法登出;`type: "callback"` 的设置项原本显示「源内的操作,客户端暂不支持」,现在会按源给的 `buttonText` 画按钮并真正执行。
+
+验证边界:这些 Swift 代码在本机(Windows)没有编译器,只能离线核对语法、Core 调用名与 JSON 键;编译、单测与模拟器运行由 Mac 侧执行,结果单独记录。
