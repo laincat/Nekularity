@@ -64,6 +64,21 @@ On 2026-10-30 one real run happened on macOS 27 / Xcode 27 / Swift 6.4, with no 
 | Static check (test doubles) | `check-swift.py` checks that `Tests/` doubles conforming to `MagpieRunner.Core` have every method. When the protocol gains one, the gap is silent on Windows and a `swift test` compile error on the Mac — a whole validation round. Verified against a copy with the stub removed: it reports `RefusingCore lacks readPackageArchive` |
 | Browsing | `CoreClient.explorePages` and `explore` cover the four browse kinds (single page with parts, multi-page list, mixed, multi-part page); `BrowseView` switches between browses with chips, pins section headers, pages, and refreshes by pulling |
 
+## All eight cases pass (2026-11-01, tree `38d3822`, Core `d81445f`)
+
+Stage 13: **exit code 0, eight interface cases all PASS, nothing failed and nothing skipped**. This is the first run where the suite passed as a whole, including the two added this round — **two-section browse** (the chip row, the first section's comics, and that switching really changes the list) and **the comment thread** (the entry appears only when the source declares it, and the thread carries its author and body).
+
+```
+check-core-pin: ok (d81445fbcf04)
+swift test: 229 tests / 43 suites passed
+unsigned app build, build-for-testing, simctl install, seed write, test-without-building  all passed
+UI: 8 PASS / 0 FAIL / 0 SKIP
+```
+
+Interface evidence: five captures — browse, the callback dialog, the comment thread, comic details, the web login sheet.
+
+**The line is unchanged**: browse, comments and callback pass against the repository's own test source; the login case only proves the sheet opens, and **no real account was ever submitted**. A device, a real account and background playback still have no evidence.
+
 ## What each of the eight interface cases proves (2026-11-01)
 
 With this many cases, "it ran" is easy to hear as "it is all verified". This table says what each one rests on, and whether it proves the client or a site.

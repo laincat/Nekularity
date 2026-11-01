@@ -64,6 +64,21 @@
 | 静态检查(测试替身) | `check-swift.py` 会核对 `Tests/` 里 conform `MagpieRunner.Core` 的替身是否缺方法。协议新增方法时,这类缺失在 Windows 上是静默的、在 Mac 上是 `swift test` 编译错误 —— 代价是一整轮验证。用删掉 stub 的副本反向验证过,它会准确报出 `RefusingCore lacks readPackageArchive` |
 | 分类浏览 | `CoreClient.explorePages` 与 `explore` 支持四种 browse 类型(单页多分区、多页列表、混合、多分区页);`BrowseView` 用标签切换分类、分区标题吸顶、分页、下拉刷新 |
 
+## 八个用例全绿(2026-11-01,树 `38d3822`,Core `d81445f`)
+
+第十三阶段:**退出码 0,八个 UI 用例全部 PASS,没有失败也没有跳过**。这是这套用例第一次全员通过,包括这一轮新加的**两分区浏览**(标签行、首分区内容、切换后列表真的换)与**评论线程**(入口只在源声明时出现,线程里作者与正文都在)。
+
+```
+check-core-pin: ok (d81445fbcf04)
+swift test: 229 tests / 43 suites passed
+未签名 App 构建、build-for-testing、simctl install、seed 写入、test-without-building  全通过
+UI: 8 PASS / 0 FAIL / 0 SKIP
+```
+
+界面证据:[浏览](见 worker 附件)、callback 对话框、评论线程、漫画详情、网页登录 sheet 五张截图。
+
+**界线不变**:浏览、评论、callback 的通过来自仓库自带的测试源;登录用例只证明 sheet 会打开,**没有提交过真实账号**。真机、真实账号、锁屏后台仍然没有证据。
+
 ## 八个界面用例各自证明什么(2026-11-01)
 
 用例多了以后,「跑过了」很容易被当成「都验证了」。这张表说明每一例到底压在什么上,以及它证明的是客户端还是站点。
