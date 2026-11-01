@@ -113,4 +113,6 @@ PATH="$(dirname $(find /tmp/xcg -name xcodegen -type f | head -1)):$PATH" sh scr
 2. 不能 clone 时用 `scripts/make-payload.sh` 打整包,放到一个 **secret gist**,让验证机 `curl` 取回 —— 不要把几百段 base64 塞进对话,那里的等长改写和段错位很难发现;
 3. 两边都在,就只发 `scripts/make-patch.sh` 生成的补丁。
 
+**种子先对一遍再发**:`sh scripts/check-seed.sh /tmp/seed.json` 会核对种子里 `callback_probe` 的 `body` 与 `UITests/Fixtures/callback_probe.js` 是否一致(忽略换行差异),并校验种子自己的 sha256。种子由桌面的 `cmd/seedgen` 生成,却和代码分成两个文件、两个 md5 发送——曾经出现过种子基于旧夹具、用例跑在昨天的脚本上、失败却指向客户端的情况。
+
 发出去的包里**没有 `.git`**,所以验证机上 `scripts/check-tree.sh` 的 commit 会是 `none`;要对的是 `swift` / `tests` / `suites` / `shape` 四项,不是提交号。取包时先核对 archive md5,不对就停。**发送方用手敲的 md5 会错** —— 用 `scripts/make-transfer.sh OUTDIR FILE…` 生成消息:它把归档、base64 与每个文件的 md5 都从文件本身读出来,再打印成可直接粘贴的块(`GH_CREATE_GIST=1` 时连 gist 和 raw URL 一起给)。**验证一旦拿到代码,gist 立刻删掉**(`gh gist delete <id>`)—— secret gist 不列出,但拿到链接的人就能读,它不是仓库的替代品。包内是仓库本身(`./App`、`./Sources`…),不需要再摊平一层。macOS 的 `base64` 不吃位置参数:`base64 -D -i p.b64 -o p.tar.gz`。若目标机没有 tree-sitter 或只有系统 Python 3.9,**它不再整套跳过**:语法解析需要 parser,其余规则(必须 import 生成的类型、重复用例名、未闭合字符串、未知标识符、谓词写法)都是纯文本判断,所以缺 parser 时降级为「只跑规则」并以 exit 0/1 报告,`verify-ios.sh` 会把这一项标成 `PASS python3 scripts/check-swift.py (rules only: no parser here)`。**不要把这条降级当成完整通过**——它没解析语法;要解析就在那台机器上 `python3 -m pip install tree-sitter tree-sitter-swift`。
