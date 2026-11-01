@@ -140,8 +140,23 @@ struct SourceSettingsView: View {
                 }
             }
         case .action:
-            LabeledContent(model.title(setting), value: "源内的操作，客户端暂不支持")
-                .foregroundStyle(.secondary)
+            // A callback is a function inside the source: the client can only
+            // ask it to run and report what came back.
+            VStack(alignment: .leading, spacing: 4) {
+                LabeledContent(model.title(setting)) {
+                    if model.callbackBusy == setting.key {
+                        ProgressView()
+                    } else {
+                        Button(setting.buttonText.flatMap { $0.isEmpty ? nil : $0 } ?? "执行") {
+                            Task { await model.runCallback(library, key: source.key, setting: setting.key) }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                if let answer = model.callbackAnswers[setting.key], !answer.isEmpty {
+                    Text(answer).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
@@ -178,6 +193,10 @@ final class SettingsModel {
     var accountUser = ""
     var accountPassword = ""
     var accountBusy = false
+    /// The setting whose callback is running, and what each one answered.
+    var callbackBusy: String?
+    var callbackAnswers: [String: String] = [:]
+
     var accountMessage = ""
     /// The source's own login page, when it declares one. Drawn as a sheet so
     /// the user can log in on the site itself.
@@ -294,6 +313,19 @@ extension SettingsModel {
             accountMessage = ok ? "登录：已保存" : "源校验未通过：这组 Cookie 不能用。"
         } catch {
             accountMessage = error.localizedDescription
+        }
+    }
+
+    /// Runs a callback setting and keeps its answer visible next to it.
+    func runCallback(_ library: SourceLibrary, key: String, setting: String) async {
+        guard callbackBusy == nil else { return }
+        callbackBusy = setting
+        defer { callbackBusy = nil }
+        do {
+            let answer = try await library.core.callSettingCallback(key: key, setting: setting)
+            callbackAnswers[setting] = answer.isEmpty ? "已执行" : answer
+        } catch {
+            callbackAnswers[setting] = error.localizedDescription
         }
     }
 

@@ -428,6 +428,9 @@ public struct SourceSetting: Decodable, Sendable, Hashable, Identifiable {
     public var options: [SettingOption]?
     /// A regular expression an input's text must match.
     public var validator: String?
+    /// What a callback setting wants its button to say; empty when the source
+    /// leaves the label to the client.
+    public var buttonText: String?
 
     public var id: String { key }
 

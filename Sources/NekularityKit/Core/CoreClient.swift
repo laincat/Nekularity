@@ -382,6 +382,18 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode(TagAction.self, json)
     }
 
+    /// Runs a setting the source declares as `type: "callback"`.
+    ///
+    /// The callback is a function inside the source, so it cannot be carried
+    /// across: the client names the setting and reports what the source
+    /// answered, which is what such a button exists for.
+    public func callSettingCallback(key: String, setting: String) async throws -> String {
+        let json = try await run { core, id in
+            try Self.call { core.callSettingCallback(id, key: key, settingKey: setting, error: $0) }
+        }
+        return Self.plainText(json)
+    }
+
     /// The login a source declares on its own page, or an empty one when it
     /// logs in another way.
     ///
@@ -632,7 +644,7 @@ public final class CoreClient: @unchecked Sendable {
         return trimmed
     }
 
-    /// Loads one page of a source's ranking page.    /// Loads one page of a source's ranking page. The option comes from
+    /// Loads one page of a source's ranking page. The option comes from
     /// `CategoryPage.ranking`.
     public func rankingComics(key: String, option: String, page: Int) async throws -> ComicPage {
         let out = try await callComic(key: key, path: "categoryComics.ranking.load",

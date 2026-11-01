@@ -44,6 +44,11 @@ need "webview login session" Sources/NekularityKit/Platform/WebviewLoginSession.
 need "webview login sheet" App/WebviewLoginView.swift 'WebviewLoginSession(login: login, key: key,'
 # Logout belongs to every login style, not only the password one.
 need "account logout" App/SourceSettingsView.swift 'if model.account.logout {'
+# A callback setting is a function in the source; the client can only offer its
+# own button text and run it.
+need "setting callback" Sources/NekularityKit/Core/CoreClient.swift 'public func callSettingCallback(key: String, setting: String) async throws -> String'
+need "setting callback button" App/SourceSettingsView.swift 'await model.runCallback(library, key: source.key, setting: setting.key)'
+need "setting button text" Sources/NekularityKit/Core/Models.swift 'public var buttonText: String?'
 # The source's own favorites, in one folder or several.
 need "favorites shape" Sources/NekularityKit/Core/CoreClient.swift 'public func favoritesSupport(key: String) async -> FavoritesSupport'
 need "favorites list" Sources/NekularityKit/Core/CoreClient.swift 'path: "favorites.loadComics"'
