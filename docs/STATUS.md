@@ -12,6 +12,12 @@
 
 ## Mac 上已经跑过的检查
 
+**最新一轮(2026-11-01,树 `7bc5ab4`,Core pin `9701b589`)**:`scripts/verify-ios.sh` **EXIT=0** —— 8 项离线门禁全 PASS、`swift test` **225 tests / 42 suites passed**、`xcodegen generate` PASS、`xcodebuild` 的 iOS 不签名构建 **BUILD SUCCEEDED**;`check-swift.py` 因树机没有 tree-sitter 而 SKIP,UI 测试按约定未跑。传输两侧 md5 都核过,`git rev-parse HEAD` 与声明一致、工作树干净。
+
+这一轮之前,同一个验证器在树 `1d41c57` 上 **FAIL**:`swift test` 在 `WebviewLoginCookieTests.swift:17` 强制解包 `nil` 后 signal 5 崩溃,整个测试 bundle 随之退出,App 构建根本没跑到。原因是夹具用 `HTTPCookie(properties:)!` 造 Cookie,而属性不全时这个初始化器返回 `nil`;`!` 把一条本应失败的用例变成了整包崩溃。改法是补 `.originURL`、把强制解包换成 `#require`,并把「没有 domain 的 Cookie」这一条从 Swift 套件里移除 —— 它在 Apple 平台上根本造不出来,该分支由桌面端 Go 测试覆盖。
+
+**证据边界**:这两轮证明的是编译、单元测试与 App 构建;模拟器交互、真机与真实账号仍未验证。
+
 2026-10-30 在一台 macOS 27 / Xcode 27 / Swift 6.4 的机器上做过一次真实验证,不装任何全局工具:
 
 - Core 从 GitHub 现场编译出 `VeneraCatCore.xcframework`(96M,ios-arm64 / ios-simulator / macos 三个切片),`gofmt`、`go vet`、`go test -race`、`gomobile bind` 全过。

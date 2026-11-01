@@ -12,6 +12,12 @@ Every Kit member the UI calls was checked the same way: `library.comicSources / 
 
 ## What a Mac has already run
 
+**Newest round (2026-11-01, tree `7bc5ab4`, Core pin `9701b589`)**: `scripts/verify-ios.sh` **EXIT=0** — all eight offline gates PASS, `swift test` **225 tests / 42 suites passed**, `xcodegen generate` PASS, and the unsigned iOS `xcodebuild` **BUILD SUCCEEDED**; `check-swift.py` is SKIP because that machine has no tree-sitter, and the UI tests were not run by agreement. Both md5s were checked across the transfer, `git rev-parse HEAD` matched the declared tree and the working copy was clean.
+
+Before that, the same verifier **FAILED** on tree `1d41c57`: `swift test` force-unwrapped `nil` at `WebviewLoginCookieTests.swift:17` and died of signal 5, which took the whole bundle down before the app build was reached. The fixture built cookies with `HTTPCookie(properties:)!`, an initializer that returns `nil` when the properties are incomplete, so one case that should have failed crashed everything instead. The fix adds `.originURL`, replaces the force unwrap with `#require`, and drops the cookie-with-no-domain case from the Swift suite — Apple gives no way to build one there, and the desktop Go test covers that branch.
+
+**Evidence boundary**: these two rounds prove compilation, unit tests and the app build; simulator interaction, devices and real accounts are still unverified.
+
 On 2026-10-30 one real run happened on macOS 27 / Xcode 27 / Swift 6.4, with no global tools installed:
 
 - Core was built from GitHub into `VeneraCatCore.xcframework` (96M, slices for ios-arm64, the simulator and macOS); `gofmt`, `go vet`, `go test -race` and `gomobile bind` all passed.
