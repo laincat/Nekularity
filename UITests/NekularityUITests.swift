@@ -135,7 +135,10 @@ final class NekularityUITests: XCTestCase {
         // not always exposed as a searchField: an element whose placeholder is
         // the prompt works either way. Looking for the prompt rather than the
         // element type is what makes this independent of how the bar is drawn.
-        let prompt = NSPredicate(format: "placeholderValue == %@", "关键词")
+        //
+        // The predicate is built at each call site on purpose: holding it in a
+        // variable and passing it across to `matching` is a Swift 6 isolation
+        // error, because NSPredicate is not Sendable.
         var field = app.searchFields.firstMatch
         if !field.waitForExistence(timeout: 8) {
             for name in ["搜索", "Search"] {
@@ -145,9 +148,10 @@ final class NekularityUITests: XCTestCase {
                     break
                 }
             }
-            field = app.textFields.matching(prompt).firstMatch
+            field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "关键词")).firstMatch
             if !field.exists {
-                field = app.descendants(matching: .any).matching(prompt).firstMatch
+                field = app.descendants(matching: .any)
+                    .matching(NSPredicate(format: "placeholderValue == %@", "关键词")).firstMatch
             }
         }
         guard field.waitForExistence(timeout: 15) else {
