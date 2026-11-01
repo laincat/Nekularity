@@ -104,6 +104,29 @@ public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
         }
     }
 
+    /// The cookies that belong to the login site, out of everything the page set.
+    ///
+    /// The rule is the browser's: a leading dot means the host and its subdomains,
+    /// no dot means that exact host, and a cookie with no domain belongs to the
+    /// page that set it. Anything else was set by a third party the page loaded and
+    /// is not part of a login the source asked for.
+    nonisolated static func cookiesForHosts(_ cookies: [HTTPCookie], hosts: [String]) -> [HTTPCookie] {
+        let wanted = hosts.map { $0.lowercased() }.filter { !$0.isEmpty }
+        guard !wanted.isEmpty else { return [] }
+        return cookies.filter { cookie in
+            let domain = cookie.domain.lowercased().trimmingCharacters(in: .whitespaces)
+            if domain.isEmpty { return true }
+            for host in wanted {
+                if domain.hasPrefix(".") {
+                    if host == String(domain.dropFirst()) || host.hasSuffix(domain) { return true }
+                } else if host == domain {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
     /// Moves the login site's cookies into the source's partition, which is what
     /// every later request reads.
     ///
@@ -122,18 +145,7 @@ public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
         if let done = webView.url?.host()?.lowercased(), !hosts.contains(done) {
             hosts.append(done)
         }
-        let mine = all.filter { cookie in
-            let domain = cookie.domain.lowercased().trimmingCharacters(in: .whitespaces)
-            if domain.isEmpty { return true }
-            for host in hosts {
-                if domain.hasPrefix(".") {
-                    if host == String(domain.dropFirst()) || host.hasSuffix(domain) { return true }
-                } else if host == domain {
-                    return true
-                }
-            }
-            return false
-        }
+        let mine = Self.cookiesForHosts(all, hosts: hosts)
         guard !mine.isEmpty else {
             throw CoreError("the login page set no cookies to keep")
         }

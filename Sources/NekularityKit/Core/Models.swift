@@ -185,8 +185,9 @@ public struct AccountStyles: Codable, Sendable, Hashable {
     }
 
     public var needsAccount: Bool { password || webview || cookies }
-    /// True when there is nothing this client can draw: an in-page login needs a
-    /// browser the client does not host.
+    /// True when the source logs in only on its own page, with no form this
+    /// client could draw instead. The page is still usable — `WebviewLoginSession`
+    /// runs it — so a caller uses this to explain the flow, not to refuse it.
     public var onlyInPage: Bool { webview && !password && !cookies }
 }
 
