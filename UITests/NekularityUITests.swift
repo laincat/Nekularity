@@ -508,8 +508,14 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(choicesShown, "the category page listed no part values")
         XCTAssertTrue(comicShown, "the category page listed no comics")
 
-        // Picking another value has to reload the list rather than only mark itself.
+        // Picking another value has to mark itself as chosen and reload the list.
+        // Waiting on the comic alone would pass instantly, since it is already on
+        // screen; the chip's selected state is the part that has to change.
         choice.tap()
+        let chosen = NSPredicate(format: "isSelected == true")
+        let expectation = XCTNSPredicateExpectation(predicate: chosen, object: choice)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 30), .completed,
+                       "the chosen value did not become the selected one")
         XCTAssertTrue(app.staticTexts["Probe Comic"].firstMatch.waitForExistence(timeout: 30),
                       "choosing another value emptied the list")
 
