@@ -112,7 +112,12 @@ struct SourceLogView: View {
         lines.map { line in
             let key = line.key.isEmpty ? "(app)" : line.key
             let title = line.title.isEmpty ? "JS" : line.title
-            let body = line.content.replacingOccurrences(of: "\n", with: " ⏎ ")
+            // A source may log CRLF; replacing only \n would leave the \r behind
+            // as an invisible character in the copied text. The desktop client
+            // folds both, and the two panels should read the same.
+            let body = line.content
+                .replacingOccurrences(of: "\r\n", with: " ⏎ ")
+                .replacingOccurrences(of: "\n", with: " ⏎ ")
             return "\(stamp(line.time))  \(key)  \(title): \(body)"
         }.joined(separator: "\n")
     }
