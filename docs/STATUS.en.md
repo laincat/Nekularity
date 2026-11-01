@@ -79,7 +79,7 @@ Interface evidence: five captures — browse, the callback dialog, the comment t
 
 **The line is unchanged**: browse, comments and callback pass against the repository's own test source; the login case only proves the sheet opens, and **no real account was ever submitted**. A device, a real account and background playback still have no evidence.
 
-## What each of the eight interface cases proves (2026-11-01)
+## What each of the nine interface cases proves (2026-11-01)
 
 With this many cases, "it ran" is easy to hear as "it is all verified". This table says what each one rests on, and whether it proves the client or a site.
 
@@ -93,6 +93,7 @@ With this many cases, "it ran" is easy to hear as "it is all verified". This tab
 | `testTagTapOpensTheSourcesRule` | a tag tap follows the source's rule rather than a guess by the client | the test source |
 | `testBrowseLoadsSections` | the section chips, the first section's comics, and that switching changes the list | the test source (two sections) |
 | `testCommentsShowTheSourcesThread` | the comments entry appears only when the source declares it, and the thread shows its author and body | the test source |
+| `testSearchHistorySurvivesRelaunch` | a searched word is still there after the app is closed and opened again (writing and reading that file back is the app's job, and a unit test cannot show it) | the test source |
 
 **Not one of them uses a real site.** They prove the client presents what a source declares; whether real sites search, log in and browse is what the desktop's live sweep and live tests are for. A device, a real account and background playback still have no evidence at all.
 
