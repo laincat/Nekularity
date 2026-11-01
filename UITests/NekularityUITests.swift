@@ -143,7 +143,16 @@ final class NekularityUITests: XCTestCase {
             shot.name = "callback-dialog"
             shot.lifetime = .keepAlways
             add(shot)
-            app.sheets.firstMatch.buttons.element(boundBy: 0).tap()
+            // The dialog is not an `app.sheets` element here, so asking for one
+            // matched nothing and the case failed with a dialog on screen. Press
+            // the action the source named, or the first button in that dialog's own
+            // navigation bar.
+            let ok = app.buttons["OK"].firstMatch
+            if ok.exists {
+                ok.tap()
+            } else {
+                app.navigationBars["Probe Result"].buttons.element(boundBy: 0).tap()
+            }
         }
 
         // Once the dialog is answered the call returns, and the screen says so.
@@ -174,8 +183,7 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 20), "the search tab has no field")
         field.tap()
         field.typeText("probe")
-        app.typeText("
-")
+        app.typeText("\n")
 
         // Results are cards in a grid, not rows in a list: the link is a button
         // whose label carries the comic's title.
@@ -233,11 +241,21 @@ final class NekularityUITests: XCTestCase {
         // the history section, so counting cells by index is not stable.
         // The cards are buttons; a source that draws a plain list still gives
         // cells, so both are tried rather than assuming one layout.
-        var firstResult = app.buttons.matching(NSPredicate(format: "label.length > 4")).firstMatch
-        if !firstResult.waitForExistence(timeout: 60) {
-            firstResult = app.cells.matching(NSPredicate(format: "label.length > 0")).firstMatch
+        // Counting characters inside an NSPredicate is rejected by XCTest
+        // (`XCTElementQueryInvalidPredicate`), so the first labelled element is
+        // chosen here instead. Cards are buttons; a source that draws a list still
+        // gives cells, so both are tried.
+        var firstResult: XCUIElement?
+        let deadline = Date().addingTimeInterval(90)
+        while Date() < deadline {
+            firstResult = app.buttons.allElementsBoundByIndex.first { $0.label.count > 4 }
+            if firstResult == nil {
+                firstResult = app.cells.allElementsBoundByIndex.first { !$0.label.isEmpty }
+            }
+            if firstResult != nil { break }
+            Thread.sleep(forTimeInterval: 1)
         }
-        guard firstResult.waitForExistence(timeout: 30) else {
+        guard let firstResult else {
             throw XCTSkip("the source returned no results: network or site limit")
         }
         firstResult.tap()

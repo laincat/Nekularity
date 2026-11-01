@@ -269,6 +269,45 @@ def stored_predicates(root: pathlib.Path, files: list[pathlib.Path]) -> list[tup
                 problems.append((str(path.relative_to(root)), f"stores NSPredicate {name} and passes it to matching"))
     return problems
 
+
+def unterminated_strings(root: pathlib.Path, files: list[pathlib.Path]) -> list[tuple[str, str]]:
+    """A "..." literal that continues past the end of its line.
+
+    Swift has no multi-line form with single quotes, so this is a compile error —
+    but the parser used here recovers instead of failing, and the Mac is the only
+    place it would otherwise be noticed. It happens when a newline is written where
+    an escaped \n was meant.
+    """
+    problems: list[tuple[str, str]] = []
+    for path in files:
+        in_block = False
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if '"""' in line:
+                # An odd count opens or closes a multi-line literal.
+                if line.count('"""') % 2 == 1:
+                    in_block = not in_block
+                continue
+            if in_block:
+                continue
+            # Prose in a comment may quote a word; that is not a literal.
+            stripped = line.lstrip()
+            if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("/*"):
+                continue
+            quotes = 0
+            escaped = False
+            for ch in line:
+                if escaped:
+                    escaped = False
+                    continue
+                if ch == "\\":
+                    escaped = True
+                    continue
+                if ch == '"':
+                    quotes += 1
+            if quotes % 2 == 1:
+                problems.append((str(path.relative_to(root)), f"line {number} ends inside a string literal"))
+    return problems
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quiet", action="store_true", help="only print the summary")
@@ -314,6 +353,10 @@ def main() -> int:
     for rel, detail in duplicate_test_names(root, files):
         failed += 1
         print(f"{rel}: {detail} is declared twice")
+
+    for rel, detail in unterminated_strings(root, files):
+        failed += 1
+        print(f"{rel}: {detail}")
 
     for rel, detail in stored_predicates(root, files):
         failed += 1
