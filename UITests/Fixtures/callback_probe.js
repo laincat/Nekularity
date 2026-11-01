@@ -60,5 +60,19 @@ class CallbackProbe extends ComicSource {
         }),
         onClickTag: (namespace, tag) => ({action: "search", keyword: tag}),
         loadEp: async () => ({images: []}),
+        // A thread, so the comments screen can be checked without a site. Real
+        // sources declare these on the comic object too, under the same names.
+        loadComments: async (comicId, subId, page, replyTo) => ({
+            comments: [{
+                id: "c1",
+                userName: "probe_user",
+                content: replyTo === null ? "Probe comment body" : "Probe reply body",
+                time: "2026-01-01",
+                replyCount: 1,
+            }],
+            maxPage: 1,
+        }),
+        sendComment: async () => true,
+        likeComment: async () => true,
     }
 }

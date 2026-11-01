@@ -317,6 +317,67 @@ final class NekularityUITests: XCTestCase {
         add(shot)
     }
 
+    /// A source that keeps comments shows its thread, and the thread is the
+    /// source's own text rather than a placeholder.
+    ///
+    /// The desktop client has this pinned against real sources; on iOS nothing had
+    /// ever opened the screen, so this case uses the repository's own source, which
+    /// now answers `loadComments`.
+    func testCommentsShowTheSourcesThread() throws {
+        let app = launch()
+        app.tabBars.buttons["搜索"].tap()
+        try chooseSource(app, "Callback Probe")
+
+        let field = element(app, "search.field")
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "the search tab has no field")
+        field.tap()
+        field.typeText("probe")
+        app.typeText("\n")
+
+        let card = app.scrollViews.buttons
+            .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
+        guard card.waitForExistence(timeout: 60) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "comments-search-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            throw XCTSkip("the source returned no results: it did not answer search")
+        }
+        card.tap()
+
+        // The entry is only drawn when the source declares comments.
+        let entry = element(app, "detail.comments")
+        guard entry.waitForExistence(timeout: 30) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "comments-entry-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("a source that keeps comments offered no comments entry")
+            return
+        }
+        entry.tap()
+
+        // The author and the body both have to arrive: a thread that opened on an
+        // empty page would still render the entry.
+        let author = app.staticTexts["probe_user"].firstMatch
+        let opened = author.waitForExistence(timeout: 30)
+        let body = app.staticTexts["Probe comment body"].firstMatch
+        let bodyShown = body.waitForExistence(timeout: 30)
+        if !(opened && bodyShown) {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "comments-thread-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+        XCTAssertTrue(opened, "the thread did not show the comment's author")
+        XCTAssertTrue(bodyShown, "the thread did not show the comment's body")
+
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "comments-thread"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// The browse tab draws the sections a source declares.
     ///
     /// This used to look for a 分类 entry, which only a source with categories
