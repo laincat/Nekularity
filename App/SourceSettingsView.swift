@@ -78,20 +78,21 @@ struct SourceSettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     SecureField("密码", text: $model.accountPassword)
-                    HStack {
-                        Button("登录") {
-                            Task { await model.login(library, key: source.key) }
-                        }
-                        .disabled(model.accountBusy || model.accountUser.isEmpty || model.accountPassword.isEmpty)
-                        if model.account.logout {
-                            Button("登出") {
-                                Task { await model.logout(library, key: source.key) }
-                            }
-                            .disabled(model.accountBusy)
-                        }
-                        if model.accountBusy { ProgressView() }
+                    Button("登录") {
+                        Task { await model.login(library, key: source.key) }
                     }
+                    .disabled(model.accountBusy || model.accountUser.isEmpty || model.accountPassword.isEmpty)
                 }
+                // Logout belongs to every login style: a source that logs in
+                // with a browser page or pasted cookies declares it too, and
+                // hiding it left no way out.
+                if model.account.logout {
+                    Button("登出", role: .destructive) {
+                        Task { await model.logout(library, key: source.key) }
+                    }
+                    .disabled(model.accountBusy)
+                }
+                if model.accountBusy { ProgressView() }
                 if !model.accountMessage.isEmpty {
                     Text(model.accountMessage).font(.footnote)
                 }

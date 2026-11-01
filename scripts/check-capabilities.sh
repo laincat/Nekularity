@@ -42,6 +42,8 @@ need "webview login" Sources/NekularityKit/Core/CoreClient.swift 'public func we
 need "webview login status" Sources/NekularityKit/Core/CoreClient.swift 'public func webviewStatus(key: String, handle: String,'
 need "webview login session" Sources/NekularityKit/Platform/WebviewLoginSession.swift 'public final class WebviewLoginSession: NSObject, WKNavigationDelegate'
 need "webview login sheet" App/WebviewLoginView.swift 'WebviewLoginSession(login: login, key: key,'
+# Logout belongs to every login style, not only the password one.
+need "account logout" App/SourceSettingsView.swift 'if model.account.logout {'
 # The source's own favorites, in one folder or several.
 need "favorites shape" Sources/NekularityKit/Core/CoreClient.swift 'public func favoritesSupport(key: String) async -> FavoritesSupport'
 need "favorites list" Sources/NekularityKit/Core/CoreClient.swift 'path: "favorites.loadComics"'
