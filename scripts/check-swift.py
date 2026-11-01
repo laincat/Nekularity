@@ -325,6 +325,31 @@ def element_query_predicates(root: pathlib.Path, files: list[pathlib.Path]) -> l
                              f"line {number}: 'label.length' in a query predicate is rejected by XCTest"))
     return problems
 
+
+def unknown_identifiers(root: pathlib.Path, files: list[pathlib.Path]) -> list[tuple[str, str]]:
+    """An identifier the interface tests ask for that nothing in the app creates.
+
+    The tests reach controls by identifier, so a typo is not a compile error — it is
+    a case that waits out its timeout and reports "missing", which reads like a
+    client fault. Only literals inside a namespace the app actually uses are
+    checked, so an email or a URL in a test is not mistaken for a tag.
+    """
+    app_text = "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*.swift")
+                         if p.relative_to(root).parts[0] in ("App", "Sources"))
+    namespaces = set(re.findall(r'"([a-z][A-Za-z0-9_]*)\.', app_text))
+    problems: list[tuple[str, str]] = []
+    for path in files:
+        if "UITests" not in path.relative_to(root).parts:
+            continue
+        for literal in sorted(set(re.findall(r'"([a-z][\w.]*\.[\w.]+)"', path.read_text(encoding="utf-8")))):
+            namespace, _, _ = literal.partition(".")
+            if namespace + "." not in {n + "." for n in namespaces}:
+                continue
+            prefix = literal.rsplit(".", 1)[0] + "."
+            if prefix not in app_text and literal not in app_text:
+                problems.append((str(path.relative_to(root)), f"asks for {literal!r}, which no identifier in App or Sources creates"))
+    return problems
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quiet", action="store_true", help="only print the summary")
@@ -372,6 +397,10 @@ def main() -> int:
         print(f"{rel}: {detail} is declared twice")
 
     for rel, detail in unterminated_strings(root, files):
+        failed += 1
+        print(f"{rel}: {detail}")
+
+    for rel, detail in unknown_identifiers(root, files):
         failed += 1
         print(f"{rel}: {detail}")
 
