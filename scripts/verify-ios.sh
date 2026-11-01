@@ -224,6 +224,9 @@ fi
 # building. Without NK_UI_SEED the tests still run and skip the checks that need a
 # source, which is enough to catch a missing tab.
 #
+# NK_UI_SEED_REPLACE=1 lets a run replace a device store that holds other sources;
+# without it a differing seed is refused, which is the safe default.
+#
 # Off by default: a simulator run takes ten minutes and can hang, while the checks
 # above are the ones that answer "does it build and does it pass". Ask for it with
 # NK_UI_TESTS=1.
@@ -258,8 +261,13 @@ except (ValueError, KeyError):
 			if [ -n "${app:-}" ] && xcrun simctl install "$device" "$app" >>"$ui/sim-boot.log" 2>&1; then
 				pass "xcrun simctl install ($device)" "$ui/sim-boot.log"
 				if [ -n "${NK_UI_SEED:-}" ]; then
-					# The store is the client's own file, written before launch.
-					if sh scripts/seed-simulator.sh "$NK_UI_SEED" com.laincat.nekularity "$device" >"$ui/seed.log" 2>&1; then
+					# The store is the client's own file, written before launch. A device
+					# that already holds an older seed refuses a different one on
+					# purpose; NK_UI_SEED_REPLACE=1 says this run may overwrite it, which
+					# is what changing the seed content needs.
+					seedArgs=""
+					if [ "${NK_UI_SEED_REPLACE:-0}" = "1" ]; then seedArgs="--replace"; fi
+					if sh scripts/seed-simulator.sh "$NK_UI_SEED" com.laincat.nekularity "$device" $seedArgs >"$ui/seed.log" 2>&1; then
 						pass "scripts/seed-simulator.sh" "$ui/seed.log"
 					else
 						fail "scripts/seed-simulator.sh" "$ui/seed.log"
