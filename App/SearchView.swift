@@ -10,6 +10,8 @@ struct SearchView: View {
     @State private var query = ""
     @Environment(SearchHistoryStore.self) private var searches
     @State private var model = SearchModel()
+    /// A pasted link one of the sources recognised: the comic to open.
+    @State private var opened: ComicRoute?
 
     private var sources: [PluginRecord] { library.comicSources.filter(\.enabled) }
 
@@ -28,6 +30,7 @@ struct SearchView: View {
             }
             .navigationTitle("搜索")
             .navigationDestination(for: ComicRoute.self) { ComicDetailView(route: $0) }
+            .navigationDestination(item: $opened) { ComicDetailView(route: $0) }
             .searchable(text: $query, prompt: "关键词")
             .onSubmit(of: .search) { start() }
             .toolbar {
@@ -186,15 +189,30 @@ struct SearchView: View {
     private func start() {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return }
+        // A pasted address is not a keyword: the source that owns the link can
+        // name the comic, and searching for the URL finds nothing. Anything that
+        // is not a link — or that no source claims — is searched as before.
+        guard !LinkDetection.looksLikeLink(q) else {
+            Task {
+                if let target = try? await library.core.openLink(q), !target.isEmpty {
+                    opened = ComicRoute(source: target.key, comic: Comic(id: target.id, title: ""))
+                    return
+                }
+                await search(q)
+            }
+            return
+        }
+        Task { await search(q) }
+    }
+
+    private func search(_ q: String) async {
         let keys = scope == .current ? [sourceKey].filter { !$0.isEmpty } : sources.map(\.key)
         guard !keys.isEmpty else { return }
         searches.add(q)
         let chosen = scope
         let only = keys.first ?? ""
-        Task {
-            if chosen == .current { await model.prepare(library.core, source: only) }
-            await model.search(library.core, sources: keys, keyword: q, scope: chosen)
-        }
+        if chosen == .current { await model.prepare(library.core, source: only) }
+        await model.search(library.core, sources: keys, keyword: q, scope: chosen)
     }
 }
 

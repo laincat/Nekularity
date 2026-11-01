@@ -170,3 +170,25 @@ final class DetailsSubIDTests: XCTestCase {
         XCTAssertNil(none.subId)
     }
 }
+
+/// A pasted address: the kit decodes what Core recognised, and the search box
+/// decides what counts as an address without spending a source call on a dot.
+final class LinkTargetTests: XCTestCase {
+    func testDecodesTarget() throws {
+        let hit = try OrderedJSONDecoder.decode(LinkTarget.self, from: #"{"key":"nhentai","id":"691529"}"#)
+        XCTAssertFalse(hit.isEmpty)
+        let miss = try OrderedJSONDecoder.decode(LinkTarget.self, from: #"{"key":"","id":""}"#)
+        XCTAssertTrue(miss.isEmpty)
+    }
+
+    func testLooksLikeLink() {
+        for q in ["https://nhentai.net/g/691529/", "nhentai.net/g/1", "www.a.example"] {
+            XCTAssertTrue(LinkDetection.looksLikeLink(q), q)
+        }
+        // A dot alone is not an address: a version number and a keyword must stay
+        // keywords, or every search spends a round of source calls.
+        for q in ["海贼王", "one piece", "12.5", "v1.2", ""] {
+            XCTAssertFalse(LinkDetection.looksLikeLink(q), q)
+        }
+    }
+}

@@ -239,6 +239,18 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## iOS 也能打开粘贴的链接了(2026-11-01,pin `c414709`)
+
+上一轮只做了桌面端。这轮把同一条能力带给手机:
+
+- **Core**:`LinkDomains` / `LinkToID` / `OpenLink`。`comic.link` 是对象,用 `Runtime.Value` 读属性 —— 当函数调用只会得到「source does not define this function」。没有任何源认得该地址时返回空 target,**不是错误**,客户端据此回退成关键词搜索。
+- **Kit**:`openLink(_:)`、`linkDomains(key:)`、`LinkTarget`;`looksLikeLink` 放进 Kit 的 `LinkDetection`,因为它是纯逻辑、可测,而放在 App target 里测试根本看不到。
+- **界面**:搜索提交时先判地址:像地址且被某个源认得 → **直接打开那部作品**;否则照常搜索。`12.5`、`v1.2` 这类带点的关键词不会被误判成地址,否则每次搜索都白跑一轮源调用。
+
+键核对新增 `LinkTarget`(现 14 个 payload)。
+
+**未验证**:iOS 仍是语法、调用名与键核对;没有 Mac 编译与真机。
+
 ## iOS 标签可点了(2026-11-01,pin `0c721f3`)
 
 上一轮记的缺口在这轮补上:详情页的标签不再是纯文本。

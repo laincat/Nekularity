@@ -351,6 +351,27 @@ public final class CoreClient: @unchecked Sendable {
         return data
     }
 
+    /// The hosts a source claims for its own links, e.g. ["nhentai.net"].
+    public func linkDomains(key: String) async throws -> [String] {
+        let json = try await run(cancellable: false) { core, _ in
+            try Self.call { core.linkDomains(key, error: $0) }
+        }
+        return try Self.decode([String].self, json)
+    }
+
+    /// Asks every installed source that claims the address's host whether it is
+    /// one of its own comics. An empty target means none did, and the caller
+    /// should search for the text as a keyword instead.
+    ///
+    /// Pasting a link is what a reader does when an address arrives in a chat,
+    /// and searching for the URL itself finds nothing.
+    public func openLink(_ raw: String) async throws -> LinkTarget {
+        let json = try await run { core, id in
+            try Self.call { core.openLink(id, raw: raw, error: $0) }
+        }
+        return try Self.decode(LinkTarget.self, json)
+    }
+
     /// What the source means by tapping one of its tags. A source without
     /// `onClickTag` answers an empty action rather than an error: having no
     /// opinion is not a failure.

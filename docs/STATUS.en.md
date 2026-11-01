@@ -290,6 +290,18 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## iOS opens a pasted link too (2026-11-01, pin `c414709`)
+
+The previous round was the desktop only. This one brings the same ability to the phone:
+
+- **Core**: `LinkDomains`, `LinkToID` and `OpenLink`. `comic.link` is an object, so it is read with `Runtime.Value` — calling it only answers "source does not define this function". When no source claims the address the target comes back empty, **which is not an error**, and the client falls back to a keyword search.
+- **Kit**: `openLink(_:)`, `linkDomains(key:)` and `LinkTarget`; `looksLikeLink` lives in the kit's `LinkDetection` because it is pure logic worth testing, and a copy inside the app target is invisible to the tests.
+- **Interface**: a search submission checks for an address first: recognised by a source, it **opens the comic**; otherwise it searches as before. Keywords with a dot — `12.5`, `v1.2` — are not mistaken for addresses, or every search would spend a round of source calls.
+
+The key gate now compares `LinkTarget` (fourteen payloads).
+
+**Not verified**: iOS is still syntax, call-name and key checks; no Mac build, no device.
+
 ## Tags are tappable on iOS now (2026-11-01, pin `0c721f3`)
 
 The gap recorded above is closed: a tag in the details view is no longer plain text.

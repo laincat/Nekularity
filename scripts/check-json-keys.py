@@ -42,6 +42,8 @@ TYPES: list[tuple[str, str]] = [
     ("LogEntry", "SourceLogEntry"),
     # The thread the phone draws: a renamed field there shows an empty comment.
     ("TagAction", "TagAction"),
+    # A pasted link: a renamed field means the comic never opens.
+    ("LinkTarget", "LinkTarget"),
     ("ComicComment", "ComicComment"),
     ("CommentSupport", "CommentSupport"),
     ("Plan", "BackupPlan"),

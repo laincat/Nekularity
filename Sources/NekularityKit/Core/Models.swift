@@ -299,6 +299,20 @@ public struct ComicComment: Decodable, Sendable, Hashable, Identifiable {
     }
 }
 
+/// The source and comic a pasted address belongs to. Empty fields when no
+/// source recognises the link, which is an ordinary "no".
+public struct LinkTarget: Decodable, Sendable, Hashable {
+    public var key: String
+    public var id: String
+
+    public var isEmpty: Bool { key.isEmpty || id.isEmpty }
+
+    public init(key: String, id: String) {
+        self.key = key
+        self.id = id
+    }
+}
+
 /// What a source means by tapping one of its own tags.
 ///
 /// The meaning belongs to the source: copy_manga turns an author into a search
@@ -410,7 +424,10 @@ public struct Comic: Decodable, Sendable, Hashable, Identifiable {
 
     enum CodingKeys: String, CodingKey { case id, title, subtitle, subTitle, cover, tags, description, favoriteId }
 
-    public init(id: String, title: String, subtitle: String? = nil, cover: String? = nil, tags: [String] = [], description: String? = nil, favoriteId: String? = nil) {
+    /// A comic the client knows by id only — a pasted link names an id and
+    /// nothing else, and the details screen fills the rest in.
+    public init(id: String, title: String = "", subtitle: String? = nil, cover: String? = nil,
+                tags: [String] = [], description: String? = nil, favoriteId: String? = nil) {
         self.id = id; self.title = title; self.subtitle = subtitle; self.cover = cover; self.tags = tags
         self.description = description; self.favoriteId = favoriteId
     }
