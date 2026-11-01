@@ -79,6 +79,27 @@ UI: 8 PASS / 0 FAIL / 0 SKIP
 
 **界线不变**:浏览、评论、callback 的通过来自仓库自带的测试源;登录用例只证明 sheet 会打开,**没有提交过真实账号**。真机、真实账号、锁屏后台仍然没有证据。
 
+## 降级在验证机上实测生效(2026-11-01,树 `b5ec30b`)
+
+上一节只是本地用 `--no-parser` 模拟的。这一轮在 Mac 上真跑了一遍:
+
+```text
+check-swift: tree-sitter is not installed, so files are not parsed for syntax; the rule checks still run.
+  python3 -m pip install tree-sitter tree-sitter-swift
+check-swift: 95 files checked by the rules only
+退出码 0
+
+check-docs: ok
+退出码 0
+
+python3 -c 'import tree_sitter, tree_sitter_swift'
+退出码 1(ModuleNotFoundError: No module named 'tree_sitter')
+```
+
+**边界仍然要说清**:这台机器上**规则跑了,语法解析没跑**。语法错误由那台机器的真编译器(`swift build` / `xcodebuild`)负责,所以并没有留下缺口;要让解析也跑起来,需要在验证机上装 tree-sitter——那是环境选择,不是代码问题。
+
+从下一轮起,`verify-ios.sh` 里这一项会显示 `PASS python3 scripts/check-swift.py (rules only: no parser here)`,不再是 SKIP。
+
 ## `check-swift.py` 在 Mac 上不再整套跳过(2026-11-01)
 
 Mac worker 的门禁每次都有一个 SKIP:`check-swift.py` 因为那台机器没有 Python 的 tree-sitter 而退出 3。**恰好是最能编译的机器不跑这条检查。**

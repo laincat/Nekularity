@@ -79,6 +79,27 @@ Interface evidence: five captures — browse, the callback dialog, the comment t
 
 **The line is unchanged**: browse, comments and callback pass against the repository's own test source; the login case only proves the sheet opens, and **no real account was ever submitted**. A device, a real account and background playback still have no evidence.
 
+## The downgrade was measured on the verification machine (2026-11-01, tree `b5ec30b`)
+
+The section above was only simulated locally with `--no-parser`. This round ran it on the Mac itself:
+
+```text
+check-swift: tree-sitter is not installed, so files are not parsed for syntax; the rule checks still run.
+  python3 -m pip install tree-sitter tree-sitter-swift
+check-swift: 95 files checked by the rules only
+exit 0
+
+check-docs: ok
+exit 0
+
+python3 -c 'import tree_sitter, tree_sitter_swift'
+exit 1 (ModuleNotFoundError: No module named 'tree_sitter')
+```
+
+**The boundary still needs saying**: on that machine **the rules ran and the syntax parse did not**. Syntax errors are caught there by the real compiler (`swift build` / `xcodebuild`), so nothing is left uncovered; to parse as well, install tree-sitter on that machine — an environment choice, not a code problem.
+
+From the next round `verify-ios.sh` shows `PASS python3 scripts/check-swift.py (rules only: no parser here)` for that row instead of a SKIP.
+
 ## `check-swift.py` no longer skips on the Mac (2026-11-01)
 
 Every gate run on the Mac carried one SKIP: `check-swift.py` exited 3 because that machine has no Python tree-sitter. That left the check not running on **the one machine that can actually compile the tree**.
