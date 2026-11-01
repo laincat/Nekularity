@@ -93,9 +93,10 @@ The same round published Core as the single commit `d81445f` and moved both pins
 | The app builds | A Mac run | Unsigned `xcodebuild build` and `build-for-testing` both succeeded |
 | The seed reaches the device | A Mac run | 127,249 bytes written, the device file md5 matches the seed, four records parse |
 | Tabs, seeded sources, login sheet, browse screen | Simulator interaction | UI cases passed, with captures and a recording |
-| The search field exists | **Fixed, unverified** | The accessibility tree proved there was no field; the new one has not run anywhere yet |
-| The callback button can be pressed | **Fixed, unverified** | The tree proved the button existed but took no press; the `HStack` row has not run yet |
-| Tags can be tapped | **Fixed, unverified** | Same container problem; a new offline case is waiting to run |
+| The search field works | **Verified (simulator)** | `.searchable` drew no field here at all, which the tree proved; the screen's own field takes a query and the case walks through to a detail page |
+| The callback button can be pressed | **Verified (simulator)** | The button was visible with a hit area that took no press; after the `HStack` row both the dialog and the inline answer `ran` were observed |
+| Tags can be tapped | **Verified (simulator)** | The other place the same container swallowed presses; tapping `probe` produced `callback_probe · probe` |
+| Browse sections | **Fixed, awaiting a run** | The case used to skip because it inherited a source with no categories; each case now names its source and the Probe source has an `explore` section |
 | Devices, real accounts, background lock | Nothing | No evidence at all |
 
 ## Not verified
