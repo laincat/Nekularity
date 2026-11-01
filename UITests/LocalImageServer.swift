@@ -12,7 +12,12 @@ import UIKit
 /// It answers every GET with the same small PNG. Nothing about it is meant to be
 /// general — one image, one port, one connection at a time is what the reader case
 /// needs.
-final class LocalImageServer {
+///
+/// `@unchecked Sendable` because every stored property is a `let` and the only
+/// mutable state lives in `Signal`, which carries its own lock. The project builds
+/// with complete concurrency checking, and `NWListener`'s handlers are `@Sendable`,
+/// so the alternative would be to hand the framework a fresh object per call.
+final class LocalImageServer: @unchecked Sendable {
     static let port: UInt16 = 18731
 
     /// Where the fixture's chapter points: `http://127.0.0.1:18731/page.png`.
@@ -49,28 +54,26 @@ final class LocalImageServer {
     /// Starts listening and returns once the port is bound, so the app never
     /// launches against a server that is not there yet.
     func start(timeout: TimeInterval = 10) throws {
-        let ready = DispatchSemaphore(value: 0)
-        var failure: Error?
+        let signal = Signal()
         listener.stateUpdateHandler = { state in
             switch state {
             case .ready:
-                ready.signal()
+                signal.finish()
             case .failed(let error):
-                failure = error
-                ready.signal()
+                signal.finish(error)
             default:
                 break
             }
         }
-        listener.newConnectionHandler = { [weak self] connection in
-            self?.serve(connection)
+        listener.newConnectionHandler = { [self] connection in
+            serve(connection)
         }
         listener.start(queue: queue)
-        if ready.wait(timeout: .now() + timeout) == .timedOut {
+        if signal.semaphore.wait(timeout: .now() + timeout) == .timedOut {
             throw NSError(domain: "LocalImageServer", code: 3,
                           userInfo: [NSLocalizedDescriptionKey: "the listener was not ready in time"])
         }
-        if let failure {
+        if let failure = signal.failure {
             throw failure
         }
     }
@@ -85,17 +88,36 @@ final class LocalImageServer {
         connection.start(queue: queue)
         // The request is read only to know the client has finished sending; the
         // answer is the same whatever was asked for.
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] _, _, _, _ in
-            guard let self else { return }
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [self] _, _, _, _ in
             var response = Data()
             response.append(Data("HTTP/1.1 200 OK\r\n".utf8))
             response.append(Data("Content-Type: image/png\r\n".utf8))
-            response.append(Data("Content-Length: \(self.png.count)\r\n".utf8))
+            response.append(Data("Content-Length: \(png.count)\r\n".utf8))
             response.append(Data("Connection: close\r\n\r\n".utf8))
-            response.append(self.png)
+            response.append(png)
             connection.send(content: response, completion: .contentProcessed { _ in
                 connection.cancel()
             })
         }
+    }
+}
+
+/// One start-or-fail outcome from an `NWListener`, carried across the handler.
+private final class Signal: @unchecked Sendable {
+    let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var stored: Error?
+
+    var failure: Error? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+
+    func finish(_ error: Error? = nil) {
+        lock.lock()
+        stored = error
+        lock.unlock()
+        semaphore.signal()
     }
 }
