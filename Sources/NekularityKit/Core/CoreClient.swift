@@ -638,8 +638,14 @@ public final class CoreClient: @unchecked Sendable {
 
     /// A source answers "ok" or a short phrase; anything else is passed on as
     /// JSON text rather than dropped.
-    private static func plainText(_ json: String) -> String {
+    ///
+    /// `null` means the source answered nothing, which is what a callback written
+    /// without a return value does. Passing the literal through would put the word
+    /// `null` on screen as if the source had said it, so it becomes an empty
+    /// answer — the same rule the desktop client applies.
+    static func plainText(_ json: String) -> String {
         let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "null" { return "" }
         if case .string(let text)? = try? JSONValue.parse(trimmed) { return text }
         return trimmed
     }
