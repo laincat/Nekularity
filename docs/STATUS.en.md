@@ -290,6 +290,16 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## Voting on a comment works on iOS too (2026-11-01, pin `cf9eb9b`)
+
+The desktop gained the vote and iOS did not. This round adds it:
+
+- **Core**: `LikeComicComment(callID, key, comicID, subID, commentID, isLike)` — the same contract as the desktop, and **`false` takes the vote back** rather than being a second function.
+- **Kit**: `likeComment(...)`, with `CommentSupport.like` deciding whether the control appears at all.
+- **Interface**: each comment carries 赞 / 取消赞; the page is read again afterwards because a source may only report the new score on the next read, and the button is disabled while the vote is in flight.
+
+**What the live check covers**: `ccc` and `zaimanhua` do declare `likeComment`, but their threads need a login, so the iOS side is still syntax, call-name and key checks — voting end to end needs a real account and a device.
+
 ## iOS opens a pasted link too (2026-11-01, pin `c414709`)
 
 The previous round was the desktop only. This one brings the same ability to the phone:

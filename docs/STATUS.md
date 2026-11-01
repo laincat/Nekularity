@@ -239,6 +239,16 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## iOS 评论也能赞了(2026-11-01,pin `cf9eb9b`)
+
+桌面端加了点赞之后,iOS 还缺。这轮补齐:
+
+- **Core**:`LikeComicComment(callID, key, comicID, subID, commentID, isLike)` —— 与桌面端同一契约,**传 `false` 就是取消赞**,不是另一个函数。
+- **Kit**:`likeComment(...)`;是否显示按钮由 `CommentSupport.like` 决定,界面不自己猜。
+- **界面**:每条评论带「赞 / 取消赞」,点完重新读当前页(源可能只在下一读里给新赞数),投票期间禁用避免连点。
+
+**活体验证边界**:`ccc`、`zaimanhua` 确实声明了 `likeComment`,但它们的评论列表要登录才能读,所以 iOS 这侧仍是**语法/调用名/键核对**,投票端到端需要真实账号与真机。
+
 ## iOS 也能打开粘贴的链接了(2026-11-01,pin `c414709`)
 
 上一轮只做了桌面端。这轮把同一条能力带给手机:

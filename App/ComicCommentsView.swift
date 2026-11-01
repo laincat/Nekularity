@@ -24,6 +24,7 @@ struct ComicCommentsView: View {
     @State private var maxPage = 0
     @State private var draft = ""
     @State private var sending = false
+    @State private var voting = false
     @State private var replyTo: ComicComment?
     /// Bumped on every load so a slower page cannot replace a newer one.
     @State private var generation = 0
@@ -115,6 +116,13 @@ struct ComicCommentsView: View {
                 if one.replyCount > 0 {
                     Text("\(one.replyCount) 条回复").font(.caption2).foregroundStyle(.secondary)
                 }
+                if support?.like == true, !one.identity.isEmpty {
+                    // The same button takes the vote back: the source takes a flag,
+                    // not two functions.
+                    Button(one.isLiked ? "取消赞" : "赞") { Task { await vote(one) } }
+                        .font(.caption2)
+                        .disabled(voting)
+                }
                 if support?.send == true {
                     Button("回复") { replyTo = one }
                         .font(.caption2)
@@ -195,6 +203,22 @@ struct ComicCommentsView: View {
             }
             comments = []
         }
+    }
+
+    /// Votes on one comment and reads the page again: a source may only report
+    /// the new score on the next read.
+    private func vote(_ one: ComicComment) async {
+        voting = true
+        error = nil
+        do {
+            try await library.core.likeComment(
+                key: source, comicID: comicID, subID: subID,
+                commentID: one.identity, isLike: !one.isLiked)
+            await load(page)
+        } catch {
+            self.error = error.localizedDescription
+        }
+        voting = false
     }
 
     private func send() async {

@@ -424,6 +424,19 @@ public final class CoreClient: @unchecked Sendable {
         }
     }
 
+    /// Votes on a comment. `isLike` false takes the vote back: it is the same
+    /// call with the other flag, not a separate function.
+    public func likeComment(key: String, comicID: String, subID: String,
+                            commentID: String, isLike: Bool) async throws {
+        try await run { core, id in
+            try Self.call {
+                core.likeComicComment(id, key: key, comicID: comicID, subID: subID,
+                                      commentID: commentID, isLike: isLike, error: $0)
+                return ""
+            }
+        }
+    }
+
     /// What the sources have printed, oldest first, and the line buffer's size.
     ///
     /// Core keeps the last 400 lines tagged with their source; a client that
