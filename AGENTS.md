@@ -113,6 +113,15 @@ PATH="$(dirname $(find /tmp/xcg -name xcodegen -type f | head -1)):$PATH" sh scr
 2. 不能 clone 时用 `scripts/make-payload.sh` 打整包,放到一个 **secret gist**,让验证机 `curl` 取回 —— 不要把几百段 base64 塞进对话,那里的等长改写和段错位很难发现;
 3. 两边都在,就只发 `scripts/make-patch.sh` 生成的补丁。
 
+**发整棵树用 `scripts/make-tree-transfer.sh`**:`make-transfer.sh` 只打包它被点名的文件——`make-transfer.sh OUT /tmp/seed.json` 会寄出一个只有种子的包,验证机拿到后满机器找代码树。这个新脚本总是寄整棵树,而且在打印消息**之前**先把自己刚建的 bundle clone 一遍,核 HEAD 与文件数:
+
+```
+sh scripts/make-tree-transfer.sh /tmp/nk C:/Temp/seed-ios9.json
+tree <sha> (141 files) / bundle md5 / b64 md5 / 以及可直接粘贴的消息块
+```
+
+这条是从一次真实损失里来的:那轮验证机解包后只看到种子,又因为没有 `.git` 而没法自行补代码。
+
 **只跑一个用例**:`NK_UI_ONLY=testReaderDrawsTheChaptersPage` 会给 `xcodebuild` 加上 `-only-testing:`。十二个用例要跑几分钟,其中一个失败时没必要把已经通过的十一个再跑一遍——门禁的标签里会写明这次只跑了哪个。
 
 **设备上的种子不会自动被覆盖**:`scripts/seed-simulator.sh` 发现设备里已有**不同**的种子会停下来,这是有意的——不然一次验证会悄悄改掉别人设备上的数据。所以两种做法二选一:给出与设备一致的种子,或显式 `NK_UI_SEED_REPLACE=1`。注意 `check-seed.sh` 比的是「种子 ↔ 树」,它证明不了设备上是什么;设备状态只有验证机看得见,所以这一项要让验证机自己核。

@@ -130,6 +130,15 @@ That machine may be a Mac that **has no credentials for this repository**. In or
 2. When you cannot clone, build a whole payload with `scripts/make-payload.sh` and put it in a **secret gist** for the machine to `curl`. Do not push hundreds of base64 segments through a conversation: equal-length rewrites and shifted segment numbers are hard to notice there;
 3. When both sides have a copy, send only the patch from `scripts/make-patch.sh`.
 
+**Ship a whole tree with `scripts/make-tree-transfer.sh`**: `make-transfer.sh` packs only the files it is named, so `make-transfer.sh OUT /tmp/seed.json` sends a package holding a seed and nothing else — and the verification machine then goes looking for a tree that never arrived. The new script always ships the repository, and **before printing anything** it clones the bundle it just built to confirm the HEAD and the file count:
+
+```
+sh scripts/make-tree-transfer.sh /tmp/nk /path/to/seed-ios9.json
+tree <sha> (141 files) / bundle md5 / b64 md5 / and a message block to paste
+```
+
+That comes from a real loss: the machine unpacked the package, found only a seed, and — since a payload has no `.git` — could not fetch the tree itself.
+
 **Run one case**: `NK_UI_ONLY=testReaderDrawsTheChaptersPage` adds `-only-testing:` to `xcodebuild`. Twelve cases take minutes, and when one of them fails there is no reason to re-run the eleven that passed — the gate's label says which case ran.
 
 **The device's seed is never overwritten silently**: `scripts/seed-simulator.sh` stops when the device already holds a *different* seed, on purpose — otherwise one verification pass would quietly change someone's data. So either send a seed that matches the device or pass `NK_UI_SEED_REPLACE=1` explicitly. Note that `check-seed.sh` compares "seed against tree"; it cannot say what is on the device. Only the verification machine can see that, so leave that check to it.
