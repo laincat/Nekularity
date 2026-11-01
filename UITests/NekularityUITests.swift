@@ -237,10 +237,6 @@ final class NekularityUITests: XCTestCase {
         field.typeText("love")
         app.typeText("\n")
 
-        // A row with a label is a comic: the search screen also has headers and
-        // the history section, so counting cells by index is not stable.
-        // The cards are buttons; a source that draws a plain list still gives
-        // cells, so both are tried rather than assuming one layout.
         // Counting characters inside an NSPredicate is rejected by XCTest
         // (`XCTElementQueryInvalidPredicate`), so the first labelled element is
         // chosen here instead. Cards are buttons; a source that draws a list still
@@ -263,10 +259,16 @@ final class NekularityUITests: XCTestCase {
         // The details screen offers comments for a source that declares them; a
         // source that does not still shows chapters, which is the other proof the
         // page loaded rather than staying on an empty one.
-        let comments = element(app, "detail.comments")
-        let chapter = app.buttons.matching(NSPredicate(format: "label.length > 0")).firstMatch
-        XCTAssertTrue(comments.waitForExistence(timeout: 40) || chapter.waitForExistence(timeout: 10),
-                      "the detail page did not load its controls")
+        // Comments for a source that declares them; otherwise chapters, which the
+        // page draws as rows of its list. A predicate cannot ask for "a label of
+        // some length" here, so the rows are counted instead.
+        var loaded = element(app, "detail.comments").waitForExistence(timeout: 25)
+        let detailDeadline = Date().addingTimeInterval(25)
+        while !loaded, Date() < detailDeadline {
+            loaded = app.cells.allElementsBoundByIndex.contains { !$0.label.isEmpty }
+            if !loaded { Thread.sleep(forTimeInterval: 1) }
+        }
+        XCTAssertTrue(loaded, "the detail page did not load its controls")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "detail-page"
         shot.lifetime = .keepAlways
