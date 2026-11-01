@@ -44,6 +44,21 @@ final class NekularityUITests: XCTestCase {
             .matching(NSPredicate(format: "label == %@", identifier)).firstMatch
     }
 
+    /// The first element whose label contains `text`, whichever type it is.
+    ///
+    /// Each predicate is built where it is used: storing one and passing it to
+    /// `matching` is what `check-swift` flags, because a stored predicate can carry
+    /// its isolation across a call boundary.
+    private func firstElement(_ app: XCUIApplication, containing text: String) -> XCUIElement {
+        let asButton = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        if asButton.exists { return asButton }
+        let asCell = app.cells.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        if asCell.exists { return asCell }
+        let asLabel = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        if asLabel.exists { return asLabel }
+        return asButton
+    }
+
     /// Picks a source in the toolbar picker of the screen it is called on.
     ///
     /// Which source is selected is remembered by the app between launches, so a
@@ -376,6 +391,83 @@ final class NekularityUITests: XCTestCase {
         shot.name = "comments-thread"
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    /// The reader draws the pages a chapter hands back.
+    ///
+    /// Reading was the one stretch of the main path with no iOS evidence: it needs
+    /// images, and images used to need a site. The test runner and the app share
+    /// the simulator's loopback, so a server in the runner serves one page and the
+    /// chapter points at it — a real decode, no network.
+    func testReaderDrawsTheChaptersPage() throws {
+        let server = try LocalImageServer()
+        try server.start()
+        defer { server.stop() }
+
+        let app = launch()
+        app.tabBars.buttons["搜索"].tap()
+        try chooseSource(app, "Callback Probe")
+
+        let field = element(app, "search.field")
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "the search tab has no field")
+        field.tap()
+        field.typeText("probe")
+        app.typeText("\n")
+
+        let card = app.scrollViews.buttons
+            .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
+        guard card.waitForExistence(timeout: 60) else {
+            throw XCTSkip("the source did not answer search")
+        }
+        card.tap()
+
+        // The chapter list is part of the detail page. A row in a list may surface
+        // as a button, a cell or just its text depending on the SwiftUI version, so
+        // all three are tried before giving up.
+        let chapter = firstElement(app, containing: "Chapter 1")
+        guard chapter.waitForExistence(timeout: 30) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "reader-chapter-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("the detail page listed no chapter")
+            return
+        }
+        chapter.tap()
+
+        // The keep button is disabled while the reader has no pages, so it is the
+        // cheapest proof that images arrived rather than the reader merely opening.
+        let keep = app.buttons["收藏本页"].firstMatch
+        guard keep.waitForExistence(timeout: 40) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "reader-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("the reader never showed its toolbar")
+            return
+        }
+        let waitUntil = Date().addingTimeInterval(40)
+        while !keep.isEnabled && Date() < waitUntil {
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        let empty = app.staticTexts["这一话没有可读的页面"].exists
+        if !keep.isEnabled || empty {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "reader-page-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+        XCTAssertFalse(empty, "the reader says the chapter has no pages")
+        XCTAssertTrue(keep.isEnabled, "the reader had no page to keep, so no image decoded")
+
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "reader-page"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        // Going back to the detail page and forward again must not lose the pages.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(chapter.waitForExistence(timeout: 20), "the detail page did not come back")
     }
 
     /// The favourites a source keeps on its own side are listed, and the entry

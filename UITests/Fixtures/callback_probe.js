@@ -69,7 +69,10 @@ class CallbackProbe extends ComicSource {
             chapters: {"1": "Chapter 1"},
         }),
         onClickTag: (namespace, tag) => ({action: "search", keyword: tag}),
-        loadEp: async () => ({images: []}),
+        // One page, served by the test runner on loopback (see
+        // UITests/LocalImageServer.swift): the reader gets a real picture
+        // without a site, an account or the network.
+        loadEp: async () => ({images: ["http://127.0.0.1:18731/page.png"]}),
         // A thread, so the comments screen can be checked without a site. Real
         // sources declare these on the comic object too, under the same names.
         loadComments: async (comicId, subId, page, replyTo) => ({
