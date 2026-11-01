@@ -239,6 +239,12 @@ Mac 上这一轮还修掉了三处**在 Windows 上看不出来**的问题:一�
 
 有五件事不是工程问题,而是产品/安全取向:ATS 策略、Cookie 全局到分区的迁移、视频播放架构、是否随 Core 发布参考供应商包、以及一次真实账号的端到端验证。逐条写了现状、可选项与「不定时的后果」,在 Core 的 [docs/OPEN-QUESTIONS.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.md) —— 客户端仓库不复制那份内容,免得两处各自过期。
 
+## iOS 也能读某一层回复了(2026-11-01,pin `cf9eb9b`)
+
+桌面端把「N 条回复」变成按钮之后,iOS 同步:「N 条回复」点了会用 `replyTo` 重读那一层,顶部显示「回复 X 的评论」和「返回全部评论」;回到线程本身时 `replyTo` 传空(Kit 层转成 `null`,源按 null 判断)。
+
+**未验证**:回复层在真实源上通常需要登录才能读,所以这仍是语法/键核对,不当作已验证。
+
 ## iOS 评论也能赞了(2026-11-01,pin `cf9eb9b`)
 
 桌面端加了点赞之后,iOS 还缺。这轮补齐:

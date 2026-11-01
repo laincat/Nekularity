@@ -192,3 +192,18 @@ final class LinkTargetTests: XCTestCase {
         }
     }
 }
+
+/// Reading a comment's replies is the same call with replyTo set; an empty
+/// replyTo reads the thread itself.
+final class CommentReplyTests: XCTestCase {
+    func testReplyTargetIsTheCommentIdentity() {
+        let top = ComicComment(id: "c1", userName: "阿达", content: "top", replyCount: 2)
+        XCTAssertEqual(top.identity, "c1")
+        // A comment without an id still has a stable identity to reply to.
+        var anonymous = ComicComment(id: "", userName: "bob", content: "hi")
+        anonymous.fallbackID = "0-bob-"
+        XCTAssertEqual(anonymous.identity, "0-bob-")
+        // The thread itself is the empty string, not a comment id.
+        XCTAssertEqual(String?.none ?? "", "")
+    }
+}

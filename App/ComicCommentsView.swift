@@ -26,6 +26,8 @@ struct ComicCommentsView: View {
     @State private var sending = false
     @State private var voting = false
     @State private var replyTo: ComicComment?
+    /// The comment whose replies are on screen; nil shows the thread itself.
+    @State private var threadOf: ComicComment?
     /// Bumped on every load so a slower page cannot replace a newer one.
     @State private var generation = 0
 
@@ -65,6 +67,16 @@ struct ComicCommentsView: View {
                 }
             }
             if !comments.isEmpty {
+                if let threadOf {
+                    Section {
+                        HStack {
+                            Text("回复 \(threadOf.userName) 的评论").font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("返回全部评论") { Task { await showThread() } }
+                                .font(.caption)
+                        }
+                    }
+                }
                 Section {
                     // Oldest first, as a thread reads.
                     ForEach(comments) { one in
@@ -114,7 +126,14 @@ struct ComicCommentsView: View {
             Text(one.content).font(.subheadline)
             HStack(spacing: 12) {
                 if one.replyCount > 0 {
-                    Text("\(one.replyCount) 条回复").font(.caption2).foregroundStyle(.secondary)
+                    // The count is the source's word that replies exist; reading
+                    // them is a second call, and only from the thread itself.
+                    if threadOf == nil, !one.identity.isEmpty {
+                        Button("\(one.replyCount) 条回复") { Task { await showReplies(one) } }
+                            .font(.caption2)
+                    } else {
+                        Text("\(one.replyCount) 条回复").font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
                 if support?.like == true, !one.identity.isEmpty {
                     // The same button takes the vote back: the source takes a flag,
@@ -189,7 +208,8 @@ struct ComicCommentsView: View {
         notice = nil
         do {
             let result = try await library.core.comments(
-                key: source, comicID: comicID, subID: subID, page: target)
+                key: source, comicID: comicID, subID: subID, page: target,
+                replyTo: threadOf?.identity ?? "")
             guard ticket == generation else { return }
             comments = result.comments
             page = target
@@ -203,6 +223,18 @@ struct ComicCommentsView: View {
             }
             comments = []
         }
+    }
+
+    /// Loads the replies to one comment.
+    private func showReplies(_ one: ComicComment) async {
+        threadOf = one
+        await load(1)
+    }
+
+    /// Returns to the thread itself.
+    private func showThread() async {
+        threadOf = nil
+        await load(1)
     }
 
     /// Votes on one comment and reads the page again: a source may only report

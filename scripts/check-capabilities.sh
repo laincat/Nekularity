@@ -49,6 +49,7 @@ need "browse cursor paging" App/BrowseView.swift 'func nextPage(_ core: CoreClie
 need "comment support" Sources/NekularityKit/Core/CoreClient.swift 'public func commentSupport(key: String)'
 need "comment thread" App/ComicCommentsView.swift 'struct ComicCommentsView: View'
 need "comment vote" Sources/NekularityKit/Core/CoreClient.swift 'public func likeComment(key: String, comicID: String, subID: String,'
+need "comment replies" App/ComicCommentsView.swift 'private func showReplies(_ one: ComicComment) async'
 need "tag click" Sources/NekularityKit/Core/CoreClient.swift 'public func clickTag(key: String, namespace: String, tag: String)'
 need "link open" Sources/NekularityKit/Core/CoreClient.swift 'public func openLink(_ raw: String) async throws -> LinkTarget'
 need "link detection" Sources/NekularityKit/Core/LinkDetection.swift 'public static func looksLikeLink(_ text: String) -> Bool'

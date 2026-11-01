@@ -290,6 +290,12 @@ reference provider packages ship with Core, and one end-to-end run with a real a
 Core's [docs/OPEN-QUESTIONS.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/OPEN-QUESTIONS.en.md) with the current
 state, the options and what staying open costs — not copied here, so the two cannot drift apart.
 
+## iOS can read one level of replies too (2026-11-01, pin `cf9eb9b`)
+
+After the desktop turned "N replies" into a button, iOS follows: tapping the count re-reads that level with `replyTo`, with 回复 X 的评论 and 返回全部评论 above it; going back passes an empty string, which the kit sends as `null` because a source tests for null.
+
+**Not verified**: a reply level usually needs a login on a real source, so this is still syntax and key checks rather than live evidence.
+
 ## Voting on a comment works on iOS too (2026-11-01, pin `cf9eb9b`)
 
 The desktop gained the vote and iOS did not. This round adds it:
