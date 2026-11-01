@@ -378,6 +378,51 @@ final class NekularityUITests: XCTestCase {
         add(shot)
     }
 
+    /// The favourites a source keeps on its own side are listed, and the entry
+    /// that opens them only appears through the source's own page.
+    ///
+    /// Source favourites are a top-level `favorites` block, not part of `comic`,
+    /// which is the kind of thing a client gets wrong silently: the screen opens
+    /// and shows its empty state.
+    func testSourceFavoritesShowWhatTheSourceKeeps() throws {
+        let app = launch()
+        app.tabBars.buttons["漫画源"].tap()
+
+        let row = element(app, "source.callback_probe")
+        guard row.waitForExistence(timeout: 25) else {
+            throw XCTSkip("the test source is not seeded")
+        }
+        row.tap()
+
+        let entry = element(app, "source.favorites")
+        guard entry.waitForExistence(timeout: 20) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "favorites-entry-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("the source page offers no favourites entry")
+            return
+        }
+        entry.tap()
+
+        // The source answers with one comic; the empty state says "这个收藏夹没有内容".
+        let comic = app.staticTexts["Probe Comic"].firstMatch
+        let shown = comic.waitForExistence(timeout: 30)
+            || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch.exists
+        if !shown {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "favorites-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+        XCTAssertTrue(shown, "the favourites the source keeps were not listed")
+
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "source-favorites"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// A search a reader made is still there after the app is opened again.
     ///
     /// This is the one thing about the history that a unit test cannot show: the

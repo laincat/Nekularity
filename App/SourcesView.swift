@@ -276,6 +276,7 @@ struct SourceDetailView: View {
                 } label: {
                     Label("源收藏", systemImage: "heart")
                 }
+                .accessibilityIdentifier("source.favorites")
                 Toggle("启用", isOn: Binding(get: { current.enabled }, set: { on in
                     Task { await run { try await library.setEnabled(current.key, on) } }
                 }))

@@ -85,4 +85,11 @@ class CallbackProbe extends ComicSource {
         sendComment: async () => true,
         likeComment: async () => true,
     }
+
+    // The source's own favourites, declared where Core looks for them: a
+    // top-level `favorites` object, not inside `comic`.
+    favorites = {
+        loadComics: async () => ({comics: [{id: "1", title: "Probe Comic"}], maxPage: 1}),
+        addOrDelFavorite: async () => true,
+    }
 }
