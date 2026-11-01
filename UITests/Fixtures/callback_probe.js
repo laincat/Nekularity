@@ -43,6 +43,14 @@ class CallbackProbe extends ComicSource {
         load: async () => ({comics: [{id: "1", title: "Probe Comic"}], maxPage: 1}),
     }
 
+    // A browse section as well: the browse tab draws a source's own sections, and
+    // without one the test can only skip. This keeps it independent of a site.
+    explore = [{
+        title: "Probe Shelf",
+        type: "multiPageComicList",
+        load: async () => ({comics: [{id: "1", title: "Probe Comic"}], maxPage: 1}),
+    }]
+
     comic = {
         loadInfo: async (id) => ({
             id: id,

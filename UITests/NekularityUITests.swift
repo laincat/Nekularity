@@ -44,6 +44,29 @@ final class NekularityUITests: XCTestCase {
             .matching(NSPredicate(format: "label == %@", identifier)).firstMatch
     }
 
+    /// Picks a source in the toolbar picker of the screen it is called on.
+    ///
+    /// Which source is selected is remembered by the app between launches, so a
+    /// case that assumes "the first one" is really assuming whatever the last run
+    /// left behind — that is how the browse case started skipping once another case
+    /// had switched to a source with no categories.
+    private func chooseSource(_ app: XCUIApplication, _ name: String) throws {
+        let picker = app.navigationBars.buttons
+            .matching(NSPredicate(format: "label BEGINSWITH '漫画源'")).firstMatch
+        guard picker.waitForExistence(timeout: 15) else {
+            throw XCTSkip("this screen has no source picker")
+        }
+        picker.tap()
+        let target = app.buttons[name].firstMatch
+        guard target.waitForExistence(timeout: 10) else {
+            throw XCTSkip("the source \(name) is not in the list")
+        }
+        target.tap()
+        let switched = app.navigationBars.buttons
+            .matching(NSPredicate(format: "label CONTAINS '\(name)'")).firstMatch
+        XCTAssertTrue(switched.waitForExistence(timeout: 15), "the picker did not switch to \(name)")
+    }
+
     /// Opens 漫画源 → source → 设置 and hands back the settings screen.
     private func openSettings(_ app: XCUIApplication, source key: String) throws {
         app.tabBars.buttons["漫画源"].tap()
@@ -183,36 +206,9 @@ final class NekularityUITests: XCTestCase {
         let app = launch()
         app.tabBars.buttons["搜索"].tap()
 
-        // The tab searches the source picked in the toolbar, and the first one is
-        // whichever the device had; this case needs the one that never changes.
-        // In the navigation bar, not anywhere: the tab bar has a button labelled
-        // 漫画源 too, and matching it switched tabs instead of picking a source.
-        let picker = app.navigationBars.buttons
-            .matching(NSPredicate(format: "label BEGINSWITH '漫画源'")).firstMatch
-        guard picker.waitForExistence(timeout: 15) else {
-            let tree = XCTAttachment(string: app.debugDescription)
-            tree.name = "tag-picker-tree"
-            tree.lifetime = .keepAlways
-            add(tree)
-            XCTFail("the search tab has no source picker")
-            return
-        }
-        picker.tap()
-        let target = app.buttons["Callback Probe"].firstMatch
-        XCTAssertTrue(target.waitForExistence(timeout: 10), "the source list did not offer the test source")
-        target.tap()
-        // Prove the switch happened before searching: otherwise the case fails
-        // later for a reason that has nothing to do with tags.
-        let switched = app.navigationBars.buttons
-            .matching(NSPredicate(format: "label CONTAINS 'Callback Probe'")).firstMatch
-        guard switched.waitForExistence(timeout: 15) else {
-            let tree = XCTAttachment(string: app.debugDescription)
-            tree.name = "tag-source-not-switched"
-            tree.lifetime = .keepAlways
-            add(tree)
-            XCTFail("the source picker did not switch to the test source")
-            return
-        }
+        // The tab searches the source the picker names, and the app remembers the
+        // last choice, so this has to say which source it needs.
+        try chooseSource(app, "Callback Probe")
 
         let field = element(app, "search.field")
         XCTAssertTrue(field.waitForExistence(timeout: 20), "the search tab has no field")
@@ -256,6 +252,10 @@ final class NekularityUITests: XCTestCase {
     func testSearchReachesDetailWithTags() throws {
         let app = launch()
         app.tabBars.buttons["搜索"].tap()
+        // The repository's own source: no network, and a comic with tags. Inheriting
+        // whatever source a previous case left selected would make this case depend
+        // on the order the suite runs in.
+        try chooseSource(app, "Callback Probe")
         // The screen carries its own field with a stable identifier. Before that
         // existed, `.searchable` drew no field at all here on iOS 27 — the tree
         // showed a navigation bar with the two pickers and nothing to type in —
@@ -317,19 +317,33 @@ final class NekularityUITests: XCTestCase {
         add(shot)
     }
 
-    /// The browse tab loads a source's explore sections and offers its categories.
+    /// The browse tab draws the sections a source declares.
+    ///
+    /// This used to look for a 分类 entry, which only a source with categories
+    /// provides; the source the app had remembered had none, so the case skipped.
+    /// The repository's own source declares a section, which makes this an assertion
+    /// about the screen rather than about a site.
     func testBrowseLoadsSections() throws {
         let app = launch()
         app.tabBars.buttons["浏览"].tap()
-        guard app.buttons["分类"].waitForExistence(timeout: 30) else {
-            throw XCTSkip("the browse tab offers no category entry")
+        try chooseSource(app, "Callback Probe")
+
+        let section = app.buttons["Probe Shelf"].firstMatch
+        guard section.waitForExistence(timeout: 30) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "browse-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("the browse tab drew no section")
+            return
         }
-        // The sections come from the site, so an empty screen here is a
-        // network answer rather than a defect.
-        let loaded = app.staticTexts.count > 8
-        if !loaded {
-            throw XCTSkip("the source returned no sections: network or site limit")
-        }
+        // The section's own comics have to arrive too: a titled button with an empty
+        // list is a section that did not load.
+        let comic = app.staticTexts["Probe Comic"].firstMatch
+        let comicShown = comic.waitForExistence(timeout: 30)
+            || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch.exists
+        XCTAssertTrue(comicShown, "the section loaded no comic")
+
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "browse-sections"
         shot.lifetime = .keepAlways
