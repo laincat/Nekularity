@@ -132,7 +132,7 @@ Auditing my own cases turned up two assertions that would **pass for the wrong r
 
 The rule: **if the asserted element is also on the screen before the action, the assertion cannot show the action happened.** Checked case by case, the rest only hold on the target screen — comment body, favourites list, section chips, the `callback_probe · probe` title.
 
-## What each of the twelve interface cases proves (2026-11-01)
+## What each of the thirteen interface cases proves (2026-11-01)
 
 With this many cases, "it ran" is easy to hear as "it is all verified". This table says what each one rests on, and whether it proves the client or a site.
 
@@ -150,6 +150,7 @@ With this many cases, "it ran" is easy to hear as "it is all verified". This tab
 | `testSourceFavoritesShowWhatTheSourceKeeps` | the favourites a source keeps are listed (they live in a **top-level** `favorites` block, not inside `comic`; putting them in the wrong place yields an empty page rather than an error) | the test source |
 | `testReaderDrawsTheChaptersPage` | the chapter's image really decodes into a page (the criterion is 收藏本页 going from disabled to enabled, not "the reader opened") | the test source plus the loopback server in the test runner |
 | `testReadingPutsTheComicOnTheShelf` | after reading, the shelf remembers the comic (the reader writes progress and the shelf reads it back; a unit test cannot show that) | the same |
+| `testCategoryPageListsItsPartsAndComics` | the category page offers both the choices and the results, and switching a value really changes the **selected** state (`category` and `categoryComics` are two halves of one contract; doing only the first draws choosers that never load anything) | the test source (declares `category`) |
 
 **Not one of them uses a real site.** They prove the client presents what a source declares; whether real sites search, log in and browse is what the desktop's live sweep and live tests are for. A device, a real account and background playback still have no evidence at all.
 
