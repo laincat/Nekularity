@@ -279,12 +279,19 @@ except (ValueError, KeyError):
 						fail "scripts/seed-simulator.sh" "$ui/seed.log"
 					fi
 				fi
-				if xcodebuild test-without-building -scheme Nekularity \
+				# NK_UI_ONLY=testSomething runs one case. Twelve cases take minutes; when one
+				# of them fails, re-running the other eleven spends the round on cases that
+				# already passed.
+				only=""
+				if [ -n "${NK_UI_ONLY:-}" ]; then
+					only="-only-testing:NekularityUITests/NekularityUITests/${NK_UI_ONLY}"
+				fi
+				if xcodebuild test-without-building -scheme Nekularity $only \
 					-destination "platform=iOS Simulator,id=$device" \
 					-derivedDataPath "$ui/dd" >"$ui/tests.log" 2>&1; then
-					pass "xcodebuild test-without-building ($device)" "$ui/tests.log"
+					pass "xcodebuild test-without-building ($device${NK_UI_ONLY:+ only $NK_UI_ONLY})" "$ui/tests.log"
 				else
-					fail "xcodebuild test-without-building ($device)" "$ui/tests.log"
+					fail "xcodebuild test-without-building ($device${NK_UI_ONLY:+ only $NK_UI_ONLY})" "$ui/tests.log"
 				fi
 			else
 				fail "xcrun simctl install ($device)" "$ui/sim-boot.log"

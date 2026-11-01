@@ -130,6 +130,8 @@ That machine may be a Mac that **has no credentials for this repository**. In or
 2. When you cannot clone, build a whole payload with `scripts/make-payload.sh` and put it in a **secret gist** for the machine to `curl`. Do not push hundreds of base64 segments through a conversation: equal-length rewrites and shifted segment numbers are hard to notice there;
 3. When both sides have a copy, send only the patch from `scripts/make-patch.sh`.
 
+**Run one case**: `NK_UI_ONLY=testReaderDrawsTheChaptersPage` adds `-only-testing:` to `xcodebuild`. Twelve cases take minutes, and when one of them fails there is no reason to re-run the eleven that passed — the gate's label says which case ran.
+
 **The device's seed is never overwritten silently**: `scripts/seed-simulator.sh` stops when the device already holds a *different* seed, on purpose — otherwise one verification pass would quietly change someone's data. So either send a seed that matches the device or pass `NK_UI_SEED_REPLACE=1` explicitly. Note that `check-seed.sh` compares "seed against tree"; it cannot say what is on the device. Only the verification machine can see that, so leave that check to it.
 
 **Check the seed before sending it**: `sh scripts/check-seed.sh /tmp/seed.json` compares the seed's `callback_probe` body with `UITests/Fixtures/callback_probe.js` (line endings aside) and verifies the seed's own sha256. The seed is built by the desktop's `cmd/seedgen` but travels as a separate file with a separate md5 — there has been a case where the seed was built before a fixture edit, the case ran against yesterday's script, and the failure pointed at the client.

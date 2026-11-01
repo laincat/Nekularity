@@ -113,6 +113,8 @@ PATH="$(dirname $(find /tmp/xcg -name xcodegen -type f | head -1)):$PATH" sh scr
 2. 不能 clone 时用 `scripts/make-payload.sh` 打整包,放到一个 **secret gist**,让验证机 `curl` 取回 —— 不要把几百段 base64 塞进对话,那里的等长改写和段错位很难发现;
 3. 两边都在,就只发 `scripts/make-patch.sh` 生成的补丁。
 
+**只跑一个用例**:`NK_UI_ONLY=testReaderDrawsTheChaptersPage` 会给 `xcodebuild` 加上 `-only-testing:`。十二个用例要跑几分钟,其中一个失败时没必要把已经通过的十一个再跑一遍——门禁的标签里会写明这次只跑了哪个。
+
 **设备上的种子不会自动被覆盖**:`scripts/seed-simulator.sh` 发现设备里已有**不同**的种子会停下来,这是有意的——不然一次验证会悄悄改掉别人设备上的数据。所以两种做法二选一:给出与设备一致的种子,或显式 `NK_UI_SEED_REPLACE=1`。注意 `check-seed.sh` 比的是「种子 ↔ 树」,它证明不了设备上是什么;设备状态只有验证机看得见,所以这一项要让验证机自己核。
 
 **种子先对一遍再发**:`sh scripts/check-seed.sh /tmp/seed.json` 会核对种子里 `callback_probe` 的 `body` 与 `UITests/Fixtures/callback_probe.js` 是否一致(忽略换行差异),并校验种子自己的 sha256。种子由桌面的 `cmd/seedgen` 生成,却和代码分成两个文件、两个 md5 发送——曾经出现过种子基于旧夹具、用例跑在昨天的脚本上、失败却指向客户端的情况。
