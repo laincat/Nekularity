@@ -79,6 +79,17 @@ Interface evidence: five captures — browse, the callback dialog, the comment t
 
 **The line is unchanged**: browse, comments and callback pass against the repository's own test source; the login case only proves the sheet opens, and **no real account was ever submitted**. A device, a real account and background playback still have no evidence.
 
+## The first loopback server was stopped by Swift 6 concurrency (2026-11-01)
+
+The reader case's first version **failed to compile** on the verification machine, and not in the test logic: `SWIFT_STRICT_CONCURRENCY: complete` is a **global** setting in this project, so the test target inherits it, and that meant
+
+- mutating a captured local `var failure` inside `NWListener`'s `@Sendable` handler — a concurrent mutation;
+- capturing a non-`Sendable` `self` across the handler — a non-Sendable escape.
+
+The fix puts the responsibility on the class: `@unchecked Sendable` (every stored property is a `let`) plus a locked `Signal` that carries the start result, with no weak self captured across a handler.
+
+**Why this is worth writing down**: "strict concurrency on the verification machine" is not theoretical — the first attempt was stopped by it, at compile time rather than at runtime. I had changed it locally while self-reviewing after dispatch, but the machine ran the tree it had already received, so the failure really happened.
+
 ## The downgrade was measured on the verification machine (2026-11-01, tree `b5ec30b`)
 
 The section above was only simulated locally with `--no-parser`. This round ran it on the Mac itself:

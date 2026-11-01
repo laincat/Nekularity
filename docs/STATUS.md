@@ -79,6 +79,17 @@ UI: 8 PASS / 0 FAIL / 0 SKIP
 
 **界线不变**:浏览、评论、callback 的通过来自仓库自带的测试源;登录用例只证明 sheet 会打开,**没有提交过真实账号**。真机、真实账号、锁屏后台仍然没有证据。
 
+## 第一次写 loopback 服务,被 Swift 6 并发挡住了(2026-11-01)
+
+阅读用例的第一版在验证机上**直接编译失败**,失败点不在测试逻辑,而在 `UITests/LocalImageServer.swift`:项目里 `SWIFT_STRICT_CONCURRENCY: complete` 是**全局**设置,测试 target 也继承,于是
+
+- 在 `NWListener` 的 `@Sendable` handler 里修改捕获的局部 `var failure` → 并发修改
+- 跨 handler 捕获非 `Sendable` 的 `self` → 非 Sendable 逃逸
+
+修法是让这个类自己承担:`@unchecked Sendable`(所有存储属性都是 `let`)加上一个自带锁的 `Signal` 传递启动结果,不再跨 handler 捕获 weak self。
+
+**这条记下来的价值**:「测试机上的严格并发」不是理论问题——它第一次就把新代码拦下来了,而且拦在编译期而不是运行时。派发前我在本地自查时已经改了,但验证机仍按先到的旧树跑了一轮,所以失败是真实发生的,不是假设。
+
 ## 降级在验证机上实测生效(2026-11-01,树 `b5ec30b`)
 
 上一节只是本地用 `--no-parser` 模拟的。这一轮在 Mac 上真跑了一遍:
