@@ -64,6 +64,14 @@ On 2026-10-30 one real run happened on macOS 27 / Xcode 27 / Swift 6.4, with no 
 | Static check (test doubles) | `check-swift.py` checks that `Tests/` doubles conforming to `MagpieRunner.Core` have every method. When the protocol gains one, the gap is silent on Windows and a `swift test` compile error on the Mac — a whole validation round. Verified against a copy with the stub removed: it reports `RefusingCore lacks readPackageArchive` |
 | Browsing | `CoreClient.explorePages` and `explore` cover the four browse kinds (single page with parts, multi-page list, mixed, multi-part page); `BrowseView` switches between browses with chips, pins section headers, pages, and refreshes by pulling |
 
+## How far the interface tests have got (2026-11-01, tree `79a5dbb`)
+
+Seven cases, **6 PASS / 1 FAIL**, and for the first time the source capabilities themselves are proven on a simulator: tabs, seeded sources, the in-page login sheet, **a setting callback** (the `Probe Result` dialog and the inline answer `ran`), the browse screen, and **a tag tap** (the `callback_probe · probe` sheet).
+
+What did not pass is search-to-detail: the tree exported at failure clearly holds `detail.comments`, the tags and chapters, yet the assertion said the controls never appeared. The cause is `element()` walking every descendant of the app, where a single evaluation can take longer than the timeout it was given — so an element on screen is reported missing. It now asks the cheap, type-scoped queries first (buttons, staticTexts, cells), waits for `detail.comments` or one cell, and attaches `detail-tree` when neither appears.
+
+The same round published Core as the single commit `d81445f` and moved both pins; a distinguishing experiment also corrected a claim: **`mobile.CallSettingCallback` serves iOS only**, the desktop goes through its own `internal/core`, so "Core is fixed, both clients are fine" was wrong and is withdrawn.
+
 ## What each claim rests on (2026-11-01)
 
 "Passing" means different things at different levels, so the current claims are listed by the evidence behind them. The point is to keep a compile from being read as a run.

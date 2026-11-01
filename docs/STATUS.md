@@ -64,6 +64,14 @@
 | 静态检查(测试替身) | `check-swift.py` 会核对 `Tests/` 里 conform `MagpieRunner.Core` 的替身是否缺方法。协议新增方法时,这类缺失在 Windows 上是静默的、在 Mac 上是 `swift test` 编译错误 —— 代价是一整轮验证。用删掉 stub 的副本反向验证过,它会准确报出 `RefusingCore lacks readPackageArchive` |
 | 分类浏览 | `CoreClient.explorePages` 与 `explore` 支持四种 browse 类型(单页多分区、多页列表、混合、多分区页);`BrowseView` 用标签切换分类、分区标题吸顶、分页、下拉刷新 |
 
+## 界面测试走到哪一步(2026-11-01,树 `79a5dbb`)
+
+七个用例 **6 PASS / 1 FAIL**,第一次把「源能力」这条线在模拟器上跑成了:tab、种子源、网页登录 sheet、**设置回调**(`Probe Result` 对话框 + 内联答案 `ran`)、浏览页、**标签点击**(`callback_probe · probe` sheet)全通过。
+
+没通过的是「搜索到详情」:失败时导出的界面树里明明有 `detail.comments`、标签与章节,断言却说控件没出现。原因是 `element()` 用 `descendants(matching: .any)` 遍历整棵树,一次求值可能比它自己的超时还长,于是**在屏幕上的元素被判成缺失**。现在先查类型受限的廉价查询(buttons/staticTexts/cells),详情页改为等 `detail.comments` 或任一 cell,失败再导出 `detail-tree`。
+
+同一轮把 Core 发布成单提交 `d81445f` 并同步两端 pin;顺带用区分性实验纠正了一个判断:**Core 的 `mobile.CallSettingCallback` 只服务 iOS**,桌面走自己的 `internal/core`,所以撤回「Core 修了两端都好」的说法。
+
 ## 证据分级(2026-11-01)
 
 同一个「通过了」在不同层级含义不同,下表按层级列出当前结论,避免把编译通过当成运行验证。
