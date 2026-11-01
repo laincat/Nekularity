@@ -177,10 +177,10 @@ final class NekularityUITests: XCTestCase {
         app.typeText("
 ")
 
-        let firstResult = app.cells
-            .matching(NSPredicate(format: "label.length > 0"))
-            .firstMatch
-        guard firstResult.waitForExistence(timeout: 60) else {
+        // Results are cards in a grid, not rows in a list: the link is a button
+        // whose label carries the comic's title.
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
+        guard card.waitForExistence(timeout: 60) else {
             let tree = XCTAttachment(string: app.debugDescription)
             tree.name = "tag-search-tree"
             tree.lifetime = .keepAlways
@@ -188,7 +188,7 @@ final class NekularityUITests: XCTestCase {
             XCTFail("the test source returned no comic")
             return
         }
-        firstResult.tap()
+        card.tap()
 
         let tag = app.buttons["probe"].firstMatch
         guard tag.waitForExistence(timeout: 30) else {
@@ -231,10 +231,13 @@ final class NekularityUITests: XCTestCase {
 
         // A row with a label is a comic: the search screen also has headers and
         // the history section, so counting cells by index is not stable.
-        let firstResult = app.cells
-            .matching(NSPredicate(format: "label.length > 0"))
-            .firstMatch
-        guard firstResult.waitForExistence(timeout: 90) else {
+        // The cards are buttons; a source that draws a plain list still gives
+        // cells, so both are tried rather than assuming one layout.
+        var firstResult = app.buttons.matching(NSPredicate(format: "label.length > 4")).firstMatch
+        if !firstResult.waitForExistence(timeout: 60) {
+            firstResult = app.cells.matching(NSPredicate(format: "label.length > 0")).firstMatch
+        }
+        guard firstResult.waitForExistence(timeout: 30) else {
             throw XCTSkip("the source returned no results: network or site limit")
         }
         firstResult.tap()
