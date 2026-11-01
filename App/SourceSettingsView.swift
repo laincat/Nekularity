@@ -144,22 +144,26 @@ struct SourceSettingsView: View {
             // A callback is a function inside the source: the client can only
             // ask it to run and report what came back.
             VStack(alignment: .leading, spacing: 4) {
-                LabeledContent(model.title(setting)) {
+                // A plain row rather than `LabeledContent`: that container gave the
+                // button a target the interface test could see but not press, which
+                // is the same thing a person with an unsteady finger would meet.
+                HStack(spacing: 8) {
+                    Text(model.title(setting))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     // The button stays on screen while the source runs: replacing it
                     // with a spinner takes away the control and its identifier, so a
                     // slow callback looks like a press that did nothing.
-                    HStack(spacing: 6) {
-                        if model.callbackBusy == setting.key {
-                            ProgressView().controlSize(.small)
-                        }
-                        Button(setting.buttonText.flatMap { $0.isEmpty ? nil : $0 } ?? "执行") {
-                            Task { await model.runCallback(library, key: source.key, setting: setting.key) }
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(model.callbackBusy != nil)
-                        .accessibilityIdentifier("setting.callback.\(setting.key)")
+                    if model.callbackBusy == setting.key {
+                        ProgressView().controlSize(.small)
                     }
+                    Button(setting.buttonText.flatMap { $0.isEmpty ? nil : $0 } ?? "执行") {
+                        Task { await model.runCallback(library, key: source.key, setting: setting.key) }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.callbackBusy != nil)
+                    .accessibilityIdentifier("setting.callback.\(setting.key)")
                 }
+                .contentShape(Rectangle())
                 if model.callbackBusy == setting.key {
                     Text("正在执行…").font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("setting.running.\(setting.key)")

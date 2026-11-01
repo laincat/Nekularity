@@ -23,6 +23,7 @@ struct SearchView: View {
                                            description: Text("先在“漫画源”里添加并启用一个源。"))
                 } else {
                     VStack(spacing: 0) {
+                        field
                         filters
                         results
                     }
@@ -31,8 +32,12 @@ struct SearchView: View {
             .navigationTitle("搜索")
             .navigationDestination(for: ComicRoute.self) { ComicDetailView(route: $0) }
             .navigationDestination(item: $opened) { ComicDetailView(route: $0) }
-            .searchable(text: $query, prompt: "关键词")
-            .onSubmit(of: .search) { start() }
+            // A field of our own rather than `.searchable`: on iOS 27 the
+            // modifier drew no field at all on this screen (the interface test
+            // found a navigation bar with the two pickers and no way to type),
+            // and a search tab nobody can type into is not a search tab. An
+            // explicit field is visible, hittable and has one stable identifier.
+
             .toolbar {
                 if !sources.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
@@ -61,6 +66,33 @@ struct SearchView: View {
             }
             .task(id: sourceKey) { prepare() }
         }
+    }
+
+    /// Where the keyword is typed.
+    @ViewBuilder private var field: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("关键词", text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { start() }
+                .accessibilityIdentifier("search.field")
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("search.clear")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.5)))
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
     }
 
     /// The source's own search filters, one choice per group. A merged search

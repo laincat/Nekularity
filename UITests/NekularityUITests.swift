@@ -156,47 +156,18 @@ final class NekularityUITests: XCTestCase {
     func testSearchReachesDetailWithTags() throws {
         let app = launch()
         app.tabBars.buttons["搜索"].tap()
-        // Newer iOS may keep the field behind a search button, and the field is
-        // not always exposed as a searchField: an element whose placeholder is
-        // the prompt works either way. Looking for the prompt rather than the
-        // element type is what makes this independent of how the bar is drawn.
-        //
-        // The predicate is built at each call site on purpose: holding it in a
-        // variable and passing it across to `matching` is a Swift 6 isolation
-        // error, because NSPredicate is not Sendable.
-        var field = app.searchFields.firstMatch
-        if !field.waitForExistence(timeout: 8) {
-            // The field can be behind a button rather than on the screen: a
-            // search tab, a toolbar button, a navigation-bar button. Each is
-            // tried once, because which one exists depends on the iOS version.
-            let openers = [
-                app.navigationBars.buttons["搜索"].firstMatch,
-                app.navigationBars.buttons["Search"].firstMatch,
-                app.buttons["搜索"].firstMatch,
-                app.buttons["Search"].firstMatch,
-                app.tabBars.buttons["搜索"].firstMatch,
-            ]
-            for opener in openers where opener.exists {
-                opener.tap()
-                if app.searchFields.firstMatch.waitForExistence(timeout: 3) { break }
-            }
-            field = app.searchFields.firstMatch
-            if !field.exists {
-                field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "关键词")).firstMatch
-            }
-            if !field.exists {
-                field = app.descendants(matching: .any)
-                    .matching(NSPredicate(format: "placeholderValue == %@", "关键词")).firstMatch
-            }
-        }
-        guard field.waitForExistence(timeout: 15) else {
-            // What the screen really holds, so the next round does not have to
-            // guess at which control the search bar became.
+        // The screen carries its own field with a stable identifier. Before that
+        // existed, `.searchable` drew no field at all here on iOS 27 — the tree
+        // showed a navigation bar with the two pickers and nothing to type in —
+        // so this case could only ever skip.
+        let field = element(app, "search.field")
+        guard field.waitForExistence(timeout: 25) else {
             let tree = XCTAttachment(string: app.debugDescription)
             tree.name = "search-tree"
             tree.lifetime = .keepAlways
             add(tree)
-            throw XCTSkip("no search field on the search tab")
+            XCTFail("the search tab has no field")
+            return
         }
         field.tap()
         field.typeText("love")
