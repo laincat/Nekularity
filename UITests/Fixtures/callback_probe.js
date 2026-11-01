@@ -94,6 +94,19 @@ class CallbackProbe extends ComicSource {
         likeComment: async () => true,
     }
 
+    // A category page: one fixed part and one option group, plus the loader Core
+    // calls as categoryComics.load(category, param, options, page).
+    category = {
+        parts: [{name: "Genre", type: "fixed", categories: ["probe", "test"]}],
+    }
+    categoryComics = {
+        optionList: [{label: "排序", type: "select", options: ["new-最新", "hot-热门"], default: "new"}],
+        load: async (category, param, options, page) => ({
+            comics: [{id: "1", title: "Probe Comic"}],
+            maxPage: 1,
+        }),
+    }
+
     // The source's own favourites, declared where Core looks for them: a
     // top-level `favorites` object, not inside `comic`.
     favorites = {

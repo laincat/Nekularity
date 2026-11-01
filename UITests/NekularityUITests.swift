@@ -470,6 +470,55 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(chapter.waitForExistence(timeout: 20), "the detail page did not come back")
     }
 
+    /// A source that declares a category page gets one, with its parts, its
+    /// options and its results.
+    ///
+    /// The contract is easy to get half right: `category` carries the parts and
+    /// `categoryComics` carries the options and the loader, so a client that reads
+    /// only the first shows choosers that never load anything.
+    func testCategoryPageListsItsPartsAndComics() throws {
+        let app = launch()
+        app.tabBars.buttons["浏览"].tap()
+        try chooseSource(app, "Callback Probe")
+
+        // The browse screen offers the category page as a chip once the source
+        // declares one.
+        let entry = app.buttons["分类"].firstMatch
+        guard entry.waitForExistence(timeout: 30) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "category-entry-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("a source with a category page offered no entry for it")
+            return
+        }
+        entry.tap()
+
+        // A part value names a choice, and the result has to follow it.
+        let choice = app.buttons["test"].firstMatch
+        let choicesShown = choice.waitForExistence(timeout: 30)
+        let comic = app.staticTexts["Probe Comic"].firstMatch
+        let comicShown = comic.waitForExistence(timeout: 30)
+        if !choicesShown || !comicShown {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "category-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+        XCTAssertTrue(choicesShown, "the category page listed no part values")
+        XCTAssertTrue(comicShown, "the category page listed no comics")
+
+        // Picking another value has to reload the list rather than only mark itself.
+        choice.tap()
+        XCTAssertTrue(app.staticTexts["Probe Comic"].firstMatch.waitForExistence(timeout: 30),
+                      "choosing another value emptied the list")
+
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "category"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// Reading a chapter puts the comic on the shelf, with where it stopped.
     ///
     /// The shelf is written by the reader, so this is the other half of the reading
