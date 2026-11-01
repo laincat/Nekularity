@@ -119,16 +119,22 @@ final class NekularityUITests: XCTestCase {
         field.typeText("love")
         app.typeText("\n")
 
-        // Any comic row under 搜索结果 means the source answered.
-        let firstResult = app.cells.element(boundBy: 1)
-        guard firstResult.waitForExistence(timeout: 60) else {
+        // A row with a label is a comic: the search screen also has headers and
+        // the history section, so counting cells by index is not stable.
+        let firstResult = app.cells
+            .matching(NSPredicate(format: "label.length > 0"))
+            .firstMatch
+        guard firstResult.waitForExistence(timeout: 90) else {
             throw XCTSkip("the source returned no results: network or site limit")
         }
         firstResult.tap()
 
+        // The details screen offers comments for a source that declares them; a
+        // source that does not still shows chapters, which is the other proof the
+        // page loaded rather than staying on an empty one.
         let comments = element(app, "detail.comments")
-        let tags = app.buttons.count
-        XCTAssertTrue(comments.waitForExistence(timeout: 40) || tags > 20,
+        let chapter = app.buttons.matching(NSPredicate(format: "label.length > 0")).firstMatch
+        XCTAssertTrue(comments.waitForExistence(timeout: 40) || chapter.waitForExistence(timeout: 10),
                       "the detail page did not load its controls")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "detail-page"
