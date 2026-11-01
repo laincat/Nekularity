@@ -232,15 +232,7 @@ final class CategoryModel {
     /// loader applies: a per-value parameter if the source maps them, else the
     /// dimension's own parameter, else the value itself.
     nonisolated static func paramTarget(_ page: CategoryPage, _ param: String) -> (part: Int, value: Int)? {
-        for (partIndex, part) in page.parts.enumerated() {
-            for valueIndex in part.categories.indices {
-                let candidate = part.param(forValueAt: valueIndex)
-                if candidate == param {
-                    return (partIndex, valueIndex)
-                }
-            }
-        }
-        return nil
+        page.paramTarget(for: param)
     }
 
     /// Picks another value of a dimension and reads page one again.
@@ -250,6 +242,13 @@ final class CategoryModel {
         values[part] = value
         generation += 1
         await load(core, part: part, page: 1, generation: generation)
+    }
+
+    /// The source's label for a value, falling back to the value itself.
+    func optionLabel(_ group: SearchOptionGroup, _ value: String) -> String {
+        guard let index = group.values.firstIndex(of: value),
+              group.labels.indices.contains(index) else { return value }
+        return group.labels[index]
     }
 
     /// Whether a chip is on. A multi-select group holds a JSON array, so the

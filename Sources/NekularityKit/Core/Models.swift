@@ -139,6 +139,11 @@ public struct FavoritesSupport: Sendable, Hashable {
     /// The source can list the comics in a folder.
     public var canLoad: Bool
 
+    public init(supported: Bool, multiFolder: Bool, folders: Bool, canLoad: Bool) {
+        self.supported = supported; self.multiFolder = multiFolder
+        self.folders = folders; self.canLoad = canLoad
+    }
+
     /// True when there is nothing to show: ehentai offers a toggle but no list.
     public var hasList: Bool { supported && canLoad }
 }
@@ -153,6 +158,11 @@ public struct AccountStyles: Codable, Sendable, Hashable {
     public var webview: Bool
     public var cookies: Bool
     public var logout: Bool
+
+    public init(password: Bool, webview: Bool, cookies: Bool, logout: Bool) {
+        self.password = password; self.webview = webview
+        self.cookies = cookies; self.logout = logout
+    }
 
     public var needsAccount: Bool { password || webview || cookies }
     /// True when there is nothing this client can draw: an in-page login needs a
@@ -224,6 +234,16 @@ public struct CategoryPage: Codable, Sendable, Hashable {
     public var parts: [CategoryPart]
     public var options: [SearchOptionGroup]?
     public var ranking: RankingPage?
+
+    public func paramTarget(for param: String) -> (part: Int, value: Int)? {
+        for (partIndex, part) in parts.enumerated() {
+            for valueIndex in part.categories.indices
+            where part.param(forValueAt: valueIndex) == param {
+                return (partIndex, valueIndex)
+            }
+        }
+        return nil
+    }
 }
 
 public struct SearchOptionGroup: Codable, Sendable, Hashable {

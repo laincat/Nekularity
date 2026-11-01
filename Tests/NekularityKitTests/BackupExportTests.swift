@@ -148,10 +148,10 @@ final class TagActionTests: XCTestCase {
         XCTAssertEqual(part.param(forValueAt: 0), "action")
         XCTAssertEqual(part.param(forValueAt: 1), "romance")
         let page = CategoryPage(title: "分类", parts: [part], options: [], ranking: nil)
-        let target = CategoryModel.paramTarget(page, "romance")
+        let target = page.paramTarget(for: "romance")
         XCTAssertEqual(target?.part, 0)
         XCTAssertEqual(target?.value, 1)
-        XCTAssertNil(CategoryModel.paramTarget(page, "not-there"))
+        XCTAssertNil(page.paramTarget(for: "not-there"))
     }
 }
 

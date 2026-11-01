@@ -63,7 +63,7 @@ SWIFT_STORED = re.compile(
 
 def core_source() -> pathlib.Path | None:
     given = os.environ.get("NK_CORE_SRC", "").strip()
-    candidates = [pathlib.Path(given)] if given else [ROOT.parent / "VeneraCat Core"]
+    candidates = [pathlib.Path(given)] if given else [ROOT / "build" / "core", ROOT.parent / "VeneraCat Core"]
     for candidate in candidates:
         if (candidate / "mobile" / "mobile.go").is_file():
             return candidate

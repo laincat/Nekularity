@@ -83,7 +83,7 @@ struct SourceSearchSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 2) {
                 Text(comic.title).font(.subheadline).lineLimit(2)
-                if let sub = comic.subTitle, !sub.isEmpty {
+                if let sub = comic.subtitle, !sub.isEmpty {
                     Text(sub).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

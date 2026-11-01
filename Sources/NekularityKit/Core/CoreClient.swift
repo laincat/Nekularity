@@ -317,7 +317,7 @@ public final class CoreClient: @unchecked Sendable {
         let out = try await run { core, id in
             try Self.call {
                 core.categoryComics(id, key: key, category: category, param: param,
-                                    optionsJSON: optionsJSON, page: Int64(max(1, page)), error: $0)
+                                    optionsJSON: optionsJSON, page: max(1, page), error: $0)
             }
         }
         return try Self.decode(ComicPage.self, out)
@@ -397,7 +397,7 @@ public final class CoreClient: @unchecked Sendable {
         let json = try await run { core, id in
             try Self.call {
                 core.comicComments(id, key: key, comicID: comicID, subID: subID,
-                                   page: Int64(max(1, page)), replyTo: replyTo, error: $0)
+                                   page: max(1, page), replyTo: replyTo, error: $0)
             }
         }
         let page = try Self.decode(CommentPage.self, json)
@@ -413,14 +413,15 @@ public final class CoreClient: @unchecked Sendable {
     }
 
     /// Posts a comment. Any answer from the source counts as success.
+    ///
+    /// Core returns a BOOL with an error, and Swift turns that into a throwing
+    /// call: there is no error pointer to pass, and the failure is the throw.
     public func sendComment(key: String, comicID: String, subID: String,
                             content: String, replyTo: String = "") async throws {
         try await run { core, id in
-            try Self.call {
-                core.sendComicComment(id, key: key, comicID: comicID, subID: subID,
-                                      content: content, replyTo: replyTo, error: $0)
-                return ""
-            }
+            _ = try core.sendComicComment(id, key: key, comicID: comicID, subID: subID,
+                                          content: content, replyTo: replyTo)
+            return ""
         }
     }
 
@@ -429,11 +430,9 @@ public final class CoreClient: @unchecked Sendable {
     public func likeComment(key: String, comicID: String, subID: String,
                             commentID: String, isLike: Bool) async throws {
         try await run { core, id in
-            try Self.call {
-                core.likeComicComment(id, key: key, comicID: comicID, subID: subID,
-                                      commentID: commentID, isLike: isLike, error: $0)
-                return ""
-            }
+            _ = try core.likeComicComment(id, key: key, comicID: comicID, subID: subID,
+                                          commentID: commentID, isLike: isLike)
+            return ""
         }
     }
 
@@ -451,7 +450,7 @@ public final class CoreClient: @unchecked Sendable {
     /// Empties the buffer. The lines that already went to the host's log stay
     /// there: this only forgets what the panel would show.
     public func clearLogLines() async {
-        await run(cancellable: false) { core, _ in core.clearLogLines() }
+        _ = try? await run(cancellable: false) { core, _ in core.clearLogLines() }
     }
 
     /// How a source keeps favorites. The pieces come from the paths it declares
@@ -619,7 +618,7 @@ public final class CoreClient: @unchecked Sendable {
     public func explore(key: String, index: Int, page: Int = 1, cursor: String = "") async throws -> ExploreResult {
         let out = try await run { core, id in
             try Self.call {
-                core.comicExplore(id, key: key, index: Int64(index), page: Int64(max(1, page)),
+                core.comicExplore(id, key: key, index: index, page: max(1, page),
                                   cursor: cursor, error: $0)
             }
         }
