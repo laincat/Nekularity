@@ -308,6 +308,23 @@ def unterminated_strings(root: pathlib.Path, files: list[pathlib.Path]) -> list[
                 problems.append((str(path.relative_to(root)), f"line {number} ends inside a string literal"))
     return problems
 
+
+def element_query_predicates(root: pathlib.Path, files: list[pathlib.Path]) -> list[tuple[str, str]]:
+    """An element query predicate that XCTest refuses.
+
+    `label.length > 0` reads like a filter and fails at run time with
+    XCTElementQueryInvalidPredicate, which no compile catches. Asking for a
+    predicate that cannot work is a test that can never pass.
+    """
+    problems: list[tuple[str, str]] = []
+    for path in files:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "label.length" not in line:
+                continue
+            problems.append((str(path.relative_to(root)),
+                             f"line {number}: 'label.length' in a query predicate is rejected by XCTest"))
+    return problems
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quiet", action="store_true", help="only print the summary")
@@ -355,6 +372,10 @@ def main() -> int:
         print(f"{rel}: {detail} is declared twice")
 
     for rel, detail in unterminated_strings(root, files):
+        failed += 1
+        print(f"{rel}: {detail}")
+
+    for rel, detail in element_query_predicates(root, files):
         failed += 1
         print(f"{rel}: {detail}")
 
