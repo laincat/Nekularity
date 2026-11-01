@@ -147,7 +147,7 @@ That comes from a real loss: the machine unpacked the package, found only a seed
 
 The script now **uploads the seed too** when one is given, printing its raw URL and both hashes: a message that named a seed and its md5 but no address left the other machine waiting, and `check-seed.sh` compares seed against tree — it cannot fetch the seed for the receiver.
 
-**Run one case**: `NK_UI_ONLY=testReaderDrawsTheChaptersPage` adds `-only-testing:` to `xcodebuild`. Twelve cases take minutes, and when one of them fails there is no reason to re-run the eleven that passed — the gate's label says which case ran.
+**Run one case**: `NK_UI_ONLY=testReaderDrawsTheChaptersPage` adds `-only-testing:` to `xcodebuild`. A dozen cases take minutes, and when one of them fails there is no reason to re-run the ones that passed — the gate's label says which case ran.
 
 **The device's seed is never overwritten silently**: `scripts/seed-simulator.sh` stops when the device already holds a *different* seed, on purpose — otherwise one verification pass would quietly change someone's data. So either send a seed that matches the device or pass `NK_UI_SEED_REPLACE=1` explicitly. Note that `check-seed.sh` compares "seed against tree"; it cannot say what is on the device. Only the verification machine can see that, so leave that check to it.
 

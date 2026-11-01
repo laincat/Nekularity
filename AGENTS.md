@@ -132,7 +132,7 @@ tree <sha> (141 files) / bundle md5 / b64 md5 / 以及可直接粘贴的消息�
 
 **种子也一起上传**:给了第二个参数时,脚本会把种子同样打包、上传并打印 raw URL 与两级哈希。之前消息里只写种子名字和 md5、没给地址,那台机器只能干等——`check-seed.sh` 比的是种子与树,它不能替接收方拿到种子。
 
-**只跑一个用例**:`NK_UI_ONLY=testReaderDrawsTheChaptersPage` 会给 `xcodebuild` 加上 `-only-testing:`。十二个用例要跑几分钟,其中一个失败时没必要把已经通过的十一个再跑一遍——门禁的标签里会写明这次只跑了哪个。
+**只跑一个用例**:`NK_UI_ONLY=testReaderDrawsTheChaptersPage` 会给 `xcodebuild` 加上 `-only-testing:`。十几个用例要跑几分钟,其中一个失败时没必要把已经通过的再跑一遍——门禁的标签里会写明这次只跑了哪个。
 
 **设备上的种子不会自动被覆盖**:`scripts/seed-simulator.sh` 发现设备里已有**不同**的种子会停下来,这是有意的——不然一次验证会悄悄改掉别人设备上的数据。所以两种做法二选一:给出与设备一致的种子,或显式 `NK_UI_SEED_REPLACE=1`。注意 `check-seed.sh` 比的是「种子 ↔ 树」,它证明不了设备上是什么;设备状态只有验证机看得见,所以这一项要让验证机自己核。
 
