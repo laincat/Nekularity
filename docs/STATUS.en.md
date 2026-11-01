@@ -123,6 +123,15 @@ check-swift.py --quiet --no-parser     → exit 0 (rules run, parsing skipped)
 
 Negative validation: a temporary file naming `MobileCore` without the import made `--no-parser` report `names MobileCore but does not import VeneraCatCore` and exit 1; removing it returned to 0.
 
+### Every assertion has to be asked: is it also true on the previous screen?
+
+Auditing my own cases turned up two assertions that would **pass for the wrong reason**:
+
+- After switching a category value, the case only asserted "the comic is still there" — it was already on screen, so `waitForExistence` returned at once. It now waits for **the tapped chip to become the selected one**.
+- After switching to the shelf tab, the case only asserted "the comic's title is there" — but **the detail page's title is the same string**, so a tab switch that did nothing would still pass. It now asserts `navigationBars["书架"]` first, then the shelf's own progress line (`Chapter 1 … 第 1 页`).
+
+The rule: **if the asserted element is also on the screen before the action, the assertion cannot show the action happened.** Checked case by case, the rest only hold on the target screen — comment body, favourites list, section chips, the `callback_probe · probe` title.
+
 ## What each of the twelve interface cases proves (2026-11-01)
 
 With this many cases, "it ran" is easy to hear as "it is all verified". This table says what each one rests on, and whether it proves the client or a site.
