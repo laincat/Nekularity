@@ -64,6 +64,16 @@
 | 静态检查(测试替身) | `check-swift.py` 会核对 `Tests/` 里 conform `MagpieRunner.Core` 的替身是否缺方法。协议新增方法时,这类缺失在 Windows 上是静默的、在 Mac 上是 `swift test` 编译错误 —— 代价是一整轮验证。用删掉 stub 的副本反向验证过,它会准确报出 `RefusingCore lacks readPackageArchive` |
 | 分类浏览 | `CoreClient.explorePages` 与 `explore` 支持四种 browse 类型(单页多分区、多页列表、混合、多分区页);`BrowseView` 用标签切换分类、分区标题吸顶、分页、下拉刷新 |
 
+## 整轮门禁第一次 exit 0(2026-11-01,树 `848d748`,Core `d81445f`)
+
+`sh scripts/verify-ios.sh` 第一次**整体通过**:七个 UI 用例 **6 PASS / 1 SKIP / 0 FAIL**,`check-core-pin: ok (d81445fbcf04)`,Core 按新 pin 重新拉取并重建 framework,`swift test` 229 / 43。
+
+通过的六项覆盖了源能力这条主线:tab、种子源、网页登录 sheet、**设置回调**(对话框 + 内联答案 `ran`)、**搜索到详情**(带标签与章节)、**标签点击**(`callback_probe · probe`)。
+
+**证据边界要写清**:搜索详情与标签走的都是**仓库自带的 Probe 源**,不碰网络。所以这轮证明的是**客户端把源能力呈现出来**是对的,不能推出「真实站点的搜索/登录/浏览都可用」——那部分由桌面端的真实源巡检与活体测试负责。
+
+SKIP 的是浏览用例,原因不是 App 而是**测试隔离**:App 会记住上次选中的源,标签用例切到 Probe 源后,浏览用例继承了它,而 Probe 源当时没有分类入口。同一轮已修:新增 `chooseSource` 让每个用例自己声明需要的源,并给 Probe 源加了 `explore` 分区,浏览用例改为断言分区与作品。
+
 ## 界面测试走到哪一步(2026-11-01,树 `79a5dbb`)
 
 七个用例 **6 PASS / 1 FAIL**,第一次把「源能力」这条线在模拟器上跑成了:tab、种子源、网页登录 sheet、**设置回调**(`Probe Result` 对话框 + 内联答案 `ran`)、浏览页、**标签点击**(`callback_probe · probe` sheet)全通过。

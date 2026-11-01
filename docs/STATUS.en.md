@@ -64,6 +64,16 @@ On 2026-10-30 one real run happened on macOS 27 / Xcode 27 / Swift 6.4, with no 
 | Static check (test doubles) | `check-swift.py` checks that `Tests/` doubles conforming to `MagpieRunner.Core` have every method. When the protocol gains one, the gap is silent on Windows and a `swift test` compile error on the Mac — a whole validation round. Verified against a copy with the stub removed: it reports `RefusingCore lacks readPackageArchive` |
 | Browsing | `CoreClient.explorePages` and `explore` cover the four browse kinds (single page with parts, multi-page list, mixed, multi-part page); `BrowseView` switches between browses with chips, pins section headers, pages, and refreshes by pulling |
 
+## The whole gate exited 0 for the first time (2026-11-01, tree `848d748`, Core `d81445f`)
+
+`sh scripts/verify-ios.sh` passed as a whole: seven interface cases **6 PASS / 1 SKIP / 0 FAIL**, `check-core-pin: ok (d81445fbcf04)`, Core re-fetched at the new pin and the framework rebuilt, `swift test` 229 / 43.
+
+The six passes cover the source-capability line: tabs, seeded sources, the in-page login sheet, **a setting callback** (dialog plus the inline answer `ran`), **search to detail** (with tags and chapters) and **a tag tap** (`callback_probe · probe`).
+
+**The evidence boundary matters**: search-to-detail and the tag case both use the repository's own Probe source and touch no network. So this round proves the client *presents* those capabilities, and says nothing about whether a real site's search, login or browse work — that is what the desktop's live sweep and live tests are for.
+
+The browse case skipped for a reason in the tests rather than the app: the app remembers the selected source, the tag case had switched to the Probe source, and the browse case inherited it while that source had no category entry. Fixed in the same round: `chooseSource` makes each case state the source it needs, the Probe source gained an `explore` section, and the browse case now asserts a section and its comic.
+
 ## How far the interface tests have got (2026-11-01, tree `79a5dbb`)
 
 Seven cases, **6 PASS / 1 FAIL**, and for the first time the source capabilities themselves are proven on a simulator: tabs, seeded sources, the in-page login sheet, **a setting callback** (the `Probe Result` dialog and the inline answer `ran`), the browse screen, and **a tag tap** (the `callback_probe · probe` sheet).
