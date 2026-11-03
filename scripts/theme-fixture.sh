@@ -163,11 +163,12 @@ if [ -n "${NK_DD:-}" ]; then
 else
 	set --
 fi
+status=0
 # shellcheck disable=SC2086
 xcodebuild test -project "$project" -scheme "$scheme" \
 	-destination "platform=iOS Simulator,id=$device" "$@" ${NK_XCODE_FLAGS:-} \
-	-only-testing:NekularityUITests/ZZThemeLinkTests
-status=$?
+	-only-testing:NekularityUITests/ZZThemeLinkTests || status=$?
+say "xcodebuild exit status: $status"
 
 cleanup
 trap - EXIT INT TERM
@@ -179,6 +180,7 @@ say "anything on 18792 is the app: the script never speaks HTTP to that port."
 say "CA fingerprint (SHA-256): $(openssl x509 -in "$ca" -noout -fingerprint -sha256 | sed 's/^.*=//')"
 say "CA valid until:  $(openssl x509 -in "$ca" -noout -enddate | sed 's/^notAfter=//')"
 say "leaf valid until: $(openssl x509 -in "$leaf" -noout -enddate | sed 's/^notAfter=//')"
+say "fixture server log: $work/serve.log"
 say "certificates kept in: $work"
 say "note: this run added the CA above to this simulator and removed nothing."
 if [ "$before" != "0" ]; then

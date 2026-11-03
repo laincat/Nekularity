@@ -27,8 +27,9 @@ repository and never will be, so their records are carried over from OLD_SEED
 untouched and flagged in the output. A seed rebuilt this way is only as good as
 OLD_SEED for those, which is why the tool prints both lists.
 
-The output is written with two-space indentation and no trailing newline change;
-`load` order is preserved for carried records and the rebuilt ones follow.
+The output is written with two-space indentation and LF line endings. Script
+bodies keep their original line endings, so their hashes describe the files on
+disk. Load order is preserved for carried records and the rebuilt ones follow.
 """
 
 import argparse
@@ -43,7 +44,7 @@ FIELDS = ("name", "key", "version")
 
 def record(path):
     """The record a client would write for this script."""
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", newline="") as f:
         body = f.read()
     found = re.search(r"class\s+\w+\s+extends\s+(\w+)", body)
     if not found:
@@ -89,7 +90,7 @@ def main():
         raise SystemExit("two scripts declare the same key")
     carried = [r for r in old if r.get("key") not in keys]
 
-    with open(args.new, "w", encoding="utf-8") as f:
+    with open(args.new, "w", encoding="utf-8", newline="\n") as f:
         json.dump(carried + rebuilt, f, ensure_ascii=False, indent=2)
 
     print("rebuilt: " + ", ".join(f"{r['key']}({r['type']})" for r in rebuilt))
