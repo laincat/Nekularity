@@ -14,4 +14,10 @@ Every request except `/source.js` must carry `Referer: https://fixture.invalid/`
 
 The Lead verified the source URL, missing-Referer 403 responses, bilingual playlists and UTF-8 captions, an exact 32-byte Range 206 and out-of-range 416 through actual Windows loopback HTTP. Log: `E:/Temp/nk-ios-hls-evidence/verify.log`. This validates the fixture service, not the iOS player or its interface.
 
+## Thirty-second resume media
+
+`media30/` repeats the same licensed clip three times and repackages it as thirty-second HLS, with video only and no audio or subtitles. Supply that directory as `-root` to reuse the service; retain the original ten-second bilingual media for subtitle cases. Seven seconds now sits well before the end and satisfies the client’s strict greater-than-five-second resume rule. Playing the original ten-second clip from seven seconds for about 2.7 seconds reaches its tail; pressing play afterward can legitimately rewind the engine. A later zero position alone does not establish failure of the initial resume.
+
+Windows FFmpeg actually decoded 900 frames, playlist duration totals 30 seconds, and frame digests at zero and seven seconds differ; evidence: `E:/Temp/nk-hls-resume-30-evidence/`. iOS must still verify persisted and reopened positions. Do not inject progress or require this media to validate subtitles. Picture attribution remains Blender Foundation/CC BY 3.0 above; changes are repetition and lossless repackaging.
+
 Targeted simulator acceptance should use the dedicated device and local source, observing an actual advancing video/frame, Chinese subtitles, active English text after selection and disappearance after disabling subtitles. Pausing at a cue can prevent the short clip from ending during controls. Record service requests and screenshots; a track name alone does not establish rendering. Later app reopening or cross-process resume requires separate attribution. This media has no audio, so it does not establish speaker, background, PiP or device behavior.
