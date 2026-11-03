@@ -60,7 +60,7 @@ final class VideoPlayerModel {
             engine = made
             try await made.load(url: url, startPosition: startPosition,
                                 options: LoadOptions(httpHeaders: play.requestHeaders))
-            made.play()
+            // LoadOptions defaults to autoplay; load owns the initial playback.
             watch = made.objectWillChange.sink { [weak self] _ in
                 Task { @MainActor [weak self] in self?.sync(made) }
             }
