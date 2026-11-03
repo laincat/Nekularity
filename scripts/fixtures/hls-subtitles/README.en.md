@@ -8,7 +8,7 @@ This service supports targeted iOS player acceptance. It reads media from the su
 go run scripts/fixtures/hls-subtitles/main.go -root /path/to/hls-subs
 ```
 
-Existing self-generated media is available in Nekophage `c545212` at `internal/player/testdata/hls-subs`: a master playlist, byte-ranged fMP4 and Chinese/English WebVTT, with Chinese default and English optional. The service binds only `127.0.0.1` on a random port. Its first JSON line contains `source_url`, serving an installable `VideoSource` script that declares the actual service URL and fixed fake Referer. It installs no background service or startup job; stop the owned process when finished.
+Existing test media is available in Nekophage `c545212` at `internal/player/testdata/hls-subs`: a master playlist, byte-ranged fMP4 and Chinese/English WebVTT, with Chinese default and English optional. The picture is adapted from Big Buck Bunny, © 2008 Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), resized, compressed and packaged as audio-free HLS; captions are test text. The service binds only `127.0.0.1` on a random port. Its first JSON line contains `source_url`, serving an installable `VideoSource` script that declares the actual service URL and fixed fake Referer. It installs no background service or startup job; stop the owned process when finished.
 
 Every request except `/source.js` must carry `Referer: https://fixture.invalid/`. Each request produces JSON containing its path, method, Referer match, Range, status, response byte count and Content-Range. No real credentials are logged. Go's standard file server handles media byte ranges; playlists and WebVTT receive their corresponding MIME types. Fetching the source script requires no Referer.
 
