@@ -6,6 +6,8 @@ This page keeps only the current build, verified behaviour and live evidence poi
 
 ## Current build and baseline
 
+The novel screen can now install a `novel-js` source from its script URL when the library is empty. An install error stays in the form; a successful install opens that source’s catalog.
+
 | Item | Current state | Evidence / notes |
 |---|---|---|
 | Latest public artefact | `v0.4.9` / build `31` (`01016b5`, Core `2bafd88`) | Release CI `42578286568`; IPA 29,963,615 bytes, SHA-256 `b75fa0ea178f7786f3b92e764054172a1255bf38cd17d0a35e17952a0d0be70c`; all three AltStore entries (GitHub Raw / CNB / Release) synced (`42582601315`) |

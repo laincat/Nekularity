@@ -13,6 +13,8 @@ This page keeps only active product and architecture decisions, the current exec
 
 ## Current execution order
 
+For novel-source acceptance, start with an empty library, install a script URL, then check browsing and reading. Report Swift Testing and XCTest pass, failure and skip counts separately for simulator regression runs.
+
 | Wave | Goal | Acceptance criteria |
 |---|---|---|
 | Wave 2B (current) | Local Nekularity slimming, redundant gate and duplicate media cleanup, source install/settings boundary consolidation, and Cookie/streaming/shelf overhead fixes | Windows syntax and bilingual doc checks pass; Apple CI Kit unit tests, App build and targeted regressions pass after merge |

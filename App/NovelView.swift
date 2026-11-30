@@ -24,13 +24,21 @@ struct NovelView: View {
     @State private var catalog: NovelCatalogCoordinator?
     @State private var query = ""
 
+    @State private var addingSource = false
+    @State private var installRevision = 0
+
     private var sources: [PluginRecord] { library.novelSources.filter(\.enabled) }
 
     var body: some View {
         Group {
             if sources.isEmpty {
-                ContentUnavailableView("没有可用的小说源", systemImage: "text.book.closed",
-                                       description: Text("先安装并启用一个 novel-js 小说源。"))
+                ContentUnavailableView {
+                    Label("没有可用的小说源", systemImage: "text.book.closed")
+                } description: {
+                    Text("从脚本链接安装 novel-js 小说源。")
+                } actions: {
+                    addSourceButton
+                }
             } else if let catalog {
                 list(catalog)
             } else {
@@ -41,6 +49,7 @@ struct NovelView: View {
         .toolbar {
             if !sources.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
+                    addSourceButton
                     Picker("小说源", selection: $sourceKey) {
                         ForEach(sources) { Text($0.name).tag($0.key) }
                     }
@@ -49,16 +58,29 @@ struct NovelView: View {
                 }
             }
         }
+        .sheet(isPresented: $addingSource) {
+            NovelSourceImportView { record in
+                catalog = nil
+                sourceKey = record.key
+                installRevision += 1
+                addingSource = false
+            }
+        }
         .searchable(text: $query, prompt: "搜索小说")
         .onSubmit(of: .search) { Task { await catalog?.load(keyword: query) } }
         .onChange(of: query) { _, text in
             // Clearing the field goes back to the popular list.
             if text.isEmpty, catalog?.keyword.isEmpty == false { Task { await catalog?.load() } }
         }
-        .task(id: sourceKey) { await open() }
+        .task(id: "\(installRevision):\(sourceKey)") { await open() }
         .onAppear {
             if !sources.contains(where: { $0.key == sourceKey }) { sourceKey = sources.first?.key ?? "" }
         }
+    }
+
+    private var addSourceButton: some View {
+        Button { addingSource = true } label: { Label("添加小说源", systemImage: "plus") }
+            .accessibilityIdentifier("novel.addSource")
     }
 
     private func open() async {
@@ -99,6 +121,52 @@ struct NovelView: View {
                     Text("没有结果").foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+}
+
+private struct NovelSourceImportView: View {
+    @Environment(SourceLibrary.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+    @State private var installing = false
+    @State private var failure: String?
+    let installed: (PluginRecord) -> Void
+
+    private var scriptURL: URL? {
+        guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+              ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+              url.host()?.isEmpty == false else { return nil }
+        return url
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("脚本链接") {
+                    TextField("https://…/novel.js", text: $address)
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("novel.scriptURL")
+                    Button("安装") {
+                        guard let url = scriptURL, !installing else { return }
+                        installing = true
+                        failure = nil
+                        Task {
+                            defer { installing = false }
+                            do { installed(try await library.installNovel(from: url)) }
+                            catch { failure = error.localizedDescription }
+                        }
+                    }
+                    .disabled(scriptURL == nil)
+                    .accessibilityIdentifier("novel.installScript")
+                    if installing { ProgressView() }
+                    if let failure { Text(failure).foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle("添加小说源")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .disabled(installing)
+            .interactiveDismissDisabled(installing)
         }
     }
 }
