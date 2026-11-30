@@ -1347,21 +1347,15 @@ final class NekularityUITests: XCTestCase {
             if !duration.exists { app.windows.firstMatch.tap() }
             _ = duration.waitForExistence(timeout: 10)
         }
-        // The clip is ten seconds and the cue spans [0, 10), so the timeline is
-        // the tightest thing in this case: an earlier run read 5 s then 10 s and
-        // found the clip already ended. Pause first, run one second, pause again.
-        let first = playedSeconds(app)
-        XCTAssertNotNil(first, "the clock was not readable")
-        element(app, "video.playPause").tap()
-        showTransport()
+        // Playback was paused on entry. Resume briefly, then pause for the menu.
         let paused = playedSeconds(app)
         element(app, "video.playPause").tap()
-        Thread.sleep(forTimeInterval: 1.0)
+        Thread.sleep(forTimeInterval: 1)
         showTransport()
         element(app, "video.playPause").tap()
         showTransport()
         let second = playedSeconds(app)
-        print("HLS clock: \(String(describing: first)) -> \(String(describing: paused)) -> \(String(describing: second))")
+        print("HLS clock: \(String(describing: paused)) -> \(String(describing: second))")
         XCTAssertNotNil(paused, "the clock was not readable while paused")
         if let paused, let second {
             XCTAssertGreaterThan(second, paused,

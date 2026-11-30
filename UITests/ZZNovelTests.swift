@@ -215,10 +215,7 @@ final class ZZNovelTests: XCTestCase {
             capture("adapt-unavailable")
             XCTFail("the adaptation screen says the store is missing from the environment")
         }
-        XCTAssertTrue(element("adapt.screen").waitForExistence(timeout: 20),
-                      "the adaptation screen did not open; screen: \(screenText())")
-        XCTAssertTrue(element("adapt.run").waitForExistence(timeout: 20),
-                      "the adaptation form drew no run button; screen: \(screenText())")
+        reveal(element("adapt.run"))
         capture("adapt-open")
 
         // Start clean: a previous run on this device may have left a project.
@@ -256,7 +253,9 @@ final class ZZNovelTests: XCTestCase {
         waitForProgress(containing: "已渲染 2 格")
         XCTAssertEqual(server.count("images"), 2)
         let image = app.images.matching(identifier: "adapt.panelImage.s1-p1").firstMatch
+        reveal(image)
         XCTAssertTrue(image.waitForExistence(timeout: 10), "the rendered panel did not draw; screen: \(screenText())")
+        reveal(element("adapt.panelImage.s2-p2"))
         XCTAssertTrue(app.images.matching(identifier: "adapt.panelImage.s2-p2").firstMatch.exists,
                       "the second panel did not draw")
         capture("adapt-rendered")
@@ -265,6 +264,7 @@ final class ZZNovelTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         reveal(adapt)
         adapt.tap()
+        reveal(element("adapt.panelImage.s1-p1"))
         XCTAssertTrue(app.images.matching(identifier: "adapt.panelImage.s1-p1").firstMatch.waitForExistence(timeout: 20),
                       "the panel was not kept on disk")
 

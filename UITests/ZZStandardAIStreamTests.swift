@@ -141,76 +141,15 @@ final class ZZStandardAIStreamTests: XCTestCase {
         }
     }
 
-    /// Clears a field through the edit menu, then types the new text.
-    ///
-    /// Two earlier attempts are recorded here because both looked like product
-    /// failures and were not:
-    /// - tapping the middle of a filled field puts the caret where the finger
-    ///   landed, so deletes removed the left half and typing inserted in the
-    ///   middle, producing `http://127.0.0.1:18796/v1cutoff/v1`;
-    /// - tapping at a normalised offset near the right edge left the field with
-    ///   no keyboard focus at all, and `typeText` then failed outright.
-    ///
-    /// So: tap the element itself for focus, select all through the edit menu,
-    /// and let the typing replace the selection. The value is read back here, so
-    /// a case that fails later fails for its own reason.
-    /// Types into a field, restoring focus first when it was lost.
-    ///
-    /// A long press that does not open the edit menu also takes the keyboard away,
-    /// and `typeText` then fails with "Neither element nor any descendant has
-    /// keyboard focus" — which reads like a client bug but is the runner having
-    /// nothing to type into. One run failed two cases exactly that way.
-    private func type(_ text: String, into field: XCUIElement) {
-        if !app.keyboards.firstMatch.exists {
-            field.tap()
-            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
-        }
-        field.typeText(text)
-    }
-
     private func replace(_ field: XCUIElement, with text: String, where note: String) {
+        let value = field.value as? String ?? ""
+        if value == text || (text.isEmpty && value == field.placeholderValue) { return }
+        for _ in 0..<6 where !field.isHittable { app.swipeDown() }
         field.tap()
-        let current = field.value as? String ?? ""
-        // Both cases use one root, so the second case usually finds the value
-        // already right: rewriting a field that is correct is the risk without
-        // the benefit.
-        if current == text { return }
-        if !current.isEmpty, current != field.placeholderValue {
-            field.press(forDuration: 1.1)
-            let all = app.menuItems["全选"].exists ? app.menuItems["全选"] : app.menuItems["Select All"]
-            if all.waitForExistence(timeout: 3) {
-                all.tap()
-            } else {
-                type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 8), into: field)
-            }
-        }
-        if text.isEmpty {
-            // Selecting all and typing nothing deletes nothing: an empty value
-            // has to be typed as a delete. This is what a cleanup that reads
-            // back the old value was hiding.
-            type(XCUIKeyboardKey.delete.rawValue, into: field)
-        } else {
-            type(text, into: field)
-        }
-        // A cleared field reports either an empty value or its placeholder,
-        // depending on the idiom; accepting both is the check that means
-        // "nothing is stored here" without depending on which it is.
-        let cleared = field.value as? String ?? ""
-        let isClear = cleared.isEmpty || cleared == (field.placeholderValue ?? "?")
-        let landed = text.isEmpty ? (isClear ? "" : cleared) : cleared
-        let expected = text.isEmpty ? "" : text
-        if landed != expected {
-            // One retry with the selection route, which is the only one that
-            // does not depend on where the caret ended up.
-            field.press(forDuration: 1.1)
-            let all = app.menuItems["全选"].exists ? app.menuItems["全选"] : app.menuItems["Select All"]
-            if all.waitForExistence(timeout: 3) { all.tap() }
-            type(text.isEmpty ? XCUIKeyboardKey.delete.rawValue : text, into: field)
-        }
-        let final = field.value as? String ?? ""
-        let finalClear = final.isEmpty || final == (field.placeholderValue ?? "?")
-        let finalValue = text.isEmpty ? (finalClear ? "" : final) : final
-        XCTAssertEqual(finalValue, expected, "\(note) did not reach the field")
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText(text.isEmpty ? XCUIKeyboardKey.delete.rawValue : text)
+        let updated = field.value as? String ?? ""
+        XCTAssertEqual(updated == field.placeholderValue ? "" : updated, text, note)
     }
 
     private func ask(_ text: String) {

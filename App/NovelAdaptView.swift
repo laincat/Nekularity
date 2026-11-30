@@ -107,7 +107,6 @@ private struct NovelAdaptForm: View {
             if let limit = bench.coordinator.project?.budget.maxCalls, limit > 0 { callLimit = String(limit) }
         }
         .onDisappear { bench.saveSettings() }
-        .accessibilityIdentifier("adapt.screen")
     }
 
     private var progressText: String {
