@@ -27,19 +27,27 @@ struct NovelAdaptView: View {
             if let bench {
                 NovelAdaptForm(bench: bench, chapters: chapters)
             } else if context == nil {
-                ContentUnavailableView("改编不可用", systemImage: "exclamationmark.triangle")
+                ContentUnavailableView("改编不可用", systemImage: "exclamationmark.triangle",
+                                       description: Text("环境里没有改编存储,无法打开。"))
+                    .accessibilityIdentifier("adapt.unavailable")
             } else {
-                ProgressView()
+                ProgressView().accessibilityIdentifier("adapt.loading")
             }
         }
         .navigationTitle("改编")
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            guard bench == nil, let context else { return }
-            bench = NovelAdaptWorkbench(sourceKey: sourceKey, novelID: novelID, title: title,
-                                        provider: library.core, client: library.core,
-                                        store: context.store, settingsStore: context.settings, keys: context.keys)
-        }
+        // Created on appear, not in a task: this only builds an object graph and
+        // writes one manifest, and a case that opened the screen once found no
+        // form at all — the branch that shows it is the same view identity a task
+        // would have to outlive.
+        .onAppear(perform: open)
+    }
+
+    private func open() {
+        guard bench == nil, let context else { return }
+        bench = NovelAdaptWorkbench(sourceKey: sourceKey, novelID: novelID, title: title,
+                                    provider: library.core, client: library.core,
+                                    store: context.store, settingsStore: context.settings, keys: context.keys)
     }
 }
 
@@ -99,6 +107,7 @@ private struct NovelAdaptForm: View {
             if let limit = bench.coordinator.project?.budget.maxCalls, limit > 0 { callLimit = String(limit) }
         }
         .onDisappear { bench.saveSettings() }
+        .accessibilityIdentifier("adapt.screen")
     }
 
     private var progressText: String {

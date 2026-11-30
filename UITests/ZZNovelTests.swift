@@ -105,11 +105,20 @@ final class ZZNovelTests: XCTestCase {
             if all.waitForExistence(timeout: 3) {
                 all.tap()
             } else {
-                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 4))
+                type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 4), into: field)
             }
         }
-        field.typeText(text)
+        type(text, into: field)
         XCTAssertEqual(field.value as? String, text, "the text did not reach \(field)")
+    }
+
+    /// Types into a field, restoring focus first when a long press took it away.
+    private func type(_ text: String, into field: XCUIElement) {
+        if !app.keyboards.firstMatch.exists {
+            field.tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        }
+        field.typeText(text)
     }
 
     private func storeKey(_ id: String) {
@@ -117,7 +126,7 @@ final class ZZNovelTests: XCTestCase {
         let field = app.secureTextFields.matching(identifier: id).firstMatch
         reveal(field)
         field.tap()
-        field.typeText(AdaptFixtureServer.key)
+        type(AdaptFixtureServer.key, into: field)
         let save = element(id + ".save")
         reveal(save)
         XCTAssertTrue(save.isEnabled, "the save button is disabled, so the key did not reach the field")
@@ -173,7 +182,11 @@ final class ZZNovelTests: XCTestCase {
         let paragraph = element("novel.paragraph.0")
         XCTAssertTrue(paragraph.waitForExistence(timeout: 30), "the chapter drew no paragraph; screen: \(screenText())")
         XCTAssertTrue(paragraph.label.hasPrefix("夜雨敲窗。"), "unexpected first paragraph: \(paragraph.label.prefix(20))")
-        XCTAssertTrue(element("novel.paragraph.1").exists, "the second paragraph is missing")
+        // The reader is a lazy stack: a 1300-character paragraph fills the screen,
+        // so the next one does not exist until the reader scrolls to it.
+        let second = element("novel.paragraph.1")
+        for _ in 0..<6 where !second.exists { app.swipeUp() }
+        XCTAssertTrue(second.exists, "the second paragraph is missing after scrolling; screen: \(screenText())")
 
         let next = element("novel.next")
         reveal(next)
@@ -198,7 +211,15 @@ final class ZZNovelTests: XCTestCase {
         let adapt = element("novel.adapt")
         reveal(adapt)
         adapt.tap()
-        XCTAssertTrue(element("adapt.run").waitForExistence(timeout: 20), "the adaptation screen did not open")
+        if element("adapt.unavailable").waitForExistence(timeout: 5) {
+            capture("adapt-unavailable")
+            XCTFail("the adaptation screen says the store is missing from the environment")
+        }
+        XCTAssertTrue(element("adapt.screen").waitForExistence(timeout: 20),
+                      "the adaptation screen did not open; screen: \(screenText())")
+        XCTAssertTrue(element("adapt.run").waitForExistence(timeout: 20),
+                      "the adaptation form drew no run button; screen: \(screenText())")
+        capture("adapt-open")
 
         // Start clean: a previous run on this device may have left a project.
         let reset = element("adapt.reset")

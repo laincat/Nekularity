@@ -41,6 +41,11 @@ struct StandardAIView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
+                    // The field has no label of its own (its placeholder is the
+                    // vendor's default root), so the interface cases address it by
+                    // this tag: on a newer iOS the model field came first in the
+                    // tree, and a case then typed an endpoint URL into the model.
+                    .accessibilityIdentifier("standardAI.baseURL")
                 LabeledContent("模型") {
                     TextField("模型名", text: $config.model)
                         .multilineTextAlignment(.trailing)

@@ -1328,6 +1328,12 @@ final class NekularityUITests: XCTestCase {
 
         XCTAssertTrue(element(app, "video.close").waitForExistence(timeout: 60),
                       "the player screen never opened: \(server.clipSummary())")
+        // Pause before waiting for the transport's duration: the clip starts
+        // playing the moment the player opens, and a slow runner spent up to 19 of
+        // the 30 seconds waiting for the transport to appear, then reached the end
+        // and had no picture left on which a cue could appear.
+        let playPauseEarly = element(app, "video.playPause")
+        if playPauseEarly.waitForExistence(timeout: 30) { playPauseEarly.tap() }
         let duration = element(app, "video.duration")
         XCTAssertTrue(duration.waitForExistence(timeout: 90), "no duration: \(server.clipSummary())")
 

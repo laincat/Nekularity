@@ -101,7 +101,10 @@ final class ZZStandardAIStreamTests: XCTestCase {
             let chat = app.buttons["OpenAI Chat"].firstMatch
             if chat.waitForExistence(timeout: 5) { chat.tap() }
         }
-        let address = app.textFields.element(boundBy: 0)
+        // By identifier, not by index: the field carries no label of its own, and
+        // on a newer iOS the model field came first, so an index typed the URL into
+        // the model (the screenshot showed 模型名 = fixture-model and a lost focus).
+        let address = app.textFields["standardAI.baseURL"].firstMatch
         XCTAssertTrue(address.waitForExistence(timeout: 10), "no address field")
         replace(address, with: root, where: "the endpoint URL")
         let model = app.textFields["模型名"].firstMatch
@@ -151,6 +154,20 @@ final class ZZStandardAIStreamTests: XCTestCase {
     /// So: tap the element itself for focus, select all through the edit menu,
     /// and let the typing replace the selection. The value is read back here, so
     /// a case that fails later fails for its own reason.
+    /// Types into a field, restoring focus first when it was lost.
+    ///
+    /// A long press that does not open the edit menu also takes the keyboard away,
+    /// and `typeText` then fails with "Neither element nor any descendant has
+    /// keyboard focus" — which reads like a client bug but is the runner having
+    /// nothing to type into. One run failed two cases exactly that way.
+    private func type(_ text: String, into field: XCUIElement) {
+        if !app.keyboards.firstMatch.exists {
+            field.tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        }
+        field.typeText(text)
+    }
+
     private func replace(_ field: XCUIElement, with text: String, where note: String) {
         field.tap()
         let current = field.value as? String ?? ""
@@ -164,16 +181,16 @@ final class ZZStandardAIStreamTests: XCTestCase {
             if all.waitForExistence(timeout: 3) {
                 all.tap()
             } else {
-                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 8))
+                type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 8), into: field)
             }
         }
         if text.isEmpty {
             // Selecting all and typing nothing deletes nothing: an empty value
             // has to be typed as a delete. This is what a cleanup that reads
             // back the old value was hiding.
-            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            type(XCUIKeyboardKey.delete.rawValue, into: field)
         } else {
-            field.typeText(text)
+            type(text, into: field)
         }
         // A cleared field reports either an empty value or its placeholder,
         // depending on the idiom; accepting both is the check that means
@@ -188,7 +205,7 @@ final class ZZStandardAIStreamTests: XCTestCase {
             field.press(forDuration: 1.1)
             let all = app.menuItems["全选"].exists ? app.menuItems["全选"] : app.menuItems["Select All"]
             if all.waitForExistence(timeout: 3) { all.tap() }
-            field.typeText(text.isEmpty ? XCUIKeyboardKey.delete.rawValue : text)
+            type(text.isEmpty ? XCUIKeyboardKey.delete.rawValue : text, into: field)
         }
         let final = field.value as? String ?? ""
         let finalClear = final.isEmpty || final == (field.placeholderValue ?? "?")
@@ -212,7 +229,7 @@ final class ZZStandardAIStreamTests: XCTestCase {
         let clear = app.buttons["清除密钥"].firstMatch
         for _ in 0..<4 where !clear.isHittable { app.swipeDown() }
         if clear.waitForExistence(timeout: 5) { clear.tap() }
-        let address = app.textFields.element(boundBy: 0)
+        let address = app.textFields["standardAI.baseURL"].firstMatch
         if address.waitForExistence(timeout: 5) { replace(address, with: "", where: "the endpoint URL") }
         let model = app.textFields["模型名"].firstMatch
         if model.waitForExistence(timeout: 5) { replace(model, with: "", where: "the model name") }
