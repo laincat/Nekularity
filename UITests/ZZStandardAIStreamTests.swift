@@ -172,10 +172,17 @@ final class ZZStandardAIStreamTests: XCTestCase {
         let clear = app.buttons["清除密钥"].firstMatch
         for _ in 0..<4 where !clear.isHittable { app.swipeDown() }
         if clear.waitForExistence(timeout: 5) { clear.tap() }
-        let address = app.textFields["standardAI.baseURL"].firstMatch
-        if address.waitForExistence(timeout: 5) { replace(address, with: "", where: "the endpoint URL") }
-        let model = app.textFields["standardAI.model"].firstMatch
-        if model.waitForExistence(timeout: 5) { replace(model, with: "", where: "the model name") }
+        let reset = app.buttons["standardAI.resetEndpoint"].firstMatch
+        for _ in 0..<5 where !reset.isHittable { app.swipeDown() }
+        XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        reset.tap()
+        for _ in 0..<4 where !app.textFields["standardAI.baseURL"].isHittable { app.swipeDown() }
+        for id in ["standardAI.baseURL", "standardAI.model"] {
+            let field = app.textFields[id].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            let value = field.value as? String ?? ""
+            XCTAssertTrue(value.isEmpty || value == field.placeholderValue, "\(id) still holds: \(value)")
+        }
     }
 
     private func staticText(containing text: String) -> XCUIElement {

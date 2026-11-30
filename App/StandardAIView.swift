@@ -69,6 +69,15 @@ struct StandardAIView: View {
                             .keyboardType(.numberPad)
                     }
                 }
+                Button("清空自定义地址和模型") {
+                    stop()
+                    config.baseURL = ""
+                    config.model = ""
+                    models = []
+                    modelsNote = nil
+                }
+                .disabled(config.baseURL.isEmpty && config.model.isEmpty)
+                .accessibilityIdentifier("standardAI.resetEndpoint")
             } header: {
                 Text("协议")
             } footer: {
