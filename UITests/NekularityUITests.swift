@@ -1257,12 +1257,12 @@ final class NekularityUITests: XCTestCase {
 
         tab(app, "我的")
         XCTAssertTrue(switcher.waitForExistence(timeout: 20))
-        let mineLabels = Set(app.staticTexts.allElementsBoundByIndex.map(\.label))
+        let mineLabels = Set(app.staticTexts.allElementsBoundByIndex.map { $0.label })
         switcher.tap()
         let create = app.buttons["profile.create"]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         let profiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'profile.'"))
-        let originals = profiles.allElementsBoundByIndex.map(\.identifier).filter {
+        let originals = profiles.allElementsBoundByIndex.map { $0.identifier }.filter {
             mineLabels.contains(String($0.dropFirst("profile.".count)))
         }
         XCTAssertEqual(originals.count, 1, "could not identify the active profile for restoration")
