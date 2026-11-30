@@ -48,8 +48,8 @@ struct NovelView: View {
         .navigationTitle("小说")
         .toolbar {
             if !sources.isEmpty {
+                ToolbarItem(placement: .primaryAction) { addSourceButton }
                 ToolbarItem(placement: .primaryAction) {
-                    addSourceButton
                     Picker("小说源", selection: $sourceKey) {
                         ForEach(sources) { Text($0.name).tag($0.key) }
                     }

@@ -112,6 +112,7 @@ struct SettingsView: View {
                         LabeledContent("阅读偏好", value: novelLargeText ? "大字 · \(readerLayout.title)" : readerLayout.title)
                     }
                     .accessibilityIdentifier("settings.reading")
+                    .accessibilityValue(novelLargeText ? "大字 · \(readerLayout.title)" : readerLayout.title)
                 }
 
                 Section("账号与平台") {
