@@ -43,6 +43,7 @@ struct NekularityApp: App {
                         .environment(env.services)
                         .environment(\.switchProfile, env.switchProfile)
                         .environment(\.imageLoader, env.images)
+                        .environment(\.novelAdapt, env.novelAdapt)
                         .sourcePrompts(env.prompts)
                 }
             }
@@ -71,6 +72,8 @@ final class AppModel {
         let shelf: ShelfStore
         /// Novel bookshelf entries and chapter reading progress.
         let novelShelf: NovelShelfStore
+        /// Novel-to-comic projects, rendered panels and the adaptation keys.
+        let novelAdapt: NovelAdaptContext
         /// Keywords the reader searched for.
         let searches: SearchHistoryStore
         /// Installed AI provider packages and their accounts, separate from
@@ -182,6 +185,11 @@ final class AppModel {
                 shelf: ShelfStore(directory: root,
                                   filename: ProcessInfo.processInfo.environment["NK_SHELF_FILE"] ?? "shelf.json"),
                 novelShelf: NovelShelfStore(directory: root),
+                novelAdapt: NovelAdaptContext(
+                    store: NovelAdaptStore(directory: root.appending(path: "NovelAdapt", directoryHint: .isDirectory)),
+                    settings: NovelAdaptSettingsStore(directory: root),
+                    keys: KeychainNovelAdaptKeyStore(
+                        service: profiles.keychainService(for: profiles.activeID) + ".adapt")),
                 searches: SearchHistoryStore(directory: root),
                 magpie: magpie,
                 downloads: downloads,
@@ -220,6 +228,7 @@ final class AppModel {
         if case .ready(let env) = state {
             env.shelf.flush()
             env.novelShelf.flush()
+            env.novelAdapt.store.flush()
         }
     }
 

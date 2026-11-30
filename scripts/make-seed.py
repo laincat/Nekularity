@@ -12,9 +12,9 @@ repository cannot regenerate one. A seed is not magic — it is one record per
 source, and for a script inside this tree every field of that record can be read
 off the script itself:
 
-    type      from `class X extends ComicSource` / `class X extends VideoSource`
-              -> "comic" / "video-js" (the values Core reports, and the ones
-              `PluginRecord.isVideo` checks)
+    type      from `class X extends ComicSource` / `VideoSource` / `NovelSource`
+              -> "comic" / "video-js" / "novel-js" (the values Core reports, and
+              the ones `PluginRecord.isVideo` / `isNovel` check)
     key       the `key = "..."` declaration
     name      the `name = "..."` declaration
     version   the `version = "..."` declaration
@@ -38,7 +38,7 @@ import json
 import re
 import sys
 
-KINDS = {"ComicSource": "comic", "VideoSource": "video-js"}
+KINDS = {"ComicSource": "comic", "VideoSource": "video-js", "NovelSource": "novel-js"}
 FIELDS = ("name", "key", "version")
 
 

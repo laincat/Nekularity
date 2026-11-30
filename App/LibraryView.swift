@@ -107,6 +107,11 @@ struct LibraryView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("library.comicSources")
+                            NavigationLink { NovelView() } label: {
+                                tile("小说", detail: "\(library.novelSources.count) 个源 · 浏览与改编", symbol: "text.book.closed")
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("library.novels")
                             NavigationLink { VideoView(startsInSources: true) } label: {
                                 tile("视频源", detail: "\(videos.count) 个 · 插件与规则", symbol: "antenna.radiowaves.left.and.right")
                             }
