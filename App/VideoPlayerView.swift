@@ -152,7 +152,8 @@ final class VideoPlayerModel {
     }
 
     private func sync(_ engine: AetherEngine) {
-        if let seconds = engine.duration, seconds.isFinite, seconds > 0 { duration = seconds }
+        let seconds = engine.duration
+        if seconds.isFinite, seconds > 0 { duration = seconds }
         observePosition(engine.currentTime)
         format = String(describing: engine.videoFormat)
         route = String(describing: engine.videoRoute)
