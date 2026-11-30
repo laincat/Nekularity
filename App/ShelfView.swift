@@ -11,27 +11,37 @@ struct ShelfView: View {
 
     var body: some View {
         List {
-            if shelf.recentHistory().filter({ !$0.isVideo }).isEmpty && shelf.folders.isEmpty && shelf.pictures.isEmpty {
+            let reading = shelf.history.filter { !$0.isVideo }
+            if reading.isEmpty && shelf.folders.isEmpty && shelf.pictures.isEmpty {
                 ContentUnavailableView {
                     Label("书架还是空的", systemImage: "books.vertical")
                 } description: {
                     Text("打开的章节会记在这里,详情页可以收藏漫画。")
                 }
             }
-            let reading = shelf.recentHistory().filter { !$0.isVideo }
             if !reading.isEmpty {
-                Section("继续阅读") {
+                Section("继续阅读 · \(reading.count) 部") {
                     ForEach(reading, id: \.key) { entry in
                         historyRow(entry)
                     }
                 }
             }
+            Section("收藏夹 · \(shelf.folders.count) 个") {
+                HStack {
+                    TextField("新收藏夹的名字", text: $newFolder)
+                    Button("新建") {
+                        shelf.createFolder(newFolder)
+                        newFolder = ""
+                    }
+                    .disabled(newFolder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
             ForEach(shelf.folders) { folder in
                 folderSection(folder)
             }
-            if !shelf.keptPages().isEmpty {
+            if !shelf.pictures.isEmpty {
                 Section {
-                    ForEach(shelf.keptPages(), id: \.id) { page in
+                    ForEach(shelf.pictures, id: \.id) { page in
                         NavigationLink {
                             ComicDetailView(route: page.route)
                         } label: {
@@ -45,16 +55,6 @@ struct ShelfView: View {
                     }
                 } header: {
                     Text("图片收藏 · \(shelf.pictures.count) 张")
-                }
-            }
-            Section {
-                HStack {
-                    TextField("新收藏夹的名字", text: $newFolder)
-                    Button("新建") {
-                        shelf.createFolder(newFolder)
-                        newFolder = ""
-                    }
-                    .disabled(newFolder.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
@@ -94,7 +94,7 @@ struct ShelfView: View {
     @ViewBuilder
     private func historyRow(_ entry: ShelfHistory) -> some View {
         NavigationLink {
-            ComicDetailView(route: entry.comic.route)
+            ReadingDestination(entry: .comic(entry))
         } label: {
             HistoryRow(entry: entry)
         }
@@ -111,7 +111,7 @@ struct ShelfView: View {
     private func folderSection(_ folder: ShelfFolder) -> some View {
         Section {
             if folder.items.isEmpty {
-                Text("（空）").font(.footnote).foregroundStyle(.secondary)
+                Text("可在漫画详情页将作品加入此收藏夹").font(.footnote).foregroundStyle(.secondary)
             }
             ForEach(folder.items, id: \.key) { comic in
                 comicRow(comic, in: folder)
@@ -167,6 +167,7 @@ struct ShelfView: View {
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
+            .accessibilityLabel("管理收藏夹 \(folder.name)")
         }
     }
 }

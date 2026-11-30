@@ -37,7 +37,7 @@ public final class NovelReaderCoordinator {
     public private(set) var document: NovelChapterDocument = .init(paragraphs: [])
     public private(set) var currentParagraphIndex: Int = 0
     public private(set) var state: LoadState = .idle
-    public private(set) var isOnShelf: Bool
+    public var isOnShelf: Bool { shelf.contains(source: sourceKey, novelID: novelID) }
 
     @ObservationIgnored private let client: any NovelProviderClient
     @ObservationIgnored private let shelf: NovelShelfStore
@@ -48,7 +48,6 @@ public final class NovelReaderCoordinator {
         self.novelID = novelID
         self.client = client
         self.shelf = shelf
-        self.isOnShelf = shelf.contains(source: sourceKey, novelID: novelID)
     }
 
     public var chapters: [NovelChapter] { detail?.chapters ?? [] }
@@ -68,7 +67,6 @@ public final class NovelReaderCoordinator {
                 return
             }
             detail = loaded
-            isOnShelf = shelf.contains(source: sourceKey, novelID: novelID)
             if isOnShelf {
                 _ = shelf.add(NovelShelfItem(source: sourceKey, detail: loaded))
             }
@@ -77,9 +75,15 @@ public final class NovelReaderCoordinator {
                 return
             }
             let saved = shelf.readingProgress(source: sourceKey, novelID: novelID)
-            let startIndex = resolveChapterIndex(in: loaded.chapters, saved: saved)
-            let startParagraph = (saved?.chapterID == loaded.chapters[startIndex].id) ? (saved?.paragraphIndex ?? 0) : 0
-            await openChapter(at: startIndex, initialParagraph: startParagraph)
+            if let saved {
+                guard let index = loaded.chapters.firstIndex(where: { $0.id == saved.chapterID }) else {
+                    state = .failed("上次阅读的章节已不可用，请重新选章。")
+                    return
+                }
+                await openChapter(at: index, initialParagraph: saved.paragraphIndex)
+            } else {
+                await openChapter(at: 0)
+            }
         } catch let error as CoreError where error.isCancelled {
             if generation == requestGeneration {
                 state = detail == nil ? .idle : .loaded
@@ -110,9 +114,11 @@ public final class NovelReaderCoordinator {
                 return
             }
             let extracted = content.extractedDocument()
-            let clampedParagraph = extracted.paragraphs.isEmpty
-                ? 0
-                : min(max(0, initialParagraph), extracted.paragraphs.count - 1)
+            guard !extracted.paragraphs.isEmpty else {
+                state = .failed("本章暂无正文，可重试或选择其他章节。")
+                return
+            }
+            let clampedParagraph = min(max(0, initialParagraph), extracted.paragraphs.count - 1)
 
             currentChapterIndex = index
             currentChapter = chapter
@@ -196,10 +202,8 @@ public final class NovelReaderCoordinator {
     public func toggleShelf() -> Bool {
         if shelf.contains(source: sourceKey, novelID: novelID) {
             shelf.remove(source: sourceKey, novelID: novelID)
-            isOnShelf = false
         } else if let detail {
             _ = shelf.add(NovelShelfItem(source: sourceKey, detail: detail))
-            isOnShelf = true
         }
         return isOnShelf
     }
@@ -213,14 +217,6 @@ public final class NovelReaderCoordinator {
     private func nextGeneration() -> UInt64 {
         requestGeneration &+= 1
         return requestGeneration
-    }
-
-    private func resolveChapterIndex(in chapters: [NovelChapter], saved: NovelReadingProgress?) -> Int {
-        guard let saved else { return 0 }
-        if let matched = chapters.firstIndex(where: { $0.id == saved.chapterID }) {
-            return matched
-        }
-        return min(max(0, saved.chapterIndex), chapters.count - 1)
     }
 
     static func progressFraction(paragraphIndex: Int, paragraphCount: Int) -> Double {

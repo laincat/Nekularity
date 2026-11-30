@@ -20,6 +20,8 @@ struct BrowseView: View {
             if sources.isEmpty {
                 ContentUnavailableView("没有可用的漫画源", systemImage: "puzzlepiece.extension",
                                        description: Text("先在“漫画源”里添加并启用一个源。"))
+            } else if model.source != sourceKey {
+                ProgressView()
             } else {
                 content
             }
@@ -35,11 +37,14 @@ struct BrowseView: View {
                 }
             }
         }
-        .onAppear {
-            if !sources.contains(where: { $0.key == sourceKey }) { sourceKey = sources.first?.key ?? "" }
-            Task { await model.open(library.core, source: sourceKey) }
+        .onChange(of: sources.map(\.key), initial: true) { _, keys in
+            if !keys.contains(sourceKey) { sourceKey = keys.first ?? "" }
         }
-        .onChange(of: sourceKey) { Task { await model.open(library.core, source: sourceKey) } }
+        .task(id: sourceKey) {
+            if model.source != sourceKey, sources.contains(where: { $0.key == sourceKey }) {
+                await model.open(library.core, source: sourceKey)
+            }
+        }
         .refreshable { await model.reload(library.core) }
     }
 
@@ -52,7 +57,7 @@ struct BrowseView: View {
             // A source's category page is its own thing next to its browses:
             // the same value pickers and pages, but chosen rather than listed.
             if model.showCategory {
-                CategoryBrowser(source: sourceKey)
+                CategoryBrowser(source: model.source).id(model.source)
             } else {
                 browseBody(model)
             }
@@ -106,32 +111,33 @@ struct BrowseView: View {
             }
         } else if model.pages.isEmpty {
             ContentUnavailableView("这个源没有分类浏览", systemImage: "square.grid.2x2")
-        } else if let result = model.result, result.sections.isEmpty {
-            ContentUnavailableView("这个分类没有内容", systemImage: "tray")
         } else if let result = model.result {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if result.sections.allSatisfy({ $0.comics.isEmpty }) {
+                        ContentUnavailableView("这个分类没有内容", systemImage: "tray")
+                    }
                     ForEach(Array(result.sections.enumerated()), id: \.offset) { _, section in
                         Section {
-                            ForEach(section.comics) { comic in
-                                NavigationLink {
-                                    ComicDetailView(route: ComicRoute(source: model.source, comic: comic))
-                                } label: {
-                                    BrowseRow(source: model.source, comic: comic)
+                            LazyVGrid(columns: ComicCard.columns, alignment: .leading, spacing: 16) {
+                                ForEach(section.comics) { comic in
+                                    NavigationLink {
+                                        ComicDetailView(route: ComicRoute(source: model.source, comic: comic))
+                                    } label: { ComicCard(source: model.source, comic: comic) }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
-                                Divider().padding(.leading, 76)
                             }
+                            .padding(.horizontal)
                         } header: {
                             if !section.title.isEmpty {
                                 Text(section.title)
                                     .font(.headline)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal).padding(.vertical, 8)
-                                    .background(.bar)
                             }
                         }
                     }
+                    if model.loading { ProgressView().frame(maxWidth: .infinity) }
                     if result.maxPage > 0 || !result.next.isEmpty { pager(result) }
                 }
                 .padding(.bottom, 24)
@@ -210,6 +216,8 @@ final class BrowseModel {
     /// Bumped by each new source or browse, so a slow answer for an old one
     /// is dropped instead of showing under the new tab.
     private var generation = 0
+    private var requestedPage = 1
+    private var requestedCursor = ""
 
     /// Opens a source: reads its browses, then the first one.
     func open(_ core: CoreClient, source: String) async {
@@ -233,8 +241,9 @@ final class BrowseModel {
             let pages = try await core.explorePages(key: source)
             guard gen == generation else { return }
             self.pages = pages
-            self.hasCategory = (try? await core.categoryPage(key: source)) != nil
+            let category = try? await core.categoryPage(key: source)
             guard gen == generation else { return }
+            self.hasCategory = category != nil
             loading = false
             guard !pages.isEmpty else {
                 showCategory = hasCategory
@@ -257,6 +266,7 @@ final class BrowseModel {
     func select(_ core: CoreClient, index: Int) async {
         showCategory = false
         guard pages.indices.contains(index), index != self.index || result == nil else { return }
+        result = nil
         generation += 1
         await load(core, index: index, page: 1, generation: generation)
     }
@@ -277,15 +287,18 @@ final class BrowseModel {
 
     /// Reads the chosen browse again, as pull-to-refresh asks.
     func reload(_ core: CoreClient) async {
-        guard !source.isEmpty, !pages.isEmpty else { return }
+        guard !source.isEmpty else { return }
+        guard !pages.isEmpty else { await open(core, source: source); return }
         generation += 1
-        await load(core, index: index, page: page, generation: generation)
+        await load(core, index: index, page: requestedPage, generation: generation, cursor: requestedCursor)
     }
 
     private func load(_ core: CoreClient, index: Int, page: Int, generation gen: Int, cursor: String = "") async {
         loading = true
         error = nil
         self.index = index
+        requestedPage = page
+        requestedCursor = cursor
         do {
             let result = try await core.explore(key: source, index: index, page: page, cursor: cursor)
             guard gen == generation else { return }

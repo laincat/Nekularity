@@ -87,19 +87,10 @@ struct CalendarView: View {
                 } else {
                     ForEach(selectedEntries, id: \.key) { entry in
                         if entry.isVideo {
-                            HStack {
-                                Image(systemName: "play.rectangle").foregroundStyle(.secondary)
-                                Text(entry.title).lineLimit(1)
-                                Spacer()
-                                if let percent = entry.videoPercent {
-                                    Text("\(String(percent))%").font(.caption2).foregroundStyle(.secondary)
-                                }
-                            }
+                            RexContinueWatching(historyEntry: entry)
                         } else {
                             NavigationLink {
-                                ComicDetailView(route: ComicRoute(source: entry.source,
-                                                                  comic: Comic(id: entry.id, title: entry.title,
-                                                                               subtitle: entry.author, cover: entry.cover)))
+                                ReadingDestination(entry: .comic(entry))
                             } label: {
                                 HStack {
                                     Text(entry.title).lineLimit(1)

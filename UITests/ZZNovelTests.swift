@@ -12,7 +12,7 @@ import XCTest
 /// endpoint or key is involved; what a real provider answers is out of scope.
 ///
 /// What each case proves:
-/// - `testNovelBrowseSearchDetailAndRead`: 资源库 → 小说 lists the source's
+/// - `testNovelBrowseSearchDetailAndRead`: 搜索 → 搜索小说 lists the source's
 ///   popular books, search answers with the keyword, the detail shows the
 ///   summary and chapters, the reader draws the chapter's paragraphs and moves
 ///   to the next chapter.
@@ -79,8 +79,7 @@ final class ZZNovelTests: XCTestCase {
         }
     }
 
-    private func openBook() throws {
-        try openNovels()
+    private func chooseNovelProbe() throws {
         let picker = element("novel.sourcePicker")
         XCTAssertTrue(picker.waitForExistence(timeout: 20))
         picker.tap()
@@ -89,6 +88,11 @@ final class ZZNovelTests: XCTestCase {
             throw XCTSkip("Novel Probe is missing from the seeded sources")
         }
         probe.tap()
+    }
+
+    private func openBook() throws {
+        try openNovels()
+        try chooseNovelProbe()
         let book = element("novel.item.n1")
         XCTAssertTrue(book.waitForExistence(timeout: 30), "Novel Probe did not list its fixture book")
         book.tap()
@@ -158,7 +162,17 @@ final class ZZNovelTests: XCTestCase {
     func testNovelBrowseSearchDetailAndRead() throws {
         app = XCUIApplication()
         app.launch()
-        try openNovels()
+        let inBar = app.tabBars.buttons["搜索"].firstMatch
+        let tab = inBar.exists ? inBar : app.buttons["搜索"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 30))
+        tab.tap()
+        let novels = app.buttons["搜索小说"].firstMatch
+        XCTAssertTrue(novels.waitForExistence(timeout: 20))
+        novels.tap()
+        if app.staticTexts["没有可用的小说源"].waitForExistence(timeout: 3) {
+            throw XCTSkip("seed Novel Probe with scripts/seed-simulator.sh")
+        }
+        try chooseNovelProbe()
 
         XCTAssertTrue(element("novel.item.n1").waitForExistence(timeout: 30),
                       "the popular list did not draw; screen: \(screenText())")
@@ -171,11 +185,8 @@ final class ZZNovelTests: XCTestCase {
         search.typeText("雨夜\n")
         XCTAssertTrue(app.staticTexts["搜索:雨夜"].waitForExistence(timeout: 30),
                       "search did not answer with the keyword; screen: \(screenText())")
-        let cancel = app.buttons["取消"].exists ? app.buttons["取消"] : app.buttons["Cancel"]
-        if cancel.exists { cancel.tap() }
-
         let book = element("novel.item.n1")
-        XCTAssertTrue(book.waitForExistence(timeout: 30), "the list did not return to the popular books")
+        XCTAssertTrue(book.waitForExistence(timeout: 30), "the search result has no book link")
         book.tap()
         XCTAssertTrue(element("novel.summary").waitForExistence(timeout: 30),
                       "the detail did not load; screen: \(screenText())")

@@ -42,6 +42,10 @@ struct SettingsView: View {
     @State private var themeLink = ""
     @State private var note: String?
     @State private var showAI = false
+    @AppStorage("readerLayout") private var readerLayout: ReaderLayout = .vertical
+    @AppStorage("readerRightToLeft") private var readerRightToLeft = false
+    @AppStorage("readerAutoNext") private var readerAutoNext = false
+    @AppStorage("novelLargeText") private var novelLargeText = false
 
     private var videoBytes: Int64 { Int64(media.items.reduce(0) { $0 + $1.bytes }) }
     private var total: Int64 { max(1, videoBytes + downloads.totalBytes) }
@@ -85,6 +89,31 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("阅读设置") {
+                    NavigationLink {
+                        Form {
+                            Section("小说") {
+                                Toggle("放大正文", isOn: $novelLargeText)
+                                    .accessibilityIdentifier("settings.novelLargeText")
+                            }
+                            Section("漫画") {
+                                Picker("排版", selection: $readerLayout) {
+                                    ForEach(ReaderLayout.allCases) { Text($0.title).tag($0) }
+                                }
+                                if readerLayout == .paged {
+                                    Toggle("从右向左翻页", isOn: $readerRightToLeft)
+                                } else {
+                                    Toggle("自动接续下一章", isOn: $readerAutoNext)
+                                }
+                            }
+                        }
+                        .navigationTitle("阅读偏好")
+                    } label: {
+                        LabeledContent("阅读偏好", value: novelLargeText ? "大字 · \(readerLayout.title)" : readerLayout.title)
+                    }
+                    .accessibilityIdentifier("settings.reading")
+                }
+
                 Section("账号与平台") {
                     Button { showAI = true } label: {
                         Label("AI 供应商与标准接口", systemImage: "sparkles")
@@ -121,9 +150,13 @@ struct SettingsView: View {
                         Spacer()
                         if metadata.hasKey {
                             Button("清除", role: .destructive) {
-                                try? metadata.setKey("")
-                                tmdbKey = ""
-                                metadataNote = "已清除"
+                                do {
+                                    try metadata.setKey("")
+                                    tmdbKey = ""
+                                    metadataNote = "已清除"
+                                } catch {
+                                    metadataNote = error.localizedDescription
+                                }
                             }
                         }
                     }

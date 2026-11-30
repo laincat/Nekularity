@@ -20,9 +20,6 @@ final class NekularityUITests: XCTestCase {
 
     // MARK: - Reaching a screen
 
-    /// The four tabs are 发现 / 我的 / 资源库 / 设置, so a screen that used to be
-    /// its own tab is now behind one of them. These helpers keep the cases about
-    /// what they test rather than about the shape of the bar.
     /// The root sections, wherever this idiom puts them.
     ///
     /// On iPhone they are a bottom tab bar. On iPad the same SwiftUI `TabView`
@@ -67,7 +64,7 @@ final class NekularityUITests: XCTestCase {
     private func openShelf(_ app: XCUIApplication) throws {
         tab(app, "我的")
         let link = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '书架与收藏夹'")).firstMatch
-        guard link.waitForExistence(timeout: 20) else { throw XCTSkip("我的 has no shelf link") }
+        XCTAssertTrue(scrollToHittable(app, link), "我的 has no shelf link")
         link.tap()
     }
 
@@ -320,9 +317,47 @@ final class NekularityUITests: XCTestCase {
     func testTabsExist() {
         let app = launch()
         for title in ["发现", "我的", "资源库", "设置", "搜索"] {
-            let button = sectionButton(app, title)
-            XCTAssertTrue(button.waitForExistence(timeout: 30), "no \(title) tab")
+            tab(app, title)
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 20), "\(title) did not open")
         }
+    }
+
+    func testReadingPreferenceSummarySurvivesRelaunch() throws {
+        let app = launch()
+        let row = app.buttons["settings.reading"].firstMatch
+        let toggle = app.switches["settings.novelLargeText"].firstMatch
+        func openPreference() {
+            tab(app, "设置")
+            XCTAssertTrue(scrollToHittable(app, row))
+            row.tap()
+            XCTAssertTrue(app.navigationBars["阅读偏好"].waitForExistence(timeout: 10))
+            XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        }
+        func summaryShowsLargeText() -> Bool {
+            [row.label, row.value as? String ?? ""].joined(separator: " ").contains("大字")
+        }
+
+        openPreference()
+        let original = try XCTUnwrap(toggle.value as? String)
+        XCTAssertTrue(["0", "1"].contains(original))
+        defer {
+            app.terminate()
+            app.launch()
+            openPreference()
+            if toggle.value as? String != original { toggle.tap() }
+            XCTAssertEqual(toggle.value as? String, original)
+            app.navigationBars["阅读偏好"].buttons.firstMatch.tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            XCTAssertEqual(summaryShowsLargeText(), original == "1")
+        }
+        toggle.tap()
+        app.navigationBars["阅读偏好"].buttons.firstMatch.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertEqual(summaryShowsLargeText(), original == "0")
+        app.terminate()
+        app.launch()
+        openPreference()
+        XCTAssertEqual(toggle.value as? String, original == "0" ? "1" : "0")
     }
 
     func testSwitchingTabsPreservesDiscoveryEditing() {
@@ -671,20 +706,15 @@ final class NekularityUITests: XCTestCase {
         addTeardownBlock { server.stop() }
 
         let app = launch()
-        try openSearch(app)
+        try openBrowse(app)
         try chooseSource(app, "Callback Probe")
-
-        let field = element(app, "search.field")
-        XCTAssertTrue(field.waitForExistence(timeout: 20), "the search tab has no field")
-        field.tap()
-        field.typeText("probe")
-        app.typeText("\n")
-
+        let section = app.buttons["Probe Shelf"].firstMatch
+        XCTAssertTrue(section.waitForExistence(timeout: 30))
+        XCTAssertTrue(scrollToHittable(app, section, horizontal: true))
+        section.tap()
         let card = app.scrollViews.buttons
             .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
-        guard card.waitForExistence(timeout: 60) else {
-            throw XCTSkip("the source did not answer search")
-        }
+        XCTAssertTrue(card.waitForExistence(timeout: 60), "the fixture browse section has no comic")
         card.tap()
 
         // The chapter list is part of the detail page. A row in a list may surface
@@ -702,8 +732,7 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
         chapter.tap()
 
-        // The keep button is disabled while the reader has no pages, so it is the
-        // cheapest proof that images arrived rather than the reader merely opening.
+        XCTAssertTrue(app.images["第 1 页"].waitForExistence(timeout: 40), "the fixture page did not decode")
         let keep = app.buttons["收藏本页"].firstMatch
         guard keep.waitForExistence(timeout: 40) else {
             let tree = XCTAttachment(string: app.debugDescription)
@@ -725,7 +754,7 @@ final class NekularityUITests: XCTestCase {
             add(tree)
         }
         XCTAssertFalse(empty, "the reader says the chapter has no pages")
-        XCTAssertTrue(keep.isEnabled, "the reader had no page to keep, so no image decoded")
+        XCTAssertTrue(keep.isEnabled, "the decoded page could not be kept")
         XCTAssertFalse(sectionButton(app, "发现").isHittable, "the root section bar is still covering the reader")
 
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -803,46 +832,38 @@ final class NekularityUITests: XCTestCase {
         try server.start()
         addTeardownBlock { server.stop() }
 
-        let app = launch()
-        try openSearch(app)
+        let app = launch(environment: ["NK_SHELF_FILE": "search-\(UUID()).json"])
+        tab(app, "搜索")
         try chooseSource(app, "Callback Probe")
-
         let field = element(app, "search.field")
-        XCTAssertTrue(field.waitForExistence(timeout: 20), "the search tab has no field")
-        field.tap()
-        field.typeText("probe")
-        app.typeText("\n")
-
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        type("probe\n", into: field, in: app)
         let card = app.scrollViews.buttons
             .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
-        guard card.waitForExistence(timeout: 60) else {
-            throw XCTSkip("the source did not answer search")
-        }
+        XCTAssertTrue(card.waitForExistence(timeout: 60))
         card.tap()
-
         let chapter = firstElement(app, containing: "Chapter 1")
-        guard scrollToExist(app, chapter) else {
-            throw XCTSkip("the detail page listed no chapter")
-        }
-        XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
+        XCTAssertTrue(scrollToHittable(app, chapter))
         chapter.tap()
-
-        // Wait for a page to decode: the shelf is only written once there is one.
-        let keep = app.buttons["收藏本页"].firstMatch
-        guard keep.waitForExistence(timeout: 40) else {
-            throw XCTSkip("the reader never showed its toolbar")
-        }
-        let deadline = Date().addingTimeInterval(40)
-        while !keep.isEnabled && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.5)
-        }
-        guard keep.isEnabled else {
-            throw XCTSkip("no page decoded, so there is nothing for the shelf to record")
-        }
+        let page = app.images["第 1 页"]
+        XCTAssertTrue(page.waitForExistence(timeout: 40), "the fixture page did not decode")
         // Moving the reader is what makes it write progress rather than merely open.
         app.swipeUp()
 
         app.navigationBars.buttons.element(boundBy: 0).tap()
+        let fixtureKey = ["comic", "callback_probe", "1"].joined(separator: ".")
+        let resume = app.buttons["rex.reading.\(fixtureKey)"].firstMatch
+        for title in ["我的", "发现"] {
+            tab(app, title)
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 20))
+            XCTAssertTrue(scrollToHittable(app, resume))
+            for text in ["Probe Comic", "Chapter 1", "第 1 页"] {
+                XCTAssertTrue(resume.label.contains(text), "\(title) resume row omitted \(text)")
+            }
+        }
+        resume.tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 40))
+        app.navigationBars.buttons.firstMatch.tap()
         try openShelf(app)
 
         // The comic's title also appears on the detail page, so a tab switch that
@@ -1138,8 +1159,15 @@ final class NekularityUITests: XCTestCase {
     }
 
     /// Opens one of the loopback probe videos and its only episode.
-    private func openProbe(_ app: XCUIApplication, title: String) throws {
-        try openVideo(app)
+    private func openProbe(_ app: XCUIApplication, title: String, fromSearchTab: Bool = false) throws {
+        if fromSearchTab {
+            tab(app, "搜索")
+            let video = app.buttons["搜索视频"].firstMatch
+            XCTAssertTrue(video.waitForExistence(timeout: 20))
+            video.tap()
+        } else {
+            try openVideo(app)
+        }
         let online = app.buttons["在线源"].firstMatch
         if online.waitForExistence(timeout: 10) { online.tap() }
         let picker = element(app, "video.source")
@@ -1160,9 +1188,7 @@ final class NekularityUITests: XCTestCase {
         type("probe", into: field, in: app)
         app.typeText("\n")
         let card = firstElement(app, containing: title)
-        guard card.waitForExistence(timeout: 60) else {
-            throw XCTSkip("the seeded video fixture has no \(title): regenerate the seed")
-        }
+        XCTAssertTrue(card.waitForExistence(timeout: 60), "Video Probe returned no \(title)")
         card.tap()
         let episode = firstElement(app, containing: "Episode 1")
         XCTAssertTrue(episode.waitForExistence(timeout: 30), "the detail page lists no episode")
@@ -1199,8 +1225,9 @@ final class NekularityUITests: XCTestCase {
         return numbers.reduce(0) { $0 * 60 + $1 }
     }
 
-    private func recordProbeVideoProgress(_ app: XCUIApplication, server: LocalImageServer) throws -> Int {
-        try openProbe(app, title: "Probe Resume")
+    private func recordProbeVideoProgress(_ app: XCUIApplication, server: LocalImageServer,
+                                          fromSearchTab: Bool = false) throws -> Int {
+        try openProbe(app, title: "Probe Resume", fromSearchTab: fromSearchTab)
         XCTAssertTrue(element(app, "video.close").waitForExistence(timeout: 60), server.clipSummary())
         XCTAssertTrue(showClock(app), server.clipSummary())
         XCTAssertTrue(app.staticTexts["0:30"].waitForExistence(timeout: 10), server.clipSummary())
@@ -1282,12 +1309,19 @@ final class NekularityUITests: XCTestCase {
         defer { server.stop() }
         XCTAssertNotNil(LocalImageServer.hlsDirectory)
         let app = launch(diagnostic: true, environment: ["NK_SHELF_FILE": "discover-\(UUID()).json"])
-        let saved = try recordProbeVideoProgress(app, server: server)
+        tab(app, "我的")
+        XCTAssertTrue(scrollToExist(app, app.staticTexts["rex.continueWatching.empty"]))
+        let saved = try recordProbeVideoProgress(app, server: server, fromSearchTab: true)
+        let row = app.buttons["rex.continueWatching.row.video_probe/resume"]
+        tab(app, "我的")
+        XCTAssertTrue(app.navigationBars["我的"].waitForExistence(timeout: 20))
+        XCTAssertTrue(scrollToHittable(app, row))
+        let mineProgress = row.label
         tab(app, "发现")
         let watching = app.staticTexts["discover.continueWatching"]
-        let row = app.buttons["rex.continueWatching.row.video_probe/resume"]
         XCTAssertTrue(watching.waitForExistence(timeout: 20))
         XCTAssertTrue(scrollToHittable(app, row))
+        XCTAssertEqual(row.label, mineProgress)
         XCTAssertTrue(row.label.contains("Probe Resume"))
         XCTAssertTrue(row.label.contains("Episode 1"))
 

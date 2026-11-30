@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// chapters: an episode plays, it is not paged through. The provider's own id
 /// and key travel together into the detail screen, because a video id is only
 /// meaningful to the provider that issued it.
-struct VideoRoute: Hashable, Identifiable {
+struct VideoRoute: Codable, Hashable, Identifiable {
     let key: String
     let id: String
     let title: String
@@ -18,27 +18,96 @@ struct VideoRoute: Hashable, Identifiable {
 @MainActor
 @Observable
 final class VideoSearchModel {
-    var sourceKey = ""
+    var sourceKey = "" {
+        didSet {
+            guard oldValue != sourceKey else { return }
+            generation += 1
+            items = []
+            next = nil
+            failure = nil
+            submitted = nil
+            loading = false
+        }
+    }
+    private var generation = 0
+    private(set) var submitted: String?
     var query = ""
     var items: [VideoPage.Item] = []
     var next: String?
     var loading = false
     var failure: String?
 
-    func search(core: CoreClient, reset: Bool = true) async {
-        guard !sourceKey.isEmpty else { return }
+    func search(core: CoreClient, reset: Bool = true, retry: Bool = false) async {
+        guard !sourceKey.isEmpty, reset || (!loading && next != nil) else { return }
+        if reset {
+            if !retry { submitted = query }
+            items = []
+            next = nil
+        }
+        generation += 1
+        let request = generation
         loading = true
-        defer { loading = false }
+        failure = nil
+        defer { if request == generation { loading = false } }
         do {
             let page = try await core.videoSearch(
-                key: sourceKey, keyword: query,
+                key: sourceKey, keyword: submitted ?? query,
                 cursor: reset ? "" : (next ?? ""))
+            guard request == generation else { return }
             items = reset ? page.items : items + page.items
             next = page.next
             failure = nil
         } catch {
+            guard request == generation else { return }
             failure = CoreError.readable(error.localizedDescription)
         }
+    }
+}
+
+private struct VideoWatchlist: View {
+    @AppStorage private var data: Data
+    let route: VideoRoute?
+    let sources: [PluginRecord]
+
+    init(profile: String, route: VideoRoute? = nil, sources: [PluginRecord]) {
+        _data = AppStorage(wrappedValue: Data(), "videoWatchlist.\(profile)")
+        self.route = route
+        self.sources = sources
+    }
+
+    var body: some View {
+        let items = (try? JSONDecoder().decode([VideoRoute].self, from: data)) ?? []
+        if let route {
+            let contains = items.contains { $0.key == route.key && $0.id == route.id }
+            Button {
+                var updated = items.filter { $0.key != route.key || $0.id != route.id }
+                if !contains { updated.insert(route, at: 0) }
+                save(updated)
+            } label: {
+                Label(contains ? "已加入待看 · 移除" : "加入待看", systemImage: contains ? "bookmark.fill" : "bookmark")
+            }
+            .accessibilityIdentifier("video.watchlist.toggle")
+        } else if !items.isEmpty {
+            Section("待看") {
+                ForEach(items, id: \.self) { item in
+                    let available = sources.contains { $0.key == item.key && $0.enabled }
+                    NavigationLink { VideoDetailView(route: item) } label: {
+                        VStack(alignment: .leading) {
+                            Text(item.title)
+                            if !available { Text("来源不可用").font(.caption) }
+                        }
+                    }
+                    .disabled(!available)
+                    .swipeActions {
+                        Button("移出待看", role: .destructive) { save(items.filter { $0 != item }) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func save(_ updated: [VideoRoute]) {
+        if let encoded = try? JSONEncoder().encode(updated) { data = encoded }
     }
 }
 
@@ -54,6 +123,7 @@ struct VideoView: View {
     }
 
     @Environment(SourceLibrary.self) private var library
+    @Environment(ProfileStore.self) private var profiles
     @Environment(VideoLibraryStore.self) private var media
     @Environment(ShelfStore.self) private var shelf
     @State private var mode: Mode = .library
@@ -130,7 +200,7 @@ struct VideoView: View {
         .alert(note ?? "", isPresented: Binding(get: { note != nil }, set: { if !$0 { note = nil } })) {
             Button("好") { note = nil }
         }
-        .task {
+        .onChange(of: sources.map(\.key), initial: true) { _, _ in
             if model.sourceKey.isEmpty || !sources.contains(where: { $0.key == model.sourceKey }) {
                 model.sourceKey = sources.first?.key ?? ""
             }
@@ -140,7 +210,8 @@ struct VideoView: View {
     // MARK: - This device
 
     private var libraryTab: some View {
-        Group {
+        List {
+            VideoWatchlist(profile: profiles.activeID, sources: sources)
             if media.items.isEmpty {
                 ContentUnavailableView {
                     Label("本机还没有视频", systemImage: "play.rectangle.on.rectangle")
@@ -151,15 +222,11 @@ struct VideoView: View {
                         .buttonStyle(.borderedProminent)
                 }
             } else {
-                List {
-                    if let resume = media.resume {
-                        Section("继续观看") {
-                            row(resume, prominent: true)
-                        }
-                    }
-                    Section("本机视频") {
-                        ForEach(media.items) { item in row(item, prominent: false) }
-                    }
+                if let resume = media.resume {
+                    Section("继续观看") { row(resume, prominent: true) }
+                }
+                Section("本机视频") {
+                    ForEach(media.items) { item in row(item, prominent: false) }
                 }
             }
         }
@@ -210,7 +277,7 @@ struct VideoView: View {
         Group {
             if sources.isEmpty {
                 ContentUnavailableView("没有可用的视频源", systemImage: "play.rectangle",
-                                       description: Text("视频源是插件：先安装一个再回来。"))
+                                       description: Text("请在资源库添加或启用视频源。"))
             } else {
                 VStack(spacing: 0) {
                     field
@@ -250,11 +317,15 @@ struct VideoView: View {
                 Label("搜索失败", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(failure)
+            } actions: {
+                Button("重试") {
+                    Task { await model.search(core: library.core, reset: model.next == nil, retry: true) }
+                }
             }
         } else if model.items.isEmpty {
             if model.loading { ProgressView() } else {
-                ContentUnavailableView("还没有结果", systemImage: "magnifyingglass",
-                                       description: Text("输入关键词后搜索。"))
+                ContentUnavailableView(model.submitted == nil ? "搜索该来源" : "没有找到影片", systemImage: "magnifyingglass",
+                                       description: Text(model.submitted == nil ? "输入关键词后搜索。" : "请换个关键词或来源。"))
             }
         } else {
             List {
@@ -293,7 +364,13 @@ struct VideoDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(SourceLibrary.self) private var library
     @Environment(ShelfStore.self) private var shelf
+    @Environment(ProfileStore.self) private var profiles
     @State private var details: VideoDetails?
+    @State private var lineID = ""
+    @State private var opening = false
+    @State private var playFailure: String?
+    @State private var failedEpisode: VideoDetails.Line.Episode?
+    @State private var retryFromStart = false
     @State private var failure: String?
     @State private var playing: PendingPlay?
     @State private var resumeNotice: String?
@@ -312,33 +389,78 @@ struct VideoDetailView: View {
                 ContentUnavailableView {
                     Label("打不开", systemImage: "exclamationmark.triangle")
                 } description: {
-                    Text(failure)
+                    Text(failure).accessibilityIdentifier("video.failure")
+                } actions: {
+                    Button("重试") { Task { await load() } }
                 }
-                // Named so a test can tell "the detail page refused" from "the
-                // player never opened": both look like nothing happened.
-                .accessibilityIdentifier("video.failure")
             } else if let details {
+                let saved = shelf.entry(source: route.key, id: details.id)
                 List {
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
+                            if let cover = details.cover, !cover.isEmpty {
+                                SourceImage(key: .init(source: route.key, url: cover, isThumbnail: true), maxPixel: 360)
+                                    .frame(width: 96, height: 136).clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
                             Text(details.title).font(.title3.bold())
                             if let resumeNotice {
                                 Text(resumeNotice).font(.callout).foregroundStyle(.secondary)
                                     .accessibilityIdentifier("video.resumeNotice")
                             }
-                            if let description = details.description, !description.isEmpty {
-                                Text(description).font(.callout).foregroundStyle(.secondary)
+                            Text(details.description.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无简介")
+                                .font(.callout).foregroundStyle(.secondary)
+                            if let tags = details.tags, !tags.isEmpty { Text(tags.joined(separator: " · ")).font(.caption) }
+                        }
+                        VideoWatchlist(profile: profiles.activeID, route: route, sources: library.sources)
+                        if let entry = saved, let seconds = entry.resumeSeconds,
+                           let line = details.lines.first(where: { $0.id == entry.lineID }),
+                           let episode = line.episodes.first(where: { $0.id == entry.episodeID }) {
+                            Button("继续播放 · \(episode.title) · \(PlaybackProgress.clock(seconds))") {
+                                lineID = line.id
+                                Task { await open(details: details, line: line, episode: episode) }
                             }
+                            .disabled(opening)
+                            Button("从头播放") {
+                                lineID = line.id
+                                Task { await open(details: details, line: line, episode: episode, restart: true) }
+                            }
+                            .disabled(opening)
                         }
                     }
-                    ForEach(details.lines) { line in
-                        Section(line.title) {
+                    if details.lines.isEmpty {
+                        Text("暂无播放线路，可加入待看。").foregroundStyle(.secondary)
+                    } else {
+                        Section("播放资源") {
+                            Picker("线路", selection: $lineID) {
+                                ForEach(details.lines) { Text($0.title).tag($0.id) }
+                            }
+                            .disabled(opening)
+                            .onChange(of: lineID) { _, _ in playFailure = nil }
+                        }
+                    }
+                    if let line = details.lines.first(where: { $0.id == lineID }) {
+                        Section("选集") {
+                            if line.episodes.isEmpty { Text("该线路暂无剧集。").foregroundStyle(.secondary) }
+                            if opening { ProgressView("正在获取播放地址…") }
+                            if let playFailure, let failedEpisode, line.episodes.contains(failedEpisode) {
+                                Text(playFailure).accessibilityIdentifier("video.failure")
+                                Button("重试") { Task { await open(details: details, line: line, episode: failedEpisode, restart: retryFromStart) } }
+                            }
                             ForEach(line.episodes) { episode in
-                                Button(episode.title) {
+                                Button {
                                     Task { await open(details: details, line: line, episode: episode) }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(episode.title)
+                                        if saved?.lineID == line.id, saved?.episodeID == episode.id {
+                                            Text("上次观看").font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
                                 }
+                                .accessibilityIdentifier("video.episode.\(line.id).\(episode.id)")
                             }
                         }
+                        .disabled(opening)
                     }
                 }
             } else {
@@ -347,15 +469,16 @@ struct VideoDetailView: View {
         }
         .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: enabled) { if enabled { await load() } }
+        .task(id: enabled) {
+            if enabled { await load() }
+            else { playing = nil; details = nil }
+        }
         .sheet(item: $playing, onDismiss: {
             if resume != nil { dismiss() }
         }) { pending in
             VideoPlayerView(title: pending.episode ?? pending.title, play: pending.play,
                             provider: pending.provider, showTitle: pending.title,
-                            startPosition: shelf.playbackStart(provider: pending.provider,
-                                                              videoID: pending.videoID,
-                                                              lineID: pending.lineID, episodeID: pending.episodeID) ?? 0) { position, seconds in
+                            startPosition: pending.start) { position, seconds in
                 shelf.recordVideo(provider: pending.provider, videoID: pending.videoID, title: pending.title,
                                   cover: pending.cover, episode: pending.episode,
                                   lineID: pending.lineID, episodeID: pending.episodeID,
@@ -370,6 +493,7 @@ struct VideoDetailView: View {
         let videoID: String
         let title: String
         let episode: String?
+        let start: Double
         let lineID: String
         let episodeID: String
         let cover: String?
@@ -377,9 +501,14 @@ struct VideoDetailView: View {
     }
 
     private func load() async {
+        guard enabled else { return }
+        failure = nil
         do {
             let loaded = try await library.core.videoDetails(key: route.key, id: route.id)
             guard !Task.isCancelled, enabled else { return }
+            let savedLine = shelf.entry(source: route.key, id: loaded.id)?.lineID
+            lineID = loaded.lines.first { $0.id == savedLine }?.id
+                ?? loaded.lines.first { !$0.episodes.isEmpty }?.id ?? loaded.lines.first?.id ?? ""
             details = loaded
             failure = nil
             guard let resume, !attemptedResume else { return }
@@ -390,6 +519,7 @@ struct VideoDetailView: View {
                 resumeNotice = "无法确认上次观看的剧集，请选择剧集。"
                 return
             }
+            lineID = line.id
             await open(details: loaded, line: line, episode: episode)
         } catch {
             failure = CoreError.readable(error.localizedDescription)
@@ -397,24 +527,29 @@ struct VideoDetailView: View {
     }
 
     private func open(details: VideoDetails, line: VideoDetails.Line,
-                      episode: VideoDetails.Line.Episode) async {
+                      episode: VideoDetails.Line.Episode, restart: Bool = false) async {
+        guard enabled, !opening else { return }
+        opening = true
+        playFailure = nil
+        failedEpisode = episode
+        retryFromStart = restart
+        defer { opening = false }
         do {
-            guard enabled else { return }
             let play = try await library.core.videoPlay(key: route.key, itemID: details.id,
                                                         lineID: line.id, episodeID: episode.id)
             guard !Task.isCancelled, enabled else { return }
             guard play.isPlayable else {
-                failure = play.sniff != nil
-                    ? "这个源需要先嗅探播放页，客户端还没有这条路径"
-                    : "这个源给出的地址无法直接播放"
+                playFailure = "该资源无法直接播放，请重试或选择其他线路。"
                 return
             }
             playing = PendingPlay(provider: route.key, videoID: details.id,
                                   title: details.title, episode: episode.title,
+                                  start: restart ? 0 : shelf.playbackStart(provider: route.key, videoID: details.id,
+                                                                          lineID: line.id, episodeID: episode.id) ?? 0,
                                   lineID: line.id, episodeID: episode.id,
                                   cover: details.cover, play: play)
         } catch {
-            failure = CoreError.readable(error.localizedDescription)
+            playFailure = CoreError.readable(error.localizedDescription)
         }
     }
 }

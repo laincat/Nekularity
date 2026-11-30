@@ -45,7 +45,7 @@ struct RexContinueReading: View {
     }
 }
 
-private enum ReadingEntry: Identifiable {
+enum ReadingEntry: Identifiable {
     case novel(NovelReadingProgress)
     case comic(ShelfHistory)
 
@@ -81,7 +81,7 @@ private enum ReadingEntry: Identifiable {
     }
 }
 
-private struct ReadingDestination: View {
+struct ReadingDestination: View {
     let entry: ReadingEntry
     @Environment(SourceLibrary.self) private var library
     @Environment(NovelShelfStore.self) private var novels

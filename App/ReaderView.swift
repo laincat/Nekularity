@@ -6,6 +6,7 @@ struct ReaderView: View {
     @State var route: ReaderRoute
     @Environment(SourceLibrary.self) private var library
     @Environment(ShelfStore.self) private var shelf
+    @Environment(\.dismiss) private var dismiss
     @State private var images: [String] = []
     @State private var error: String?
     @State private var loading = true
@@ -37,7 +38,7 @@ struct ReaderView: View {
             }
         }
         .overlay {
-            if loading { ProgressView() }
+            if loading { ProgressView("正在加载章节") }
             else if let error {
                 ContentUnavailableView {
                     Label("加载失败", systemImage: "exclamationmark.triangle")
@@ -48,7 +49,10 @@ struct ReaderView: View {
                 // as a broken reader.
                 ContentUnavailableView {
                     Label("这一话没有可读的页面", systemImage: "photo.on.rectangle.angled")
-                } description: { Text("源没有返回图片,可以换一话或稍后再试。") }
+                } description: { Text("源没有返回图片，可以返回选择其他章节。") } actions: {
+                    Button("重试") { Task { await load() } }
+                    Button("返回") { dismiss() }
+                }
             }
         }
         .background(Color.black.opacity(0.03))
@@ -86,8 +90,19 @@ struct ReaderView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if !chromeHidden, !images.isEmpty {
+                Text("第 \(lastPage) / \(images.count) 页")
+                    .font(.caption.monospacedDigit())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .background(.bar)
+            }
+        }
         .statusBarHidden(chromeHidden)
-        .onTapGesture { withAnimation { chromeHidden.toggle() } }
+        .onTapGesture {
+            if !images.isEmpty { withAnimation { chromeHidden.toggle() } }
+        }
         .onChange(of: layout) {
             pagedNumber = max(1, lastPage)
             verticalPage = max(0, lastPage - 1)
@@ -159,7 +174,10 @@ struct ReaderView: View {
                 Button { route.index += 1 } label: { Label("下一章", systemImage: "chevron.right").labelStyle(TrailingIcon()) }
                     .buttonStyle(.borderedProminent)
             } else {
-                Text("已是最后一章").foregroundStyle(.secondary)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text("已是最后一章").font(.caption).foregroundStyle(.secondary)
+                    Button { dismiss() } label: { Label("返回", systemImage: "arrow.uturn.backward") }
+                }
             }
         }
         .padding(24)
@@ -212,6 +230,7 @@ struct ReaderView: View {
 
     private func load() async {
         loading = true
+        chromeHidden = false
         error = nil
         images = []
         lastPage = 0

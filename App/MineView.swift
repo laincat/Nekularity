@@ -23,6 +23,9 @@ struct MineView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     profileBar
+                    resumeSection("继续阅读") { RexContinueReading() }
+                    resumeSection("继续观看") { RexContinueWatching() }
+                    shelfLinks
                     weekStrip
                     NavigationLink { CalendarView() } label: {
                         HStack {
@@ -40,7 +43,6 @@ struct MineView: View {
                     dayCard
                     heatmap
                     watchlist
-                    shelfLinks
                 }
                 .padding(16)
             }
@@ -51,6 +53,14 @@ struct MineView: View {
             }
             .navigationDestination(for: ComicRoute.self) { ComicDetailView(route: $0) }
         }
+    }
+
+    private func resumeSection<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            rows()
+        }
+        .glassCard()
     }
 
     /// Which account everything below belongs to, and the way to another one.
@@ -89,6 +99,8 @@ struct MineView: View {
                                 in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(day, format: .dateTime.month().day().weekday(.wide)))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
     }
@@ -116,20 +128,9 @@ struct MineView: View {
                 }
                 ForEach(entries.prefix(5), id: \.key) { entry in
                     if entry.isVideo {
-                        // No route to a comic screen: a video is watched here or
-                        // in 资源库, and a link to a comic would open nothing.
-                        HStack {
-                            Image(systemName: "play.rectangle").foregroundStyle(.secondary)
-                            Text(entry.title).font(.callout).lineLimit(1)
-                            Spacer()
-                            if let percent = entry.videoPercent {
-                                Text("\(percent)%").font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
+                        RexContinueWatching(historyEntry: entry)
                     } else {
-                        NavigationLink(value: ComicRoute(source: entry.source,
-                                                         comic: Comic(id: entry.id, title: entry.title,
-                                                                      subtitle: entry.author, cover: entry.cover))) {
+                        NavigationLink { ReadingDestination(entry: .comic(entry)) } label: {
                             HStack {
                                 Text(entry.comic.title).font(.callout).lineLimit(1)
                                 Spacer()

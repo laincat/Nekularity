@@ -8,6 +8,7 @@ import SwiftUI
 /// kind is what makes the home screen read the installed plugins instead of only
 /// local records.
 struct DiscoverView: View {
+    let openLibrary: () -> Void
     @Environment(HomeLayout.self) private var layout
     @Environment(ShelfStore.self) private var shelf
     @Environment(SearchHistoryStore.self) private var searches
@@ -49,7 +50,13 @@ struct DiscoverView: View {
                         if let watching = layout.visible.first(where: { $0.kind == .template(.continueWatching) }) {
                             resumeSection(watching, identifier: "discover.continueWatching") { RexContinueWatching() }
                         }
-                        Text("精选作品").font(.title2.bold()).accessibilityIdentifier("discover.featured")
+                        HStack {
+                            Text("精选作品").font(.title2.bold()).accessibilityIdentifier("discover.featured")
+                            Spacer()
+                            Button(action: openLibrary) { Label("资源库", systemImage: "chevron.right") }
+                                .font(.subheadline)
+                                .accessibilityIdentifier("discover.openLibrary")
+                        }
                         DiscoverFeaturedView()
                             .id(ObjectIdentifier(library))
                     }

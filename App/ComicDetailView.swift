@@ -36,11 +36,11 @@ struct ComicDetailView: View {
                     Label("加载失败", systemImage: "exclamationmark.triangle")
                 } description: { Text(error) } actions: { Button("重试") { Task { await load() } } }
             } else {
-                ProgressView()
+                ProgressView("正在加载作品详情")
             }
         }
         .themedPage()
-        .navigationTitle(route.comic.title)
+        .navigationTitle(route.comic.title.isEmpty ? details?.title ?? "作品详情" : route.comic.title)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $tagSearch) { request in
             SourceSearchSheet(source: route.source, keyword: request.keyword)
@@ -186,7 +186,9 @@ struct ComicDetailView: View {
     }
 
     private func content(_ d: ComicDetails) -> some View {
-        List {
+        let saved = shelf.entry(source: route.source, id: route.comic.id)
+        let resumeIndex = saved?.resumeChapter(in: d.chapters)
+        return List {
             Section {
                 HStack(alignment: .top, spacing: 14) {
                     if let cover = d.cover ?? route.comic.cover, !cover.isEmpty {
@@ -194,7 +196,9 @@ struct ComicDetailView: View {
                             .frame(width: 110, height: 152).clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(d.title.isEmpty ? route.comic.title : d.title).font(.title3.bold()).textSelection(.enabled)
+                        Text(library.comicSources.first { $0.key == route.source }?.name ?? route.source)
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(d.title.isEmpty ? route.comic.title : d.title).font(.title2.bold()).textSelection(.enabled)
                         if let sub = d.subtitle, !sub.isEmpty { Text(sub).foregroundStyle(.secondary) }
                         // The source rates it or it does not; a row of empty stars
                         // would be a claim that it was rated zero.
@@ -206,6 +210,17 @@ struct ComicDetailView: View {
                     }
                 }
                 .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                NavigationLink {
+                    reader(d, at: resumeIndex ?? 0)
+                } label: {
+                    if let saved, resumeIndex != nil {
+                        Label("继续阅读 · \(resumePosition(saved))", systemImage: "book.pages")
+                    } else {
+                        Label("开始阅读", systemImage: "book")
+                    }
+                }
+                .font(.headline)
+                .foregroundStyle(.tint)
                 if let desc = d.description, !desc.isEmpty {
                     Text(desc).font(.callout).textSelection(.enabled)
                 }
@@ -247,44 +262,15 @@ struct ComicDetailView: View {
                 }
             }
 
-            if d.chapters.isEmpty {
-                // Single-chapter comics have no chapter list; loadEp gets nil.
-                Section {
-                    NavigationLink("开始阅读") {
-                        ReaderView(route: ReaderRoute(source: route.source, comicID: route.comic.id,
-                                                      comicTitle: d.title.isEmpty ? route.comic.title : d.title,
-                                                      author: route.comic.subtitle,
-                                                      cover: route.comic.cover,
-                                                      chapters: [], index: 0))
-                    }
-                }
-            } else {
+            if !d.chapters.isEmpty {
                 // A kept page remembers its chapter; offer that chapter first.
                 if let wanted = route.chapterID,
                    let index = d.chapters.firstIndex(where: { $0.id == wanted }) {
                     Section {
                         NavigationLink {
-                            ReaderView(route: ReaderRoute(source: route.source, comicID: route.comic.id,
-                                                          comicTitle: d.title.isEmpty ? route.comic.title : d.title,
-                                                          author: route.comic.subtitle,
-                                                          cover: route.comic.cover,
-                                                          chapters: d.chapters, index: index))
+                            reader(d, at: index)
                         } label: {
                             Label("打开收藏页所在的那一话 · \(d.chapters[index].title)", systemImage: "bookmark")
-                        }
-                    }
-                }
-                if let resume = shelf.entry(source: route.source, id: route.comic.id) {
-                    Section {
-                        NavigationLink {
-                            ReaderView(route: ReaderRoute(source: route.source, comicID: route.comic.id,
-                                                          comicTitle: d.title.isEmpty ? route.comic.title : d.title,
-                                                          author: route.comic.subtitle,
-                                                          cover: route.comic.cover,
-                                                          chapters: d.chapters,
-                                                          index: min(max(0, resume.chapterIndex), d.chapters.count - 1)))
-                        } label: {
-                            Label("继续阅读 · \(resumePosition(resume))", systemImage: "book.pages")
                         }
                     }
                 }
@@ -292,13 +278,9 @@ struct ComicDetailView: View {
                     Section(group.name ?? "章节") {
                         ForEach(group.items, id: \.offset) { i, chapter in
                             NavigationLink {
-                                ReaderView(route: ReaderRoute(source: route.source, comicID: route.comic.id,
-                                                              comicTitle: d.title.isEmpty ? route.comic.title : d.title,
-                                                              author: route.comic.subtitle,
-                                                              cover: route.comic.cover,
-                                                              chapters: d.chapters, index: i))
+                                reader(d, at: i)
                             } label: {
-                                chapterRow(chapter, index: i)
+                                chapterRow(chapter, current: resumeIndex == i)
                             }
                         }
                     }
@@ -330,12 +312,19 @@ struct ComicDetailView: View {
         }
     }
 
-    private func chapterRow(_ chapter: ComicDetails.Chapter, index: Int) -> some View {
-        let here = shelf.entry(source: route.source, id: route.comic.id)?.chapterIndex == index
-        return HStack {
+    private func reader(_ details: ComicDetails, at index: Int) -> ReaderView {
+        ReaderView(route: ReaderRoute(source: route.source, comicID: route.comic.id,
+                                      comicTitle: details.title.isEmpty ? route.comic.title : details.title,
+                                      author: details.subtitle ?? route.comic.subtitle,
+                                      cover: details.cover ?? route.comic.cover,
+                                      chapters: details.chapters, index: index))
+    }
+
+    private func chapterRow(_ chapter: ComicDetails.Chapter, current: Bool) -> some View {
+        HStack {
             Text(chapter.title)
             Spacer()
-            if here {
+            if current {
                 Text("读到").font(.caption).foregroundStyle(.secondary)
             }
             let key = "\(route.source)|\(route.comic.id)|\(chapter.id)"
@@ -362,7 +351,7 @@ struct ComicDetailView: View {
         var parts: [String] = []
         if let page = entry.page, page > 0 { parts.append("第 \(page) 页") }
         if let percent = entry.percent, percent > 0 { parts.append("\(percent)%") }
-        if parts.isEmpty, let chapter = entry.chapter, !chapter.isEmpty { parts.append(chapter) }
+        if let chapter = entry.chapter, !chapter.isEmpty { parts.insert(chapter, at: 0) }
         return parts.isEmpty ? "上次的位置" : parts.joined(separator: " · ")
     }
 

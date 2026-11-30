@@ -4,9 +4,6 @@ import SwiftUI
 
 /// Search one source.
 struct SearchView: View {
-    /// Opened from 资源库's 全源搜索, where searching one source at a time is the
-    /// wrong default.
-    var startsInAllSources = false
     @Environment(SourceLibrary.self) private var library
     @Environment(ThemeStore.self) private var themes
     @AppStorage("searchSource") private var sourceKey = ""
@@ -15,7 +12,11 @@ struct SearchView: View {
     /// Set by the 全源搜索 entry: that entry promised every source *this time*, and
     /// honouring it by overwriting the remembered preference would quietly move a
     /// user who always searches one source into the all-sources view for good.
-    @State private var allSourcesThisVisit = false
+    @State private var allSourcesThisVisit: Bool
+
+    init(startsInAllSources: Bool = false) {
+        _allSourcesThisVisit = State(initialValue: startsInAllSources)
+    }
     private var scope: SearchModel.Scope { allSourcesThisVisit ? .all : storedScope }
     private var scopeSelection: Binding<SearchModel.Scope> {
         Binding(get: { scope }, set: { allSourcesThisVisit = false; storedScope = $0 })
@@ -29,7 +30,15 @@ struct SearchView: View {
     private var sources: [PluginRecord] { library.comicSources.filter(\.enabled) }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                NavigationLink { NovelView() } label: { Label("搜索小说", systemImage: "text.book.closed") }
+                NavigationLink { VideoView(startsInSources: true) } label: { Label("搜索视频", systemImage: "play.rectangle") }
+                Spacer(minLength: 0)
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal)
+            .padding(.top, 8)
             if sources.isEmpty {
                 ContentUnavailableView("没有可用的漫画源", systemImage: "puzzlepiece.extension",
                                        description: Text("先在“漫画源”里添加并启用一个源。"))
@@ -43,7 +52,6 @@ struct SearchView: View {
         }
         .themedPage()
         .navigationTitle("搜索")
-        .onAppear { allSourcesThisVisit = startsInAllSources }
         .navigationDestination(item: $opened) { ComicDetailView(route: $0) }
         // A field of our own rather than `.searchable`: on iOS 27 the
         // modifier drew no field at all on this screen (the interface test
@@ -72,15 +80,16 @@ struct SearchView: View {
                 }
             }
         }
-        .onAppear {
-            if !sources.contains(where: { $0.key == sourceKey }) { sourceKey = sources.first?.key ?? "" }
-            prepare()
+        .onChange(of: sources.map(\.key), initial: true) { _, keys in
+            if !keys.contains(sourceKey) { sourceKey = keys.first ?? "" }
+            else { prepare() }
         }
+        .onChange(of: query) { if query.isEmpty { model.clear() } }
         .onChange(of: sourceKey) {
             prepare()
             if !query.isEmpty { start() }
         }
-        .task(id: sourceKey) { prepare() }
+        .onChange(of: scope) { if !query.isEmpty { start() } }
     }
 
     /// The failed sources by name, for the footer and for the empty state.
@@ -94,12 +103,18 @@ struct SearchView: View {
     @ViewBuilder private var field: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("关键词", text: $query)
+            TextField("漫画关键词", text: $query)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit { start() }
                 .accessibilityIdentifier("search.field")
+                .onChange(of: query) { _, text in
+                    if text.isEmpty {
+                        model = SearchModel()
+                        prepare()
+                    }
+                }
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -162,7 +177,7 @@ struct SearchView: View {
         if let error = model.error, model.hits.isEmpty {
             ContentUnavailableView {
                 Label("搜索失败", systemImage: "exclamationmark.triangle")
-            } description: { Text(error) } actions: { Button("重试") { start() } }
+            } description: { Text(error) } actions: { Button("重试") { Task { await search(model.keyword) } } }
         } else if model.hits.isEmpty {
             if model.loading { ProgressView() }
             else if model.searched {
@@ -176,8 +191,8 @@ struct SearchView: View {
                     ContentUnavailableView {
                         Label("没有结果", systemImage: "magnifyingglass")
                     } description: {
-                        Text("这些源没有返回:" + failedSourceNames + ";其余源没有匹配「\(model.keyword)」")
-                    }
+                        Text("未能完成搜索的源：" + failedSourceNames)
+                    } actions: { Button("重试") { Task { await search(model.keyword) } } }
                 }
             }
             else if searches.queries.isEmpty {
@@ -187,7 +202,7 @@ struct SearchView: View {
             }
         } else {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 180), spacing: 12)], spacing: 16) {
+                LazyVGrid(columns: ComicCard.columns, spacing: 16) {
                     ForEach(model.hits) { hit in
                         NavigationLink {
                             ComicDetailView(route: ComicRoute(source: hit.source, comic: hit.comic))
@@ -195,11 +210,8 @@ struct SearchView: View {
                             ComicCard(source: hit.source, comic: hit.comic, showsSource: model.scope == .all)
                         }
                         .buttonStyle(.plain)
-                        // Opening another source's comic moves the picker with
-                        // it, so the detail screen and the reader agree.
-                        .simultaneousGesture(TapGesture().onEnded { sourceKey = hit.source })
                         .onAppear {
-                            if hit.id == model.hits.last?.id {
+                            if model.error == nil, hit.id == model.hits.last?.id {
                                 Task { await model.loadMore(library.core) }
                             }
                         }
@@ -210,8 +222,13 @@ struct SearchView: View {
                 if !model.failedSources.isEmpty {
                     Text("这些源没有返回:" + failedSourceNames)
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+                    Button("重新搜索") { Task { await search(model.keyword) } }
                 }
-                if let error = model.error { Text(error).font(.footnote).foregroundStyle(.secondary).padding() }
+                if let error = model.error {
+                    Text(error).font(.footnote).foregroundStyle(.secondary)
+                    Button("重试下一页") { Task { await model.loadMore(library.core) } }
+                        .disabled(model.loading)
+                }
             }
         }
     }
@@ -278,8 +295,6 @@ struct SearchView: View {
         guard !keys.isEmpty else { return }
         searches.add(q)
         let chosen = scope
-        let only = keys.first ?? ""
-        if chosen == .current { await model.prepare(library.core, source: only) }
         await model.search(library.core, sources: keys, keyword: q, scope: chosen)
     }
 }
@@ -406,6 +421,17 @@ final class SearchModel {
         return list.map(\.defaultSearchValue)
     }
 
+    func clear() {
+        _ = generation.begin()
+        keyword = ""
+        source = ""
+        hits = []
+        failedSources = []
+        error = nil
+        loading = false
+        searched = false
+    }
+
     /// Only one source can be paged; a merged search takes one page each.
     var canPage: Bool { scope == .current && !source.isEmpty }
 
@@ -474,9 +500,6 @@ final class SearchModel {
             }
             hits += item.hits
         }
-        if hits.isEmpty, !failedSources.isEmpty {
-            error = "所有源都没有返回结果"
-        }
         searched = true
     }
 
@@ -491,6 +514,7 @@ final class SearchModel {
         defer {
             if generation.isCurrent(current) { loading = false }
         }
+        error = nil
         guard let step = paging.next else {
             loading = false
             searched = true
@@ -500,6 +524,7 @@ final class SearchModel {
             // One value per search group, in the source's order: what the
             // filter row has chosen, or the source's defaults.
             let declared = try await core.searchOptions(key: key)
+            guard generation.isCurrent(current) else { return }
             let options = optionValues(for: key, groups: declared)
             // The source's declaration decides how it pages, and only the
             // first request of a search asks: changing mid-search would skip
@@ -508,7 +533,9 @@ final class SearchModel {
             // there only maps the token back onto a page.
             if paging.mode == nil {
                 let byPage = await core.hasComic(key: key, path: "search.load")
-                declaresCursor = byPage ? false : await core.hasComic(key: key, path: "search.loadNext")
+                let cursor = byPage ? false : await core.hasComic(key: key, path: "search.loadNext")
+                guard generation.isCurrent(current) else { return }
+                declaresCursor = cursor
             }
             let result: ComicPage
             if paging.mode == .cursor || (paging.mode == nil && declaresCursor) {
@@ -528,14 +555,16 @@ final class SearchModel {
             if (error as? CoreError)?.isCancelled != true {
                 self.error = error.localizedDescription
             }
-            // Stop paging after a failure; a retry restarts the search.
-            paging.fail()
         }
         searched = true
     }
 }
 
 struct ComicCard: View {
+    static var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: 110, maximum: 180), spacing: 12, alignment: .topLeading)]
+    }
+
     let source: String
     let comic: Comic
     /// A merged search mixes sources, so each card says which one it came from.
@@ -556,8 +585,8 @@ struct ComicCard: View {
                         SourceImage(key: .init(source: source, url: cover, isThumbnail: true), maxPixel: 400)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            Text(comic.title).font(.subheadline).lineLimit(2)
+                .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius, style: .continuous))
+            Text(comic.title).font(.subheadline.weight(.semibold)).lineLimit(2)
             if let sub = comic.subtitle, !sub.isEmpty {
                 Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }

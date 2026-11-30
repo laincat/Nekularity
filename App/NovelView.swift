@@ -35,11 +35,11 @@ struct NovelView: View {
                 ContentUnavailableView {
                     Label("没有可用的小说源", systemImage: "text.book.closed")
                 } description: {
-                    Text("从脚本链接安装 novel-js 小说源。")
+                    Text(library.novelSources.isEmpty ? "从脚本链接添加小说源。" : "请在资源库启用小说源，或添加其他来源。")
                 } actions: {
                     addSourceButton
                 }
-            } else if let catalog {
+            } else if let catalog, catalog.sourceKey == sourceKey, sources.contains(where: { $0.key == sourceKey }) {
                 list(catalog)
             } else {
                 ProgressView()
@@ -73,8 +73,11 @@ struct NovelView: View {
             if text.isEmpty, catalog?.keyword.isEmpty == false { Task { await catalog?.load() } }
         }
         .task(id: "\(installRevision):\(sourceKey)") { await open() }
-        .onAppear {
-            if !sources.contains(where: { $0.key == sourceKey }) { sourceKey = sources.first?.key ?? "" }
+        .onChange(of: sources.map(\.key), initial: true) { _, keys in
+            if !keys.contains(sourceKey) {
+                catalog = nil
+                sourceKey = keys.first ?? ""
+            }
         }
     }
 
@@ -85,7 +88,10 @@ struct NovelView: View {
 
     private func open() async {
         guard !sourceKey.isEmpty, sources.contains(where: { $0.key == sourceKey }) else { return }
-        if catalog?.sourceKey == sourceKey { return }
+        if let catalog, catalog.sourceKey == sourceKey {
+            if catalog.state == .idle { await catalog.load(keyword: catalog.keyword) }
+            return
+        }
         let made = NovelCatalogCoordinator(sourceKey: sourceKey, client: library.core)
         catalog = made
         query = ""
@@ -97,6 +103,12 @@ struct NovelView: View {
         List {
             if case .failed(let message) = catalog.state {
                 Text(message).foregroundStyle(.red).accessibilityIdentifier("novel.error")
+                Button("重试") {
+                    Task {
+                        if catalog.page > 0 { await catalog.loadMore() }
+                        else { await catalog.load(keyword: catalog.keyword) }
+                    }
+                }
             }
             Section(header: Text(catalog.keyword.isEmpty ? "热门" : "“\(catalog.keyword)”的结果")) {
                 ForEach(catalog.items) { item in
@@ -114,11 +126,12 @@ struct NovelView: View {
                 }
                 if catalog.state == .loading {
                     ProgressView()
-                } else if catalog.hasMore {
+                } else if catalog.state == .loaded && catalog.hasMore {
                     Button("加载更多") { Task { await catalog.loadMore() } }
                         .accessibilityIdentifier("novel.more")
                 } else if catalog.state == .loaded && catalog.items.isEmpty {
-                    Text("没有结果").foregroundStyle(.secondary)
+                    Text(catalog.keyword.isEmpty ? "该来源暂无热门小说。" : "没有找到相关小说，请换个关键词。")
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -179,18 +192,23 @@ struct NovelDetailView: View {
     @Environment(SourceLibrary.self) private var library
     @Environment(NovelShelfStore.self) private var shelf
     @State private var reader: NovelReaderCoordinator?
+    @State private var shelfNotice: String?
+    private var enabled: Bool { library.novelSources.contains { $0.key == sourceKey && $0.enabled } }
 
     var body: some View {
         Group {
-            if let reader {
+            if !enabled {
+                ContentUnavailableView("小说源不可用", systemImage: "text.book.closed", description: Text("请在资源库检查该来源。"))
+            } else if let reader {
                 content(reader)
             } else {
                 ProgressView()
             }
         }
         .navigationTitle(reader?.detail?.title ?? title)
-        .task {
-            guard reader == nil else { return }
+        .task(id: enabled) {
+            guard enabled else { reader = nil; return }
+            if let reader, reader.detail != nil { return }
             let made = NovelReaderCoordinator(sourceKey: sourceKey, novelID: novelID, client: library.core, shelf: shelf)
             reader = made
             await made.loadDetail(autoOpenChapter: false)
@@ -200,33 +218,58 @@ struct NovelDetailView: View {
     @ViewBuilder
     private func content(_ reader: NovelReaderCoordinator) -> some View {
         List {
-            if case .failed(let message) = reader.state {
-                Text(message).foregroundStyle(.red).accessibilityIdentifier("novel.error")
+            if reader.detail == nil {
+                if case .failed(let message) = reader.state {
+                    Text(message).foregroundStyle(.red).accessibilityIdentifier("novel.error")
+                    Button("重试") { Task { await reader.loadDetail(autoOpenChapter: false) } }
+                } else { ProgressView("正在读取目录…") }
             }
             if let detail = reader.detail {
+                let saved = shelf.readingProgress(source: sourceKey, novelID: detail.id)
+                let savedIndex = detail.chapters.firstIndex { $0.id == saved?.chapterID }
                 Section {
-                    if let author = detail.author, !author.isEmpty { Text("作者:\(author)") }
-                    if let status = detail.status, !status.isEmpty { Text("状态:\(status)") }
-                    if !detail.tags.isEmpty { Text(detail.tags.joined(separator: " · ")).font(.caption) }
-                    if let summary = detail.summary, !summary.isEmpty {
-                        Text(summary).font(.callout).accessibilityIdentifier("novel.summary")
+                    if let cover = detail.cover, !cover.isEmpty {
+                        SourceImage(key: .init(source: sourceKey, url: cover, isThumbnail: true), maxPixel: 360)
+                            .frame(width: 96, height: 136).clipShape(RoundedRectangle(cornerRadius: 8))
                     }
-                    Button(reader.isOnShelf ? "移出书架" : "加入书架") { _ = reader.toggleShelf() }
-                        .accessibilityIdentifier("novel.shelf")
+                    if let author = detail.author, !author.isEmpty { Text("作者：\(author)") }
+                    if let status = detail.status, !status.isEmpty { Text("状态：\(status)") }
+                    if !detail.tags.isEmpty { Text(detail.tags.joined(separator: " · ")).font(.caption) }
+                    Text(detail.summary.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无简介")
+                        .font(.callout).accessibilityIdentifier("novel.summary")
+                    if !detail.chapters.isEmpty {
+                        NavigationLink {
+                            NovelReaderView(reader: reader, index: savedIndex ?? 0,
+                                            initialParagraph: savedIndex == nil ? 0 : saved?.paragraphIndex ?? 0)
+                        } label: { Label(savedIndex == nil ? "开始阅读" : "继续阅读", systemImage: "book") }
+                    }
+                    if saved != nil, savedIndex == nil { Text("上次阅读的章节已不可用，请重新选章。") }
+                    Button(reader.isOnShelf ? "移出书架" : "加入书架") {
+                        let kept = reader.toggleShelf()
+                        shelfNotice = shelf.lastError ?? (kept ? "已加入书架" : "已移出书架")
+                    }
+                    .accessibilityIdentifier("novel.shelf")
+                    if let shelfNotice { Text(shelfNotice).font(.caption).foregroundStyle(.secondary) }
                     NavigationLink {
                         NovelAdaptView(sourceKey: sourceKey, novelID: detail.id, title: detail.title,
                                        chapters: detail.chapters)
                     } label: {
                         Label("改编为漫画", systemImage: "rectangle.3.group")
                     }
+                    .disabled(detail.chapters.isEmpty)
                     .accessibilityIdentifier("novel.adapt")
                 }
                 Section("目录(\(detail.chapters.count) 章)") {
+                    if detail.chapters.isEmpty { Text("该来源暂无章节。").foregroundStyle(.secondary) }
                     ForEach(Array(detail.chapters.enumerated()), id: \.element.id) { index, chapter in
                         NavigationLink {
-                            NovelReaderView(reader: reader, index: index)
+                            NovelReaderView(reader: reader, index: index,
+                                            initialParagraph: index == savedIndex ? saved?.paragraphIndex ?? 0 : 0)
                         } label: {
-                            Text(chapter.title.isEmpty ? "第 \(index + 1) 章" : chapter.title)
+                            VStack(alignment: .leading) {
+                                Text(chapter.title.isEmpty ? "第 \(index + 1) 章" : chapter.title)
+                                if index == savedIndex { Text("上次阅读").font(.caption).foregroundStyle(.secondary) }
+                            }
                         }
                         .accessibilityIdentifier("novel.chapter.\(chapter.id)")
                     }
@@ -241,15 +284,23 @@ struct NovelReaderView: View {
     let reader: NovelReaderCoordinator
     let index: Int
     var initialParagraph = 0
+    @Environment(SourceLibrary.self) private var library
+    @State private var requestedIndex: Int?
     @State private var opened = false
     @State private var attempt = 0
+    private var enabled: Bool { library.novelSources.contains { $0.key == reader.sourceKey && $0.enabled } }
 
     var body: some View {
         Group {
-            if opened, reader.currentChapter != nil {
-                NovelChapterScroll(reader: reader)
-                    .id(reader.currentChapter?.id)
-                    .overlay { if reader.state == .loading { ProgressView() } }
+            if !enabled {
+                ContentUnavailableView("小说源不可用", systemImage: "text.book.closed")
+            } else if opened, reader.currentChapter != nil {
+                NovelChapterScroll(reader: reader) { target in
+                    opened = false
+                    requestedIndex = target
+                    attempt += 1
+                }
+                .id(reader.currentChapter?.id)
             } else if case .failed(let message) = reader.state {
                 Text(message).accessibilityIdentifier("novel.error")
                 Button("重试") { attempt += 1 }
@@ -259,10 +310,11 @@ struct NovelReaderView: View {
         }
         .navigationTitle(reader.currentChapter?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: attempt) {
-            guard !opened else { return }
-            await reader.openChapter(at: index, initialParagraph: initialParagraph)
-            opened = reader.state == .loaded
+        .task(id: "\(enabled)-\(attempt)") {
+            guard enabled, !opened else { return }
+            await reader.openChapter(at: requestedIndex ?? index,
+                                     initialParagraph: requestedIndex == nil ? initialParagraph : 0)
+            if !Task.isCancelled { opened = reader.state == .loaded }
         }
         .onDisappear { reader.flushProgress() }
     }
@@ -270,35 +322,36 @@ struct NovelReaderView: View {
 
 private struct NovelChapterScroll: View {
     let reader: NovelReaderCoordinator
+    @AppStorage("novelLargeText") private var largeText = false
     @State private var paragraph: Int?
     @State private var userScrolled = false
 
-    init(reader: NovelReaderCoordinator) {
+    let selectChapter: (Int) -> Void
+
+    init(reader: NovelReaderCoordinator, selectChapter: @escaping (Int) -> Void) {
         self.reader = reader
+        self.selectChapter = selectChapter
         _paragraph = State(initialValue: reader.currentParagraphIndex > 0 ? reader.currentParagraphIndex : nil)
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                if case .failed(let message) = reader.state {
-                    Text(message).foregroundStyle(.red).accessibilityIdentifier("novel.error")
-                }
                 if let chapter = reader.currentChapter {
                     Text(chapter.title).font(.title3.bold()).accessibilityIdentifier("novel.chapterTitle")
                 }
                 ForEach(Array(reader.document.paragraphs.enumerated()), id: \.offset) { offset, paragraph in
                     Text(paragraph)
-                        .font(.body)
+                        .font(largeText ? .title2 : .body)
                         .accessibilityIdentifier("novel.paragraph.\(offset)")
                         .id(offset)
                 }
                 HStack {
-                    Button("上一章") { Task { await reader.openPreviousChapter() } }
+                    Button("上一章") { selectChapter(reader.currentChapterIndex - 1) }
                         .disabled(!reader.hasPreviousChapter)
                         .accessibilityIdentifier("novel.previous")
                     Spacer()
-                    Button("下一章") { Task { await reader.openNextChapter() } }
+                    Button("下一章") { selectChapter(reader.currentChapterIndex + 1) }
                         .disabled(!reader.hasNextChapter)
                         .accessibilityIdentifier("novel.next")
                 }
@@ -306,6 +359,11 @@ private struct NovelChapterScroll: View {
             }
             .scrollTargetLayout()
             .padding(16)
+        }
+        .toolbar {
+            Menu {
+                Toggle("放大正文", isOn: $largeText)
+            } label: { Label("阅读字号", systemImage: "textformat.size") }
         }
         .scrollPosition(id: $paragraph, anchor: .top)
         .onScrollPhaseChange { _, phase in

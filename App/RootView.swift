@@ -22,7 +22,7 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $section) {
             Tab("发现", systemImage: "sparkles", value: Section.discover) {
-                DiscoverView()
+                DiscoverView(openLibrary: { section = .library })
             }
             Tab("我的", systemImage: "person.crop.circle", value: Section.mine) {
                 MineView()

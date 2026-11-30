@@ -2,6 +2,7 @@ import NekularityKit
 import SwiftUI
 
 struct RexContinueWatching: View {
+    var historyEntry: ShelfHistory? = nil
     @Environment(ShelfStore.self) private var shelf
     @Environment(SourceLibrary.self) private var library
     @Environment(VideoLibraryStore.self) private var media
@@ -23,16 +24,16 @@ struct RexContinueWatching: View {
     }
 
     var body: some View {
-        let entries = shelf.history.lazy.filter { $0.resumeSeconds != nil }.prefix(5)
+        let entries = historyEntry.map { [$0] } ?? Array(shelf.history.lazy.filter { $0.resumeSeconds != nil }.prefix(5))
         VStack(alignment: .leading, spacing: 8) {
             if entries.isEmpty {
                 Text("没有看到一半的视频").font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("rex.continueWatching.empty")
             }
-            ForEach(Array(entries), id: \.key) { entry in
+            ForEach(entries, id: \.key) { entry in
                 row(entry)
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("rex.continueWatching.row.\(entry.key)")
+                    .accessibilityIdentifier(historyEntry == nil ? "rex.continueWatching.row.\(entry.key)" : "history.video.\(entry.key)")
             }
         }
         .sheet(item: $playing) { item in

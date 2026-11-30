@@ -62,9 +62,13 @@ final class VideoPlayerModel {
     @ObservationIgnored private var clockWatch: AnyCancellable?
     @ObservationIgnored private var positionWatch: AnyCancellable?
 
-    /// Called when playback starts and when the screen closes, so an episode
-    /// that was opened and abandoned still lands in history.
-    @ObservationIgnored var onProgress: ((Double, Double) -> Void)?
+    private(set) var hasPlaybackPosition = false
+
+    private func observePosition(_ value: Double) {
+        guard value.isFinite, value > 0, hasPlaybackPosition || value > startPosition else { return }
+        hasPlaybackPosition = true
+        position = value
+    }
 
     func start(_ play: VideoPlay, from startPosition: Double) async {
         guard !started else { return }
@@ -103,11 +107,9 @@ final class VideoPlayerModel {
             // `position` was only updated when the engine published a state change,
             // so closing a player mid-episode reported wherever the last change was.
             positionWatch = made.clock.$currentTime.sink { [weak self] value in
-                guard value > 0 else { return }
-                Task { @MainActor [weak self] in self?.position = value }
+                Task { @MainActor [weak self] in self?.observePosition(value) }
             }
             sync(made)
-            onProgress?(made.currentTime, made.duration ?? 0)
         } catch {
             failure = error.localizedDescription
         }
@@ -123,13 +125,6 @@ final class VideoPlayerModel {
 
     /// Stored per environment by `UserDefaults`, like the reader's layout.
     static var subtitlePreferenceKey: String { VideoPlayerView.subtitlePreferenceKey }
-
-    /// AetherEngine publishes its own state; mirroring it into observed
-    /// properties is what lets this screen redraw.
-    /// The last word on where this playback got to.
-    func reportProgress() {
-        onProgress?(position, duration ?? 0)
-    }
 
     /// AVPlayer's legible output is the one source of cue text on the bypass.
     /// It must be attached before a track is chosen: a cue only reaches the
@@ -157,8 +152,8 @@ final class VideoPlayerModel {
     }
 
     private func sync(_ engine: AetherEngine) {
-        duration = engine.duration
-        if engine.currentTime > 0 { position = engine.currentTime }
+        if let seconds = engine.duration, seconds.isFinite, seconds > 0 { duration = seconds }
+        observePosition(engine.currentTime)
         format = String(describing: engine.videoFormat)
         route = String(describing: engine.videoRoute)
         nativeSubtitleCount = engine.nativeSubtitleTracks.count
@@ -256,7 +251,10 @@ struct VideoPlayerView: View {
     var onClose: ((Double, Double) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(IntroStore.self) private var intros
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model = VideoPlayerModel()
+    @State private var retryStart: Double?
+    @State private var attempt = 0
     @State private var danmaku: [DanmakuComment] = []
     @State private var showsDanmaku = true
     @State private var importingDanmaku = false
@@ -266,9 +264,18 @@ struct VideoPlayerView: View {
         NavigationStack {
             Group {
                 if let failure = model.failure {
-                    ContentUnavailableView("无法播放", systemImage: "exclamationmark.triangle",
-                                           description: Text(failure))
-                        .accessibilityIdentifier("video.failure")
+                    ContentUnavailableView {
+                        Label("无法播放", systemImage: "exclamationmark.triangle")
+                            .accessibilityIdentifier("video.failure")
+                    } description: { Text(failure) } actions: {
+                        Button("重试") {
+                            saveProgress()
+                            if model.hasPlaybackPosition { retryStart = model.position }
+                            model.stop()
+                            model = VideoPlayerModel()
+                            attempt += 1
+                        }
+                    }
                 } else if let engine = model.engine {
                     AetherPlayerSurface(engine: engine)
                         .ignoresSafeArea(edges: .bottom)
@@ -299,7 +306,10 @@ struct VideoPlayerView: View {
                         .accessibilityIdentifier("video.close")
                 }
             }
-            .task { await model.start(play, from: startPosition) }
+            .task(id: attempt) { await model.start(play, from: retryStart ?? startPosition) }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { saveProgress() }
+            }
             .alert(danmakuNote ?? "", isPresented: Binding(get: { danmakuNote != nil },
                                                           set: { if !$0 { danmakuNote = nil } })) {
                 Button("好") { danmakuNote = nil }
@@ -311,13 +321,15 @@ struct VideoPlayerView: View {
             .onDisappear {
                 // Button dismissal and the sheet's swipe gesture share one exit.
                 // Capture progress before stopping the engine resets its clock.
-                if model.phase != "idle", model.failure == nil, model.position.isFinite,
-                   model.position >= 0, (model.duration ?? 0).isFinite {
-                    onClose?(model.position, model.duration ?? 0)
-                }
+                saveProgress()
                 model.stop()
             }
         }
+    }
+
+    private func saveProgress() {
+        guard model.hasPlaybackPosition, let duration = model.duration else { return }
+        onClose?(model.position, duration)
     }
 
     private func transport(_ engine: AetherEngine) -> some View {

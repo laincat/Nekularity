@@ -52,7 +52,11 @@ struct DiscoverFeaturedView: View {
             } else {
                 Text(failure ?? (sources.isEmpty ? "启用漫画源或小说源后，这里会显示推荐作品。" : "当前源暂无推荐作品。"))
                     .font(.callout).foregroundStyle(.secondary)
-                if failure != nil { Button("重试") { revision += 1 } }
+            }
+            if let failure, !loading {
+                if !picks.isEmpty { Text(failure).font(.caption).foregroundStyle(.secondary) }
+                Button("重新加载精选") { revision += 1 }
+                    .accessibilityIdentifier("discover.featured.retry")
             }
         }
         .task(id: Request(sources: sources, revision: revision)) { await load() }
@@ -99,7 +103,7 @@ struct DiscoverFeaturedView: View {
                 }
             } catch {
                 guard !Task.isCancelled, sources == enabled else { return }
-                failure = CoreError.readable(error.localizedDescription)
+                failure = "\(source.name) · \(CoreError.readable(error.localizedDescription))"
             }
         }
         if !Task.isCancelled && sources == enabled { loading = false }

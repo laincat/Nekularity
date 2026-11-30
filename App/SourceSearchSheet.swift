@@ -19,33 +19,37 @@ struct SourceSearchSheet: View {
     @State private var page = 1
     @State private var maxPage = 0
     @State private var cursor = ""
+    @State private var usesCursor = false
     @State private var generation = 0
+    @State private var requestedPage = 1
+    @State private var requestedCursor = ""
 
     var body: some View {
         NavigationStack {
             Group {
-                if let error, comics.isEmpty {
+                if let error {
                     ContentUnavailableView {
                         Label("搜索失败", systemImage: "exclamationmark.triangle")
                     } description: { Text(error) } actions: {
-                        Button("重试") { Task { await load(1, cursor: "") } }
+                        Button("重试") { Task { await load(requestedPage, cursor: requestedCursor) } }
                     }
                 } else if pending && comics.isEmpty {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if comics.isEmpty {
-                    ContentUnavailableView("没有结果", systemImage: "magnifyingglass")
                 } else {
-                    List {
-                        Section {
+                    ScrollView {
+                        if comics.isEmpty { ContentUnavailableView.search(text: keyword) }
+                        LazyVGrid(columns: ComicCard.columns, spacing: 16) {
                             ForEach(comics) { comic in
                                 NavigationLink(value: ComicRoute(source: source, comic: comic)) {
-                                    row(comic)
+                                    ComicCard(source: source, comic: comic)
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
-                        Section {
+                        if pending { ProgressView() }
+                        if page > 1 || maxPage > 1 || !cursor.isEmpty {
                             HStack {
-                                if cursor.isEmpty {
+                                if !usesCursor {
                                     Button("上一页") { Task { await load(page - 1, cursor: "") } }
                                         .disabled(pending || page <= 1)
                                     Spacer()
@@ -56,15 +60,18 @@ struct SourceSearchSheet: View {
                                 } else {
                                     // A cursor source has no page count to show;
                                     // the source only hands out the next token.
+                                    Text("第 \(page) 批").font(.caption).foregroundStyle(.secondary)
+                                    Spacer()
                                     Button("下一页") { Task { await load(page + 1, cursor: cursor) } }
-                                        .disabled(pending)
+                                        .disabled(pending || cursor.isEmpty)
                                 }
                             }
                         }
                     }
-                    .navigationDestination(for: ComicRoute.self) { ComicDetailView(route: $0) }
+                    .padding(.horizontal)
                 }
             }
+            .navigationDestination(for: ComicRoute.self) { ComicDetailView(route: $0) }
             .navigationTitle("\(source) · \(keyword)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -72,21 +79,7 @@ struct SourceSearchSheet: View {
                     Button("关闭") { dismiss() }
                 }
             }
-            .task { await load(1, cursor: "") }
-        }
-    }
-
-    private func row(_ comic: Comic) -> some View {
-        HStack(spacing: 12) {
-            SourceImage(key: .init(source: source, url: comic.cover ?? "", isThumbnail: true), maxPixel: 180)
-                .frame(width: 48, height: 66)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(comic.title).font(.subheadline).lineLimit(2)
-                if let sub = comic.subtitle, !sub.isEmpty {
-                    Text(sub).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
+            .task { if generation == 0 { await load(1, cursor: "") } }
         }
     }
 
@@ -94,6 +87,8 @@ struct SourceSearchSheet: View {
         let target = max(1, wanted)
         generation += 1
         let ticket = generation
+        requestedPage = target
+        requestedCursor = next
         pending = true
         error = nil
         do {
@@ -111,6 +106,7 @@ struct SourceSearchSheet: View {
             page = target
             maxPage = result.maxPage ?? 0
             cursor = result.next ?? ""
+            usesCursor = !next.isEmpty || !cursor.isEmpty
             pending = false
         } catch {
             guard ticket == generation else { return }
