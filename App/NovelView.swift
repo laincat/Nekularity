@@ -324,6 +324,7 @@ private struct NovelChapterScroll: View {
     let reader: NovelReaderCoordinator
     @AppStorage("novelLargeText") private var largeText = false
     @State private var paragraph: Int?
+    @State private var pendingRestoration: Int?
     @State private var userScrolled = false
 
     let selectChapter: (Int) -> Void
@@ -331,10 +332,23 @@ private struct NovelChapterScroll: View {
     init(reader: NovelReaderCoordinator, selectChapter: @escaping (Int) -> Void) {
         self.reader = reader
         self.selectChapter = selectChapter
-        _paragraph = State(initialValue: reader.currentParagraphIndex > 0 ? reader.currentParagraphIndex : nil)
+        _pendingRestoration = State(initialValue: reader.currentParagraphIndex > 0 ? reader.currentParagraphIndex : nil)
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            chapterScroll
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.containerSize.height > 0 && geometry.contentSize.height > 0
+                } action: { _, laidOut in
+                    guard laidOut, let target = pendingRestoration else { return }
+                    pendingRestoration = nil
+                    if !userScrolled { proxy.scrollTo(target, anchor: .top) }
+                }
+        }
+    }
+
+    private var chapterScroll: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 if let chapter = reader.currentChapter {

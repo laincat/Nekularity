@@ -47,6 +47,10 @@ struct SettingsView: View {
     @AppStorage("readerAutoNext") private var readerAutoNext = false
     @AppStorage("novelLargeText") private var novelLargeText = false
 
+    private var readingSummary: String {
+        novelLargeText ? "大字 · \(readerLayout.title)" : readerLayout.title
+    }
+
     private var videoBytes: Int64 { Int64(media.items.reduce(0) { $0 + $1.bytes }) }
     private var total: Int64 { max(1, videoBytes + downloads.totalBytes) }
 
@@ -93,8 +97,14 @@ struct SettingsView: View {
                     NavigationLink {
                         Form {
                             Section("小说") {
-                                Toggle("放大正文", isOn: $novelLargeText)
-                                    .accessibilityIdentifier("settings.novelLargeText")
+                                HStack {
+                                    Text("放大正文").accessibilityHidden(true)
+                                    Spacer()
+                                    Toggle("放大正文", isOn: $novelLargeText)
+                                        .labelsHidden()
+                                        .fixedSize()
+                                        .accessibilityIdentifier("settings.novelLargeText")
+                                }
                             }
                             Section("漫画") {
                                 Picker("排版", selection: $readerLayout) {
@@ -109,10 +119,11 @@ struct SettingsView: View {
                         }
                         .navigationTitle("阅读偏好")
                     } label: {
-                        LabeledContent("阅读偏好", value: novelLargeText ? "大字 · \(readerLayout.title)" : readerLayout.title)
+                        LabeledContent("阅读偏好", value: readingSummary)
                     }
+                    .accessibilityLabel("阅读偏好")
+                    .accessibilityValue(readingSummary)
                     .accessibilityIdentifier("settings.reading")
-                    .accessibilityValue(novelLargeText ? "大字 · \(readerLayout.title)" : readerLayout.title)
                 }
 
                 Section("账号与平台") {

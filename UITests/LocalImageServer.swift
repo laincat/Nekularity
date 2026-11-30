@@ -1,5 +1,5 @@
+import Darwin
 import Foundation
-import Network
 import UIKit
 
 /// A tiny HTTP server the app can fetch from, inside the simulator.
@@ -15,10 +15,8 @@ import UIKit
 /// request without the source's `Referer`, so a passing playback case also proves
 /// the headers travelled from `video.loadPlay` to the engine.
 ///
-/// `@unchecked Sendable` because every stored property is a `let` and the only
-/// mutable state lives in `Signal`, which carries its own lock. The project builds
-/// with complete concurrency checking, and `NWListener`'s handlers are `@Sendable`,
-/// so the alternative would be to hand the framework a fresh object per call.
+/// The serial queue owns the listener and accepted descriptors. Request workers
+/// share immutable fixture data and use `clipLock` for mutable fixture state.
 final class LocalImageServer: @unchecked Sendable {
     /// The port the seeded fixtures name in their scripts.
     static let fixturePort: UInt16 = 18731
@@ -64,7 +62,9 @@ final class LocalImageServer: @unchecked Sendable {
         return clipLog.filter { $0.hasPrefix("hls ") && $0.contains(".vtt") }
     }
 
-    private var listener: NWListener?
+    private var listener: DispatchSourceRead?
+    private var clients: Set<Int32> = []
+    private let sockets = DispatchGroup()
     private let queue = DispatchQueue(label: "local-image-server")
     private let png: Data
     /// nil when the fixture is missing from the bundle; the route then answers 404
@@ -111,7 +111,11 @@ final class LocalImageServer: @unchecked Sendable {
         clipLock.unlock()
     }
 
-    init(port: UInt16 = LocalImageServer.fixturePort, corruptPages: Bool = false) throws {
+    private let resumePlaylist: String
+
+    init(port: UInt16 = LocalImageServer.fixturePort, corruptPages: Bool = false,
+         resumePlaylist: String = "resume/main.m3u8") throws {
+        self.resumePlaylist = resumePlaylist
         self.port = port
         self.corruptPages = corruptPages
         // Drawn rather than pasted as base64: a hand-typed blob is exactly the kind
@@ -138,121 +142,103 @@ final class LocalImageServer: @unchecked Sendable {
 
     }
 
-    /// A listener on the fixed port, or a throw if the port cannot be taken.
-    ///
-    /// The port is fixed because the fixtures name it in their URLs, so a case
-    /// that starts right after another one stopped can find it still in TIME_WAIT.
-    /// Waiting for `.cancelled` is not enough — the socket outlives the listener —
-    /// so binding is retried for a few seconds rather than failing the case.
-    private func makeListener() throws -> NWListener {
-        let options = NWParameters.tcp
-        options.allowLocalEndpointReuse = true
-        guard let endpoint = NWEndpoint.Port(rawValue: port) else {
-            throw NSError(domain: "LocalImageServer", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "port \(port) is not usable"])
-        }
-        var lastError: Error?
-        for attempt in 0..<40 {
+    func start(timeout: TimeInterval = 10) throws {
+        try queue.sync {
+            guard listener == nil else { return }
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw socketError() }
             do {
-                return try NWListener(using: options, on: endpoint)
+                var reuse: Int32 = 1
+                // A completed video response can leave its TCP tuple in TIME_WAIT.
+                // Set reuse on the actual listening socket before binding it.
+                guard setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size)) == 0,
+                      fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw socketError() }
+                var address = sockaddr_in()
+                address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                address.sin_family = sa_family_t(AF_INET)
+                address.sin_port = port.bigEndian
+                address.sin_addr.s_addr = UInt32(INADDR_LOOPBACK).bigEndian
+                let length = socklen_t(address.sin_len)
+                let deadline = DispatchTime.now() + timeout
+                while withUnsafePointer(to: &address, { pointer in
+                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) }
+                }) != 0 {
+                    guard errno == EADDRINUSE, DispatchTime.now() < deadline else { throw socketError() }
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+                guard listen(fd, SOMAXCONN) == 0 else { throw socketError() }
             } catch {
-                lastError = error
-                Thread.sleep(forTimeInterval: attempt < 10 ? 0.05 : 0.2)
+                close(fd)
+                throw error
             }
+            let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            sockets.enter()
+            source.setCancelHandler { [sockets] in
+                close(fd)
+                sockets.leave()
+            }
+            source.setEventHandler { [weak self] in self?.acceptClient(on: fd) }
+            listener = source
+            source.resume()
         }
-        throw lastError ?? NSError(domain: "LocalImageServer", code: 4,
-                                   userInfo: [NSLocalizedDescriptionKey: "port \(port) stayed busy"])
     }
 
-    /// Starts listening and returns once the port is bound, so the app never
-    /// launches against a server that is not there yet.
-    func start(timeout: TimeInterval = 10) throws {
-        var lastFailure: Error?
-        // Ten tries: a listener stopped a moment ago can hold the fixed port while
-        // its last connection drains, and the case that needs it next then fails
-        // with "address already in use" for a reason that is not a bug.
-        for _ in 0..<10 {
-            let listener = try makeListener()
-            self.listener = listener
-            let signal = Signal()
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    signal.finish()
-                case .failed(let error):
-                    signal.finish(error)
-                default:
-                    break
-                }
-            }
-            listener.newConnectionHandler = { [self] connection in
-                serve(connection)
-            }
-            listener.start(queue: queue)
-            if signal.semaphore.wait(timeout: .now() + timeout) == .timedOut {
-                listener.cancel()
-                throw NSError(domain: "LocalImageServer", code: 3,
-                              userInfo: [NSLocalizedDescriptionKey: "the listener was not ready in time"])
-            }
-            if let failure = signal.failure {
-                // An address still in use: drop this listener and try again.
-                lastFailure = failure
-                listener.stateUpdateHandler = nil
-                listener.newConnectionHandler = nil
-                listener.cancel()
-                Thread.sleep(forTimeInterval: 0.5)
-                continue
-            }
+    private func socketError() -> NSError {
+        let code = errno
+        return NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [
+            NSLocalizedDescriptionKey: "127.0.0.1:\(port): \(String(cString: strerror(code)))"
+        ])
+    }
+
+    func stop() {
+        queue.sync {
+            listener?.cancel()
+            listener = nil
+            // Wake workers blocked on a partial header or a slow video reader.
+            // Each worker retains ownership of its descriptor until it finishes.
+            for fd in clients { shutdown(fd, SHUT_RDWR) }
+        }
+        sockets.wait()
+    }
+
+    private func acceptClient(on listenerFD: Int32) {
+        guard listener?.handle == UInt(listenerFD) else { return }
+        let fd = accept(listenerFD, nil, nil)
+        guard fd >= 0 else { return }
+        var enabled: Int32 = 1
+        guard fcntl(fd, F_SETFL, 0) == 0,
+              setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+            close(fd)
             return
         }
-        throw lastFailure ?? NSError(domain: "LocalImageServer", code: 5,
-                                     userInfo: [NSLocalizedDescriptionKey: "the port never became free"])
-    }
-
-    /// Stops listening and **waits for the port to be free**.
-    ///
-    /// `cancel()` returns before the socket is released, so a case that stops the
-    /// server and a later case that starts one were racing over 18731: the next
-    /// three cases failed with "address already in use". Waiting for the listener
-    /// to reach `.cancelled` is the only signal the framework gives.
-    func stop(timeout: TimeInterval = 5) {
-        guard let listener else { return }
-        self.listener = nil
-        let signal = Signal()
-        listener.stateUpdateHandler = { state in
-            if case .cancelled = state { signal.finish() }
+        clients.insert(fd)
+        sockets.enter()
+        DispatchQueue.global().async { [self] in
+            receiveHead(fd)
+            queue.async { [self] in
+                clients.remove(fd)
+                close(fd)
+                sockets.leave()
+            }
         }
-        listener.newConnectionHandler = nil
-        listener.cancel()
-        _ = signal.semaphore.wait(timeout: .now() + timeout)
-        listener.stateUpdateHandler = nil
     }
 
-    private func serve(_ connection: NWConnection) {
-        connection.start(queue: queue)
-        receiveHead(connection, buffer: Data())
-    }
-
-    /// Reads until the request head is complete. One `receive` is not enough: a
-    /// request with a `Range` header arrives in more than one chunk often enough
-    /// that answering the first chunk truncates the header and the route misfires.
-    private func receiveHead(_ connection: NWConnection, buffer: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [self] chunk, _, isComplete, error in
-            var buffer = buffer
-            if let chunk { buffer.append(chunk) }
+    private func receiveHead(_ connection: Int32) {
+        var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 8192)
+        while buffer.count <= 32_768 {
+            let count = chunk.withUnsafeMutableBytes { recv(connection, $0.baseAddress, $0.count, 0) }
+            if count < 0 && errno == EINTR { continue }
+            guard count > 0 else { return }
+            buffer.append(contentsOf: chunk.prefix(count))
             if let end = buffer.range(of: Data("\r\n\r\n".utf8)) {
                 send(connection, head: String(decoding: buffer[..<end.lowerBound], as: UTF8.self))
                 return
             }
-            if isComplete || error != nil || buffer.count > 32_768 {
-                connection.cancel()
-                return
-            }
-            receiveHead(connection, buffer: buffer)
         }
     }
 
-    private func send(_ connection: NWConnection, head: String) {
+    private func send(_ connection: Int32, head: String) {
         let lines = head.components(separatedBy: "\r\n")
         let route = lines.first?.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
         var headers: [String: String] = [:]
@@ -280,8 +266,9 @@ final class LocalImageServer: @unchecked Sendable {
             // One nested folder is allowed: the 30 s resume fixture lives in
             // `resume/` beside the 10 s subtitle one, and its playlists use the
             // same relative URIs. `..` stays refused either way.
-            guard !name.contains(".."), !name.hasPrefix("/"),
-                  let url = Self.hlsDirectory?.appendingPathComponent(name),
+            let resource = name == "resume/main.m3u8" ? resumePlaylist : name
+            guard !resource.contains(".."), !resource.hasPrefix("/"),
+                  let url = Self.hlsDirectory?.appendingPathComponent(resource),
                   let body = try? Data(contentsOf: url) else {
                 recordClip("hls \(name) 404")
                 reply(connection, status: "404 Not Found", body: Data())
@@ -336,7 +323,7 @@ final class LocalImageServer: @unchecked Sendable {
     /// Answers with the whole body, or with the requested range of it. AVFoundation
     /// and FFmpeg both ask for ranges, and a server that ignores the header can make
     /// a perfectly good file look unplayable.
-    private func reply(_ connection: NWConnection, status: String, body: Data,
+    private func reply(_ connection: Int32, status: String, body: Data,
                        type: String = "application/octet-stream", range: String? = nil,
                        extra: [String: String] = [:]) {
         var payload = body
@@ -362,28 +349,15 @@ final class LocalImageServer: @unchecked Sendable {
         response.append(Data(resume.utf8))
         response.append(Data("Connection: close\r\n\r\n".utf8))
         response.append(payload)
-        connection.send(content: response, completion: .contentProcessed { _ in
-            connection.cancel()
-        })
-    }
-}
-
-/// One start-or-fail outcome from an `NWListener`, carried across the handler.
-private final class Signal: @unchecked Sendable {
-    let semaphore = DispatchSemaphore(value: 0)
-    private let lock = NSLock()
-    private var stored: Error?
-
-    var failure: Error? {
-        lock.lock()
-        defer { lock.unlock() }
-        return stored
-    }
-
-    func finish(_ error: Error? = nil) {
-        lock.lock()
-        stored = error
-        lock.unlock()
-        semaphore.signal()
+        response.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
+            var offset = 0
+            while offset < bytes.count {
+                let count = Darwin.send(connection, base.advanced(by: offset), bytes.count - offset, 0)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { return }
+                offset += count
+            }
+        }
     }
 }

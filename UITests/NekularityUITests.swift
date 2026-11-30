@@ -326,38 +326,55 @@ final class NekularityUITests: XCTestCase {
         let app = launch()
         let row = app.buttons["settings.reading"].firstMatch
         let toggle = app.switches["settings.novelLargeText"].firstMatch
-        func openPreference() {
+        func openSettingsTab() {
             tab(app, "设置")
             XCTAssertTrue(scrollToHittable(app, row))
+            XCTAssertEqual(row.label, "阅读偏好")
+        }
+        func openPreference() {
             row.tap()
             XCTAssertTrue(app.navigationBars["阅读偏好"].waitForExistence(timeout: 10))
             XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+            XCTAssertTrue(toggle.isHittable)
+            XCTAssertEqual(toggle.label, "放大正文")
         }
-        func summaryShowsLargeText() -> Bool {
-            [row.label, row.value as? String ?? ""].joined(separator: " ").contains("大字")
+        func assertValue(_ element: XCUIElement, _ expected: String, line: UInt = #line) {
+            let match = NSPredicate(format: "value == %@", expected)
+            let updated = XCTNSPredicateExpectation(predicate: match, object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 10), .completed,
+                           "\(element.identifier) expected \(expected), got \(String(describing: element.value))", line: line)
         }
 
+        openSettingsTab()
+        let summary = try XCTUnwrap(row.value as? String)
         openPreference()
         let original = try XCTUnwrap(toggle.value as? String)
         XCTAssertTrue(["0", "1"].contains(original))
+        let layout = try XCTUnwrap(["竖向滚动", "单页翻页"].first {
+            summary == (original == "1" ? "大字 · \($0)" : $0)
+        }, "Unexpected reading summary \(summary) for switch value \(original)")
+        let changed = original == "0" ? "1" : "0"
+        let changedSummary = changed == "1" ? "大字 · \(layout)" : layout
         defer {
             app.terminate()
             app.launch()
+            openSettingsTab()
             openPreference()
             if toggle.value as? String != original { toggle.tap() }
-            XCTAssertEqual(toggle.value as? String, original)
+            assertValue(toggle, original)
             app.navigationBars["阅读偏好"].buttons.firstMatch.tap()
-            XCTAssertTrue(row.waitForExistence(timeout: 10))
-            XCTAssertEqual(summaryShowsLargeText(), original == "1")
+            assertValue(row, summary)
         }
         toggle.tap()
+        assertValue(toggle, changed)
         app.navigationBars["阅读偏好"].buttons.firstMatch.tap()
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
-        XCTAssertEqual(summaryShowsLargeText(), original == "0")
+        assertValue(row, changedSummary)
         app.terminate()
         app.launch()
+        openSettingsTab()
+        assertValue(row, changedSummary)
         openPreference()
-        XCTAssertEqual(toggle.value as? String, original == "0" ? "1" : "0")
+        assertValue(toggle, changed)
     }
 
     func testSwitchingTabsPreservesDiscoveryEditing() {
@@ -1226,11 +1243,11 @@ final class NekularityUITests: XCTestCase {
     }
 
     private func recordProbeVideoProgress(_ app: XCUIApplication, server: LocalImageServer,
-                                          fromSearchTab: Bool = false) throws -> Int {
+                                          fromSearchTab: Bool = false, duration: String = "0:30") throws -> Int {
         try openProbe(app, title: "Probe Resume", fromSearchTab: fromSearchTab)
         XCTAssertTrue(element(app, "video.close").waitForExistence(timeout: 60), server.clipSummary())
         XCTAssertTrue(showClock(app), server.clipSummary())
-        XCTAssertTrue(app.staticTexts["0:30"].waitForExistence(timeout: 10), server.clipSummary())
+        XCTAssertTrue(app.staticTexts[duration].waitForExistence(timeout: 10), server.clipSummary())
         let deadline = Date().addingTimeInterval(45)
         var saved: Int?
         while Date() < deadline {
@@ -1304,14 +1321,15 @@ final class NekularityUITests: XCTestCase {
     }
 
     func testDiscoverResumesVideoAfterReturnAndRelaunch() throws {
-        let server = try LocalImageServer()
+        // Leave time for XCUI queries while playback advances on a busy simulator.
+        let server = try LocalImageServer(resumePlaylist: "resume/discover.m3u8")
         try server.start()
         defer { server.stop() }
         XCTAssertNotNil(LocalImageServer.hlsDirectory)
         let app = launch(diagnostic: true, environment: ["NK_SHELF_FILE": "discover-\(UUID()).json"])
         tab(app, "我的")
         XCTAssertTrue(scrollToExist(app, app.staticTexts["rex.continueWatching.empty"]))
-        let saved = try recordProbeVideoProgress(app, server: server, fromSearchTab: true)
+        let saved = try recordProbeVideoProgress(app, server: server, fromSearchTab: true, duration: "3:00")
         let row = app.buttons["rex.continueWatching.row.video_probe/resume"]
         tab(app, "我的")
         XCTAssertTrue(app.navigationBars["我的"].waitForExistence(timeout: 20))
@@ -1332,16 +1350,27 @@ final class NekularityUITests: XCTestCase {
         row.tap()
         let close = element(app, "video.close")
         XCTAssertTrue(close.waitForExistence(timeout: 30))
+        XCTAssertTrue(showClock(app))
         let start = try XCTUnwrap(requestedStart(app))
         XCTAssertGreaterThanOrEqual(start, Double(saved - 1))
-        XCTAssertLessThanOrEqual(start, Double(saved + 10))
-        XCTAssertTrue(showClock(app))
+        let startSeconds = Int(start)
+        XCTAssertTrue(mineProgress.contains(String(format: "%d:%02d", startSeconds / 60, startSeconds % 60)),
+                      "Requested start \(start) differs from the saved row \(mineProgress)")
         let clock = try XCTUnwrap(playedSeconds(app))
-        XCTAssertGreaterThanOrEqual(clock, saved - 1)
+        XCTAssertGreaterThanOrEqual(clock, startSeconds - 1)
+        let deadline = Date().addingTimeInterval(15)
+        var later = clock
+        while later <= clock, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.5)
+            later = playedSeconds(app) ?? clock
+        }
+        XCTAssertGreaterThan(later, clock, "The restored playback clock did not advance")
         close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 20))
         XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 20))
         XCTAssertTrue(watching.waitForExistence(timeout: 20))
-        XCTAssertTrue(row.exists)
+        XCTAssertTrue(scrollToHittable(app, row))
+        XCTAssertTrue(row.label.contains("Episode 1"))
     }
 
     /// Watching a 30 s clip past 7 s, closing it, relaunching the app, and
