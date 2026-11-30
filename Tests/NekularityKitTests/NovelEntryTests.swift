@@ -282,7 +282,7 @@ struct NovelAdaptWorkbenchTests {
         let keys = MemoryNovelAdaptKeyStore()
         let settingsStore = NovelAdaptSettingsStore(directory: dir)
 
-        func open() -> NovelAdaptWorkbench {
+        @MainActor func open() -> NovelAdaptWorkbench {
             NovelAdaptWorkbench(
                 sourceKey: "novel_probe", novelID: "n1", title: "星塔", provider: provider, client: core,
                 store: NovelAdaptStore(directory: dir.appending(path: "NovelAdapt")),
@@ -349,7 +349,7 @@ struct NovelAdaptWorkbenchTests {
         #expect(sent.contains { authorization($0.headers) == "Bearer \(imageKey)" })
         let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?
             .compactMap { $0 as? URL } ?? []
-        for file in files where (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+        for file in files where (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
             let bytes = (try? Data(contentsOf: file)) ?? Data()
             let text = String(decoding: bytes, as: UTF8.self)
             #expect(!text.contains(textKey), "text key in \(file.lastPathComponent)")
