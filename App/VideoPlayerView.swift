@@ -88,6 +88,8 @@ final class VideoPlayerModel {
                                     httpHeaders: play.requestHeaders,
                                     nativeSubtitlePreferredLanguages: Self.subtitleLanguages,
                                     preferredSubtitleLanguages: Self.subtitleLanguages))
+            try Task.checkCancellation()
+            position = startPosition
             made.play()
             watchCues(made)
             watch = made.objectWillChange.sink { [weak self] _ in
@@ -263,19 +265,17 @@ struct VideoPlayerView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let engine = model.engine {
+                if let failure = model.failure {
+                    ContentUnavailableView("无法播放", systemImage: "exclamationmark.triangle",
+                                           description: Text(failure))
+                        .accessibilityIdentifier("video.failure")
+                } else if let engine = model.engine {
                     AetherPlayerSurface(engine: engine)
                         .ignoresSafeArea(edges: .bottom)
                         .overlay { subtitleLayer }
                         .overlay { nativeCaptionLayer }
                         .overlay { danmakuLayer }
                         .overlay(alignment: .bottom) { bottomBar(engine) }
-                } else if let failure = model.failure {
-                    ContentUnavailableView {
-                        Label("无法播放", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(failure)
-                    }
                 } else {
                     ProgressView("正在打开…")
                 }
@@ -311,7 +311,10 @@ struct VideoPlayerView: View {
             .onDisappear {
                 // Button dismissal and the sheet's swipe gesture share one exit.
                 // Capture progress before stopping the engine resets its clock.
-                onClose?(model.position, model.duration ?? 0)
+                if model.phase != "idle", model.failure == nil, model.position.isFinite,
+                   model.position >= 0, (model.duration ?? 0).isFinite {
+                    onClose?(model.position, model.duration ?? 0)
+                }
                 model.stop()
             }
         }

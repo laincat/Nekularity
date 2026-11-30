@@ -81,11 +81,16 @@ final class ZZNovelTests: XCTestCase {
 
     private func openBook() throws {
         try openNovels()
-        let book = element("novel.item.n1")
-        guard book.waitForExistence(timeout: 30) else {
-            capture("novel-no-list")
-            throw XCTSkip("the novel source did not answer its popular list; screen: \(screenText())")
+        let picker = element("novel.sourcePicker")
+        XCTAssertTrue(picker.waitForExistence(timeout: 20))
+        picker.tap()
+        let probe = app.buttons["Novel Probe"].firstMatch
+        guard probe.waitForExistence(timeout: 10) else {
+            throw XCTSkip("Novel Probe is missing from the seeded sources")
         }
+        probe.tap()
+        let book = element("novel.item.n1")
+        XCTAssertTrue(book.waitForExistence(timeout: 30), "Novel Probe did not list its fixture book")
         book.tap()
         XCTAssertTrue(element("novel.summary").waitForExistence(timeout: 30),
                       "the detail did not load; screen: \(screenText())")
@@ -197,6 +202,69 @@ final class ZZNovelTests: XCTestCase {
                        "next chapter did not open; screen: \(screenText())")
         XCTAssertTrue(app.staticTexts["第二章正文:塔顶有风。"].waitForExistence(timeout: 10))
         capture("novel-reader")
+    }
+
+    func testDiscoverResumesNovelAfterReturnAndRelaunch() throws {
+        app = XCUIApplication()
+        // Keep the fixture's two long paragraphs independently scrollable on iPad as well.
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        try openBook()
+        let chapter = element("novel.chapter.ch2")
+        reveal(chapter)
+        chapter.tap()
+        let body = app.staticTexts["novel.paragraph.0"]
+        XCTAssertTrue(body.waitForExistence(timeout: 30))
+        XCTAssertEqual(body.label, "第二章正文:塔顶有风。")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(chapter.waitForExistence(timeout: 10))
+
+        let inBar = app.tabBars.buttons["发现"].firstMatch
+        let discover = inBar.exists ? inBar : app.buttons["发现"].firstMatch
+        let row = element("rex.reading.novel.novel_probe.n1")
+        XCTAssertTrue(discover.waitForExistence(timeout: 30))
+        discover.tap()
+        XCTAssertTrue(app.staticTexts["discover.continueReading"].waitForExistence(timeout: 20))
+        reveal(row)
+        XCTAssertTrue(row.label.contains("星塔夜雨"))
+        XCTAssertTrue(row.label.contains("第二章 塔顶"))
+        row.tap()
+        XCTAssertTrue(body.waitForExistence(timeout: 30))
+        XCTAssertEqual(body.label, "第二章正文:塔顶有风。")
+
+        let previous = element("novel.previous")
+        reveal(previous)
+        previous.tap()
+        let first = NSPredicate(format: "label BEGINSWITH %@", "夜雨敲窗。")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: first, evaluatedWith: body)], timeout: 30), .completed)
+        let second = app.staticTexts["novel.paragraph.1"]
+        let scroll = app.scrollViews.firstMatch
+        // A lazy stack can expose an offscreen paragraph. Its frame must cover the
+        // middle of the viewport before leaving and immediately after resuming.
+        func showsSecond() -> Bool {
+            second.exists && second.frame.minY <= scroll.frame.midY && second.frame.maxY >= scroll.frame.midY
+        }
+        for _ in 0..<40 {
+            if showsSecond(), second.frame.minY <= scroll.frame.minY + 24 { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(showsSecond())
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(row.label.contains("第一章 夜雨"))
+        XCTAssertTrue(row.label.contains("第 2 段"))
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(discover.waitForExistence(timeout: 30))
+        discover.tap()
+        reveal(row)
+        XCTAssertTrue(row.label.contains("第 2 段"))
+        row.tap()
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline && !showsSecond() { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertTrue(showsSecond(), "the reader reopened above the saved paragraph")
+        XCTAssertTrue(second.label.hasPrefix("塔灯摇曳。"))
     }
 
     func testAdaptPausesResumesAndRendersToDisk() throws {

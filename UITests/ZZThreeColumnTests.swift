@@ -58,10 +58,10 @@ final class ZZThreeColumnTests: XCTestCase {
             originals[id] = control.label
             if control.label != "小" { choose(id, "小") }
         }
-        edit.tap()
         let cards = ids.map { id in
             app.staticTexts.matching(NSPredicate(format: "identifier == %@", "home.card.template:\(id)")).firstMatch
         }
+        for card in cards { XCTAssertTrue(card.waitForExistence(timeout: 10)) }
         let origins = cards.map { Int(($0.frame.minX / 4).rounded()) * 4 }
         XCTAssertEqual(Set(origins).count, 3, "expected three column origins, saw \(origins)")
         for card in cards {
@@ -77,7 +77,6 @@ final class ZZThreeColumnTests: XCTestCase {
         tree.name = "three-columns-tree"
         tree.lifetime = .keepAlways
         add(tree)
-        edit.tap()
         for id in ids {
             if let original = originals[id], original != "小" { choose(id, original) }
         }

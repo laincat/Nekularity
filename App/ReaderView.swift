@@ -21,13 +21,16 @@ struct ReaderView: View {
     /// Which page a paged reader shows, by its number in the chapter.
     @State private var pagedNumber = 1
     /// The page to return to once the chapter's images arrive.
-    @State private var restorePage: Int?
+    @State private var verticalPage: Int?
+    @State private var userScrolled = false
 
     init(route: ReaderRoute) { _route = State(initialValue: route) }
 
     var body: some View {
         GeometryReader { geo in
-            if layout == .paged {
+            if loading || images.isEmpty {
+                Color.clear
+            } else if layout == .paged {
                 paged(geo)
             } else {
                 vertical(geo)
@@ -85,6 +88,10 @@ struct ReaderView: View {
         }
         .statusBarHidden(chromeHidden)
         .onTapGesture { withAnimation { chromeHidden.toggle() } }
+        .onChange(of: layout) {
+            pagedNumber = max(1, lastPage)
+            verticalPage = max(0, lastPage - 1)
+        }
         .onChange(of: route.index) { shelf.flush() }
         .onDisappear { shelf.flush() }
         .task(id: route.index) { await load() }
@@ -93,50 +100,29 @@ struct ReaderView: View {
     /// One page under the last: the long strip the app started with.
     @ViewBuilder
     private func vertical(_ geo: GeometryProxy) -> some View {
-        ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        Color.clear.frame(height: 0).id("top")
-                        ForEach(Array(images.enumerated()), id: \.offset) { i, url in
-                            ReaderPage(key: .init(source: route.source, url: url, comicID: route.comicID,
-                                                  chapterID: route.chapterID, isThumbnail: false),
-                                       width: geo.size.width, number: i + 1)
-                                .id(i)
-                                .background(GeometryReader { page in
-                                    Color.clear.preference(
-                                        key: PageOffsetKey.self,
-                                        value: [i: page.frame(in: .named("reader")).minY])
-                                })
-                        }
-                        if !images.isEmpty {
-                            chapterFooter
-                            // Reaching this marker means the chapter's end has
-                            // been scrolled to; the next chapter is the only
-                            // thing left to show.
-                            if autoNext {
-                                Color.clear
-                                    .frame(height: 1)
-                                    .onAppear(perform: nextChapterIfPossible)
-                            }
-                        }
-                    }
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(images.enumerated()), id: \.offset) { i, url in
+                    ReaderPage(key: .init(source: route.source, url: url, comicID: route.comicID,
+                                          chapterID: route.chapterID, isThumbnail: false),
+                               width: geo.size.width, number: i + 1)
+                        .id(i)
                 }
-                .onChange(of: route.index) { proxy.scrollTo("top") }
-                // Coming back to a chapter the shelf knows resumes where it
-                // stopped, once, so the reader does not lose the place.
-                .onChange(of: images.count) {
-                    guard let page = restorePage, images.indices.contains(page - 1) else { return }
-                    proxy.scrollTo(page - 1, anchor: .top)
-                    restorePage = nil
+                chapterFooter
+                if autoNext {
+                    Color.clear.frame(height: 1).onAppear(perform: nextChapterIfPossible)
                 }
-                .coordinateSpace(name: "reader")
-                .onPreferenceChange(PageOffsetKey.self) { offsets in
-                    // The callback may run off the main actor; the shelf is not
-                    // safe to touch there.
-                    Task { @MainActor in recordProgress(offsets) }
-                }
-            .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .scrollTargetLayout()
         }
+        .scrollPosition(id: $verticalPage, anchor: .top)
+        .onScrollPhaseChange { _, phase in
+            if phase == .interacting { userScrolled = true }
+        }
+        .onChange(of: verticalPage) { _, page in
+            if userScrolled, let page { recordPage(page + 1) }
+        }
+        .frame(width: geo.size.width, height: geo.size.height)
     }
 
     /// One page at a time, swipe to turn. Right-to-left reverses the order so
@@ -161,15 +147,6 @@ struct ReaderView: View {
             guard new != old else { return }
             recordPage(new)
         }
-        .onChange(of: route.index) { pagedNumber = 1 }
-        .onChange(of: images.count) {
-            guard !images.isEmpty else { return }
-            if let page = restorePage, images.indices.contains(page - 1) {
-                pagedNumber = page
-                restorePage = nil
-            }
-            recordPage(pagedNumber)
-        }
     }
 
     private var chapterFooter: some View {
@@ -191,6 +168,7 @@ struct ReaderView: View {
     /// Opens the next chapter once the reader has scrolled to the end of this
     /// one. A chapter with a single page is not a scroll, so it stays put.
     private func nextChapterIfPossible() {
+        guard userScrolled else { return }
         if let next = ReaderNavigation.autoNextIndex(autoNext: autoNext, pageCount: images.count,
                                                      lastPage: lastPage, index: route.index,
                                                      chapterCount: route.chapters.count) {
@@ -209,30 +187,8 @@ struct ReaderView: View {
         if !shelf.updateProgress(source: route.source, id: route.comicID,
                                  chapter: route.title, chapterIndex: route.index,
                                  page: lastPage, percent: percent) {
-            shelf.record(ShelfHistory(comic: comic, chapter: route.title,
+            shelf.record(ShelfHistory(comic: comic, chapter: route.title, chapterID: route.chapterID,
                                      chapterIndex: route.index, page: lastPage, percent: percent))
-        }
-    }
-
-    /// The page at the top of the screen is the page the shelf remembers.
-    private func recordProgress(_ offsets: [Int: CGFloat]) {
-        guard !images.isEmpty, !offsets.isEmpty else { return }
-        let top = offsets.filter { $0.value <= 1 }.max { $0.value < $1.value }?.key
-            ?? offsets.min { $0.value < $1.value }?.key ?? 0
-        let page = top + 1
-        guard page != lastPage else { return }
-        lastPage = page
-        let percent = min(100, max(0, Int((Double(page) / Double(images.count) * 100).rounded())))
-        let comic = ShelfComic(source: route.source, id: route.comicID,
-                               title: route.comicTitle.isEmpty ? route.title : route.comicTitle,
-                               author: route.author, cover: route.cover)
-        // Scrolling is not opening a new chapter, so an existing entry is
-        // moved along instead of being written again from scratch.
-        if !shelf.updateProgress(source: route.source, id: route.comicID,
-                                 chapter: route.title, chapterIndex: route.index,
-                                 page: page, percent: percent) {
-            shelf.record(ShelfHistory(comic: comic, chapter: route.title,
-                                     chapterIndex: route.index, page: page, percent: percent))
         }
     }
 
@@ -259,26 +215,28 @@ struct ReaderView: View {
         error = nil
         images = []
         lastPage = 0
-        defer { loading = false }
+        userScrolled = false
+        let requested = route
+        defer { if !Task.isCancelled, route == requested { loading = false } }
         do {
-            // Reopening the chapter the shelf remembers returns to its page.
-            // The page is decided before the images land, so the first update
-            // that sees them can scroll straight there.
-            // The page count is not known yet; the first update that sees the
-            // images checks the page against them.
-            let wanted = shelf.resumePage(source: route.source, id: route.comicID,
-                                          chapterIndex: route.index, pageCount: Int.max)
-            images = try await library.core.chapterImages(key: route.source, comicID: route.comicID, chapterID: route.chapterID)
-            restorePage = wanted
-            if images.isEmpty { error = "这一章没有图片" }
+            let pages = try await library.core.chapterImages(key: route.source, comicID: route.comicID, chapterID: route.chapterID)
+            guard !Task.isCancelled, route == requested, !pages.isEmpty else { return }
+            let saved = shelf.entry(source: route.source, id: route.comicID)
+            let wanted = saved?.resumeChapter(in: route.chapters) == route.index ? saved?.page : nil
+            let page = min(max(1, wanted ?? 1), pages.count)
+            images = pages
+            verticalPage = page - 1
+            pagedNumber = page
+            lastPage = page
             // Opening a chapter is what the shelf remembers.
             shelf.record(ShelfHistory(
                 comic: ShelfComic(source: route.source, id: route.comicID,
                                   title: route.comicTitle.isEmpty ? route.title : route.comicTitle,
                                   author: route.author, cover: route.cover),
-                chapter: route.title, chapterIndex: route.index))
+                chapter: route.title, chapterID: route.chapterID, chapterIndex: route.index,
+                page: page, percent: Int((100 * Double(page) / Double(pages.count)).rounded())))
         } catch {
-            if (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
+            if !Task.isCancelled, route == requested, (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
         }
     }
 }
@@ -292,14 +250,6 @@ enum ReaderLayout: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var title: String { self == .vertical ? "竖向滚动" : "单页翻页" }
-}
-
-/// How far each page sits from the top of the reader.
-private struct PageOffsetKey: PreferenceKey {
-    static let defaultValue: [Int: CGFloat] = [:]
-    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
-        value.merge(nextValue()) { _, new in new }
-    }
 }
 
 private struct TrailingIcon: LabelStyle {
@@ -326,6 +276,7 @@ private struct ReaderPage: View {
                 Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
                     .frame(width: width)
                     .accessibilityLabel("第 \(number) 页")
+                    .accessibilityIdentifier("reader.page.\(number)")
             } else {
                 ZStack {
                     if failed {

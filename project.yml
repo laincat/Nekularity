@@ -57,8 +57,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.laincat.nekularity
         PRODUCT_NAME: Nekularity
-        MARKETING_VERSION: "0.4.9"
-        CURRENT_PROJECT_VERSION: "31"
+        MARKETING_VERSION: "0.4.10"
+        CURRENT_PROJECT_VERSION: "32"
         # An explicit Info.plist because ATS is a nested dictionary, and the
         # INFOPLIST_KEY_* settings only carry flat values.
         GENERATE_INFOPLIST_FILE: NO
@@ -83,8 +83,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.laincat.nekularity.widgets
         PRODUCT_NAME: NekularityWidgets
-        MARKETING_VERSION: "0.4.9"
-        CURRENT_PROJECT_VERSION: "31"
+        MARKETING_VERSION: "0.4.10"
+        CURRENT_PROJECT_VERSION: "32"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Widgets/Info.plist
         SKIP_INSTALL: YES

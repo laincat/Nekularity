@@ -12,6 +12,19 @@ import Testing
         ShelfComic(source: "copy_manga", id: id, title: title, author: "作者", cover: "https://x/1.jpg")
     }
 
+    @Test func resumeFollowsChapterIdentityAcrossCatalogChanges() {
+        let chapters = [ComicDetails.Chapter(id: "new", title: "新增"),
+                        ComicDetails.Chapter(id: "saved", title: "原章")]
+        var saved = ShelfHistory(comic: comic("1"), chapter: "原章", chapterIndex: 0, page: 3)
+        #expect(saved.resumeChapter(in: chapters) == 1)
+        #expect(saved.resumeChapter(in: chapters + [.init(id: "duplicate", title: "原章")]) == nil)
+        saved.chapterID = "saved"
+        #expect(saved.resumeChapter(in: [.init(id: "saved", title: "已改名")]) == 0)
+        #expect(saved.resumeChapter(in: [.init(id: "different", title: "原章")]) == nil)
+        #expect(saved.resumeChapter(in: []) == nil)
+        #expect(ShelfHistory(comic: comic("single"), chapter: "阅读").resumeChapter(in: []) == 0)
+    }
+
     @Test func oneEntryPerComicNewestFirst() {
         let store = ShelfStore(directory: directory())
         store.record(ShelfHistory(comic: comic("1"), chapter: "第 1 话", chapterIndex: 0, time: 10))
@@ -378,6 +391,24 @@ struct VideoResumeTests {
         let root = FileManager.default.temporaryDirectory.appending(path: "shelf-resume-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return ShelfStore(directory: root)
+    }
+
+    @Test("a reopened shelf resumes only the recorded line and episode")
+    func episodeIdentitySurvivesReload() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let shelf = ShelfStore(directory: directory)
+        shelf.recordVideo(provider: "p", videoID: "show", title: "Show", lineID: "line1", episodeID: "ep2",
+                          seconds: 42, duration: 100)
+        shelf.recordVideo(provider: "p", videoID: "legacy", title: "Legacy", episode: "Episode 2",
+                          seconds: 42, duration: 100)
+        let loaded = ShelfStore(directory: directory)
+        #expect(loaded.playbackStart(provider: "p", videoID: "show", lineID: "line1", episodeID: "ep2") == 42)
+        #expect(loaded.playbackStart(provider: "p", videoID: "show", lineID: "line2", episodeID: "ep2") == nil)
+        #expect(loaded.playbackStart(provider: "p", videoID: "show", lineID: "line1", episodeID: "ep1") == nil)
+        #expect(loaded.entry(source: "p", id: "legacy")?.resumeSeconds == 42)
+        #expect(loaded.playbackStart(provider: "p", videoID: "legacy", lineID: "line1", episodeID: "ep2") == nil)
     }
 
     @Test("a watched position is offered, a finished one is not")

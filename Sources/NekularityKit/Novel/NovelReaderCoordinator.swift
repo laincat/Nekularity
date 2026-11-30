@@ -63,6 +63,10 @@ public final class NovelReaderCoordinator {
         do {
             let loaded = try await client.novelDetail(key: sourceKey, id: novelID)
             guard generation == requestGeneration else { return }
+            if Task.isCancelled {
+                state = detail == nil ? .idle : .loaded
+                return
+            }
             detail = loaded
             isOnShelf = shelf.contains(source: sourceKey, novelID: novelID)
             if isOnShelf {
@@ -101,6 +105,10 @@ public final class NovelReaderCoordinator {
         do {
             let content = try await client.novelChapter(key: sourceKey, novelID: detail.id, chapterID: chapter.id)
             guard generation == requestGeneration else { return }
+            if Task.isCancelled {
+                state = currentChapter == nil ? .idle : .loaded
+                return
+            }
             let extracted = content.extractedDocument()
             let clampedParagraph = extracted.paragraphs.isEmpty
                 ? 0

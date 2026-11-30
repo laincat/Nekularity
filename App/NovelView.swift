@@ -240,6 +240,43 @@ struct NovelDetailView: View {
 struct NovelReaderView: View {
     let reader: NovelReaderCoordinator
     let index: Int
+    var initialParagraph = 0
+    @State private var opened = false
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            if opened, reader.currentChapter != nil {
+                NovelChapterScroll(reader: reader)
+                    .id(reader.currentChapter?.id)
+                    .overlay { if reader.state == .loading { ProgressView() } }
+            } else if case .failed(let message) = reader.state {
+                Text(message).accessibilityIdentifier("novel.error")
+                Button("重试") { attempt += 1 }
+            } else {
+                ProgressView()
+            }
+        }
+        .navigationTitle(reader.currentChapter?.title ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: attempt) {
+            guard !opened else { return }
+            await reader.openChapter(at: index, initialParagraph: initialParagraph)
+            opened = reader.state == .loaded
+        }
+        .onDisappear { reader.flushProgress() }
+    }
+}
+
+private struct NovelChapterScroll: View {
+    let reader: NovelReaderCoordinator
+    @State private var paragraph: Int?
+    @State private var userScrolled = false
+
+    init(reader: NovelReaderCoordinator) {
+        self.reader = reader
+        _paragraph = State(initialValue: reader.currentParagraphIndex > 0 ? reader.currentParagraphIndex : nil)
+    }
 
     var body: some View {
         ScrollView {
@@ -254,7 +291,7 @@ struct NovelReaderView: View {
                     Text(paragraph)
                         .font(.body)
                         .accessibilityIdentifier("novel.paragraph.\(offset)")
-                        .onAppear { reader.updateReadingPosition(paragraphIndex: offset) }
+                        .id(offset)
                 }
                 HStack {
                     Button("上一章") { Task { await reader.openPreviousChapter() } }
@@ -267,12 +304,15 @@ struct NovelReaderView: View {
                 }
                 .padding(.top, 8)
             }
+            .scrollTargetLayout()
             .padding(16)
         }
-        .overlay { if reader.state == .loading { ProgressView() } }
-        .navigationTitle(reader.currentChapter?.title ?? "")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await reader.openChapter(at: index) }
-        .onDisappear { reader.flushProgress() }
+        .scrollPosition(id: $paragraph, anchor: .top)
+        .onScrollPhaseChange { _, phase in
+            if phase == .interacting { userScrolled = true }
+        }
+        .onChange(of: paragraph) { _, position in
+            if userScrolled, let position { reader.updateReadingPosition(paragraphIndex: position) }
+        }
     }
 }

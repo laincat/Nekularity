@@ -30,6 +30,8 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
     public var cover: String?
     /// The chapter's title as the source gave it.
     public var chapter: String?
+    /// Stable source identifier, when supplied by the reader.
+    public var chapterID: String?
     /// Its index in the chapter list when it was read.
     public var chapterIndex: Int
     /// The page last seen, nil when unknown.
@@ -45,6 +47,16 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
     public var seconds: Int? = nil
     /// The video's length, for a progress bar. Zero when the source never said.
     public var duration: Int? = nil
+    public var lineID: String?
+    public var episodeID: String?
+    public var serverID: String?
+
+    public var resumeSeconds: Double? {
+        guard isVideo, let seconds, let duration,
+              PlaybackProgress.isResumable(position: Double(seconds), duration: Double(duration))
+        else { return nil }
+        return Double(seconds)
+    }
 
     /// The comic's identity, source included: two sources may hand out the
     /// same comic id for different comics.
@@ -53,6 +65,7 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
     public init(
         comic: ShelfComic,
         chapter: String? = nil,
+        chapterID: String? = nil,
         chapterIndex: Int = 0,
         page: Int? = nil,
         percent: Int? = nil,
@@ -64,10 +77,24 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
         self.author = comic.author
         self.cover = comic.cover
         self.chapter = chapter
+        self.chapterID = chapterID
         self.chapterIndex = chapterIndex
         self.page = page
         self.percent = percent
         self.time = time
+    }
+
+    /// Resolves modern IDs and legacy title/index records against today's catalog.
+    public func resumeChapter(in chapters: [ComicDetails.Chapter]) -> Int? {
+        if let chapterID { return chapters.firstIndex { $0.id == chapterID } }
+        if chapters.isEmpty {
+            return chapterIndex == 0 && (chapter?.isEmpty != false || chapter == "阅读") ? 0 : nil
+        }
+        guard let chapter, !chapter.isEmpty else {
+            return chapters.indices.contains(chapterIndex) ? chapterIndex : nil
+        }
+        let matches = chapters.indices.filter { chapters[$0].title == chapter }
+        return matches.count == 1 ? matches.first : nil
     }
 
     public var comic: ShelfComic {
@@ -90,6 +117,9 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
         title: String,
         cover: String? = nil,
         episode: String? = nil,
+        lineID: String? = nil,
+        episodeID: String? = nil,
+        serverID: String? = nil,
         seconds: Int = 0,
         duration: Int = 0,
         time: Int = Int(Date().timeIntervalSince1970)
@@ -99,6 +129,9 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
         self.title = title
         self.author = nil
         self.cover = cover
+        self.lineID = lineID
+        self.episodeID = episodeID
+        self.serverID = serverID
         self.chapter = episode
         self.chapterIndex = 0
         self.page = nil
@@ -245,12 +278,13 @@ public final class ShelfStore {
     /// the credits is not a favour. nil means "no opinion", so a caller that
     /// knows better (a server's own position) can keep its own guess.
     public func playbackStart(provider: String, videoID: String) -> Double? {
-        guard let entry = entry(source: provider, id: videoID), entry.isVideo,
-              let seconds = entry.seconds, let duration = entry.duration else { return nil }
-        guard PlaybackProgress.isResumable(position: Double(seconds), duration: Double(duration)) else {
-            return nil
-        }
-        return Double(seconds)
+        entry(source: provider, id: videoID)?.resumeSeconds
+    }
+
+    public func playbackStart(provider: String, videoID: String, lineID: String, episodeID: String) -> Double? {
+        guard let entry = entry(source: provider, id: videoID), entry.lineID == lineID,
+              entry.episodeID == episodeID else { return nil }
+        return entry.resumeSeconds
     }
 
     /// The folder holding a comic, if any.
@@ -307,12 +341,14 @@ public final class ShelfStore {
     /// Records where watching stopped. Called when playback starts and when the
     /// player closes, so an episode opened and abandoned still shows up.
     public func recordVideo(provider: String, videoID: String, title: String, cover: String? = nil,
-                            episode: String? = nil, seconds: Double, duration: Double) {
-        guard !provider.isEmpty, !videoID.isEmpty else { return }
+                            episode: String? = nil, lineID: String? = nil, episodeID: String? = nil,
+                            serverID: String? = nil, seconds: Double, duration: Double) {
+        guard !provider.isEmpty, !videoID.isEmpty,
+              let savedSeconds = Int(exactly: seconds.rounded()), savedSeconds >= 0,
+              let savedDuration = Int(exactly: duration.rounded()), savedDuration >= 0 else { return }
         record(ShelfHistory(provider: provider, videoID: videoID, title: title, cover: cover,
-                            episode: episode,
-                            seconds: Int(seconds.rounded()),
-                            duration: Int(duration.rounded())))
+                            episode: episode, lineID: lineID, episodeID: episodeID, serverID: serverID,
+                            seconds: savedSeconds, duration: savedDuration))
     }
 
     public func record(_ entry: ShelfHistory) {

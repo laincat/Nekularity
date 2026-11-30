@@ -1199,6 +1199,119 @@ final class NekularityUITests: XCTestCase {
         return numbers.reduce(0) { $0 * 60 + $1 }
     }
 
+    private func recordProbeVideoProgress(_ app: XCUIApplication, server: LocalImageServer) throws -> Int {
+        try openProbe(app, title: "Probe Resume")
+        XCTAssertTrue(element(app, "video.close").waitForExistence(timeout: 60), server.clipSummary())
+        XCTAssertTrue(showClock(app), server.clipSummary())
+        XCTAssertTrue(app.staticTexts["0:30"].waitForExistence(timeout: 10), server.clipSummary())
+        let deadline = Date().addingTimeInterval(45)
+        var saved: Int?
+        while Date() < deadline {
+            if let seconds = playedSeconds(app), seconds >= 7 { saved = seconds; break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        let seconds = try XCTUnwrap(saved, "the picture never reached 7 s: \(server.clipSummary())")
+        let close = element(app, "video.close")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+        return seconds
+    }
+
+    func testDiscoverSectionOrderAndEmptyProfile() throws {
+        let app = launch()
+        let name = "Discover-\(UUID().uuidString.prefix(8))"
+        let switcher = app.buttons["profile.switch"]
+        func openProfiles() {
+            tab(app, "我的")
+            XCTAssertTrue(switcher.waitForExistence(timeout: 20))
+            switcher.tap()
+            XCTAssertTrue(app.buttons["profile.create"].waitForExistence(timeout: 10))
+        }
+
+        tab(app, "我的")
+        XCTAssertTrue(switcher.waitForExistence(timeout: 20))
+        let mineLabels = Set(app.staticTexts.allElementsBoundByIndex.map(\.label))
+        switcher.tap()
+        let create = app.buttons["profile.create"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        let profiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'profile.'"))
+        let originals = profiles.allElementsBoundByIndex.map(\.identifier).filter {
+            mineLabels.contains(String($0.dropFirst("profile.".count)))
+        }
+        XCTAssertEqual(originals.count, 1, "could not identify the active profile for restoration")
+        let original = try XCTUnwrap(originals.first)
+        create.tap()
+        let alert = app.alerts["新环境名称"]
+        let field = alert.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        type(name, into: field, in: app)
+        alert.buttons["创建"].tap()
+        defer {
+            openProfiles()
+            let prior = app.buttons[original]
+            XCTAssertTrue(prior.waitForExistence(timeout: 10))
+            prior.tap()
+            XCTAssertTrue(create.waitForNonExistence(timeout: 30))
+            openProfiles()
+            let temporary = app.buttons["profile." + name]
+            temporary.swipeLeft()
+            app.buttons["删除"].firstMatch.tap()
+            XCTAssertTrue(temporary.waitForNonExistence(timeout: 10))
+        }
+        XCTAssertTrue(create.waitForNonExistence(timeout: 30))
+        tab(app, "我的")
+        XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 20))
+        tab(app, "发现")
+        let reading = app.staticTexts["discover.continueReading"]
+        let watching = app.staticTexts["discover.continueWatching"]
+        let featured = app.staticTexts["discover.featured"]
+        for title in [reading, watching, featured] {
+            XCTAssertTrue(title.waitForExistence(timeout: 20))
+            XCTAssertGreaterThan(title.frame.height, 0)
+        }
+        XCTAssertLessThan(reading.frame.maxY, watching.frame.minY)
+        XCTAssertLessThan(watching.frame.maxY, featured.frame.minY)
+        XCTAssertTrue(app.staticTexts["rex.reading.empty"].exists)
+        XCTAssertTrue(app.staticTexts["rex.continueWatching.empty"].exists)
+        XCTAssertTrue(app.staticTexts["启用漫画源或小说源后，这里会显示推荐作品。"].waitForExistence(timeout: 20))
+    }
+
+    func testDiscoverResumesVideoAfterReturnAndRelaunch() throws {
+        let server = try LocalImageServer()
+        try server.start()
+        defer { server.stop() }
+        XCTAssertNotNil(LocalImageServer.hlsDirectory)
+        let app = launch(diagnostic: true, environment: ["NK_SHELF_FILE": "discover-\(UUID()).json"])
+        let saved = try recordProbeVideoProgress(app, server: server)
+        tab(app, "发现")
+        let watching = app.staticTexts["discover.continueWatching"]
+        let row = app.buttons["rex.continueWatching.row.video_probe/resume"]
+        XCTAssertTrue(watching.waitForExistence(timeout: 20))
+        XCTAssertTrue(scrollToHittable(app, row))
+        XCTAssertTrue(row.label.contains("Probe Resume"))
+        XCTAssertTrue(row.label.contains("Episode 1"))
+
+        app.terminate()
+        app.launch()
+        tab(app, "发现")
+        XCTAssertTrue(scrollToHittable(app, row))
+        row.tap()
+        let close = element(app, "video.close")
+        XCTAssertTrue(close.waitForExistence(timeout: 30))
+        let start = try XCTUnwrap(requestedStart(app))
+        XCTAssertGreaterThanOrEqual(start, Double(saved - 1))
+        XCTAssertLessThanOrEqual(start, Double(saved + 10))
+        XCTAssertTrue(showClock(app))
+        let clock = try XCTUnwrap(playedSeconds(app))
+        XCTAssertGreaterThanOrEqual(clock, saved - 1)
+        close.tap()
+        let detail = app.navigationBars["Probe Resume"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        detail.buttons.firstMatch.tap()
+        XCTAssertTrue(watching.waitForExistence(timeout: 20))
+        XCTAssertTrue(row.exists)
+    }
+
     /// Watching a 30 s clip past 7 s, closing it, relaunching the app, and
     /// opening the same episode again must start from the saved position.
     ///
@@ -1218,25 +1331,7 @@ final class NekularityUITests: XCTestCase {
                    "NK_VIDEO_DIAGNOSTIC": "1"]
         let app = launch(environment: env)
 
-        try openProbe(app, title: "Probe Resume")
-        XCTAssertTrue(element(app, "video.close").waitForExistence(timeout: 60),
-                      "the player never opened: \(server.clipSummary())")
-        let duration = element(app, "video.duration")
-        XCTAssertTrue(showClock(app), "no duration: \(server.clipSummary())")
-        XCTAssertTrue(app.staticTexts["0:30"].waitForExistence(timeout: 10),
-                      "the 30 s fixture did not load: \(server.clipSummary())")
-
-        // Wait for the picture to pass the resume threshold (> 5 s), then close.
-        var saved: Int?
-        let by = Date().addingTimeInterval(45)
-        while Date() < by {
-            if let now = playedSeconds(app), now >= 7 { saved = now; break }
-            Thread.sleep(forTimeInterval: 0.5)
-        }
-        XCTAssertNotNil(saved, "the picture never reached 7 s: \(server.clipSummary())")
-        let close = element(app, "video.close")
-        XCTAssertTrue(close.waitForExistence(timeout: 10), "no close button")
-        close.tap()
+        let saved = try recordProbeVideoProgress(app, server: server)
 
         // A new process: the saved position has to come back from the file, not
         // from a view still sitting in memory.
@@ -1259,12 +1354,10 @@ final class NekularityUITests: XCTestCase {
             // from an earlier run, or a hardcoded resume point, would otherwise
             // also satisfy "at least 6". The gap allows only the seconds the
             // close button itself took to tap.
-            if let saved {
-                XCTAssertGreaterThanOrEqual(start, Double(saved) - 1,
-                                             "the resume point \(start) s is older than the position at close \(saved) s")
-                XCTAssertLessThanOrEqual(start, Double(saved) + 10,
-                                         "the resume point \(start) s is far beyond the position at close \(saved) s")
-            }
+            XCTAssertGreaterThanOrEqual(start, Double(saved) - 1,
+                                        "the resume point \(start) s is older than the position at close \(saved) s")
+            XCTAssertLessThanOrEqual(start, Double(saved) + 10,
+                                     "the resume point \(start) s is far beyond the position at close \(saved) s")
         }
         XCTAssertNotNil(resumed, "the reopened player's clock was not readable")
         if let resumed {
@@ -1696,9 +1789,8 @@ final class NekularityUITests: XCTestCase {
             add(tree)
         }
 
-        let card = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == 'home.card.template:history'")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 20), "the history card is missing")
+        let reading = app.staticTexts["discover.continueReading"]
+        XCTAssertTrue(reading.waitForExistence(timeout: 20), "the reading section is missing")
         let sizeID = "home.size.template:history"
         let size = app.buttons.matching(NSPredicate(format: "identifier == %@", sizeID)).firstMatch
         XCTAssertFalse(size.exists, "arranging was already active before the long press")
@@ -2031,11 +2123,6 @@ final class NekularityUITests: XCTestCase {
         let edit = app.buttons.matching(NSPredicate(format: "identifier == 'discover.edit'")).firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 20), "发现 has no edit button")
 
-        let before = order()
-        XCTAssertGreaterThanOrEqual(before.count, 3, "the board shows fewer than three cards")
-        let first = before[0], second = before[1], third = before[2]
-        attach("board-before-drag")
-
         edit.tap()
         // The button's own label is the cheapest proof that arranging started. A
         // drag sent while the board is still animating its controls lands on a
@@ -2044,6 +2131,10 @@ final class NekularityUITests: XCTestCase {
         let arrangeBy = Date().addingTimeInterval(10)
         while edit.label != "完成" && Date() < arrangeBy { usleep(200_000) }
         XCTAssertEqual(edit.label, "完成", "编辑 did not put the board into arranging")
+        let before = order()
+        XCTAssertGreaterThanOrEqual(before.count, 3, "the board shows fewer than three cards")
+        let first = before[0], second = before[1], third = before[2]
+        attach("board-before-drag")
         XCTAssertTrue(handle(second).waitForExistence(timeout: 10),
                       "arranging shows no handle for \(second)")
 
@@ -2061,6 +2152,8 @@ final class NekularityUITests: XCTestCase {
         app.terminate()
         app.launch()
         tab(app, "发现")
+        XCTAssertTrue(edit.waitForExistence(timeout: 20))
+        edit.tap()
         XCTAssertTrue(waitForRelative(second, before: first, set: before, timeout: 30),
                       "after relaunch the board is \(order()), expected \(second) before \(first)")
         attach("board-after-relaunch")
@@ -2068,7 +2161,6 @@ final class NekularityUITests: XCTestCase {
         // Put the starting arrangement back. Reordering the same two cards is the
         // inverse of the drag above and keeps the next case's layout unchanged.
         if ProcessInfo.processInfo.environment["NK_DRAG_KEEP"] != "1" {
-            edit.tap()
             XCTAssertTrue(handle(second).waitForExistence(timeout: 10),
                           "arranging shows no handle for the moved card")
             // The inverse drag needs the card that follows `first` on screen. At the
@@ -2090,7 +2182,7 @@ final class NekularityUITests: XCTestCase {
             } else {
                 print("NK_DRAG_RESTORE_SKIPPED: \(third) is off screen at this text size")
             }
-            edit.tap()
         }
+        edit.tap()
     }
 }

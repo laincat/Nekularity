@@ -22,6 +22,7 @@ struct MediaHubView: View {
         let id = UUID()
         let title: String
         let server: String
+        var serverID: String? = nil
         let itemID: String
         let url: String
         let start: Double
@@ -103,12 +104,12 @@ struct MediaHubView: View {
                 // One history again: a film played from a server and one played
                 // from a file both have a position worth remembering.
                 shelf.recordVideo(provider: pending.server, videoID: pending.itemID,
-                                  title: pending.title, cover: pending.poster,
+                                  title: pending.title, cover: pending.poster, serverID: pending.serverID,
                                   seconds: position, duration: seconds)
-                if pending.server == "本机",
+                if pending.serverID == nil,
                    let local = media.items.first(where: { $0.id == pending.itemID }) {
                     media.update(local, position: position, seconds: seconds)
-                } else if let server = servers.servers.first(where: { $0.displayName == pending.server }),
+                } else if let server = servers.servers.first(where: { $0.id == pending.serverID }),
                           let token = servers.token(for: server) {
                     // The server is what the user's other clients read: a position
                     // kept only on this phone makes "continue watching" wrong
@@ -180,8 +181,9 @@ struct MediaHubView: View {
             // The server knows where its own account stopped; this environment
             // knows where *this* device stopped. The further one wins, so
             // watching on the phone is not undone by a stale server position.
-            let remembered = shelf.playbackStart(provider: server.displayName, videoID: itemID) ?? 0
-            playing = Playing(title: entry.title, server: server.displayName, itemID: itemID,
+            let history = shelf.entry(source: server.displayName, id: itemID)
+            let remembered = history?.serverID == server.id ? history?.resumeSeconds ?? 0 : 0
+            playing = Playing(title: entry.title, server: server.displayName, serverID: server.id, itemID: itemID,
                               url: url, start: max(Double(item.position), remembered), poster: item.poster)
         }
     }

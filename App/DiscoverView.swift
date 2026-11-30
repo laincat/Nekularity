@@ -41,13 +41,28 @@ struct DiscoverView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                if layout.visible.isEmpty {
+                if !editing {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let reading = layout.visible.first(where: { $0.kind == .template(.history) }) {
+                            resumeSection(reading, identifier: "discover.continueReading") { RexContinueReading() }
+                        }
+                        if let watching = layout.visible.first(where: { $0.kind == .template(.continueWatching) }) {
+                            resumeSection(watching, identifier: "discover.continueWatching") { RexContinueWatching() }
+                        }
+                        Text("精选作品").font(.title2.bold()).accessibilityIdentifier("discover.featured")
+                        DiscoverFeaturedView()
+                            .id(ObjectIdentifier(library))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                }
+                if editing && layout.visible.isEmpty {
                     ContentUnavailableView("首页是空的", systemImage: "square.grid.2x2",
                                            description: Text("编辑里把要看的卡片打开。"))
                         .padding(.top, 60)
                 } else {
                     MasonryLayout(spacing: 12, columns: gridColumns) {
-                        ForEach(layout.visible) { block in
+                        ForEach(layout.visible.filter { editing || ($0.kind != .template(.history) && $0.kind != .template(.continueWatching)) }) { block in
                             card(block)
                                 .blockSpan(block.span)
                                 .dropDestination(for: String.self) { items, _ in
@@ -123,6 +138,19 @@ struct DiscoverView: View {
         }
     }
 
+    private func resumeSection<Rows: View>(_ block: HomeBlock, identifier: String, @ViewBuilder rows: () -> Rows) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text(block.title).font(.title2.bold()).accessibilityIdentifier(identifier)
+                Spacer()
+                editHandle(block)
+            }
+            rows()
+        }
+        .padding(14)
+        .background(.tint.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+    }
+
     private func card(_ block: HomeBlock) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             header(block)
@@ -143,7 +171,11 @@ struct DiscoverView: View {
                 case .videoSources: videoBlock
                 }
             case .source(let ref):
-                SourceStrip(ref: ref)
+                if library.comicSources.contains(where: { $0.key == ref.key && $0.enabled }) {
+                    SourceStrip(ref: ref)
+                } else {
+                    Text("源未启用或已移除").font(.caption).foregroundStyle(.secondary)
+                }
             }
             }
             .allowsHitTesting(!editing)

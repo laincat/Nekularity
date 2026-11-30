@@ -224,7 +224,7 @@ struct MediaBrowserView: View {
                 shelf.recordVideo(provider: server.displayName, videoID: pending.item.id,
                                   title: pending.item.title, cover: pending.item.poster,
                                   episode: pending.item.series.isEmpty ? nil : pending.item.title,
-                                  seconds: position, duration: seconds)
+                                  serverID: server.id, seconds: position, duration: seconds)
                 Task {
                     guard let token = servers.token(for: server) else { return }
                     try? await MediaServerClient.live(deviceID: deviceID)

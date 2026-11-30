@@ -176,6 +176,10 @@ struct VideoView: View {
     private func row(_ item: VideoLibraryStore.Item, prominent: Bool) -> some View {
         Button {
             let url = media.url(for: item)
+            guard FileManager.default.isReadableFile(atPath: url.path) else {
+                note = "找不到本机视频，请重新导入。"
+                return
+            }
             playing = Playing(provider: "本地", videoID: item.id, title: item.title, episode: nil,
                               cover: nil, play: VideoPlay(url: url.absoluteString, format: "mp4"),
                               start: item.position, local: item)
@@ -285,15 +289,26 @@ struct VideoView: View {
 /// One video's lines and episodes.
 struct VideoDetailView: View {
     let route: VideoRoute
+    var resume: ShelfHistory? = nil
+    @Environment(\.dismiss) private var dismiss
     @Environment(SourceLibrary.self) private var library
     @Environment(ShelfStore.self) private var shelf
     @State private var details: VideoDetails?
     @State private var failure: String?
     @State private var playing: PendingPlay?
+    @State private var resumeNotice: String?
+    @State private var attemptedResume = false
+
+    private var enabled: Bool {
+        library.sources.contains { $0.key == route.key && $0.isVideo && $0.enabled }
+    }
 
     var body: some View {
         Group {
-            if let failure {
+            if !enabled {
+                ContentUnavailableView("视频源不可用", systemImage: "play.slash")
+                    .accessibilityIdentifier("video.failure")
+            } else if let failure {
                 ContentUnavailableView {
                     Label("打不开", systemImage: "exclamationmark.triangle")
                 } description: {
@@ -307,6 +322,10 @@ struct VideoDetailView: View {
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(details.title).font(.title3.bold())
+                            if let resumeNotice {
+                                Text(resumeNotice).font(.callout).foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("video.resumeNotice")
+                            }
                             if let description = details.description, !description.isEmpty {
                                 Text(description).font(.callout).foregroundStyle(.secondary)
                             }
@@ -328,14 +347,18 @@ struct VideoDetailView: View {
         }
         .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
-        .sheet(item: $playing) { pending in
+        .task(id: enabled) { if enabled { await load() } }
+        .sheet(item: $playing, onDismiss: {
+            if resume != nil { dismiss() }
+        }) { pending in
             VideoPlayerView(title: pending.episode ?? pending.title, play: pending.play,
                             provider: pending.provider, showTitle: pending.title,
                             startPosition: shelf.playbackStart(provider: pending.provider,
-                                                              videoID: pending.videoID) ?? 0) { position, seconds in
+                                                              videoID: pending.videoID,
+                                                              lineID: pending.lineID, episodeID: pending.episodeID) ?? 0) { position, seconds in
                 shelf.recordVideo(provider: pending.provider, videoID: pending.videoID, title: pending.title,
                                   cover: pending.cover, episode: pending.episode,
+                                  lineID: pending.lineID, episodeID: pending.episodeID,
                                   seconds: position, duration: seconds)
             }
         }
@@ -347,13 +370,27 @@ struct VideoDetailView: View {
         let videoID: String
         let title: String
         let episode: String?
+        let lineID: String
+        let episodeID: String
         let cover: String?
         let play: VideoPlay
     }
 
     private func load() async {
         do {
-            details = try await library.core.videoDetails(key: route.key, id: route.id)
+            let loaded = try await library.core.videoDetails(key: route.key, id: route.id)
+            guard !Task.isCancelled, enabled else { return }
+            details = loaded
+            failure = nil
+            guard let resume, !attemptedResume else { return }
+            attemptedResume = true
+            guard loaded.id == resume.id,
+                  let line = loaded.lines.first(where: { $0.id == resume.lineID }),
+                  let episode = line.episodes.first(where: { $0.id == resume.episodeID }) else {
+                resumeNotice = "无法确认上次观看的剧集，请选择剧集。"
+                return
+            }
+            await open(details: loaded, line: line, episode: episode)
         } catch {
             failure = CoreError.readable(error.localizedDescription)
         }
@@ -362,8 +399,10 @@ struct VideoDetailView: View {
     private func open(details: VideoDetails, line: VideoDetails.Line,
                       episode: VideoDetails.Line.Episode) async {
         do {
+            guard enabled else { return }
             let play = try await library.core.videoPlay(key: route.key, itemID: details.id,
                                                         lineID: line.id, episodeID: episode.id)
+            guard !Task.isCancelled, enabled else { return }
             guard play.isPlayable else {
                 failure = play.sniff != nil
                     ? "这个源需要先嗅探播放页，客户端还没有这条路径"
@@ -372,6 +411,7 @@ struct VideoDetailView: View {
             }
             playing = PendingPlay(provider: route.key, videoID: details.id,
                                   title: details.title, episode: episode.title,
+                                  lineID: line.id, episodeID: episode.id,
                                   cover: details.cover, play: play)
         } catch {
             failure = CoreError.readable(error.localizedDescription)
