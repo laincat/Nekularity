@@ -17,6 +17,8 @@ The novel screen can now install a `novel-js` source from its script URL when th
 
 ## Verified capability map
 
+[Simulator loopback run](https://github.com/laincat/Nekularity/actions/runs/46370134163) verified popular novels, search, details and chapter reading, adaptation resumed after chunk 1 of 2, full storyboard rendering, single-panel redraw and local image reads. Kit (583 Swift Testing, 34 XCTest) and the app build passed; UI: 34 passed, 2 failed, 0 skipped. Both failures were in standard AI field cleanup, not the novel cases. No physical device or live AI endpoint was tested.
+
 | Area | Verified behaviour | Evidence pointer |
 |---|---|---|
 | Manga mainline and isolated storage | Source install/update, paged search, details/ratings, reader decoding and offline chapter reopen, shelf, download retry isolation, backup import/export and partitioned cookies | CI `42743715195` (Kit 509/87, UI 34/0/0) |
