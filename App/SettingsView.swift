@@ -97,14 +97,15 @@ struct SettingsView: View {
                     NavigationLink {
                         Form {
                             Section("小说") {
-                                HStack {
-                                    Text("放大正文").accessibilityHidden(true)
-                                    Spacer()
-                                    Toggle("放大正文", isOn: $novelLargeText)
-                                        .labelsHidden()
-                                        .fixedSize()
-                                        .accessibilityIdentifier("settings.novelLargeText")
+                                Button {
+                                    novelLargeText.toggle()
+                                } label: {
+                                    LabeledContent("放大正文", value: novelLargeText ? "开启" : "关闭")
+                                        .contentShape(Rectangle())
                                 }
+                                .accessibilityLabel("放大正文")
+                                .accessibilityValue(novelLargeText ? "开启" : "关闭")
+                                .accessibilityIdentifier("settings.novelLargeText")
                             }
                             Section("漫画") {
                                 Picker("排版", selection: $readerLayout) {

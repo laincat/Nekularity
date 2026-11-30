@@ -325,7 +325,7 @@ final class NekularityUITests: XCTestCase {
     func testReadingPreferenceSummarySurvivesRelaunch() throws {
         let app = launch()
         let row = app.buttons["settings.reading"].firstMatch
-        let toggle = app.switches["settings.novelLargeText"].firstMatch
+        let toggle = app.buttons["settings.novelLargeText"].firstMatch
         func openSettingsTab() {
             tab(app, "设置")
             XCTAssertTrue(scrollToHittable(app, row))
@@ -349,12 +349,12 @@ final class NekularityUITests: XCTestCase {
         let summary = try XCTUnwrap(row.value as? String)
         openPreference()
         let original = try XCTUnwrap(toggle.value as? String)
-        XCTAssertTrue(["0", "1"].contains(original))
+        XCTAssertTrue(["关闭", "开启"].contains(original))
         let layout = try XCTUnwrap(["竖向滚动", "单页翻页"].first {
-            summary == (original == "1" ? "大字 · \($0)" : $0)
+            summary == (original == "开启" ? "大字 · \($0)" : $0)
         }, "Unexpected reading summary \(summary) for switch value \(original)")
-        let changed = original == "0" ? "1" : "0"
-        let changedSummary = changed == "1" ? "大字 · \(layout)" : layout
+        let changed = original == "关闭" ? "开启" : "关闭"
+        let changedSummary = changed == "开启" ? "大字 · \(layout)" : layout
         defer {
             app.terminate()
             app.launch()
