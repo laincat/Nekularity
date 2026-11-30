@@ -1339,9 +1339,7 @@ final class NekularityUITests: XCTestCase {
         let clock = try XCTUnwrap(playedSeconds(app))
         XCTAssertGreaterThanOrEqual(clock, saved - 1)
         close.tap()
-        let detail = app.navigationBars["Probe Resume"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 10))
-        detail.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 20))
         XCTAssertTrue(watching.waitForExistence(timeout: 20))
         XCTAssertTrue(row.exists)
     }
