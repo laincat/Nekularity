@@ -46,8 +46,11 @@ struct StandardAIView: View {
                     // this tag: on a newer iOS the model field came first in the
                     // tree, and a case then typed an endpoint URL into the model.
                     .accessibilityIdentifier("standardAI.baseURL")
-                LabeledContent("模型") {
+                HStack {
+                    Text("模型")
                     TextField("模型名", text: $config.model)
+                        .accessibilityLabel("模型名")
+                        .accessibilityIdentifier("standardAI.model")
                         .multilineTextAlignment(.trailing)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()

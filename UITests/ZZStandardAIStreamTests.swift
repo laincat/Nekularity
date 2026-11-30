@@ -107,7 +107,7 @@ final class ZZStandardAIStreamTests: XCTestCase {
         let address = app.textFields["standardAI.baseURL"].firstMatch
         XCTAssertTrue(address.waitForExistence(timeout: 10), "no address field")
         replace(address, with: root, where: "the endpoint URL")
-        let model = app.textFields["模型名"].firstMatch
+        let model = app.textFields["standardAI.model"].firstMatch
         XCTAssertTrue(model.waitForExistence(timeout: 10), "no model field")
         replace(model, with: "fixture-model", where: "the model name")
         let key = app.secureTextFields.firstMatch
@@ -165,12 +165,16 @@ final class ZZStandardAIStreamTests: XCTestCase {
 
     /// Clears what the case stored, through the same screen a person uses.
     private func restore() {
+        // Reopen the form at the top, not underneath the conversation's keyboard.
+        app.terminate()
+        app.launch()
+        openStandardScreen()
         let clear = app.buttons["清除密钥"].firstMatch
         for _ in 0..<4 where !clear.isHittable { app.swipeDown() }
         if clear.waitForExistence(timeout: 5) { clear.tap() }
         let address = app.textFields["standardAI.baseURL"].firstMatch
         if address.waitForExistence(timeout: 5) { replace(address, with: "", where: "the endpoint URL") }
-        let model = app.textFields["模型名"].firstMatch
+        let model = app.textFields["standardAI.model"].firstMatch
         if model.waitForExistence(timeout: 5) { replace(model, with: "", where: "the model name") }
     }
 
