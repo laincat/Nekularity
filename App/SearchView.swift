@@ -31,23 +31,25 @@ struct SearchView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                NavigationLink { NovelView() } label: { Label("搜索小说", systemImage: "text.book.closed") }
-                NavigationLink { VideoView(startsInSources: true) } label: { Label("搜索视频", systemImage: "play.rectangle") }
-                Spacer(minLength: 0)
+            if !sources.isEmpty {
+                field
+                filters
             }
-            .buttonStyle(.bordered)
-            .padding(.horizontal)
-            .padding(.top, 8)
-            if sources.isEmpty {
-                ContentUnavailableView("没有可用的漫画源", systemImage: "puzzlepiece.extension",
-                                       description: Text("先在“漫画源”里添加并启用一个源。"))
-            } else {
-                VStack(spacing: 0) {
-                    field
-                    filters
-                    results
+            if sources.isEmpty || (!model.loading && !model.searched && model.error == nil && model.hits.isEmpty) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        categoryRoutes
+                        if sources.isEmpty {
+                            ContentUnavailableView("没有可用的漫画源", systemImage: "puzzlepiece.extension",
+                                                   description: Text("先在“漫画源”里添加并启用一个源。"))
+                        } else if !searches.queries.isEmpty {
+                            recent
+                        }
+                    }
+                    .padding(16)
                 }
+            } else {
+                results
             }
         }
         .themedPage()
@@ -90,6 +92,50 @@ struct SearchView: View {
             if !query.isEmpty { start() }
         }
         .onChange(of: scope) { if !query.isEmpty { start() } }
+    }
+
+    private var categoryRoutes: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("按类别浏览").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                if !sources.isEmpty {
+                    NavigationLink {
+                        List(sources) { source in
+                            NavigationLink(source.name) {
+                                CategoryBrowser(source: source.key).navigationTitle(source.name)
+                            }
+                        }
+                        .navigationTitle("漫画分类").themedPage()
+                    } label: { routeLabel("漫画分类", symbol: "square.grid.2x2", detail: "按漫画源浏览分类") }
+                    Divider()
+                }
+                NavigationLink { NovelView() } label: {
+                    routeLabel("搜索小说", symbol: "text.book.closed", detail: "小说源与书架")
+                }
+                .accessibilityLabel("搜索小说")
+                Divider()
+                NavigationLink { VideoView(startsInSources: true) } label: {
+                    routeLabel("搜索视频", symbol: "play.rectangle", detail: "在线视频源")
+                }
+                .accessibilityLabel("搜索视频")
+            }
+            .buttonStyle(.plain)
+            .glassCard(radius: Design.smallRadius, padding: 12)
+        }
+    }
+
+    private func routeLabel(_ title: String, symbol: String, detail: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol).font(.title2).foregroundStyle(.tint).frame(minWidth: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
     }
 
     /// The failed sources by name, for the footer and for the empty state.
@@ -195,11 +241,6 @@ struct SearchView: View {
                     } actions: { Button("重试") { Task { await search(model.keyword) } } }
                 }
             }
-            else if searches.queries.isEmpty {
-                ContentUnavailableView("输入关键词开始搜索", systemImage: "magnifyingglass")
-            } else {
-                recent
-            }
         } else {
             ScrollView {
                 LazyVGrid(columns: ComicCard.columns, spacing: 16) {
@@ -235,31 +276,27 @@ struct SearchView: View {
 
     /// What was searched before, newest first; tapping one searches it again.
     private var recent: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("最近搜索").font(.headline)
-                    Spacer()
-                    Button("清空") { searches.clear() }
-                        .font(.footnote)
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 220), spacing: 8, alignment: .leading)],
-                          alignment: .leading, spacing: 8) {
-                    ForEach(searches.queries, id: \.self) { word in
-                        Button {
-                            query = word
-                            start()
-                        } label: {
-                            Text(word).lineLimit(1).font(.callout)
-                        }
-                        .buttonStyle(.bordered)
-                        .contextMenu {
-                            Button("删除这条", role: .destructive) { searches.remove(word) }
-                        }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("最近搜索").font(.headline)
+                Spacer()
+                Button("清空") { searches.clear() }.font(.footnote)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 220), spacing: 8, alignment: .leading)],
+                      alignment: .leading, spacing: 8) {
+                ForEach(searches.queries, id: \.self) { word in
+                    Button {
+                        query = word
+                        start()
+                    } label: {
+                        Text(word).lineLimit(1).font(.callout)
+                    }
+                    .buttonStyle(.bordered)
+                    .contextMenu {
+                        Button("删除这条", role: .destructive) { searches.remove(word) }
                     }
                 }
             }
-            .padding()
         }
     }
 

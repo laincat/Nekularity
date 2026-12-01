@@ -27,22 +27,38 @@ struct DiscoverFeaturedView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let lead = picks.first {
                 link(lead) {
-                    ZStack(alignment: .bottomLeading) {
-                        artwork(lead, height: 208)
-                        LinearGradient(colors: [.clear, .black.opacity(0.84)], startPoint: .top, endPoint: .bottom)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(lead.source.name).font(.caption.bold())
-                            Text(lead.comic.title).font(.system(.largeTitle, design: .serif).bold()).lineLimit(2)
-                            Label("查看详情", systemImage: "chevron.right").font(.callout.bold())
-                        }.padding().foregroundStyle(.white)
-                    }.clipShape(RoundedRectangle(cornerRadius: 20))
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 18) {
+                            heroPoster(lead)
+                            heroTitle(lead).frame(minWidth: 144, maxWidth: .infinity, alignment: .leading)
+                        }
+                        VStack(alignment: .leading, spacing: 12) {
+                            heroPoster(lead)
+                            heroTitle(lead)
+                        }
+                    }
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(.white)
+                    .background {
+                        artwork(lead).blur(radius: 24).accessibilityHidden(true)
+                            .overlay(Color.black.opacity(0.72))
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 22))
                 }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 10) {
-                        ForEach(picks.dropFirst()) { pick in
-                            link(pick) {
-                                PosterTile(source: pick.source.key, cover: pick.comic.cover,
-                                           title: pick.comic.title, caption: pick.source.name)
+                if picks.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(picks.dropFirst()) { pick in
+                                link(pick) {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        artwork(pick).frame(width: 112, height: 154)
+                                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                                        Text(pick.comic.title).font(.subheadline.bold()).lineLimit(2)
+                                        Text(pick.source.name).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .frame(width: 112, alignment: .leading)
+                                }
                             }
                         }
                     }
@@ -72,12 +88,29 @@ struct DiscoverFeaturedView: View {
         } label: { label() }.buttonStyle(.plain)
     }
 
-    private func artwork(_ pick: Pick, height: CGFloat) -> some View {
-        Rectangle().fill(.quaternary).frame(height: height).overlay {
-            if let url = pick.comic.cover, !url.isEmpty {
-                SourceImage(key: .init(source: pick.source.key, url: url, isThumbnail: true), maxPixel: 900)
-            } else { Image(systemName: "book.closed").foregroundStyle(.secondary) }
-        }.clipped()
+    private func artwork(_ pick: Pick) -> some View {
+        DiscoverArtwork(comicSource: pick.source.isComic ? pick.source.key : nil, cover: pick.comic.cover,
+                        symbol: pick.source.isNovel ? "text.book.closed" : "book.closed")
+    }
+
+    private func heroPoster(_ pick: Pick) -> some View {
+        artwork(pick).frame(width: 118, height: 168)
+            .background(.thinMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+    }
+
+    private func heroTitle(_ pick: Pick) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(pick.source.name).font(.caption.bold())
+            Text(pick.comic.title).font(.system(.title, design: .serif).bold()).lineLimit(3)
+            if let subtitle = pick.comic.subtitle, !subtitle.isEmpty {
+                Text(subtitle).font(.subheadline).lineLimit(2)
+            }
+            Label("查看详情", systemImage: "arrow.right")
+                .font(.caption.bold()).padding(.vertical, 6).padding(.horizontal, 10)
+                .background(.white.opacity(0.16), in: Capsule())
+        }
     }
 
     private func load() async {

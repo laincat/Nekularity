@@ -26,22 +26,86 @@ struct RexContinueReading: View {
                 NavigationLink {
                     ReadingDestination(entry: entry)
                 } label: {
-                    HStack {
-                        Image(systemName: entry.symbol).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(entry.title).font(.headline)
-                            Text([entry.position, reason].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-                    .contentShape(Rectangle())
+                    ResumeCard(title: entry.title, sourceName: source?.name ?? entry.sourceKey,
+                               comicSource: source?.isComic == true ? entry.sourceKey : nil,
+                               cover: reason == nil ? entry.cover : nil, symbol: entry.symbol,
+                               position: entry.position, percent: entry.percent,
+                               action: reason ?? "继续阅读", actionSymbol: reason == nil ? "book.fill" : "exclamationmark.circle")
                 }
                 .buttonStyle(.plain)
                 .disabled(reason != nil)
                 .accessibilityIdentifier("rex.reading.\(entry.id)")
             }
         }
+    }
+}
+
+/// Source-aware artwork shared by progress rows and the featured shelf.
+struct DiscoverArtwork: View {
+    /// Comic covers use the plugin’s thumbnail request and cookie partition.
+    /// Media posters and novel covers are direct image URLs.
+    let comicSource: String?
+    let cover: String?
+    let symbol: String
+
+    var body: some View {
+        Rectangle().fill(.tint.opacity(0.14)).overlay {
+            if let cover, !cover.isEmpty {
+                if let comicSource {
+                    SourceImage(key: .init(source: comicSource, url: cover, isThumbnail: true),
+                                maxPixel: 400, failureSymbol: symbol)
+                } else {
+                    AsyncImage(url: URL(string: cover)) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() }
+                        else { fallback }
+                    }
+                }
+            } else {
+                fallback
+            }
+        }
+        .clipped().accessibilityHidden(true)
+    }
+
+    private var fallback: some View {
+        Image(systemName: symbol).font(.title2).foregroundStyle(.tint)
+    }
+}
+
+struct ResumeCard: View {
+    let title: String
+    let sourceName: String
+    let comicSource: String?
+    let cover: String?
+    let symbol: String
+    let position: String
+    let percent: Int?
+    let action: String
+    let actionSymbol: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol)
+                .frame(width: 68, height: 96)
+                .clipShape(RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(sourceName).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Text(title).font(.headline).lineLimit(2)
+                if !position.isEmpty { Text(position).font(.caption).foregroundStyle(.secondary) }
+                if let percent {
+                    ProgressView(value: Double(min(100, max(0, percent))), total: 100)
+                        .accessibilityLabel("进度")
+                }
+                Label(action, systemImage: actionSymbol)
+                    .font(.caption.bold()).foregroundStyle(.tint)
+                    .padding(.vertical, 4).padding(.horizontal, 9)
+                    .background(.tint.opacity(0.10), in: Capsule())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(10)
+        .background(.background.opacity(0.76), in: RoundedRectangle(cornerRadius: 14))
+        .contentShape(Rectangle())
     }
 }
 
@@ -63,6 +127,15 @@ enum ReadingEntry: Identifiable {
     }
     var symbol: String {
         switch self { case .novel: "text.book.closed"; case .comic: "book" }
+    }
+    var sourceKey: String {
+        switch self { case .novel(let n): n.source; case .comic(let c): c.source }
+    }
+    var cover: String? {
+        switch self { case .novel(let n): n.cover; case .comic(let c): c.cover }
+    }
+    var percent: Int? {
+        switch self { case .novel(let n): n.percent; case .comic(let c): c.percent }
     }
     var position: String {
         switch self {

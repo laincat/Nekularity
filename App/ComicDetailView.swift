@@ -1,6 +1,45 @@
 import SwiftUI
 import NekularityKit
 
+/// The detail masthead expands to a full-width title page when a source omits its artwork.
+struct MediaDetailHeader<Metadata: View, Action: View>: View {
+    let source: String
+    let cover: String?
+    let title: String
+    let titleFont: Font
+    @ViewBuilder let metadata: () -> Metadata
+    @ViewBuilder let action: () -> Action
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 18))
+            layout {
+                if let cover, !cover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    SourceImage(key: .init(source: source, url: cover, isThumbnail: true), maxPixel: 480)
+                        .frame(width: 104, height: 148)
+                        .background(.thinMaterial)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                        .shadow(color: .black.opacity(0.16), radius: 3, y: 2)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Rectangle().fill(.tint).frame(width: 32, height: 3).accessibilityHidden(true)
+                    Text(title).font(titleFont).textSelection(.enabled).accessibilityAddTraits(.isHeader)
+                    metadata()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            action()
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+        }
+        .padding(.vertical, 8)
+        .listRowBackground(Color.accentColor.opacity(0.08))
+    }
+}
+
 struct ComicDetailView: View {
     let route: ComicRoute
     @Environment(SourceLibrary.self) private var library
@@ -190,37 +229,30 @@ struct ComicDetailView: View {
         let resumeIndex = saved?.resumeChapter(in: d.chapters)
         return List {
             Section {
-                HStack(alignment: .top, spacing: 14) {
-                    if let cover = d.cover ?? route.comic.cover, !cover.isEmpty {
-                        SourceImage(key: .init(source: route.source, url: cover, isThumbnail: true), maxPixel: 400)
-                            .frame(width: 110, height: 152).clipShape(RoundedRectangle(cornerRadius: 8))
+                MediaDetailHeader(source: route.source, cover: d.cover?.isEmpty == false ? d.cover : route.comic.cover,
+                                 title: d.title.isEmpty ? route.comic.title : d.title,
+                                 titleFont: .system(.title, design: .rounded, weight: .heavy)) {
+                    Text(library.comicSources.first { $0.key == route.source }?.name ?? route.source)
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let sub = d.subtitle, !sub.isEmpty { Text(sub).foregroundStyle(.secondary) }
+                    if let stars = d.stars {
+                        ratingRow(stars: stars, likes: d.likesCount, liked: d.isLiked)
+                    } else if let likes = d.likesCount, likes > 0 {
+                        Text("\(likes) 人喜欢").font(.caption).foregroundStyle(.secondary)
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(library.comicSources.first { $0.key == route.source }?.name ?? route.source)
-                            .font(.caption).foregroundStyle(.secondary)
-                        Text(d.title.isEmpty ? route.comic.title : d.title).font(.title2.bold()).textSelection(.enabled)
-                        if let sub = d.subtitle, !sub.isEmpty { Text(sub).foregroundStyle(.secondary) }
-                        // The source rates it or it does not; a row of empty stars
-                        // would be a claim that it was rated zero.
-                        if let stars = d.stars {
-                            ratingRow(stars: stars, likes: d.likesCount, liked: d.isLiked)
-                        } else if let likes = d.likesCount, likes > 0 {
-                            Text("\(likes) 人喜欢").font(.caption).foregroundStyle(.secondary)
+                } action: {
+                    NavigationLink {
+                        reader(d, at: resumeIndex ?? 0)
+                    } label: {
+                        if let saved, resumeIndex != nil {
+                            Label("继续阅读 · \(resumePosition(saved))", systemImage: "book.pages")
+                        } else {
+                            Label("开始阅读", systemImage: "book")
                         }
                     }
                 }
-                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-                NavigationLink {
-                    reader(d, at: resumeIndex ?? 0)
-                } label: {
-                    if let saved, resumeIndex != nil {
-                        Label("继续阅读 · \(resumePosition(saved))", systemImage: "book.pages")
-                    } else {
-                        Label("开始阅读", systemImage: "book")
-                    }
-                }
-                .font(.headline)
-                .foregroundStyle(.tint)
+            }
+            Section {
                 if let desc = d.description, !desc.isEmpty {
                     Text(desc).font(.callout).textSelection(.enabled)
                 }

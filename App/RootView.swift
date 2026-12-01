@@ -22,7 +22,7 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $section) {
             Tab("发现", systemImage: "sparkles", value: Section.discover) {
-                DiscoverView(openLibrary: { section = .library })
+                DiscoverView(magpie: magpie, openLibrary: { section = .library })
             }
             Tab("我的", systemImage: "person.crop.circle", value: Section.mine) {
                 MineView()
@@ -57,6 +57,7 @@ struct SourceImage: View {
     let key: ImageLoader.Key
     var maxPixel = 600
     var contentMode: ContentMode = .fill
+    var failureSymbol = "photo"
     @Environment(\.imageLoader) private var loader
     @Environment(\.displayScale) private var scale
     @State private var image: CGImage?
@@ -67,7 +68,7 @@ struct SourceImage: View {
             if let image {
                 Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: contentMode)
             } else if failed {
-                Image(systemName: "photo").foregroundStyle(.secondary).imageScale(.large)
+                Image(systemName: failureSymbol).foregroundStyle(.secondary).imageScale(.large)
             } else {
                 ProgressView()
             }

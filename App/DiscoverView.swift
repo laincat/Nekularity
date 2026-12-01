@@ -8,7 +8,9 @@ import SwiftUI
 /// kind is what makes the home screen read the installed plugins instead of only
 /// local records.
 struct DiscoverView: View {
+    let magpie: MagpieAccounts
     let openLibrary: () -> Void
+    @Environment(NovelShelfStore.self) private var novels
     @Environment(HomeLayout.self) private var layout
     @Environment(ShelfStore.self) private var shelf
     @Environment(SearchHistoryStore.self) private var searches
@@ -36,6 +38,7 @@ struct DiscoverView: View {
     @State private var searching = false
     @State private var browsing = false
     @State private var adding = false
+    @State private var connecting = false
     @State private var watching = false
     @State private var watchingSources = false
 
@@ -43,22 +46,30 @@ struct DiscoverView: View {
         NavigationStack {
             ScrollView {
                 if !editing {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if let reading = layout.visible.first(where: { $0.kind == .template(.history) }) {
+                    VStack(alignment: .leading, spacing: 22) {
+                        let reading = layout.visible.first { $0.kind == .template(.history) }
+                        let watching = layout.visible.first { $0.kind == .template(.continueWatching) }
+                        let hasReading = reading != nil && (!novels.progress.isEmpty || shelf.history.contains { !$0.isVideo })
+                        let hasWatching = watching != nil && shelf.history.contains { $0.resumeSeconds != nil }
+                        let hasFeatured = library.sources.contains { $0.enabled && ($0.isComic || $0.isNovel) }
+                        if let reading, hasReading {
                             resumeSection(reading, identifier: "discover.continueReading") { RexContinueReading() }
                         }
-                        if let watching = layout.visible.first(where: { $0.kind == .template(.continueWatching) }) {
+                        if let watching, hasWatching {
                             resumeSection(watching, identifier: "discover.continueWatching") { RexContinueWatching() }
                         }
-                        HStack {
-                            Text("精选作品").font(.title2.bold()).accessibilityIdentifier("discover.featured")
-                            Spacer()
-                            Button(action: openLibrary) { Label("资源库", systemImage: "chevron.right") }
-                                .font(.subheadline)
-                                .accessibilityIdentifier("discover.openLibrary")
+                        if !hasFeatured || (!hasReading && !hasWatching && (reading != nil || watching != nil)) {
+                            startCard(hasFeatured: hasFeatured, handle: hasReading || hasWatching ? nil : (reading ?? watching))
                         }
-                        DiscoverFeaturedView()
-                            .id(ObjectIdentifier(library))
+                        if hasFeatured {
+                            HStack {
+                                Text("精选作品").font(.system(.title, design: .serif).bold())
+                                    .accessibilityIdentifier("discover.featured")
+                                Spacer()
+                                libraryButton
+                            }
+                            DiscoverFeaturedView().id(ObjectIdentifier(library))
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
@@ -130,6 +141,7 @@ struct DiscoverView: View {
             }
             .navigationDestination(isPresented: $searching) { SearchView() }
             .navigationDestination(isPresented: $browsing) { BrowseView() }
+            .navigationDestination(isPresented: $connecting) { SourcesView(magpie: magpie) }
             .navigationDestination(isPresented: $watching) { VideoView(startsInSources: watchingSources) }
             .sheet(isPresented: $adding) {
                 SourcePickerView { ref in layout.add(ref) }.environment(library)
@@ -145,17 +157,53 @@ struct DiscoverView: View {
         }
     }
 
+    private var libraryButton: some View {
+        Button(action: openLibrary) { Label("资源库", systemImage: "archivebox") }
+            .font(.subheadline.weight(.semibold))
+            .accessibilityIdentifier("discover.openLibrary")
+    }
+
+    private func startCard(hasFeatured: Bool, handle: HomeBlock?) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Image(systemName: "books.vertical.fill").font(.largeTitle).foregroundStyle(.tint)
+                Spacer()
+                if let handle { editHandle(handle) }
+            }
+            Text(hasFeatured ? "从一部作品开始" : "连接你的内容源")
+                .font(.system(.title, design: .serif).bold())
+                .accessibilityIdentifier("discover.start")
+            Text(hasFeatured ? "浏览精选作品。阅读或观看后，可以在这里继续。" : "连接漫画或小说源，浏览精选作品并保存阅读进度。")
+                .font(.subheadline).foregroundStyle(.secondary)
+            HStack(spacing: 16) {
+                if hasFeatured {
+                    Button { searching = true } label: { Label("搜索作品", systemImage: "magnifyingglass") }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button { connecting = true } label: { Label("连接内容源", systemImage: "plus") }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("discover.connectSources")
+                    libraryButton
+                }
+            }
+        }
+        .padding(20)
+        .background(LinearGradient(colors: [.accentColor.opacity(0.20), .accentColor.opacity(0.04)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 22))
+    }
+
     private func resumeSection<Rows: View>(_ block: HomeBlock, identifier: String, @ViewBuilder rows: () -> Rows) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
+                Image(systemName: block.symbol).foregroundStyle(.tint).accessibilityHidden(true)
                 Text(block.title).font(.title2.bold()).accessibilityIdentifier(identifier)
                 Spacer()
                 editHandle(block)
             }
             rows()
         }
-        .padding(14)
-        .background(.tint.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .padding(.vertical, 4)
     }
 
     private func card(_ block: HomeBlock) -> some View {
@@ -468,15 +516,9 @@ struct DiscoverView: View {
     }
 
     private func cover(_ source: String, _ url: String?, width: CGFloat, height: CGFloat) -> some View {
-        Group {
-            if let url, let parsed = URL(string: url) {
-                SourceImage(key: .init(source: source, url: parsed.absoluteString, isThumbnail: true), maxPixel: 300)
-            } else {
-                Color.secondary.opacity(0.2)
-            }
-        }
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        DiscoverArtwork(comicSource: source, cover: url, symbol: "book.closed")
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -502,16 +544,9 @@ struct SourceStrip: View {
                         ForEach(comics.prefix(10)) { comic in
                             NavigationLink(value: ComicRoute(source: ref.key, comic: comic)) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Group {
-                                        if let cover = comic.cover, let url = URL(string: cover) {
-                                            SourceImage(key: .init(source: ref.key, url: url.absoluteString,
-                                                                   isThumbnail: true), maxPixel: 300)
-                                        } else {
-                                            Color.secondary.opacity(0.2)
-                                        }
-                                    }
-                                    .frame(width: 96, height: 132)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    DiscoverArtwork(comicSource: ref.key, cover: comic.cover, symbol: "book.closed")
+                                        .frame(width: 96, height: 132)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
                                     Text(comic.title).font(.caption).lineLimit(1)
                                     if let subtitle = comic.subtitle {
                                         Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)

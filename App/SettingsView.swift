@@ -18,11 +18,7 @@ extension Color {
     }
 }
 
-/// The fourth tab: storage, accounts, modules, appearance.
-///
-/// Rex's settings opens with what the app costs on disk and then groups the rest
-/// by what the user came for. The same order here, with the sections this app
-/// can actually fill.
+/// Device, reading, source connections, calendar and appearance preferences.
 struct SettingsView: View {
     let magpie: MagpieAccounts
     @Environment(ThemeStore.self) private var themes
@@ -57,7 +53,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
+                Section("设备与环境") {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("空间占用")
@@ -81,9 +77,7 @@ struct SettingsView: View {
                         .font(.caption2)
                     }
                     .padding(.vertical, 4)
-                }
 
-                Section("环境") {
                     Button { showingProfiles = true } label: {
                         LabeledContent("当前环境", value: profiles.active.name)
                     }
@@ -127,28 +121,25 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.reading")
                 }
 
-                Section("账号与平台") {
-                    Button { showAI = true } label: {
-                        Label("AI 供应商与标准接口", systemImage: "sparkles")
-                    }
-                    .accessibilityIdentifier("settings.ai")
-                    LabeledContent("漫画源登录", value: "在源的设置里登录")
-                        .foregroundStyle(.secondary)
-                }
-
-                Section("模块与源") {
+                Section("来源与服务") {
                     NavigationLink {
                         SourcesView(magpie: magpie)
                     } label: {
                         Label("漫画源与视频源", systemImage: "puzzlepiece.extension")
                     }
                     .accessibilityIdentifier("settings.sources")
+                    LabeledContent("漫画源登录", value: "在源的设置里登录")
+                        .foregroundStyle(.secondary)
                     NavigationLink {
                         ServicesView()
                     } label: {
                         Label("服务", systemImage: "shippingbox")
                     }
                     .accessibilityIdentifier("settings.services")
+                    Button { showAI = true } label: {
+                        Label("AI 供应商与标准接口", systemImage: "sparkles")
+                    }
+                    .accessibilityIdentifier("settings.ai")
                 }
 
                 Section {
@@ -177,7 +168,7 @@ struct SettingsView: View {
                         Text(metadataNote).font(.caption).foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("元数据")
+                    Text("追剧日历 · 播出日期")
                 } footer: {
                     Text("TMDB 的 key 或 v4 令牌,都存在钥匙串里。用它把剧名对到播出日期,日历才有「即将播出」。")
                 }
@@ -202,7 +193,7 @@ struct SettingsView: View {
                         Text(message).font(.caption).foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("提醒")
+                    Text("追剧日历 · 通知")
                 } footer: {
                     Text("在播出日当天上午提醒。日期来自 TMDB;没有 key 时没有日期,也就没有提醒。")
                 }
@@ -254,14 +245,11 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.themeFromLink")
                 }
 
-                Section {
+                Section("诊断与版本") {
                     NavigationLink { DiagnosticsView() } label: {
                         Label("自检", systemImage: "stethoscope")
                     }
                     .accessibilityIdentifier("settings.diagnostics")
-                }
-
-                Section("关于") {
                     LabeledContent("版本", value: Self.version)
                     LabeledContent("Core", value: CoreVersion.short)
                 }

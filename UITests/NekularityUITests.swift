@@ -1306,18 +1306,14 @@ final class NekularityUITests: XCTestCase {
         tab(app, "我的")
         XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 20))
         tab(app, "发现")
-        let reading = app.staticTexts["discover.continueReading"]
-        let watching = app.staticTexts["discover.continueWatching"]
-        let featured = app.staticTexts["discover.featured"]
-        for title in [reading, watching, featured] {
-            XCTAssertTrue(title.waitForExistence(timeout: 20))
-            XCTAssertGreaterThan(title.frame.height, 0)
-        }
-        XCTAssertLessThan(reading.frame.maxY, watching.frame.minY)
-        XCTAssertLessThan(watching.frame.maxY, featured.frame.minY)
-        XCTAssertTrue(app.staticTexts["rex.reading.empty"].exists)
-        XCTAssertTrue(app.staticTexts["rex.continueWatching.empty"].exists)
-        XCTAssertTrue(app.staticTexts["启用漫画源或小说源后，这里会显示推荐作品。"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["discover.start"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.staticTexts["discover.continueReading"].exists)
+        XCTAssertFalse(app.staticTexts["discover.continueWatching"].exists)
+        let connect = app.buttons["discover.connectSources"]
+        XCTAssertTrue(connect.isHittable)
+        connect.tap()
+        XCTAssertTrue(app.navigationBars["漫画源"].waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "sources.add").exists)
     }
 
     func testDiscoverResumesVideoAfterReturnAndRelaunch() throws {
@@ -1850,8 +1846,7 @@ final class NekularityUITests: XCTestCase {
             add(tree)
         }
 
-        let reading = app.staticTexts["discover.continueReading"]
-        XCTAssertTrue(reading.waitForExistence(timeout: 20), "the reading section is missing")
+        XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 20))
         let sizeID = "home.size.template:history"
         let size = app.buttons.matching(NSPredicate(format: "identifier == %@", sizeID)).firstMatch
         XCTAssertFalse(size.exists, "arranging was already active before the long press")

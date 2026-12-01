@@ -395,31 +395,43 @@ struct VideoDetailView: View {
                 }
             } else if let details {
                 let saved = shelf.entry(source: route.key, id: details.id)
+                let savedLine = details.lines.first { $0.id == saved?.lineID }
+                let savedEpisode = savedLine?.episodes.first { $0.id == saved?.episodeID }
                 List {
                     Section {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if let cover = details.cover, !cover.isEmpty {
-                                SourceImage(key: .init(source: route.key, url: cover, isThumbnail: true), maxPixel: 360)
-                                    .frame(width: 96, height: 136).clipShape(RoundedRectangle(cornerRadius: 8))
+                        MediaDetailHeader(source: route.key, cover: details.cover,
+                                          title: details.title.isEmpty ? route.title : details.title,
+                                          titleFont: .system(.title, weight: .black)) {
+                            if let tags = details.tags, !tags.isEmpty {
+                                Text(tags.joined(separator: " · ")).font(.caption)
                             }
-                            Text(details.title).font(.title3.bold())
-                            if let resumeNotice {
-                                Text(resumeNotice).font(.callout).foregroundStyle(.secondary)
-                                    .accessibilityIdentifier("video.resumeNotice")
+                        } action: {
+                            if let line = savedLine, let episode = savedEpisode, let seconds = saved?.resumeSeconds {
+                                Button("继续播放 · \(episode.title) · \(PlaybackProgress.clock(seconds))") {
+                                    lineID = line.id
+                                    Task { await open(details: details, line: line, episode: episode) }
+                                }
+                                .disabled(opening)
+                            } else if let line = details.lines.first(where: { $0.id == lineID }),
+                                      let episode = line.episodes.first {
+                                Button {
+                                    Task { await open(details: details, line: line, episode: episode) }
+                                } label: {
+                                    Label("播放 · \(episode.title)", systemImage: "play.fill")
+                                }
+                                .disabled(opening)
                             }
-                            Text(details.description.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无简介")
-                                .font(.callout).foregroundStyle(.secondary)
-                            if let tags = details.tags, !tags.isEmpty { Text(tags.joined(separator: " · ")).font(.caption) }
                         }
+                    }
+                    Section {
+                        if let resumeNotice {
+                            Text(resumeNotice).font(.callout).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("video.resumeNotice")
+                        }
+                        Text(details.description.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无简介")
+                            .font(.callout).foregroundStyle(.secondary)
                         VideoWatchlist(profile: profiles.activeID, route: route, sources: library.sources)
-                        if let entry = saved, let seconds = entry.resumeSeconds,
-                           let line = details.lines.first(where: { $0.id == entry.lineID }),
-                           let episode = line.episodes.first(where: { $0.id == entry.episodeID }) {
-                            Button("继续播放 · \(episode.title) · \(PlaybackProgress.clock(seconds))") {
-                                lineID = line.id
-                                Task { await open(details: details, line: line, episode: episode) }
-                            }
-                            .disabled(opening)
+                        if saved?.resumeSeconds != nil, let line = savedLine, let episode = savedEpisode {
                             Button("从头播放") {
                                 lineID = line.id
                                 Task { await open(details: details, line: line, episode: episode, restart: true) }

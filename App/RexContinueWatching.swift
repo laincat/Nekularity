@@ -77,14 +77,13 @@ struct RexContinueWatching: View {
     }
 
     private func label(_ entry: ShelfHistory, unavailable: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(entry.title).font(.callout)
-            Text([entry.source, entry.chapter, PlaybackProgress.clock(Double(entry.seconds ?? 0)),
-                  unavailable ? "来源不可用" : nil].compactMap { $0 }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(.secondary)
-            ProgressView(value: Double(entry.videoPercent ?? 0) / 100)
-        }
-        .contentShape(Rectangle())
+        let provider = library.sources.first { $0.isVideo && $0.key == entry.source }
+        let clock = PlaybackProgress.clock(Double(entry.seconds ?? 0))
+        return ResumeCard(title: entry.title, sourceName: provider?.name ?? entry.source,
+                          comicSource: nil, cover: entry.cover, symbol: "film",
+                          position: [entry.chapter, clock].compactMap { $0 }.joined(separator: " · "),
+                          percent: entry.videoPercent, action: unavailable ? "来源不可用" : "继续播放",
+                          actionSymbol: unavailable ? "exclamationmark.circle" : "play.fill")
     }
 
     private func openLocal(_ entry: ShelfHistory) {

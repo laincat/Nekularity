@@ -1,5 +1,6 @@
 import NekularityKit
 import SwiftUI
+import QuickLookThumbnailing
 
 /// Content and source management for the active profile.
 struct LibraryView: View {
@@ -28,31 +29,42 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    entry("全源搜索", detail: "\(comics.filter(\.enabled).count) 个已启用的漫画源",
-                          symbol: "magnifyingglass", id: "library.searchAll") { allSearch = true }
+                    Button { allSearch = true } label: {
+                        HStack {
+                            Label("全源搜索", systemImage: "magnifyingglass").font(.headline)
+                            Spacer()
+                            Text("\(comics.filter(\.enabled).count) 个漫画源").font(.caption).foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        .glassCard(radius: Design.smallRadius)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("library.searchAll")
 
                     section("我的内容") {
                         LazyVGrid(columns: columns, spacing: 12) {
                             NavigationLink { ShelfView() } label: {
-                                tile("书库", detail: "\(shelf.history.filter { !$0.isVideo }.count) 部在读 · \(shelf.counts.favourites) 部收藏",
+                                coverTile("书库", poster: shelfPoster, detail: "\(shelf.history.filter { !$0.isVideo }.count) 部在读 · \(shelf.counts.favourites) 部收藏",
                                      symbol: "books.vertical")
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("library.shelf")
 
-                            entry("视频", detail: "\(videos.count) 个源 · \(media.items.count) 个本机",
-                                  symbol: "play.rectangle", id: "library.video") {
-                                watching = true
+                            Button { watching = true } label: {
+                                coverTile("视频", poster: videoPoster, detail: "\(videos.count) 个源 · \(media.items.count) 个本机",
+                                          symbol: "play.rectangle")
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("library.video")
                             NavigationLink { DownloadsView() } label: {
-                                tile("下载", detail: "\(downloads.chapters.count) 话已保存",
+                                coverTile("下载", poster: downloadPoster, detail: "\(downloads.chapters.count) 话已保存",
                                      symbol: "arrow.down.circle")
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("library.downloads")
 
                             NavigationLink { LocalComicsView() } label: {
-                                tile("本地漫画",
+                                coverTile("本地漫画", poster: localPoster,
                                      detail: local.comics.isEmpty
                                         ? "文件夹或 .cbz"
                                         : "\(local.comics.count) 本",
@@ -62,7 +74,7 @@ struct LibraryView: View {
                             .accessibilityIdentifier("library.localComics")
 
                             NavigationLink { MediaHubView() } label: {
-                                tile("媒体库",
+                                coverTile("媒体库", poster: mediaPoster,
                                      detail: media.items.isEmpty && servers.servers.isEmpty
                                         ? "本机与服务器,一起搜"
                                         : "\(media.items.count) 本机 · \(servers.servers.count) 台服务器",
@@ -72,7 +84,7 @@ struct LibraryView: View {
                             .accessibilityIdentifier("library.mediaHub")
 
                             NavigationLink { NovelView() } label: {
-                                tile("小说", detail: "\(novels.items.count) 部收藏 · \(library.novelSources.count) 个源", symbol: "text.book.closed")
+                                coverTile("小说", poster: novelPoster, detail: "\(novels.items.count) 部收藏 · \(library.novelSources.count) 个源", symbol: "text.book.closed")
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("library.novels")
@@ -128,11 +140,62 @@ struct LibraryView: View {
         }
     }
 
-    private func entry(_ title: String, detail: String, symbol: String, id: String,
-                       action: @escaping () -> Void) -> some View {
-        Button(action: action) { tile(title, detail: detail, symbol: symbol) }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(id)
+    private enum Poster {
+        case source(ImageLoader.Key)
+        case file(URL)
+
+        static func cover(source: String, url: String?) -> Poster? {
+            guard let url, !url.isEmpty else { return nil }
+            return .source(.init(source: source, url: url, isThumbnail: true))
+        }
+    }
+
+    private var shelfPoster: Poster? {
+        shelf.history.lazy.filter { !$0.isVideo }.compactMap { Poster.cover(source: $0.source, url: $0.cover) }.first
+            ?? shelf.folders.lazy.flatMap(\.items).compactMap { Poster.cover(source: $0.source, url: $0.cover) }.first
+    }
+
+    private var videoPoster: Poster? {
+        shelf.history.lazy.filter(\.isVideo).compactMap { Poster.cover(source: $0.source, url: $0.cover) }.first ?? mediaPoster
+    }
+
+    private var mediaPoster: Poster? {
+        media.items.first.map { .file(media.url(for: $0)) }
+    }
+
+    private var novelPoster: Poster? {
+        novels.items.lazy.compactMap { Poster.cover(source: $0.source, url: $0.cover) }.first
+    }
+
+    private var localPoster: Poster? {
+        local.comics.first { !$0.pages.isEmpty }.map { .file(local.pageURL($0, index: 0)) }
+    }
+
+    private var downloadPoster: Poster? {
+        guard let chapter = downloads.chapters.values.filter({ !$0.pages.isEmpty }).min(by: { $0.id < $1.id }),
+              let page = chapter.pages.first else { return nil }
+        return .source(.init(source: chapter.sourceKey, url: page, comicID: chapter.comicID,
+                             chapterID: chapter.chapterID, isThumbnail: false))
+    }
+
+    private func coverTile(_ title: String, poster: Poster?, detail: String, symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Rectangle().fill(.quaternary).frame(height: 94)
+                .overlay {
+                    Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
+                    switch poster {
+                    case .source(let key): SourceImage(key: key, maxPixel: 480)
+                    case .file(let url): LibraryFilePoster(url: url)
+                    case nil: EmptyView()
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius))
+                .accessibilityHidden(true)
+            Text(title).font(.headline)
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private func tile(_ title: String, detail: String, symbol: String) -> some View {
@@ -142,5 +205,24 @@ struct LibraryView: View {
             Text(detail).font(.caption2).foregroundStyle(.secondary)
         }
         .glassCard()
+    }
+}
+
+private struct LibraryFilePoster: View {
+    let url: URL
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image { Image(uiImage: image).resizable().scaledToFill() }
+        }
+        .task(id: url) {
+            image = nil
+            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 480, height: 480),
+                                                       scale: 1, representationTypes: .thumbnail)
+            let result = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
+            guard !Task.isCancelled else { return }
+            image = result?.uiImage
+        }
     }
 }

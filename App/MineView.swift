@@ -1,12 +1,7 @@
 import NekularityKit
 import SwiftUI
 
-/// The second tab: what was read, by day.
-///
-/// Rex's 我的 is a calendar with a day strip, today's totals, and a heat map of
-/// the last months. The data here is reading rather than watching — same idea,
-/// because "how much did I read this month" is the question such a screen
-/// answers.
+/// The active profile's reading and viewing activity, arranged by day.
 struct MineView: View {
     @Environment(ShelfStore.self) private var shelf
     @Environment(DownloadStore.self) private var downloads
@@ -14,6 +9,7 @@ struct MineView: View {
     @Environment(\.switchProfile) private var switchProfile
     @State private var showingProfiles = false
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selected = Date()
 
     private var calendar: Calendar { Calendar.current }
@@ -23,10 +19,10 @@ struct MineView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     profileBar
-                    resumeSection("继续阅读") { RexContinueReading() }
-                    resumeSection("继续观看") { RexContinueWatching() }
-                    shelfLinks
+                    Text("活动时间线").font(.title2.bold())
+                        .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
                     weekStrip
+                    dayCard
                     NavigationLink { CalendarView() } label: {
                         HStack {
                             Image(systemName: "calendar")
@@ -40,7 +36,9 @@ struct MineView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("mine.calendar")
-                    dayCard
+                    resumeSection("继续阅读") { RexContinueReading() }
+                    resumeSection("继续观看") { RexContinueWatching() }
+                    shelfLinks
                     heatmap
                     watchlist
                 }
@@ -84,7 +82,9 @@ struct MineView: View {
 
     /// One week, ending today: the strip Rex puts above the day's card.
     private var weekStrip: some View {
-        HStack(spacing: 6) {
+        let activeDays = Set(shelf.history.map { calendar.startOfDay(for: Date(timeIntervalSince1970: TimeInterval($0.time))) })
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4),
+                                 count: typeSize.isAccessibilitySize ? 3 : 7), spacing: 4) {
             ForEach(week, id: \.self) { day in
                 let isSelected = calendar.isDate(day, inSameDayAs: selected)
                 let isToday = calendar.isDateInToday(day)
@@ -92,6 +92,8 @@ struct MineView: View {
                     VStack(spacing: 4) {
                         Text(weekday(day)).font(.caption2).foregroundStyle(isToday ? .red : .secondary)
                         Text("\(calendar.component(.day, from: day))").font(.body.weight(isSelected ? .bold : .regular))
+                        Circle().fill(.tint).frame(width: 5, height: 5)
+                            .opacity(activeDays.contains(day) ? 1 : 0)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
@@ -100,6 +102,7 @@ struct MineView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(day, format: .dateTime.month().day().weekday(.wide)))
+                .accessibilityValue(activeDays.contains(day) ? "有记录" : "无记录")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
@@ -108,38 +111,44 @@ struct MineView: View {
     private var dayCard: some View {
         let entries = shelf.history.filter { calendar.isDate(Date(timeIntervalSince1970: TimeInterval($0.time)),
                                                              inSameDayAs: selected) }
-        let readings = entries.filter { !$0.isVideo }
-        let watching = entries.filter(\.isVideo)
+        let ordered = entries.sorted { $0.time > $1.time }
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(calendar.isDateInToday(selected) ? "今天" : title(selected)).font(.headline)
                 Spacer()
-                Text(title(selected)).font(.caption).foregroundStyle(.secondary)
+                Text("\(entries.count) 条记录").font(.caption).foregroundStyle(.secondary)
             }
             if entries.isEmpty {
                 Text("这天没有阅读或观看记录").font(.callout).foregroundStyle(.secondary)
             } else {
-                HStack(spacing: 22) {
-                    StatValue(value: "\(readings.count)", unit: "部", label: "漫画")
-                    StatValue(value: "\(Set(readings.map(\.chapter)).count)", unit: "话", label: "章节")
-                    if !watching.isEmpty {
-                        StatValue(value: "\(watching.count)", unit: "集", label: "视频")
-                    }
-                }
-                ForEach(entries.prefix(5), id: \.key) { entry in
-                    if entry.isVideo {
-                        RexContinueWatching(historyEntry: entry)
-                    } else {
-                        NavigationLink { ReadingDestination(entry: .comic(entry)) } label: {
-                            HStack {
-                                Text(entry.comic.title).font(.callout).lineLimit(1)
-                                Spacer()
-                                if let chapter = entry.chapter {
-                                    Text(chapter).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                ForEach(ordered.prefix(5), id: \.key) { entry in
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(spacing: 4) {
+                            Image(systemName: entry.isVideo ? "play.circle.fill" : "book.circle.fill")
+                                .font(.title3).foregroundStyle(.tint)
+                            Rectangle().fill(.quaternary).frame(width: 2).frame(maxHeight: .infinity)
+                        }
+                        .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(Date(timeIntervalSince1970: TimeInterval(entry.time)), style: .time)
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            if entry.isVideo {
+                                RexContinueWatching(historyEntry: entry)
+                            } else {
+                                NavigationLink { ReadingDestination(entry: .comic(entry)) } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(entry.title).font(.headline)
+                                            Text(ReadingEntry.comic(entry).position).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }

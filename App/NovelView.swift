@@ -206,6 +206,7 @@ struct NovelDetailView: View {
             }
         }
         .navigationTitle(reader?.detail?.title ?? title)
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: enabled) {
             guard enabled else { reader = nil; return }
             if let reader, reader.detail != nil { return }
@@ -228,21 +229,26 @@ struct NovelDetailView: View {
                 let saved = shelf.readingProgress(source: sourceKey, novelID: detail.id)
                 let savedIndex = detail.chapters.firstIndex { $0.id == saved?.chapterID }
                 Section {
-                    if let cover = detail.cover, !cover.isEmpty {
-                        SourceImage(key: .init(source: sourceKey, url: cover, isThumbnail: true), maxPixel: 360)
-                            .frame(width: 96, height: 136).clipShape(RoundedRectangle(cornerRadius: 8))
+                    MediaDetailHeader(source: sourceKey, cover: detail.cover,
+                                      title: detail.title.isEmpty ? title : detail.title,
+                                      titleFont: .system(.largeTitle, design: .serif, weight: .semibold)) {
+                        if let author = detail.author, !author.isEmpty { Text("作者：\(author)") }
+                        if let status = detail.status, !status.isEmpty {
+                            Text("状态：\(status)").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } action: {
+                        if !detail.chapters.isEmpty {
+                            NavigationLink {
+                                NovelReaderView(reader: reader, index: savedIndex ?? 0,
+                                                initialParagraph: savedIndex == nil ? 0 : saved?.paragraphIndex ?? 0)
+                            } label: { Label(savedIndex == nil ? "开始阅读" : "继续阅读", systemImage: "book") }
+                        }
                     }
-                    if let author = detail.author, !author.isEmpty { Text("作者：\(author)") }
-                    if let status = detail.status, !status.isEmpty { Text("状态：\(status)") }
+                }
+                Section {
                     if !detail.tags.isEmpty { Text(detail.tags.joined(separator: " · ")).font(.caption) }
                     Text(detail.summary.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无简介")
                         .font(.callout).accessibilityIdentifier("novel.summary")
-                    if !detail.chapters.isEmpty {
-                        NavigationLink {
-                            NovelReaderView(reader: reader, index: savedIndex ?? 0,
-                                            initialParagraph: savedIndex == nil ? 0 : saved?.paragraphIndex ?? 0)
-                        } label: { Label(savedIndex == nil ? "开始阅读" : "继续阅读", systemImage: "book") }
-                    }
                     if saved != nil, savedIndex == nil { Text("上次阅读的章节已不可用，请重新选章。") }
                     Button(reader.isOnShelf ? "移出书架" : "加入书架") {
                         let kept = reader.toggleShelf()
