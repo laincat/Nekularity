@@ -1261,6 +1261,123 @@ final class NekularityUITests: XCTestCase {
         return seconds
     }
 
+    /// Run on the simulator prepared by scripts/seed-visual-comparison.py.
+    func testVisualComparison() throws {
+        let server = try LocalImageServer()
+        try server.start()
+        defer { server.stop() }
+        for index in 1...4 {
+            let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18731/visual-cover-\(index).jpg"))
+            let image = try XCTUnwrap(UIImage(data: try Data(contentsOf: url)))
+            XCTAssertEqual(image.size, CGSize(width: 480, height: 680))
+        }
+        let app = launch()
+        func require(_ item: XCUIElement, line: UInt = #line) {
+            XCTAssertTrue(item.waitForExistence(timeout: 30), "Missing \(item)", line: line)
+        }
+        func selectProfile(_ name: String) {
+            tab(app, "我的")
+            require(app.buttons["profile.switch"])
+            if !app.staticTexts[name].exists {
+                app.buttons["profile.switch"].tap()
+                let profile = app.buttons["profile." + name]
+                require(profile)
+                profile.tap()
+                XCTAssertTrue(app.buttons["profile.create"].waitForNonExistence(timeout: 30))
+                tab(app, "我的")
+            }
+            require(app.staticTexts[name])
+        }
+        func capture(_ name: String, on screen: String) {
+            require(app.navigationBars[screen])
+            // Wait for navigation and asynchronous artwork to settle on the actual display.
+            var previous = app.screenshot().pngRepresentation
+            let deadline = Date().addingTimeInterval(12)
+            repeat {
+                Thread.sleep(forTimeInterval: 0.4)
+                let screenshot = app.screenshot()
+                let data = screenshot.pngRepresentation
+                if data == previous {
+                    let attachment = XCTAttachment(screenshot: screenshot)
+                    attachment.name = "visual-" + name
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                    return
+                }
+                previous = data
+            } while Date() < deadline
+            XCTFail("\(screen) did not settle for visual-\(name)")
+        }
+
+        selectProfile("空白环境")
+        tab(app, "发现")
+        let empty = app.staticTexts.matching(NSPredicate(
+            format: "label == %@ OR identifier == %@", "启用漫画源或小说源后，这里会显示推荐作品。", "discover.start"
+        )).firstMatch
+        require(empty)
+        let fixtureKey = ["comic", "visual_archive", "1"].joined(separator: ".")
+        let reading = app.buttons["rex.reading.\(fixtureKey)"].firstMatch
+        XCTAssertFalse(reading.exists)
+        capture("empty", on: "发现")
+
+        selectProfile("山海书房")
+        app.terminate()
+        app.launch()
+        tab(app, "发现")
+        let headings = ["discover.continueReading", "discover.continueWatching", "discover.featured"].map {
+            app.staticTexts[$0].firstMatch
+        }
+        for heading in headings {
+            require(heading)
+            XCTAssertGreaterThan(heading.frame.height, 0)
+        }
+        XCTAssertLessThan(headings[0].frame.maxY, headings[1].frame.minY)
+        XCTAssertLessThan(headings[1].frame.maxY, headings[2].frame.minY)
+        XCTAssertTrue(headings[0].isHittable, "Discover must be at the top for capture")
+        let watching = app.buttons["rex.continueWatching.row.visual_cinema/ridge"].firstMatch
+        require(reading)
+        require(watching)
+        XCTAssertTrue(reading.isEnabled && reading.label.contains("第 3 页"), reading.label)
+        XCTAssertTrue(watching.label.contains("0:12") && watching.label.contains("第一集"), watching.label)
+        let hero = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
+                                                   "潮汐来信", "查看详情")).firstMatch
+        require(hero)
+        capture("discover", on: "发现")
+
+        tab(app, "我的")
+        require(app.staticTexts["山海书房"])
+        require(app.buttons["profile.switch"])
+        let dayVideo = app.buttons["history.video.visual_cinema/ridge"].firstMatch
+        require(dayVideo)
+        XCTAssertTrue(dayVideo.label.contains("0:12"), dayVideo.label)
+        capture("mine", on: "我的")
+        tab(app, "资源库")
+        require(element(app, "library.shelf"))
+        capture("library", on: "资源库")
+        tab(app, "设置")
+        require(element(app, "settings.profiles"))
+        capture("settings", on: "设置")
+
+        tab(app, "搜索")
+        require(app.textFields["search.field"])
+        let recent = app.buttons["山海"].firstMatch
+        require(recent)
+        capture("search", on: "搜索")
+        recent.tap()
+        let result = app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "潮汐来信")).firstMatch
+        require(result)
+        result.tap()
+        let title = app.cells.staticTexts.matching(NSPredicate(format: "label == %@", "潮汐来信")).firstMatch
+        require(title)
+        let resume = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
+            "继续阅读", "海岸线", "第 3 页", "38%"
+        )).firstMatch
+        require(resume)
+        XCTAssertTrue(resume.isEnabled)
+        capture("detail", on: "潮汐来信")
+    }
+
     func testDiscoverSectionOrderAndEmptyProfile() throws {
         let app = launch()
         let name = "Discover-\(UUID().uuidString.prefix(8))"

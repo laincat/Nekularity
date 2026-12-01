@@ -146,10 +146,16 @@ jobs:
         # consume the whole job's budget: that is how the 90-minute cancel above
         # ended with no verdict at all.
         timeout-minutes: 120
+        env:
+          UI_ONLY: ${{ inputs.ui_only }}
         run: |
           set -o pipefail
           device=$(xcrun simctl list devices available \
             | sed -n 's/^ *\(iPhone[^(]*\) (.*/\1/p' | head -1)
+          if [[ "$UI_ONLY" == *VisualComparison* ]]; then
+            device='iPhone 18 Pro'
+            xcrun simctl list devices available | grep -F " $device ("
+          fi
           if [ -z "$device" ]; then
             echo 'no iPhone simulator is available' >&2
             xcrun simctl list devices available >&2
@@ -177,6 +183,11 @@ jobs:
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b || true
           ensure_booted
+          if [[ "$UI_ONLY" == *VisualComparison* ]]; then
+            xcrun simctl ui booted appearance light
+            xcrun simctl ui booted content_size large
+            xcrun simctl status_bar booted override --time '9:41' --batteryState discharging --batteryLevel 100
+          fi
           # The cases that need sources skip without them. The seed holds the
           # fixtures that live in this repository (video_probe, callback_probe and
           # novel_probe); the app is installed first because the container only
@@ -200,6 +211,9 @@ jobs:
             sh scripts/seed-simulator.sh UITests/Fixtures/seed/plugins.json com.laincat.nekularity booted --replace
           else
             echo "no simulator build at $app; seeded cases will skip" >&2
+          fi
+          if [[ "$UI_ONLY" == *VisualComparison* ]]; then
+            python3 scripts/seed-visual-comparison.py booted
           fi
           # The three theme-link cases need a local HTTPS fixture with a CA
           # trusted in THIS simulator. The script makes a throwaway CA, trusts
@@ -231,6 +245,9 @@ jobs:
           # message is the whole point of a run that fails.
           ensure_booted
           only=""
+          if [ -z "$UI_ONLY" ]; then
+            only="-skip-testing:NekularityUITests/NekularityUITests/testVisualComparison"
+          fi
           for name in $(echo "${{ inputs.ui_only }}" | tr ',' ' '); do
             only="$only -only-testing:NekularityUITests/$name"
           done
@@ -238,7 +255,7 @@ jobs:
             -destination "platform=iOS Simulator,name=$device" -jobs 2 \
             -derivedDataPath "$RUNNER_TEMP/nekularity-derived-ui" \
             -resultBundlePath "$RUNNER_TEMP/uitests-run.xcresult" \
-            COMPILER_INDEX_STORE_ENABLE=NO test-without-building $only \
+            -parallel-testing-enabled NO COMPILER_INDEX_STORE_ENABLE=NO test-without-building $only \
             2>&1 | tee "$RUNNER_TEMP/uitests-run.log"
           status=$?
           if [ -f "$RUNNER_TEMP/theme-fixture.pid" ]; then
@@ -247,6 +264,20 @@ jobs:
           fi
           [ -n "$theme_pid" ] && kill "$theme_pid" 2>/dev/null || true
           exit $status
+      - name: Export native comparison screenshots
+        if: always() && contains(inputs.ui_only, 'VisualComparison')
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/uitests-run.xcresult" --output-path "$RUNNER_TEMP/visual-comparison"
+          xcrun simctl list devices booted > "$RUNNER_TEMP/visual-comparison/device.txt"
+          xcodebuild -version > "$RUNNER_TEMP/visual-comparison/xcode.txt"
+          git rev-parse HEAD > "$RUNNER_TEMP/visual-comparison/commit.txt"
+      - name: Keep native comparison screenshots
+        if: always() && contains(inputs.ui_only, 'VisualComparison')
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nekularity-visual-comparison
+          path: ${{ runner.temp }}/visual-comparison
+          if-no-files-found: error
       - name: Collect the app's engine log
         if: always() && inputs.ui_tests
         run: |

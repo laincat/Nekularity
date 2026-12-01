@@ -53,10 +53,10 @@ struct DiscoverView: View {
                         let hasWatching = watching != nil && shelf.history.contains { $0.resumeSeconds != nil }
                         let hasFeatured = library.sources.contains { $0.enabled && ($0.isComic || $0.isNovel) }
                         if let reading, hasReading {
-                            resumeSection(reading, identifier: "discover.continueReading") { RexContinueReading() }
+                            resumeSection(reading, identifier: "discover.continueReading") { RexContinueReading(featured: true) }
                         }
                         if let watching, hasWatching {
-                            resumeSection(watching, identifier: "discover.continueWatching") { RexContinueWatching() }
+                            resumeSection(watching, identifier: "discover.continueWatching") { RexContinueWatching(featured: true) }
                         }
                         if !hasFeatured || (!hasReading && !hasWatching && (reading != nil || watching != nil)) {
                             startCard(hasFeatured: hasFeatured, handle: hasReading || hasWatching ? nil : (reading ?? watching))
@@ -80,7 +80,7 @@ struct DiscoverView: View {
                         .padding(.top, 60)
                 } else {
                     MasonryLayout(spacing: 12, columns: gridColumns) {
-                        ForEach(layout.visible.filter { editing || ($0.kind != .template(.history) && $0.kind != .template(.continueWatching)) }) { block in
+                        ForEach(layout.visible.filter(showsBoardBlock)) { block in
                             card(block)
                                 .blockSpan(block.span)
                                 .dropDestination(for: String.self) { items, _ in
@@ -154,6 +154,24 @@ struct DiscoverView: View {
             } message: { _ in
                 Text("小占一列,中占相邻两列。")
             }
+        }
+    }
+
+    private func showsBoardBlock(_ block: HomeBlock) -> Bool {
+        if editing { return true }
+        switch block.kind {
+        case .template(.history), .template(.continueWatching): return false
+        default: break
+        }
+        if library.sources.contains(where: { $0.enabled }) { return true }
+        switch block.kind {
+        case .template(.upcoming): return !metadata.upcoming().isEmpty
+        case .template(.localComics): return !local.comics.isEmpty
+        case .template(.favorites): return shelf.folders.contains { !$0.items.isEmpty }
+        case .template(.searches): return !searches.queries.isEmpty
+        case .template(.downloads): return !downloads.chapters.isEmpty
+        case .template(.localVideos): return !media.items.isEmpty
+        default: return false
         }
     }
 

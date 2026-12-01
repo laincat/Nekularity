@@ -249,6 +249,14 @@ final class LocalImageServer: @unchecked Sendable {
         }
 
         switch route {
+        case "/visual-cover-1.jpg", "/visual-cover-2.jpg", "/visual-cover-3.jpg", "/visual-cover-4.jpg":
+            let name = String(route.dropFirst().dropLast(4))
+            guard let url = Bundle(for: Self.self).url(forResource: name, withExtension: "jpg"),
+                  let data = try? Data(contentsOf: url) else {
+                reply(connection, status: "404 Not Found", body: Data())
+                return
+            }
+            reply(connection, status: "200 OK", body: data, type: "image/jpeg")
         case "/source.js":
             reply(connection, status: "200 OK", body: Data(Self.scriptBody.utf8),
                   type: "application/javascript")

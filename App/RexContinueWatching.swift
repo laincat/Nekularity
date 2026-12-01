@@ -2,6 +2,7 @@ import NekularityKit
 import SwiftUI
 
 struct RexContinueWatching: View {
+    var featured = false
     var historyEntry: ShelfHistory? = nil
     @Environment(ShelfStore.self) private var shelf
     @Environment(SourceLibrary.self) private var library
@@ -30,7 +31,7 @@ struct RexContinueWatching: View {
                 Text("没有看到一半的视频").font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("rex.continueWatching.empty")
             }
-            ForEach(entries, id: \.key) { entry in
+            ResumePages(entries: entries, id: \.key, paged: featured) { entry in
                 row(entry)
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(historyEntry == nil ? "rex.continueWatching.row.\(entry.key)" : "history.video.\(entry.key)")
@@ -79,7 +80,7 @@ struct RexContinueWatching: View {
     private func label(_ entry: ShelfHistory, unavailable: Bool = false) -> some View {
         let provider = library.sources.first { $0.isVideo && $0.key == entry.source }
         let clock = PlaybackProgress.clock(Double(entry.seconds ?? 0))
-        return ResumeCard(title: entry.title, sourceName: provider?.name ?? entry.source,
+        return ResumeCard(style: featured ? .video : .compact, title: entry.title, sourceName: provider?.name ?? entry.source,
                           comicSource: nil, cover: entry.cover, symbol: "film",
                           position: [entry.chapter, clock].compactMap { $0 }.joined(separator: " · "),
                           percent: entry.videoPercent, action: unavailable ? "来源不可用" : "继续播放",

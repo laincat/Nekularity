@@ -4,6 +4,7 @@ import SwiftUI
 /// Reading rows for the active profile's home screen. A row's accessibility
 /// identifier includes its kind, source and work ID, e.g. `rex.reading.novel.novel_probe.n1`.
 struct RexContinueReading: View {
+    var featured = false
     @Environment(ShelfStore.self) private var comics
     @Environment(NovelShelfStore.self) private var novels
     @Environment(SourceLibrary.self) private var library
@@ -20,13 +21,13 @@ struct RexContinueReading: View {
             Text("还没有阅读记录").foregroundStyle(.secondary)
                 .accessibilityIdentifier("rex.reading.empty")
         } else {
-            ForEach(entries) { entry in
+            ResumePages(entries: entries, id: \.id, paged: featured) { entry in
                 let source = entry.source(in: library)
                 let reason = source == nil ? "来源已移除" : (source?.enabled == false ? "来源已停用" : nil)
                 NavigationLink {
                     ReadingDestination(entry: entry)
                 } label: {
-                    ResumeCard(title: entry.title, sourceName: source?.name ?? entry.sourceKey,
+                    ResumeCard(style: featured ? .reading : .compact, title: entry.title, sourceName: source?.name ?? entry.sourceKey,
                                comicSource: source?.isComic == true ? entry.sourceKey : nil,
                                cover: reason == nil ? entry.cover : nil, symbol: entry.symbol,
                                position: entry.position, percent: entry.percent,
@@ -72,7 +73,35 @@ struct DiscoverArtwork: View {
     }
 }
 
+struct ResumePages<Entry, ID: Hashable, Card: View>: View {
+    let entries: [Entry]
+    let id: KeyPath<Entry, ID>
+    let paged: Bool
+    @ViewBuilder let card: (Entry) -> Card
+
+    var body: some View {
+        if paged && entries.count > 1 {
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(entries, id: id) { entry in
+                        card(entry)
+                            .containerRelativeFrame(.horizontal) { width, _ in width - 24 }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.viewAligned)
+        } else {
+            ForEach(entries, id: id, content: card)
+        }
+    }
+}
+
 struct ResumeCard: View {
+    enum Style { case compact, reading, video }
+    let style: Style
+    @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
     let sourceName: String
     let comicSource: String?
@@ -84,6 +113,54 @@ struct ResumeCard: View {
     let actionSymbol: String
 
     var body: some View {
+        switch style {
+        case .compact: compactCard
+        case .reading:
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol)
+                    .aspectRatio(typeSize.isAccessibilitySize ? 2.4 : 0.72, contentMode: .fit)
+                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 156)
+                details.padding(16)
+            }
+            .background(.regularMaterial)
+            .background(.tint.opacity(0.1))
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+        case .video:
+            details
+                .padding(18)
+                .frame(maxWidth: .infinity, minHeight: 164, alignment: .bottomLeading)
+                .foregroundStyle(.white)
+                .background {
+                    DiscoverArtwork(comicSource: nil, cover: cover, symbol: symbol)
+                        .overlay(LinearGradient(colors: [.black.opacity(0.90), .black.opacity(0.70), .black.opacity(0.48)], startPoint: .bottomLeading, endPoint: .topTrailing))
+                        .background(Color(white: 0.24))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 20))
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(sourceName).font(.subheadline.weight(.medium))
+            Text(title).font(.system(.title2, design: style == .reading ? .serif : .default).bold())
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+            if !position.isEmpty { Text(position).font(.subheadline) }
+            if let percent {
+                ProgressView(value: Double(min(100, max(0, percent))), total: 100)
+                    .tint(style == .video ? .white : .accentColor)
+                    .accessibilityLabel("进度")
+            }
+            Label(action, systemImage: actionSymbol)
+                .font(.subheadline.bold())
+                .padding(.horizontal, 13).padding(.vertical, 7)
+                .foregroundStyle(style == .video ? Color.black : Color(uiColor: .systemBackground))
+                .background(style == .video ? Color.white : Color.primary, in: Capsule())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var compactCard: some View {
         HStack(alignment: .top, spacing: 12) {
             DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol)
                 .frame(width: 68, height: 96)
