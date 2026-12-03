@@ -1,0 +1,38 @@
+# 开发指南
+
+[English](DEVELOPMENT.en.md) | 简体中文
+
+## 目录
+
+| 目录 | 内容 |
+|---|---|
+| `App/` | SwiftUI 界面:源管理、搜索、详情、阅读器、源发起的对话框与人机验证 |
+| `Sources/NekularityKit/` | 不含界面的部分:Core 封装、网络、Cookie、存储、图片加载 |
+| `Tests/` | NekularityKit 单元测试 |
+| `docs/` | 架构与状态 |
+| `scripts/` | 编译 Core、文档检查、Swift 语法检查 |
+
+## 编译
+
+需要 macOS、Xcode 26、Go(版本见 Core 的 `go.mod`)和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。
+
+```sh
+scripts/fetch-core.sh            # 编译 VeneraCatCore.xcframework 到 Vendor/
+swift test                       # NekularityKit 单元测试
+xcodegen generate                # 生成 Nekularity.xcodeproj
+open Nekularity.xcodeproj
+```
+
+默认构建 Core 的上游 `main`。也可以传入本地 Core 目录:`scripts/fetch-core.sh '../VeneraCat Core'`。
+
+## 仓库
+
+本仓库是**私有**的:`https://github.com/laincat/Nekularity`。Core 与它不同,是公开的 —— 所以验证机器可以 clone Core,却需要凭据才能拿到这里的源码。
+
+## 在没有 Xcode 的机器上
+
+`scripts/check-swift.sh` 只解析语法,任何机器都能跑:`python3 scripts/check-swift.py`(不需要 Xcode,能抓未闭合的字符串、括号这类错误)。
+
+接口面也能在这里查:`scripts/check-surface-offline.sh` 用 gobind 生成 Core 的 ObjC 头,再跑与 Mac 同一份选择器清单,约十秒。它查的是**头文件**,不是记忆 —— 清单里写错一个选择器,以前要等一趟传输之后才会暴露。
+
+在另一台 Mac 上验证时优先直接拉取 Git 提交或跑 `.github/workflows/ios-release.yml`;无法直接 clone 远程时,用 `scripts/make-tree-transfer.sh` 打包并回验整棵 Git 树(带 `.git` 与完整工程配置)。
