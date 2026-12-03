@@ -82,7 +82,7 @@ final class AppModel {
         let downloads: DownloadStore
         let themes: ThemeStore
         let media: VideoLibraryStore
-        /// Media servers (Jellyfin/Emby): an account with a library, kept apart
+        /// Media servers (Jellyfin, Emby, Plex): an account with a library, kept apart
         /// from comic sources and from each other per environment.
         let servers: MediaServerStore
         /// Show metadata (TMDB), cached, so the calendar can say when the next

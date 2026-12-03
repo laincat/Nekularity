@@ -10,8 +10,8 @@
 # wasted round trip at best and a "fixed" tree at worst. This prints nothing that
 # was not read from a file.
 #
-# The gist is created only when `gh` is available and GH_CREATE_GIST=1; otherwise
-# the block stops after the md5 table and the upload is left to the caller.
+# In archive mode, the script attempts a Gist upload by default if `gh` is
+# available. Set GH_CREATE_GIST=0 to print the transfer block without uploading.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)

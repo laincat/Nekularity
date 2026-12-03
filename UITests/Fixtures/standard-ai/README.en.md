@@ -8,6 +8,8 @@ python3 UITests/Fixtures/standard-ai/serve.py --port 18796 --log /tmp/standard-a
 
 The server listens on `127.0.0.1` only. The model name is `fixture-model` and the only accepted key is the fake `fixture-key`. Chat Completions, Responses and Messages are all supported, **whole and streamed alike**: `stream:false` in the request body gets the whole reply, `stream:true` gets server-sent events. Messages also requires a positive integer `max_tokens`.
 
+Run `ZZStandardAIStreamTests` in a disposable test profile: cleanup clears the test protocol's key, custom endpoint and model rather than restoring previous values.
+
 | API root | Behaviour |
 |---|---|
 | `http://127.0.0.1:18796/v1` | the model catalogue and normal answers for all three protocols |

@@ -81,7 +81,7 @@ public struct StandardMessage: Codable, Sendable, Hashable {
 }
 
 /// The request Core built, in the wire shape the host bridge uses. Exposed so a
-/// caller can send it on its own connection — which is where streaming will go.
+/// caller can send it on its own connection.
 public struct StandardAIWireRequest: Decodable, Sendable {
     public var method: String
     public var url: String
@@ -115,8 +115,7 @@ public struct StandardAIAnswer: Decodable, Sendable {
     public var headers: [String: [String]]
     public var bodyBase64: String
     public var finalUrl: String
-    /// False whenever the reply was not delivered incrementally. Core cannot
-    /// stream yet, so a caller must show this rather than pretend.
+    /// Whether Core delivered this reply incrementally.
     public var streamed: Bool
     /// Core's classification of a failure, when there was one. A rejected
     /// request carries it beside an empty body; a provider error envelope
@@ -142,9 +141,8 @@ public final class StandardAI: @unchecked Sendable {
 
     /// Sends one conversation and returns the answer text.
     ///
-    /// The reply is delivered whole: Core reports `streamed: false`, and this
-    /// method surfaces that instead of silently pretending. A caller that needs
-    /// incremental text has to wait for the streaming bridge.
+    /// This method returns the whole reply. Use `replyStreaming` to receive text
+    /// as it arrives.
     public func reply(config: StandardAIConfig, apiKey: String, messages: [StandardMessage]) async throws -> StandardAIReply {
         guard !messages.isEmpty else { throw StandardAIError("没有要发送的消息") }
         let trimmedModel = config.model.trimmingCharacters(in: .whitespaces)

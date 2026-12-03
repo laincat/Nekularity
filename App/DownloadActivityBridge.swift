@@ -54,10 +54,8 @@ final class DownloadActivityBridge {
         }
     }
 
-    /// Ends the activity. A finished download is not a result to dwell on: the
-    /// chapter is in the library, which is where it belongs. A failed one is not
-    /// ended until the failure is retried or dismissed — the kit keeps it in
-    /// `activitySignature` for exactly that long.
+    /// Ends the current display when nothing is selected or a different chapter
+    /// takes its place. A running download takes priority over a failed one.
     func end() async {
         guard let activity else { return }
         self.activity = nil

@@ -19,9 +19,8 @@ import XCTest
 ///   marker is reported as an error, and the half answer is not kept as a
 ///   finished one.
 ///
-/// Both cases restore what they change: the endpoint settings live in the
-/// app's defaults and the key in its keychain, so a later run, or a person,
-/// does not inherit a fixture URL.
+/// Run on a disposable test profile: cleanup clears the test protocol's key,
+/// custom endpoint and model; it does not restore their previous values.
 final class ZZStandardAIStreamTests: XCTestCase {
     private let port: UInt16 = 18796
     private var app: XCUIApplication!

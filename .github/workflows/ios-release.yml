@@ -121,8 +121,8 @@ jobs:
           if-no-files-found: warn
       # Runs what the step above only compiled. Off by default so a release tag
       # stays fast; a dispatched run asks for it when a page's behaviour is the
-      # question rather than a compile error. The sources are not seeded, so the
-      # cases that need them skip themselves and say so in the log.
+      # question rather than a compile error. With a simulator build available,
+      # the UI step installs the app and seeds its container with repository fixtures.
       - name: Start the standard-AI fixture
         # A UI test runs inside the simulator and cannot start a host process,
         # so the fixture the streaming cases need is started here. It listens on

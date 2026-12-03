@@ -55,7 +55,7 @@ final class VideoPlayerModel {
     /// anything drawn against time has to read this rather than `position`.
     private(set) var time: Double = 0
     private(set) var cues: [SubtitleCue] = []
-    /// Picture in Picture, for the route where the engine hands out an AVPlayer.
+    /// Picture in Picture for the native and software playback routes.
     @ObservationIgnored let pip = PiPController()
     @ObservationIgnored private var started = false
     @ObservationIgnored private var watch: AnyCancellable?
@@ -163,9 +163,7 @@ final class VideoPlayerModel {
         activeSubtitleID = engine.activeSubtitleTrackIndex
         cues = engine.subtitleCues
         watchCues(engine)
-        // Only the native route publishes an AVPlayer; on the software route the
-        // engine decodes into its own layer, and PiP there needs
-        // `softwarePiPSource` wiring that this screen does not have yet.
+        // Native playback supplies an AVPlayer; software playback supplies its display layer.
         pip.update(player: engine.currentAVPlayer, software: engine.softwarePiPSource)
         // Same player, same layer, but the position moved: the window's scrubber
         // reads these snapshots.
@@ -672,11 +670,8 @@ struct VideoPlayerView: View {
 
 }
 
-/// Picture in Picture around the engine's own AVPlayer.
-///
-/// The button only appears where the engine publishes an AVPlayer: asking for PiP
-/// over a layer this screen does not own would open a window that shows nothing,
-/// which is worse than no button.
+/// On devices that support Picture in Picture, use the native player layer or
+/// the software decoder's sample-buffer layer as the window's content source.
 @MainActor
 @Observable
 final class PiPController: NSObject, AVPictureInPictureControllerDelegate {
