@@ -8,6 +8,8 @@ python3 UITests/Fixtures/standard-ai/serve.py --port 18796 --log /tmp/standard-a
 
 服务仅监听 `127.0.0.1`。模型名是 `fixture-model`,只接受固定假密钥 `fixture-key`。支持 Chat Completions、Responses、Messages 三种协议,**整包与流式都支持**:请求正文里 `stream:false` 得到整包回答,`stream:true` 得到 server-sent events。Messages 请求还需正整数 `max_tokens`。
 
+请在专用测试环境运行 `ZZStandardAIStreamTests`：清理步骤会清除测试协议的密钥、自定义端点和模型，不会恢复原值。
+
 | API 根 | 行为 |
 |---|---|
 | `http://127.0.0.1:18796/v1` | 模型目录和三种协议的正常回答 |

@@ -5,9 +5,8 @@ import UniformTypeIdentifiers
 /// Installed service packages: what Core holds, what each one asks for, and a
 /// way to add or remove one.
 ///
-/// This is the first screen behind `CoreService`. It deliberately does not run a
-/// service: running one needs this client's transport and its account values,
-/// and nothing here has been given those yet.
+/// A service row opens the run sheet, where the user chooses a method and
+/// grants permissions for that call.
 struct ServicesView: View {
     @Environment(ServiceStore.self) private var services
     @State private var importing = false

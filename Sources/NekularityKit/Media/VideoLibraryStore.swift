@@ -3,10 +3,8 @@ import Observation
 
 /// Videos kept on this device, with where the user stopped watching.
 ///
-/// This is the foundation of a library rather than a source: a file the user
-/// brought in stays, it is listed by title, and its position is remembered. An
-/// Emby or Jellyfin connection later feeds the same list, which is why the list
-/// lives in the kit and not in a screen.
+/// This store tracks imported files and their playback positions. The media
+/// hub combines these entries with server listings without importing those listings.
 @MainActor
 @Observable
 public final class VideoLibraryStore {

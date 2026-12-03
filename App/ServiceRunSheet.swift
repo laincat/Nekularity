@@ -5,9 +5,8 @@ import SwiftUI
 ///
 /// The methods are what the package says it offers; a package that does not
 /// describe itself still answers `ping`, so that stays as one honest fallback.
-/// The payload is JSON and is sent as written: Core refuses text that is not
-/// JSON rather than guessing, and the permissions listed are the ones granted
-/// for this call only.
+/// The sheet trims the payload, treats blank input as JSON `null`, and rejects
+/// invalid JSON before dispatch. Permissions are granted for this call only.
 struct ServiceRunSheet: View {
     let record: ServiceRecord
     let methods: [ServiceMethod]
