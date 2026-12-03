@@ -21,6 +21,8 @@ permissions:
 jobs:
   ipa:
     runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     # The interface suite alone has taken over an hour on this runner; with the
     # Core build and both app builds in front of it, 90 minutes cancelled a run
     # that was still passing cases. The per-step timeout below is what reports a
