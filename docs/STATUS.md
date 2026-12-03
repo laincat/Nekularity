@@ -12,7 +12,7 @@
 |---|---|---|
 | 最近公开产物 | `v0.4.9` / build `31`（`01016b5`，内置 Core `2bafd88`） | 发布 CI `42578286568`；IPA 29,963,615 字节，SHA-256 `b75fa0ea178f7786f3b92e764054172a1255bf38cd17d0a35e17952a0d0be70c`；AltStore 三入口（GitHub Raw / CNB / Release）均已同步（`42582601315`） |
 | 最近完整 Apple CI 回归 | `9b64e1a`（ATS 默认 HTTPS + `CleartextPolicy`） | CI `42743715195` **success**：Kit **509 tests / 87 suites**，模拟器界面 **34 PASS / 0 FAIL / 0 SKIP**，Magpie 回环夹具通过 |
-| 依赖与 Core 策略 | `e353650` 起移除 Core pin，默认跟上游 `main`；播放引擎 `AetherEngine 7.77.0` | 公开 IPA 仍是 `0.4.9/31`，后续改动需新版本发布才会进入公开包 |
+| 依赖与 Core 策略 | `e353650` 起移除 Core pin，默认跟上游 `main`；播放引擎 `AetherEngine 7.78.0` | 公开 IPA 仍是 `0.4.9/31`，后续改动需新版本发布才会进入公开包 |
 | 许可证 | LGPL-3.0-or-later 附 App Store / DRM 例外 | 见根目录 [LICENSE](../LICENSE) 与 [COPYING](../COPYING) |
 
 ## 已证实能力地图
