@@ -141,8 +141,12 @@ final class VideoPlayerModel {
         let output = AVPlayerItemLegibleOutput()
         output.suppressesPlayerRendering = false
         output.advanceIntervalForDelegateInvocation = 0
-        let sink = CueSink { [weak self] lines in
-            Task { @MainActor [weak self] in self?.nativeCues = lines }
+        let sink = CueSink { [weak self, weak item] lines in
+            Task { @MainActor [weak self, weak item] in
+                guard let self, let item, self.cueItem === item,
+                      self.engine?.activeSubtitleTrackIndex != nil else { return }
+                self.nativeCues = lines
+            }
         }
         output.setDelegate(sink, queue: .main)
         item.add(output)
@@ -203,6 +207,8 @@ final class VideoPlayerModel {
             }
         } else {
             engine.clearSubtitle()
+            // Deselecting a legible track can end delivery without a final empty cue.
+            nativeCues = []
             activeSubtitleID = nil
             remember(.off)
         }
