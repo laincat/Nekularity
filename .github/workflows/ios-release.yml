@@ -32,7 +32,12 @@ jobs:
         with:
           go-version: stable
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          brew update
+          brew install xcodegen
+          xcodegen --version
+          xcodebuild -version
+          swift --version
       - name: Build Core
         run: sh scripts/fetch-core.sh
       - name: Magpie loopback HTTP acceptance
@@ -78,7 +83,11 @@ jobs:
           set -o pipefail
           swift test --no-parallel --verbose 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
       - name: Generate project
-        run: xcodegen generate
+        run: |
+          xcodegen generate
+          xcodebuild -resolvePackageDependencies -project Nekularity.xcodeproj -scheme Nekularity \
+            -derivedDataPath "$RUNNER_TEMP/nekularity-derived"
+          cat Nekularity.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Build unsigned device app
         run: |
           # The previous run ended mid-compile with no error line and no failing
