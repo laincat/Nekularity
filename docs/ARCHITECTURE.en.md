@@ -87,7 +87,7 @@ Rules:
 ## Dependencies
 
 - `VeneraCatCore.xcframework`: built by `scripts/fetch-core.sh`, which runs `scripts/mac-verify.sh` in the Core repository, and placed in `Vendor/`; it is not committed.
-- `AetherEngine`: the app resolves compatible releases starting at 7.77.0 via project.yml.
+- `AetherEngine`: the app resolves compatible releases starting at 7.78.0 via project.yml.
 - See the[ecosystem survey](../../VeneraCat%20Sources/docs/ECOSYSTEM.en.md) for future editor/plugin SDK reuse;candidates are not automatically production dependencies.
 
 ## Verification
