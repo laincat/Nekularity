@@ -41,13 +41,18 @@ public struct BackupImporter {
         library: SourceLibrary,
         shelf: ShelfStore,
         searches: SearchHistoryStore,
-        jars: CookieJars? = nil
+        jars: CookieJars? = nil,
+        progress: (@MainActor (String) -> Void)? = nil
     ) async -> Result {
         var out = Result()
 
-        for entry in plan.sources ?? [] {
+        let installable = (plan.sources ?? []).filter { entry in
+            !(entry.script ?? "").isEmpty && !library.sources.contains { $0.key == entry.key }
+        }
+        for (index, entry) in installable.enumerated() {
             guard let script = entry.script, !script.isEmpty else { continue }
             if library.sources.contains(where: { $0.key == entry.key }) { continue }
+            progress?("正在安装源 \(index + 1)/\(installable.count):\(entry.key)")
             do {
                 _ = try await library.install(script: script, origin: "backup")
                 out.sourcesInstalled += 1
@@ -69,6 +74,7 @@ public struct BackupImporter {
         out.picturesSkipped = mapped.picturesSkipped
         out.pagesSkipped = mapped.pagesSkipped
 
+        progress?("正在合并阅读历史与收藏")
         shelf.performBatch {
             for item in plan.history ?? [] {
                 guard let key = item.sourceKey, !key.isEmpty, !item.id.isEmpty else { continue }
@@ -114,6 +120,7 @@ public struct BackupImporter {
         // so a source whose script failed has no partition to write into — the
         // cookie would be stored where nothing can ever send it.
         if let jars {
+            progress?("正在写入登录状态")
             let present = Set(library.sources.map(\.key))
             var scoped = plan
             scoped.cookieTargets = plan.cookieTargets?.filter { present.contains($0) }
