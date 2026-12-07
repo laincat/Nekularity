@@ -370,7 +370,9 @@ struct SourceDetailView: View {
 private struct AddSourceView: View {
     @Environment(SourceLibrary.self) private var library
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("lastIndexURL") private var indexText = ""
+    // The project's own index until the reader picks another; a value they
+    // typed before is kept, so this only fills an empty first run.
+    @AppStorage("lastIndexURL") private var indexText = OfficialIndex.comic
     @State private var scriptText = ""
     @State private var index: ComicIndex?
     @State private var indexURL: URL?
