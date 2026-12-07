@@ -53,6 +53,7 @@ struct NovelAdaptView: View {
 private struct NovelAdaptForm: View {
     @Bindable var bench: NovelAdaptWorkbench
     let chapters: [NovelChapter]
+    @Environment(\.dismiss) private var dismiss
 
     @State private var chapterID = ""
     @State private var textKey = ""
@@ -63,8 +64,27 @@ private struct NovelAdaptForm: View {
 
     var body: some View {
         Form {
+            if chapters.isEmpty {
+                Section {
+                    StatePanel(state: .empty, title: "这本书没有可改编的章节",
+                               message: "源没有返回章节列表,先回到目录看能不能读到正文。",
+                               actions: .one("返回") { dismiss() },
+                               identifier: "adapt.empty")
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+            }
             if let message = bench.message {
-                Section { Text(message).foregroundStyle(.red).accessibilityIdentifier("adapt.message") }
+                Section {
+                    Label {
+                        Text(message).font(.callout)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(Design.danger)
+                    }
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("adapt.message")
+                }
             }
             textSection
             imageSection
@@ -80,6 +100,11 @@ private struct NovelAdaptForm: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("adapt.progress")
+                if let checkpoint = bench.coordinator.checkpoint(for: chapterID), checkpoint.totalChunks > 0 {
+                    ProgressView(value: Double(checkpoint.completedChunks),
+                                 total: Double(checkpoint.totalChunks))
+                        .accessibilityLabel("已改编 \(checkpoint.completedChunks) 段,共 \(checkpoint.totalChunks) 段")
+                }
                 Button(bench.coordinator.checkpoint(for: chapterID) == nil ? "改编本章" : "继续改编") {
                     guard let chapter else { return }
                     Task { await bench.adapt(chapter: chapter, callLimit: Int64(callLimit) ?? 0) }
@@ -116,7 +141,8 @@ private struct NovelAdaptForm: View {
         if let storyboard = bench.coordinator.storyboard(for: chapterID) {
             return "分镜 \(storyboard.panelCount) 格,已渲染 \(storyboard.donePanelCount) 格"
         }
-        return "尚未改编"
+        if chapterID.isEmpty { return "先在上一页选一本有章节的书" }
+        return "尚未改编。文本模型负责分镜,生图模型负责画面。"
     }
 
     private var textSection: some View {

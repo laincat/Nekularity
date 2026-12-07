@@ -18,6 +18,9 @@ enum Design {
     static let smallRadius: CGFloat = 10
     static let sectionTitle = Font.system(.title2, design: .serif, weight: .semibold)
     static let spacing: CGFloat = 12
+    /// Failure text. The system red rather than a fixed one: it has a dark-mode
+    /// variant and a higher-contrast variant, which a literal hex does not.
+    static let danger = Color(.systemRed)
 }
 
 /// Content uses a stable surface; navigation owns the system glass material.
@@ -254,6 +257,151 @@ struct StatValue: View {
             }
             Text(label).font(.caption2).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// What one screen is doing instead of showing its content.
+///
+/// Every page used to answer this question its own way: a bare spinner here, a
+/// red sentence there, a blank list that read as "the source has nothing". One
+/// panel keeps the vocabulary stable, and the symbol is what tells a reader
+/// apart from a network failure.
+enum ScreenState: Equatable {
+    case loading
+    case empty
+    case error
+    case offline
+
+    var symbol: String {
+        switch self {
+        case .loading: return "hourglass"
+        case .empty: return "tray"
+        case .error: return "exclamationmark.triangle"
+        case .offline: return "wifi.slash"
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .loading: return "loading"
+        case .empty: return "empty"
+        case .error: return "error"
+        case .offline: return "offline"
+        }
+    }
+
+    /// A failed call is not always the source's fault. A dropped connection, a
+    /// DNS failure and a timeout all mean "this device has no route", and a
+    /// reader needs to know that the source is not the thing to blame.
+    static func of(_ message: String) -> ScreenState {
+        let lowered = message.lowercased()
+        let offlineMarkers = ["offline", "network connection", "not connected", "no internet",
+                              "网络", "未连接", "连接失败", "timeout", "timed out", "超时",
+                              "cannot find host", "cannot connect"]
+        return offlineMarkers.contains { lowered.contains($0) } ? .offline : .error
+    }
+}
+
+/// One action offered beside a state.
+struct StateAction: Identifiable {
+    let id = UUID()
+    let title: String
+    let run: () -> Void
+}
+
+/// The whole of what a screen shows while it has nothing to show.
+struct StatePanel: View {
+    let state: ScreenState
+    let title: String
+    var message: String?
+    var actions: [StateAction] = []
+    var identifier: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if state == .loading {
+                ProgressView()
+                    .accessibilityLabel(title)
+            } else {
+                Image(systemName: state.symbol)
+                    .font(typeSize.isAccessibilitySize ? .largeTitle : .title)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            Text(title)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            if let message, !message.isEmpty {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+            }
+            if !actions.isEmpty {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+                layout {
+                    ForEach(actions) { action in
+                        Button(action.title, action: action.run)
+                            .buttonStyle(.bordered)
+                            .frame(minHeight: 44)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: 420)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(identifier ?? "state.\(state.name)")
+    }
+}
+
+/// A placeholder that reserves the artwork's box, so a list does not jump when
+/// the real covers and posters arrive.
+struct SkeletonTile: View {
+    var width: CGFloat = 104
+    var height: CGFloat = 144
+    var radius: CGFloat = Design.smallRadius
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lit = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(.secondary.opacity(lit ? 0.22 : 0.12))
+            .frame(width: width, height: height)
+            .animation(reduceMotion ? nil
+                       : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                       value: lit)
+            .onAppear { lit = true }
+            .accessibilityHidden(true)
+    }
+}
+
+/// The text lines under a skeleton tile, at the widths a caption would take.
+struct SkeletonLines: View {
+    var width: CGFloat = 104
+    var lines: Int = 2
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(0..<max(1, lines), id: \.self) { index in
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(.secondary.opacity(index == 0 ? 0.18 : 0.12))
+                    .frame(width: index == 0 ? width : width * 0.6, height: 9)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+extension Array where Element == StateAction {
+    /// Keeps the panel's call sites short: one button is the common case.
+    static func one(_ title: String, _ run: @escaping () -> Void) -> [StateAction] {
+        [StateAction(title: title, run: run)]
     }
 }
 
