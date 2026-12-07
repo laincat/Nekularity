@@ -23,7 +23,8 @@ open Nekularity.xcodeproj
 
 - [应用与供应商](docs/APP-GUIDE.md)
 - [开发指南](docs/DEVELOPMENT.md)
-- [真机验证](docs/HANDOFF.md)
+- [真机验收清单](docs/DEVICE-ACCEPTANCE.md)
+- [外部条件交接](docs/HANDOFF.md)
 - [验证状态](docs/STATUS.md)
 
 ## 许可证
