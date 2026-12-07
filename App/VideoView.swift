@@ -167,6 +167,7 @@ struct VideoView: View {
                 ForEach(Mode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
+            .frame(maxWidth: 480)
             .padding(.horizontal)
             .padding(.bottom, 6)
             .accessibilityIdentifier("video.mode")
@@ -251,18 +252,23 @@ struct VideoView: View {
                               cover: nil, play: VideoPlay(url: url.absoluteString, format: "mp4"),
                               start: item.position, local: item)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(item.title).font(prominent ? .headline : .body)
-                if item.seconds > 0 {
-                    ProgressView(value: item.progress)
-                    HStack {
-                        Text(PlaybackProgress.clock(item.position)).font(.caption.monospacedDigit())
-                        Spacer()
-                        Text(PlaybackProgress.clock(item.seconds)).font(.caption.monospacedDigit())
+            HStack(alignment: .top, spacing: 12) {
+                DiscoverArtwork(comicSource: nil, cover: nil, symbol: "film", localFile: media.url(for: item))
+                    .frame(width: 92, height: 60)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.title).font(prominent ? Design.sectionTitle : .headline)
+                    if item.seconds > 0 {
+                        ProgressView(value: item.progress)
+                        HStack {
+                            Text(PlaybackProgress.clock(item.position)).font(.caption.monospacedDigit())
+                            Spacer()
+                            Text(PlaybackProgress.clock(item.seconds)).font(.caption.monospacedDigit())
+                        }
+                        .foregroundStyle(.secondary)
+                    } else {
+                        Text("未看").font(.caption).foregroundStyle(.secondary)
                     }
-                    .foregroundStyle(.secondary)
-                } else {
-                    Text("未看").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -313,32 +319,51 @@ struct VideoView: View {
     @ViewBuilder
     private var results: some View {
         if let failure = model.failure {
-            ContentUnavailableView {
-                Label("搜索失败", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(failure)
-            } actions: {
-                Button("重试") {
-                    Task { await model.search(core: library.core, reset: model.next == nil, retry: true) }
-                }
-            }
+            let offline = ScreenState.of(failure) == .offline
+            StatePanel(state: offline ? .offline : .error,
+                       title: offline ? "这台设备现在没有网络" : "搜索失败",
+                       message: offline ? "视频需要网络。本机视频在「本机」里。" : failure,
+                       actions: .one("重试") {
+                           Task { await model.search(core: library.core, reset: model.next == nil, retry: true) }
+                       },
+                       identifier: "video.searchError")
         } else if model.items.isEmpty {
-            if model.loading { ProgressView() } else {
-                ContentUnavailableView(model.submitted == nil ? "搜索该来源" : "没有找到影片", systemImage: "magnifyingglass",
-                                       description: Text(model.submitted == nil ? "输入关键词后搜索。" : "请换个关键词或来源。"))
+            if model.loading {
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        ForEach(0..<5, id: \.self) { _ in
+                            HStack(alignment: .top, spacing: 12) {
+                                SkeletonTile(width: 88, height: 116, radius: 6)
+                                SkeletonLines(width: 180, lines: 3)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                    .padding()
+                }
+                .accessibilityIdentifier("video.searchLoading")
+            } else {
+                StatePanel(state: .empty,
+                           title: model.submitted == nil ? "搜索该来源" : "没有找到影片",
+                           message: model.submitted == nil ? "输入关键词后搜索。" : "换一个关键词或来源试试。",
+                           identifier: "video.searchEmpty")
             }
         } else {
             List {
                 ForEach(model.items) { item in
                     NavigationLink {
-                        VideoDetailView(route: VideoRoute(key: model.sourceKey, id: item.id, title: item.title))
+                        VideoDetailView(route: VideoRoute(key: model.sourceKey, id: item.id, title: item.title),
+                                        listingCover: item.cover)
                     } label: {
                         HStack(alignment: .top, spacing: 12) {
-                            if let cover = item.cover, let url = URL(string: cover) {
-                                SourceImage(key: .init(source: model.sourceKey, url: url.absoluteString, isThumbnail: true), maxPixel: 200)
-                                    .frame(width: 64, height: 88)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                            }
+                            // The poster box stays even when the provider has no
+                            // artwork: a list of text-only rows loses the shape
+                            // that makes a video list scan-able.
+                            DiscoverArtwork(comicSource: nil, cover: item.cover,
+                                            symbol: "film", videoSource: model.sourceKey)
+                                .frame(width: 88, height: 116)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.title).font(.headline)
                                 if let subtitle = item.subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
@@ -361,6 +386,7 @@ struct VideoView: View {
 struct VideoDetailView: View {
     let route: VideoRoute
     var resume: ShelfHistory? = nil
+    var listingCover: String? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(SourceLibrary.self) private var library
     @Environment(ShelfStore.self) private var shelf
@@ -399,9 +425,9 @@ struct VideoDetailView: View {
                 let savedEpisode = savedLine?.episodes.first { $0.id == saved?.episodeID }
                 List {
                     Section {
-                        MediaDetailHeader(source: route.key, cover: details.cover,
+                        MediaDetailHeader(source: route.key, cover: poster(for: details),
                                           title: details.title.isEmpty ? route.title : details.title,
-                                          titleFont: .system(.title, weight: .black)) {
+                                          titleFont: .system(.title, weight: .black), isVideo: true) {
                             if let tags = details.tags, !tags.isEmpty {
                                 Text(tags.joined(separator: " · ")).font(.caption)
                             }
@@ -455,7 +481,13 @@ struct VideoDetailView: View {
                             if line.episodes.isEmpty { Text("该线路暂无剧集。").foregroundStyle(.secondary) }
                             if opening { ProgressView("正在获取播放地址…") }
                             if let playFailure, let failedEpisode, line.episodes.contains(failedEpisode) {
-                                Text(playFailure).accessibilityIdentifier("video.failure")
+                                Label {
+                                    Text(playFailure).textSelection(.enabled)
+                                        .accessibilityIdentifier("video.failure")
+                                } icon: {
+                                    Image(systemName: "exclamationmark.triangle")
+                                        .foregroundStyle(Design.danger)
+                                }
                                 Button("重试") { Task { await open(details: details, line: line, episode: failedEpisode, restart: retryFromStart) } }
                             }
                             ForEach(line.episodes) { episode in
@@ -476,9 +508,27 @@ struct VideoDetailView: View {
                     }
                 }
             } else {
-                ProgressView()
+                // Keep the masthead's shape while the provider answers, so the
+                // page does not jump from one line of spinner to a full detail.
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .top, spacing: 16) {
+                        SkeletonTile(width: 118, height: 158, radius: 8)
+                        VStack(alignment: .leading, spacing: 8) {
+                            SkeletonLines(width: 200, lines: 3)
+                            SkeletonLines(width: 140, lines: 2)
+                        }
+                    }
+                    ForEach(0..<5, id: \.self) { _ in
+                        SkeletonLines(width: 300, lines: 1)
+                    }
+                    Spacer()
+                }
+                .padding()
+                .accessibilityLabel("正在加载影片详情")
+                .accessibilityIdentifier("video.detailLoading")
             }
         }
+        .themedPage()
         .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: enabled) {
@@ -538,6 +588,11 @@ struct VideoDetailView: View {
         }
     }
 
+    private func poster(for details: VideoDetails) -> String? {
+        [details.cover, listingCover, shelf.entry(source: route.key, id: details.id)?.cover]
+            .compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     private func open(details: VideoDetails, line: VideoDetails.Line,
                       episode: VideoDetails.Line.Episode, restart: Bool = false) async {
         guard enabled, !opening else { return }
@@ -559,7 +614,7 @@ struct VideoDetailView: View {
                                   start: restart ? 0 : shelf.playbackStart(provider: route.key, videoID: details.id,
                                                                           lineID: line.id, episodeID: episode.id) ?? 0,
                                   lineID: line.id, episodeID: episode.id,
-                                  cover: details.cover, play: play)
+                                  cover: poster(for: details), play: play)
         } catch {
             playFailure = CoreError.readable(error.localizedDescription)
         }

@@ -12,6 +12,7 @@ struct CalendarView: View {
     @Environment(ShelfStore.self) private var shelf
     @Environment(MetadataStore.self) private var metadata
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var month = Date()
     @State private var selected = Date()
 
@@ -45,7 +46,8 @@ struct CalendarView: View {
             }
 
             Section {
-                HStack(spacing: 22) {
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 22))
+                layout {
                     StatValue(value: "\(ActivityCalendar.streak(history, endingOn: Date()))",
                               unit: "天", label: "连续")
                     StatValue(value: "\(counts.values.reduce(0, +))", unit: "条", label: "总记录")
@@ -105,6 +107,7 @@ struct CalendarView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle("阅读日历")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -121,7 +124,8 @@ struct CalendarView: View {
             Button {
                 shift(-1)
             } label: {
-                Image(systemName: "chevron.left")
+                Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("上个月")
             }
             .buttonStyle(.plain)
             Spacer()
@@ -131,7 +135,8 @@ struct CalendarView: View {
             Button {
                 shift(1)
             } label: {
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("下个月")
             }
             .buttonStyle(.plain)
         }
@@ -177,6 +182,8 @@ struct CalendarView: View {
                         in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityLabel(Text(day, format: .dateTime.month().day().weekday(.wide)))
         .accessibilityIdentifier("calendar.day.\(ActivityCalendar.key(day))")
         .accessibilityValue(count == 0 ? "无记录" : "\(count) 条")
     }

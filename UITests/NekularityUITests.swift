@@ -1173,6 +1173,23 @@ final class NekularityUITests: XCTestCase {
             XCTAssertGreaterThan(second, first,
                                  "the picture did not advance: \(first)s then \(second)s")
         }
+
+        let seek = app.sliders["video.seek"]
+        XCTAssertTrue(seek.waitForExistence(timeout: 10))
+        XCTAssertEqual(seek.label, "播放进度")
+        let transport = app.buttons["video.playPause"]
+        transport.tap()
+        let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "播放"), object: transport)
+        XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 10), .completed)
+        let length = try XCTUnwrap(seconds(duration.label))
+        seek.adjust(toNormalizedSliderPosition: 0.7)
+        let seekDeadline = Date().addingTimeInterval(10)
+        while Date() < seekDeadline {
+            if let actual = seconds(duration.value as? String ?? ""),
+               abs(Double(actual) - Double(length) * 0.7) <= 2 { return }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        XCTFail("player clock did not reach the scrubbed position: \(String(describing: duration.value))")
     }
 
     /// Opens one of the loopback probe videos and its only episode.
@@ -1375,7 +1392,12 @@ final class NekularityUITests: XCTestCase {
         )).firstMatch
         require(resume)
         XCTAssertTrue(resume.isEnabled)
+        require(app.images["潮汐来信封面"])
         capture("detail", on: "潮汐来信")
+        tab(app, "发现")
+        require(reading)
+        XCTAssertTrue(reading.label.contains("第 3 页"), reading.label)
+        XCTAssertTrue(watching.label.contains("0:12"), watching.label)
     }
 
     func testDiscoverSectionOrderAndEmptyProfile() throws {
@@ -1653,7 +1675,7 @@ final class NekularityUITests: XCTestCase {
             print("HLS diagnostic: the player showed no diagnostic element")
         }
 
-        let cue = app.descendants(matching: .any)
+        let cue = app.staticTexts
             .matching(NSPredicate(format: "label CONTAINS %@", "Subtitle rendering proof")).firstMatch
         if !cue.waitForExistence(timeout: 20) {
             // Say what was on screen instead: the cue missing from the
@@ -1670,6 +1692,9 @@ final class NekularityUITests: XCTestCase {
         }
         XCTAssertTrue(cue.exists,
                       "English was chosen but its cue was never drawn; vtt requests: \(server.subtitleFilesRequested())")
+        let seek = element(app, "video.seek")
+        XCTAssertTrue(seek.exists)
+        XCTAssertLessThanOrEqual(cue.frame.maxY, seek.frame.minY, "the caption overlaps playback controls")
         print("HLS subtitle requests: \(server.subtitleFilesRequested())")
 
         showTransport()
@@ -2039,6 +2064,11 @@ final class NekularityUITests: XCTestCase {
             throw XCTSkip("the source did not answer search")
         }
         card.tap()
+        let readingAction = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH '开始阅读' OR label BEGINSWITH '继续阅读'"
+        )).firstMatch
+        XCTAssertTrue(readingAction.waitForExistence(timeout: 30))
+        let originalPosition = readingAction.label
 
         let chapter = firstElement(app, containing: "Chapter 1")
         XCTAssertTrue(scrollToExist(app, chapter), "the detail page lists no chapter")
@@ -2049,6 +2079,19 @@ final class NekularityUITests: XCTestCase {
             throw XCTSkip("no download action on a chapter row")
         }
         keep.tap()
+        let queued = app.alerts.buttons["好"]
+        XCTAssertTrue(queued.waitForExistence(timeout: 15))
+        queued.tap()
+        XCTAssertFalse(app.images["Probe Comic封面"].exists)
+        let preview = app.images["预览第 1 页"]
+        for _ in 0..<8 {
+            if preview.waitForExistence(timeout: 2) { break }
+            app.swipeDown()
+        }
+        XCTAssertTrue(preview.waitForExistence(timeout: 15), "the downloaded page did not decode in the coverless detail")
+        app.swipeDown()
+        XCTAssertTrue(readingAction.waitForExistence(timeout: 10))
+        XCTAssertEqual(readingAction.label, originalPosition)
 
         // The downloads screen lives under 我的 now, next to the calendar.
         tab(app, "我的")

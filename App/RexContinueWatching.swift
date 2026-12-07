@@ -80,11 +80,15 @@ struct RexContinueWatching: View {
     private func label(_ entry: ShelfHistory, unavailable: Bool = false) -> some View {
         let provider = library.sources.first { $0.isVideo && $0.key == entry.source }
         let clock = PlaybackProgress.clock(Double(entry.seconds ?? 0))
+        let isLocal = entry.serverID == nil && entry.lineID == nil && entry.episodeID == nil
+            && ["本地", "本机"].contains(entry.source)
+        let file = isLocal ? media.items.first(where: { $0.id == entry.id }).map { media.url(for: $0) } : nil
         return ResumeCard(style: featured ? .video : .compact, title: entry.title, sourceName: provider?.name ?? entry.source,
                           comicSource: nil, cover: entry.cover, symbol: "film",
                           position: [entry.chapter, clock].compactMap { $0 }.joined(separator: " · "),
                           percent: entry.videoPercent, action: unavailable ? "来源不可用" : "继续播放",
-                          actionSymbol: unavailable ? "exclamationmark.circle" : "play.fill")
+                          actionSymbol: unavailable ? "exclamationmark.circle" : "play.fill", localFile: file,
+                          videoSource: entry.serverID == nil && !isLocal ? provider?.key : nil)
     }
 
     private func openLocal(_ entry: ShelfHistory) {

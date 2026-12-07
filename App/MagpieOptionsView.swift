@@ -24,7 +24,7 @@ struct MagpieOptionsView: View {
                     Section { ProgressView("正在读取插件开关…") }
                 }
                 if let error {
-                    Section { Text(error).foregroundStyle(.red) }
+                    Section { Text(error).foregroundStyle(Design.danger) }
                 }
                 if !rows.isEmpty {
                     Section {
@@ -50,6 +50,7 @@ struct MagpieOptionsView: View {
                     Section { Text("这个插件没有声明开关。").foregroundStyle(.secondary) }
                 }
             }
+            .themedPage()
             .navigationTitle("\(providerName) 开关")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

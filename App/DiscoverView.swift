@@ -21,6 +21,8 @@ struct DiscoverView: View {
     @Environment(LocalComicStore.self) private var local
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editing = false
     /// Which card the size dialog is for, and whether it is up.
     @State private var sizeTarget: HomeBlock?
@@ -52,18 +54,23 @@ struct DiscoverView: View {
                         let hasReading = reading != nil && (!novels.progress.isEmpty || shelf.history.contains { !$0.isVideo })
                         let hasWatching = watching != nil && shelf.history.contains { $0.resumeSeconds != nil }
                         let hasFeatured = library.sources.contains { $0.enabled && ($0.isComic || $0.isNovel) }
-                        if let reading, hasReading {
-                            resumeSection(reading, identifier: "discover.continueReading") { RexContinueReading(featured: true) }
-                        }
-                        if let watching, hasWatching {
-                            resumeSection(watching, identifier: "discover.continueWatching") { RexContinueWatching(featured: true) }
+                        let resumeLayout = gridWidth >= 840 && !dynamicTypeSize.isAccessibilitySize
+                            ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+                            : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+                        resumeLayout {
+                            if let reading, hasReading {
+                                resumeSection(reading, identifier: "discover.continueReading") { RexContinueReading(featured: true) }
+                            }
+                            if let watching, hasWatching {
+                                resumeSection(watching, identifier: "discover.continueWatching") { RexContinueWatching(featured: true) }
+                            }
                         }
                         if !hasFeatured || (!hasReading && !hasWatching && (reading != nil || watching != nil)) {
                             startCard(hasFeatured: hasFeatured, handle: hasReading || hasWatching ? nil : (reading ?? watching))
                         }
                         if hasFeatured {
                             HStack {
-                                Text("精选作品").font(.system(.title, design: .serif).bold())
+                                Text("精选作品").font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
                                     .accessibilityIdentifier("discover.featured")
                                 Spacer()
                                 libraryButton
@@ -185,6 +192,7 @@ struct DiscoverView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Image(systemName: "books.vertical.fill").font(.largeTitle).foregroundStyle(.tint)
+                    .accessibilityHidden(true)
                 Spacer()
                 if let handle { editHandle(handle) }
             }
@@ -193,7 +201,8 @@ struct DiscoverView: View {
                 .accessibilityIdentifier("discover.start")
             Text(hasFeatured ? "浏览精选作品。阅读或观看后，可以在这里继续。" : "连接漫画或小说源，浏览精选作品并保存阅读进度。")
                 .font(.subheadline).foregroundStyle(.secondary)
-            HStack(spacing: 16) {
+            let actions = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 16))
+            actions {
                 if hasFeatured {
                     Button { searching = true } label: { Label("搜索作品", systemImage: "magnifyingglass") }
                         .buttonStyle(.borderedProminent)
@@ -205,17 +214,15 @@ struct DiscoverView: View {
                 }
             }
         }
-        .padding(20)
-        .background(LinearGradient(colors: [.accentColor.opacity(0.20), .accentColor.opacity(0.04)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 22))
+        .glassCard(padding: 20)
     }
 
     private func resumeSection<Rows: View>(_ block: HomeBlock, identifier: String, @ViewBuilder rows: () -> Rows) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Image(systemName: block.symbol).foregroundStyle(.tint).accessibilityHidden(true)
-                Text(block.title).font(.title2.bold()).accessibilityIdentifier(identifier)
+                Text(block.title).font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier(identifier)
                 Spacer()
                 editHandle(block)
             }
@@ -259,7 +266,7 @@ struct DiscoverView: View {
                     Image(systemName: "line.3.horizontal")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
-                        .accessibilityLabel("拖动排序")
+                        .accessibilityHidden(true)
 
                     // Name both sizes explicitly. Keep the identifier on the control:
                     // a card-wide identifier used to overwrite the controls inside it.
@@ -299,23 +306,40 @@ struct DiscoverView: View {
     @ViewBuilder
     private func editHandle(_ block: HomeBlock) -> some View {
         let handle = Image(systemName: "line.3.horizontal")
-            .font(.caption2)
-            .foregroundStyle(.tertiary)
-            .frame(width: 28, height: 28)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.primary)
+            .frame(width: 30, height: 30)
+            .background { if reduceTransparency { Circle().fill(.background) } }
+            .glassEffect(reduceTransparency ? .identity : .regular, in: .circle)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
             .accessibilityLabel("拖动排序")
             .accessibilityIdentifier("board.handle.\(block.id)")
             .highPriorityGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in
                 guard !editing else { return }
                 editPulse += 1
-                withAnimation(.snappy) { editing = true }
+                withAnimation(reduceMotion ? nil : .snappy) { editing = true }
             })
         if editing {
+            let visible = layout.visible
+            let index = visible.firstIndex { $0.id == block.id }
             handle
+                .accessibilityActions {
+                    if let index, index > 0 {
+                        Button("前移") { layout.moveBlock(block.id, before: visible[index - 1].id) }
+                    }
+                    if let index, index + 1 < visible.count {
+                        Button("后移") {
+                            if index + 2 < visible.count { layout.moveBlock(block.id, before: visible[index + 2].id) }
+                            else { layout.moveBlockToEnd(block.id) }
+                        }
+                    }
+                }
                 .draggable(block.id)
                 .sensoryFeedback(.impact(weight: .medium), trigger: editPulse)
         } else {
             handle
+                .accessibilityAction { editing = true }
                 .sensoryFeedback(.impact(weight: .medium), trigger: editPulse)
         }
     }

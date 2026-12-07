@@ -34,13 +34,19 @@ struct ServicesView: View {
             }
             if let error = services.error {
                 Section {
-                    Text(error).font(.footnote).foregroundStyle(.red)
+                    Text(error).font(.footnote).foregroundStyle(Design.danger)
                 }
             }
             Section {
                 if services.records.isEmpty {
-                    ContentUnavailableView("还没有服务", systemImage: "shippingbox",
-                                           description: Text("服务包是一个 zip，装着 service.json 与它指向的代码。"))
+                    ContentUnavailableView {
+                        Label("还没有服务", systemImage: "shippingbox")
+                    } description: {
+                        Text("从包含 service.json 的 ZIP 文件安装服务。")
+                    } actions: {
+                        Button("导入服务包") { importing = true }
+                            .buttonStyle(.borderedProminent).disabled(services.installing)
+                    }
                 } else {
                     ForEach(services.records) { record in
                         row(record)
@@ -52,6 +58,7 @@ struct ServicesView: View {
                 Text("可在服务包的菜单里管理账号值与内置功能授权。")
             }
         }
+        .themedPage()
         .navigationTitle("服务")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

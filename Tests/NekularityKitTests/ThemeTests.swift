@@ -23,6 +23,7 @@ struct ThemeTests {
         try store.install(data: json)
         #expect(store.all.contains { $0.id == "mine" })
         #expect(store.active.id == "system", "installing must not change the choice")
+        #expect(store.appearance == .dark)
 
         let mine = store.all.first { $0.id == "mine" }!
         store.select(mine)
@@ -32,6 +33,7 @@ struct ThemeTests {
         // A new store over the same directory and defaults remembers both.
         let again = ThemeStore(directory: dir, defaults: defaults)
         #expect(again.active.id == "mine")
+        #expect(again.appearance == .system)
         #expect(again.all.contains { $0.id == "mine" })
 
         again.remove(mine)

@@ -34,6 +34,7 @@ struct ComicCommentsView: View {
     var body: some View {
         NavigationStack {
             content
+                .themedPage()
                 .navigationTitle("评论")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -96,11 +97,9 @@ struct ComicCommentsView: View {
                             .disabled(pending || maxPage == 0 || page >= maxPage)
                     }
                 }
-            } else if pending {
-                Section { HStack { Spacer(); ProgressView(); Spacer() } }
-            } else if support?.load != false {
+            } else if !pending, error == nil, support?.load != false {
                 Section {
-                    Text("这一页没有评论。").font(.footnote).foregroundStyle(.secondary)
+                    ContentUnavailableView("这一页没有评论。", systemImage: "bubble.left.and.bubble.right")
                 }
             }
         }

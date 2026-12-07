@@ -23,9 +23,10 @@ struct WebviewLoginView: View {
                 if let session {
                     WebViewBox(webView: session.webView)
                 } else {
-                    ProgressView()
+                    ProgressView("正在打开登录页…")
                 }
             }
+            .themedPage()
             .navigationTitle("登录 \(key)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -67,5 +68,8 @@ private struct WebViewBox: UIViewRepresentable {
     let webView: WKWebView
 
     func makeUIView(context: Context) -> WKWebView { webView }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        uiView.overrideUserInterfaceStyle = context.environment.colorScheme == .dark ? .dark : .light
+        uiView.underPageBackgroundColor = .systemBackground
+    }
 }

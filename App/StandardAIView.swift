@@ -11,6 +11,7 @@ import SwiftUI
 struct StandardAIView: View {
     @Environment(SourceLibrary.self) private var library
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var config = StandardAISettingsStore().load()
     @State private var apiKey = ""
     @State private var keyLoaded = false
@@ -128,8 +129,9 @@ struct StandardAIView: View {
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
-                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-                HStack {
+                if let error { Text(error).font(.footnote).foregroundStyle(Design.danger) }
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .bottom))
+                layout {
                     TextField("说点什么", text: $prompt, axis: .vertical)
                         .lineLimit(1...4)
                     if busy {
@@ -142,6 +144,7 @@ struct StandardAIView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle("标准接口")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: config) { settings.save(config) }

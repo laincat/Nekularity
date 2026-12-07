@@ -27,6 +27,7 @@ struct SettingsView: View {
     @Environment(ProfileStore.self) private var profiles
     @Environment(MetadataStore.self) private var metadata
     @Environment(BangumiStore.self) private var bangumi
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var tmdbKey = ""
     @State private var reminders = AiringReminders()
     @State private var remindersOn = false
@@ -56,7 +57,7 @@ struct SettingsView: View {
                 Section("设备与环境") {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("空间占用")
+                            Label("空间占用", systemImage: "internaldrive").font(.headline)
                             Spacer()
                             Text(Self.size(videoBytes + downloads.totalBytes)).foregroundStyle(.secondary)
                         }
@@ -69,17 +70,21 @@ struct SettingsView: View {
                             }
                             .clipShape(Capsule())
                         }
-                        .frame(height: 10)
-                        HStack(spacing: 14) {
+                        .frame(height: 7)
+                        .background(.quaternary, in: Capsule())
+                        .accessibilityHidden(true)
+                        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 14))
+                        layout {
                             legend("视频", color: .blue, value: Self.size(videoBytes))
                             legend("下载", color: .orange, value: Self.size(downloads.totalBytes))
                         }
-                        .font(.caption2)
+                        .font(.footnote)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 10)
+                    .accessibilityElement(children: .combine)
 
                     Button { showingProfiles = true } label: {
-                        LabeledContent("当前环境", value: profiles.active.name)
+                        CollectionRow(title: "当前环境", detail: profiles.active.name, symbol: "person.crop.circle")
                     }
                     .accessibilityIdentifier("settings.profiles")
                     if profiles.profiles.count > 1 {
@@ -91,9 +96,7 @@ struct SettingsView: View {
                     NavigationLink {
                         Form {
                             Section("小说") {
-                                Button {
-                                    novelLargeText.toggle()
-                                } label: {
+                                Button { novelLargeText.toggle() } label: {
                                     LabeledContent("放大正文", value: novelLargeText ? "开启" : "关闭")
                                         .contentShape(Rectangle())
                                 }
@@ -112,6 +115,7 @@ struct SettingsView: View {
                                 }
                             }
                         }
+                        .themedPage()
                         .navigationTitle("阅读偏好")
                     } label: {
                         LabeledContent("阅读偏好", value: readingSummary)
@@ -128,6 +132,12 @@ struct SettingsView: View {
                         Label("漫画源与视频源", systemImage: "puzzlepiece.extension")
                     }
                     .accessibilityIdentifier("settings.sources")
+                    NavigationLink {
+                        BackupView()
+                    } label: {
+                        Label("备份与恢复", systemImage: "externaldrive.badge.timemachine")
+                    }
+                    .accessibilityIdentifier("settings.backup")
                     LabeledContent("漫画源登录", value: "在源的设置里登录")
                         .foregroundStyle(.secondary)
                     NavigationLink {
@@ -294,6 +304,7 @@ struct SettingsView: View {
                                 .accessibilityIdentifier("settings.themeLinkInstall")
                         }
                     }
+                    .themedPage()
                     .navigationTitle("从链接安装主题")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {

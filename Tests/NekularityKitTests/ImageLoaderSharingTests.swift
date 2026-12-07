@@ -132,6 +132,25 @@ struct ImageLoaderSharingTests {
         #expect(SlowImageStub.bytesDelivered(host: host) < Self.png.count)
     }
 
+    @Test func offlinePreviewMissDoesNotFetchOrPoisonThePosterCache() async throws {
+        let host = "preview-cache.test"
+        let comic = key(host)
+        let video = ImageLoader.Key(videoPosterSource: comic.source, url: comic.url)
+        #expect(video.partition == "video:\(comic.source)")
+        #expect(comic.partition == "comic:\(comic.source)")
+        let images = try loader()
+        let missing = try? await images.image(video, maxPixel: 64, allowNetwork: false)
+        #expect(missing == nil)
+        #expect(SlowImageStub.starts(host: host) == 0)
+
+        SlowImageStub.serve(Self.png)
+        let poster = try await images.image(video, maxPixel: 64)
+        #expect(poster.image.width == 1)
+        let otherPartition = try? await images.image(comic, maxPixel: 64, allowNetwork: false)
+        #expect(otherPartition == nil)
+        #expect(SlowImageStub.starts(host: host) == 1)
+    }
+
     /// Two cells can show the same image; one going away must not abort the other.
     @Test func oneWaiterLeavingDoesNotStopTheOther() async throws {
         let host = "two-waiters.test"

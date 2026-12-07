@@ -129,10 +129,11 @@ struct MagpieSignInView: View {
 
                 if let message {
                     Section {
-                        Text(message).foregroundStyle(.red)
+                        Text(message).foregroundStyle(Design.danger)
                     }
                 }
             }
+            .themedPage()
             .navigationTitle("登录 \(providerName)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
