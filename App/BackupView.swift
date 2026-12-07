@@ -224,43 +224,43 @@ struct BackupView: View {
 
     // MARK: - Result
 
-    private func resultSection(_ outcome: Outcome) -> some View {
+    private func resultSection(_ restored: Outcome) -> some View {
         Section {
-            LabeledContent("安装的源", value: "\(outcome.result.sourcesInstalled) 个")
-            LabeledContent("阅读历史", value: "\(outcome.result.historyAdded) 条")
-            LabeledContent("收藏", value: "\(outcome.result.favouritesAdded) 部")
-            if outcome.result.foldersCreated > 0 {
-                LabeledContent("新建收藏夹", value: "\(outcome.result.foldersCreated) 个")
+            LabeledContent("安装的源", value: "\(restored.result.sourcesInstalled) 个")
+            LabeledContent("阅读历史", value: "\(restored.result.historyAdded) 条")
+            LabeledContent("收藏", value: "\(restored.result.favouritesAdded) 部")
+            if restored.result.foldersCreated > 0 {
+                LabeledContent("新建收藏夹", value: "\(restored.result.foldersCreated) 个")
             }
-            if outcome.result.searchesAdded > 0 {
-                LabeledContent("搜索记录", value: "\(outcome.result.searchesAdded) 条")
+            if restored.result.searchesAdded > 0 {
+                LabeledContent("搜索记录", value: "\(restored.result.searchesAdded) 条")
             }
-            if outcome.result.pagesAdded > 0 {
-                LabeledContent("收藏的页面", value: "\(outcome.result.pagesAdded) 页")
+            if restored.result.pagesAdded > 0 {
+                LabeledContent("收藏的页面", value: "\(restored.result.pagesAdded) 页")
             }
-            if outcome.result.pagesAlreadyKept > 0 {
-                LabeledContent("已经有的页面", value: "\(outcome.result.pagesAlreadyKept) 页")
+            if restored.result.pagesAlreadyKept > 0 {
+                LabeledContent("已经有的页面", value: "\(restored.result.pagesAlreadyKept) 页")
             }
-            if outcome.result.valuesRestored > 0 {
-                LabeledContent("源数据", value: "\(outcome.result.valuesRestored) 项")
+            if restored.result.valuesRestored > 0 {
+                LabeledContent("源数据", value: "\(restored.result.valuesRestored) 项")
             }
-            if outcome.result.cookiesAdded > 0 {
-                LabeledContent("登录状态", value: "\(outcome.result.cookiesAdded) 条")
+            if restored.result.cookiesAdded > 0 {
+                LabeledContent("登录状态", value: "\(restored.result.cookiesAdded) 条")
             }
-            if outcome.result.picturesSkipped > 0 || outcome.result.pagesSkipped > 0 {
-                Text("跳过 \(outcome.result.picturesSkipped) 部图片收藏、\(outcome.result.pagesSkipped) 页图片:源或页面已经对不上。")
+            if restored.result.picturesSkipped > 0 || restored.result.pagesSkipped > 0 {
+                Text("跳过 \(restored.result.picturesSkipped) 部图片收藏、\(restored.result.pagesSkipped) 页图片:源或页面已经对不上。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
 
             // The recovery half: a source that failed is a name and a reason,
             // not a count, and the plan is still in memory, so retrying is one
             // press instead of picking the file again.
-            if !outcome.result.sourcesFailed.isEmpty {
+            if !restored.result.sourcesFailed.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("这些源没有装上", systemImage: "exclamationmark.triangle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Design.danger)
-                    ForEach(outcome.result.sourcesFailed, id: \.self) { line in
+                    ForEach(restored.result.sourcesFailed, id: \.self) { line in
                         Text(line).font(.caption).textSelection(.enabled)
                     }
                 }
@@ -272,8 +272,8 @@ struct BackupView: View {
                 .disabled(phase == .applying)
                 .accessibilityIdentifier("backup.retryFailed")
             }
-            if outcome.result.pendingRows > 0 {
-                Text("还有 \(outcome.result.pendingRows) 条记录在等一个备份里没有的源。装好那个源之后,再导入一次同一个文件即可补上。")
+            if restored.result.pendingRows > 0 {
+                Text("还有 \(restored.result.pendingRows) 条记录在等一个备份里没有的源。装好那个源之后,再导入一次同一个文件即可补上。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Button {
