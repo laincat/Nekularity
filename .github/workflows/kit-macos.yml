@@ -52,6 +52,7 @@ jobs:
         run: sh scripts/fetch-core.sh
       - name: Build the kit for macOS
         run: |
+          set -o pipefail
           swift --version
           swift build 2>&1 | tee "$RUNNER_TEMP/swift-build.log"
       - name: Run the kit's tests on macOS
