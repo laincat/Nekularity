@@ -138,6 +138,7 @@ struct LibraryView: View {
     private enum Poster {
         case source(ImageLoader.Key)
         case file(URL)
+        case remote(String)
 
         static func cover(source: String, url: String?) -> Poster? {
             guard let url, !url.isEmpty else { return nil }
@@ -151,7 +152,14 @@ struct LibraryView: View {
     }
 
     private var videoPoster: Poster? {
-        shelf.history.lazy.filter(\.isVideo).compactMap { Poster.cover(source: $0.source, url: $0.cover) }.first ?? mediaPoster
+        for entry in shelf.history where entry.isVideo {
+            guard let cover = entry.cover, !cover.isEmpty else { continue }
+            if entry.serverID != nil { return .remote(cover) }
+            if videos.contains(where: { $0.key == entry.source && $0.enabled }) {
+                return .source(.init(videoPosterSource: entry.source, url: cover))
+            }
+        }
+        return mediaPoster
     }
 
     private var mediaPoster: Poster? {
@@ -181,6 +189,7 @@ struct LibraryView: View {
                     switch poster {
                     case .source(let key): SourceImage(key: key, maxPixel: 480)
                     case .file(let url): LibraryFilePoster(url: url)
+                    case .remote(let cover): DiscoverArtwork(comicSource: nil, cover: cover, symbol: symbol)
                     case nil: EmptyView()
                     }
                 }
@@ -200,7 +209,7 @@ struct LibraryView: View {
     }
 }
 
-private struct LibraryFilePoster: View {
+struct LibraryFilePoster: View {
     let url: URL
     @State private var image: UIImage?
 

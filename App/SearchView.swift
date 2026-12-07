@@ -610,15 +610,11 @@ struct ComicCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Color.secondary.opacity(0.15)
-                .aspectRatio(typeSize.isAccessibilitySize ? 2.2 : 0.72, contentMode: .fit)
-                .overlay {
-                    if let cover = comic.cover, !cover.isEmpty {
-                        SourceImage(key: .init(source: source, url: cover, isThumbnail: true), maxPixel: 400)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius, style: .continuous))
-                .accessibilityHidden(true)
+            if let cover = comic.cover, !cover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                DiscoverArtwork(comicSource: source, cover: cover, symbol: "book.closed")
+                    .aspectRatio(typeSize.isAccessibilitySize ? 2.2 : 0.72, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius, style: .continuous))
+            }
             Text(comic.title).font(.system(.headline, design: .serif)).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             if let sub = comic.subtitle, !sub.isEmpty {
                 Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1)

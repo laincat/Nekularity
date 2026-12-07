@@ -48,6 +48,8 @@ struct DiscoverArtwork: View {
     let comicSource: String?
     let cover: String?
     let symbol: String
+    var localFile: URL? = nil
+    var videoSource: String? = nil
 
     var body: some View {
         Rectangle().fill(.tint.opacity(0.14)).overlay {
@@ -55,12 +57,19 @@ struct DiscoverArtwork: View {
                 if let comicSource {
                     SourceImage(key: .init(source: comicSource, url: cover, isThumbnail: true),
                                 maxPixel: 400, failureSymbol: symbol)
+                } else if let videoSource {
+                    SourceImage(key: .init(videoPosterSource: videoSource, url: cover),
+                                maxPixel: 400, failureSymbol: symbol)
                 } else {
                     AsyncImage(url: URL(string: cover)) { phase in
                         if let image = phase.image { image.resizable().scaledToFill() }
                         else { fallback }
                     }
                 }
+            } else if let localFile {
+                fallback
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay { LibraryFilePoster(url: localFile) }
             } else {
                 fallback
             }
@@ -111,6 +120,8 @@ struct ResumeCard: View {
     let percent: Int?
     let action: String
     let actionSymbol: String
+    var localFile: URL? = nil
+    var videoSource: String? = nil
 
     var body: some View {
         switch style {
@@ -132,7 +143,7 @@ struct ResumeCard: View {
                 .frame(maxWidth: .infinity, minHeight: 164, alignment: .bottomLeading)
                 .foregroundStyle(.white)
                 .background {
-                    DiscoverArtwork(comicSource: nil, cover: cover, symbol: symbol)
+                    DiscoverArtwork(comicSource: nil, cover: cover, symbol: symbol, localFile: localFile, videoSource: videoSource)
                         .overlay(LinearGradient(colors: [.black.opacity(0.90), .black.opacity(0.70), .black.opacity(0.48)], startPoint: .bottomLeading, endPoint: .topTrailing))
                         .background(Color(white: 0.24))
                 }
@@ -162,7 +173,7 @@ struct ResumeCard: View {
 
     private var compactCard: some View {
         HStack(alignment: .top, spacing: 12) {
-            DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol)
+            DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile, videoSource: videoSource)
                 .frame(width: 68, height: 96)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 5) {
