@@ -68,8 +68,9 @@ struct DiagnosticsView: View {
     var body: some View {
         List {
             Section {
-                Text(report.failures == 0 ? "全部检查通过。" : "有 \(report.failures) 项需要看。")
-                    .font(.callout)
+                Label(report.failures == 0 ? "全部检查通过。" : "有 \(report.failures) 项需要看。",
+                      systemImage: report.failures == 0 ? "checkmark.circle" : "exclamationmark.triangle")
+                    .font(.headline)
                     .foregroundStyle(report.failures == 0 ? Color.secondary : Color.orange)
                 Button {
                     UIPasteboard.general.string = report.text()
@@ -98,6 +99,7 @@ struct DiagnosticsView: View {
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }
+        .themedPage()
         .navigationTitle("自检")
         .accessibilityIdentifier("diagnostics")
     }

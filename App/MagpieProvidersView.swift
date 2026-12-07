@@ -12,6 +12,7 @@ struct MagpieProvidersView: View {
     /// Shown from 漫画源 as a sheet rather than as a tab, so it needs a way out.
     var showsClose = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var rows: [MagpieProviderRow] = []
     @State private var picking = false
@@ -56,7 +57,7 @@ struct MagpieProvidersView: View {
                     ForEach(rows) { row in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(row.name)
+                                Text(row.name).font(.headline)
                                 Spacer()
                                 Text(row.signedIn ? "已登录" : "未登录")
                                     .font(.footnote)
@@ -67,7 +68,7 @@ struct MagpieProvidersView: View {
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
-                            HStack(spacing: 12) {
+                            LazyVGrid(columns: typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 82))], alignment: .leading, spacing: 8) {
                                 if row.hasSignIn {
                                     Button(row.signedIn ? "重新登录" : "登录") {
                                         signingIn = row
@@ -100,7 +101,6 @@ struct MagpieProvidersView: View {
                                     }
                                     .buttonStyle(.borderless)
                                 }
-                                Spacer()
                                 Button("卸载", role: .destructive) {
                                     perform { try accounts.remove(provider: row.provider) }
                                 }
@@ -125,6 +125,7 @@ struct MagpieProvidersView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .themedPage()
         .navigationTitle("AI 供应商")
         .toolbar {
             if showsClose {

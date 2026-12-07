@@ -74,7 +74,7 @@ struct ServiceAccountsView: View {
 
                 if let problem {
                     Section {
-                        Text(problem).font(.footnote).foregroundStyle(.red)
+                        Text(problem).font(.footnote).foregroundStyle(Design.danger)
                     }
                 }
                 if let notice {
@@ -83,6 +83,7 @@ struct ServiceAccountsView: View {
                     }
                 }
             }
+            .themedPage()
             .navigationTitle("账号值")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

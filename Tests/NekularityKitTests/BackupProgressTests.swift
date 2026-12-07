@@ -1,0 +1,49 @@
+import Foundation
+import Testing
+@testable import NekularityKit
+
+/// A backup import that takes minutes has to say what it is doing.
+///
+/// The importer used to be silent until the last row was written, which made a
+/// long restore indistinguishable from a stuck one. The callback is the only
+/// thing the screen has to draw a step from, so it has to name the source it is
+/// installing and then the merge stages that follow.
+@MainActor
+@Suite("Backup import progress")
+struct BackupProgressTests {
+    private let script = """
+    class Mini extends ComicSource {
+        name = "Mini"; key = "mini"; version = "1.0.0"
+        search = { load: async (keyword, options, page) => ({ comics: [], maxPage: 1 }) }
+    }
+    """
+
+    private func library(_ root: URL) throws -> SourceLibrary {
+        let jars = CookieJars(file: nil)
+        let transport = URLSessionTransport(cookies: jars, defaultUserAgent: "nk-test/1")
+        let host = CoreHost(store: try SourceStore(root: root), cookies: jars, transport: transport)
+        let core = try CoreClient(config: CoreConfig(appVersion: "1.0", locale: "zh_CN",
+                                                     defaultUserAgent: "nk-test/1"), host: host)
+        return SourceLibrary(core: core, fetch: { _ in Data() }, cookieJars: jars)
+    }
+
+    @Test func theImportNamesTheSourceItIsInstalling() async throws {
+        let root = URL(filePath: NSTemporaryDirectory()).appending(path: UUID().uuidString)
+        let lib = try library(root)
+        var plan = BackupPlan()
+        plan.sources = [BackupSource(key: "mini", script: script, data: nil)]
+        plan.history = [BackupHistory(sourceKey: "mini", id: "c1", title: "作品",
+                                      subtitle: nil, cover: nil, time: 0, ep: 0, page: 1)]
+        var stages: [String] = []
+
+        let result = await BackupImporter().apply(
+            plan, library: lib, shelf: ShelfStore(directory: root),
+            searches: SearchHistoryStore(directory: root),
+            progress: { stages.append($0) })
+
+        #expect(result.sourcesInstalled == 1)
+        #expect(result.historyAdded == 1)
+        #expect(stages.contains { $0.contains("mini") }, "the source being installed was never named: \(stages)")
+        #expect(stages.contains { $0.contains("阅读历史") }, "the merge stage was never announced: \(stages)")
+    }
+}

@@ -262,6 +262,8 @@ struct VideoPlayerView: View {
     @State private var attempt = 0
     @State private var danmaku: [DanmakuComment] = []
     @State private var showsDanmaku = true
+    @State private var scrubTime: Double?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var importingDanmaku = false
     @State private var danmakuNote: String?
 
@@ -282,12 +284,14 @@ struct VideoPlayerView: View {
                         }
                     }
                 } else if let engine = model.engine {
-                    AetherPlayerSurface(engine: engine)
-                        .ignoresSafeArea(edges: .bottom)
-                        .overlay { subtitleLayer }
-                        .overlay { nativeCaptionLayer }
-                        .overlay { danmakuLayer }
-                        .overlay(alignment: .bottom) { bottomBar(engine) }
+                    VStack(spacing: 8) {
+                        AetherPlayerSurface(engine: engine)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .overlay { danmakuLayer }
+                            .overlay { nativeCaptionLayer }
+                            .overlay(alignment: .bottom) { subtitleLayer }
+                        bottomBar(engine)
+                    }
                 } else {
                     ProgressView("正在打开…")
                 }
@@ -303,6 +307,7 @@ struct VideoPlayerView: View {
                             Image(systemName: model.pip.isActive
                                   ? "pip.exit" : "pip.enter")
                         }
+                        .accessibilityLabel(model.pip.isActive ? "退出画中画" : "进入画中画")
                         .accessibilityIdentifier("video.pip")
                     }
                 }
@@ -338,13 +343,14 @@ struct VideoPlayerView: View {
     }
 
     private func transport(_ engine: AetherEngine) -> some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 12) {
             Button {
                 engine.togglePlayPause()
             } label: {
                 Image(systemName: model.phase == "playing" ? "pause.fill" : "play.fill")
-                    .imageScale(.large)
+                    .imageScale(.large).frame(minWidth: 44, minHeight: 44)
             }
+            .accessibilityLabel(model.phase == "playing" ? "暂停" : "播放")
             .accessibilityIdentifier("video.playPause")
             speedMenu(engine)
             subtitleMenu(engine)
@@ -373,10 +379,7 @@ struct VideoPlayerView: View {
                     .accessibilityIdentifier("video.diagnostic")
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(.ultraThinMaterial, in: Capsule())
-        .padding(.bottom, 24)
+
     }
 
     /// The transport, with the skip-the-opening button on top of it when there is
@@ -394,7 +397,41 @@ struct VideoPlayerView: View {
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("video.skipIntro")
             }
-            transport(engine)
+            VStack(spacing: 4) {
+                if let duration = model.duration, duration > 0 {
+                    Slider(value: Binding(get: { scrubTime ?? min(duration, max(0, model.time)) },
+                                          set: { scrubTime = $0 }), in: 0...duration, onEditingChanged: { editing in
+                        if !editing, let target = scrubTime {
+                            scrubTime = nil
+                            Task { await engine.seek(to: target) }
+                        }
+                    })
+                    .accessibilityLabel("播放进度")
+                    .accessibilityValue(PlaybackProgress.clock(scrubTime ?? model.time))
+                    .accessibilityAdjustableAction { direction in
+                        let step: Double
+                        switch direction {
+                        case .increment: step = 10
+                        case .decrement: step = -10
+                        @unknown default: return
+                        }
+                        let target = min(duration, max(0, model.time + step))
+                        Task { await engine.seek(to: target) }
+                    }
+                    .accessibilityIdentifier("video.seek")
+                }
+                ViewThatFits(in: .horizontal) {
+                    transport(engine).fixedSize(horizontal: true, vertical: false)
+                    ScrollView(.horizontal) { transport(engine) }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .frame(maxWidth: 520)
+            .background {
+                if reduceTransparency { RoundedRectangle(cornerRadius: 18).fill(.background) }
+            }
+            .glassEffect(reduceTransparency ? .identity : .regular, in: .rect(cornerRadius: 18))
+            .padding(.horizontal, 12).padding(.bottom, 8)
         }
     }
 
@@ -420,6 +457,7 @@ struct VideoPlayerView: View {
         } label: {
             Image(systemName: danmaku.isEmpty ? "text.bubble" : "text.bubble.fill")
         }
+        .accessibilityLabel("弹幕与片头")
         .accessibilityIdentifier("video.danmaku")
         .accessibilityValue(danmaku.isEmpty ? "无弹幕" : "\(danmaku.count) 条")
     }
@@ -463,24 +501,18 @@ struct VideoPlayerView: View {
     private var subtitleLayer: some View {
         let lines = engineCueLines
         if !lines.isEmpty {
-            VStack {
-                Spacer()
-                VStack(spacing: 2) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.callout)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.white)
-                            // A caption over a bright frame needs its own ground; a
-                            // shadow alone disappears on a white sky.
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
-                    }
+            VStack(spacing: 2) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.callout)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(reduceTransparency ? 1 : 0.8), in: RoundedRectangle(cornerRadius: 4))
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 96)
             }
+            .padding(.horizontal, 16)
             .allowsHitTesting(false)
         }
     }
@@ -570,6 +602,7 @@ struct VideoPlayerView: View {
         } label: {
             Text(Self.speedLabel(model.rate)).font(.caption.monospacedDigit())
         }
+        .accessibilityLabel("播放速度")
         .accessibilityIdentifier("video.speed")
         .accessibilityValue(Self.speedLabel(model.rate))
     }
@@ -623,6 +656,7 @@ struct VideoPlayerView: View {
                 Image(systemName: model.activeSubtitleID == nil
                       ? "captions.bubble" : "captions.bubble.fill")
             }
+            .accessibilityLabel("字幕")
             .accessibilityIdentifier("video.subtitles")
         }
     }

@@ -1,12 +1,14 @@
 import NekularityKit
 import SwiftUI
+import UIKit
 
 /// Chapters kept on this device.
 ///
 /// This is a place to spend disk on purpose and to get it back: which chapters
 /// are here, how big they are, and a delete that actually deletes. Downloads are
 /// not a cache the system may evict, so they need a screen that says what they
-/// cost.
+/// cost. Each row shows a page of what it holds, because that is also what
+/// opening it will show — the archive keeps pages, not covers.
 struct DownloadsView: View {
     @Environment(DownloadStore.self) private var downloads
 
@@ -21,8 +23,9 @@ struct DownloadsView: View {
     var body: some View {
         Group {
             if downloads.chapters.isEmpty && downloads.failures.isEmpty {
-                ContentUnavailableView("还没有下载", systemImage: "arrow.down.circle",
-                                       description: Text("在漫画详情页长按章节即可下载，下载后没有网络也能看。"))
+                StatePanel(state: .empty, title: "还没有下载",
+                           message: "在漫画详情页的章节上长按即可下载。下载好的章节在这台设备上打开，不需要网络。",
+                           identifier: "downloads.empty")
             } else {
                 List {
                     if !downloads.failures.isEmpty {
@@ -40,8 +43,8 @@ struct DownloadsView: View {
                             }
                         }
                     }
-                    Section {
-                        ForEach(groups, id: \.id) { group in
+                    ForEach(groups, id: \.id) { group in
+                        Section {
                             ForEach(group.chapters) { chapter in
                                 // A downloaded chapter is readable with no network,
                                 // but until now the only way in was back through a
@@ -52,13 +55,29 @@ struct DownloadsView: View {
                                     row(chapter)
                                 }
                             }
+                        } header: {
+                            HStack(spacing: 8) {
+                                Text(group.comic)
+                                Spacer(minLength: 8)
+                                Text(Self.summary(group.chapters, bytes: group.chapters.reduce(Int64(0)) { $0 + downloads.bytes(in: $1) }))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                    } footer: {
-                        Text("共 \(downloads.chapters.count) 话，占用 \(Self.size(downloads.totalBytes))")
+                    }
+                    if !downloads.chapters.isEmpty {
+                        Section {
+                            LabeledContent("设备空间", value: Self.size(downloads.totalBytes))
+                                .font(.footnote)
+                            Label("这些章节不需要网络，飞行模式下也能打开。", systemImage: "wifi.slash")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
         }
+        .themedPage()
         .navigationTitle("下载")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -87,28 +106,35 @@ struct DownloadsView: View {
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("download.retry")
             }
-            Text(failure.message).font(.caption).foregroundStyle(.red)
+            Text(failure.message).font(.caption).foregroundStyle(Color(.systemRed))
+                .textSelection(.enabled)
         }
     }
 
     private func row(_ chapter: DownloadStore.Chapter) -> some View {
         let id = chapter.id
         let progress = downloads.progress[id]
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(chapter.comicTitle).font(.headline)
-            HStack {
-                Text(chapter.chapterTitle)
-                Spacer()
-                if let progress {
-                    if let failure = progress.failure {
-                        Text(failure).font(.caption).foregroundStyle(.red)
+        return HStack(alignment: .top, spacing: 12) {
+            DownloadThumb(chapter: chapter)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(chapter.chapterTitle).font(.system(.headline, design: .serif))
+                HStack(spacing: 6) {
+                    if let progress {
+                        if let failure = progress.failure {
+                            Text(failure).foregroundStyle(Color(.systemRed))
+                        } else {
+                            Text("正在下载 \(progress.done)/\(progress.total)")
+                        }
                     } else {
-                        Text("\(progress.done)/\(progress.total)").font(.caption).foregroundStyle(.secondary)
+                        Text("\(chapter.files.count) 页")
+                        Text("·")
+                        Text("已存 \(Self.size(downloads.bytes(in: chapter)))")
                     }
-                } else {
-                    Text("\(chapter.files.count) 页").font(.caption).foregroundStyle(.secondary)
                 }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
+            Spacer(minLength: 0)
         }
         .swipeActions {
             Button("删除", role: .destructive) {
@@ -118,6 +144,11 @@ struct DownloadsView: View {
         }
     }
 
+    /// "3 话 · 42 MB" for a comic's group header.
+    private static func summary(_ chapters: [DownloadStore.Chapter], bytes: Int64) -> String {
+        "\(chapters.count) 话 · \(size(bytes))"
+    }
+
     private static func size(_ bytes: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
@@ -125,10 +156,47 @@ struct DownloadsView: View {
     }
 }
 
+/// The first archived page of a chapter, sized for a row.
+///
+/// Read on the main screen of a list, so the decode happens off the body and is
+/// cached for the life of the row: a chapter page is a full-size photograph and
+/// decoding one per redraw would cost more than the row is worth.
+private struct DownloadThumb: View {
+    let chapter: DownloadStore.Chapter
+    @Environment(DownloadStore.self) private var downloads
+    @State private var image: UIImage?
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(.secondary.opacity(0.14))
+            .frame(width: 46, height: 64)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "photo").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .accessibilityHidden(true)
+            .task(id: chapter.id) {
+                guard image == nil, let data = downloads.firstPageData(of: chapter) else { return }
+                image = await Self.thumbnail(data)
+            }
+    }
+
+    private static func thumbnail(_ data: Data) async -> UIImage? {
+        guard let full = UIImage(data: data) else { return nil }
+        return await full.byPreparingThumbnail(ofSize: CGSize(width: 138, height: 192))
+    }
+}
+
 /// A downloaded chapter opened on its own.
 ///
 /// The route carries one chapter, so the reader's "next chapter" has nothing to
-/// go to — which is honest: the others are not on this device.
+/// go to — which is honest: the others are not on this device. It also carries
+/// the archived page list, so opening it never asks the source for pages it
+/// already has.
 private struct ReaderRouteView: View {
     let chapter: DownloadStore.Chapter
 
@@ -139,6 +207,7 @@ private struct ReaderRouteView: View {
                                      chapters: [ComicDetails.Chapter(id: chapter.chapterID,
                                                                      title: chapter.chapterTitle,
                                                                      group: nil)],
-                                     index: 0))
+                                     index: 0,
+                                     offlinePages: chapter.pages))
     }
 }

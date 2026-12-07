@@ -29,6 +29,7 @@ struct BangumiView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle("Bangumi")
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -264,6 +265,7 @@ struct BangumiDetailView: View {
                 Section { Text(note).font(.footnote).foregroundStyle(Color.secondary) }
             }
         }
+        .themedPage()
         .navigationTitle(subject?.title ?? "条目")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -273,9 +275,10 @@ struct BangumiDetailView: View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
                 Text(subject?.title ?? (loading ? "正在读取…" : "读不出来"))
-                    .font(.title3.bold())
+                    .font(Design.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
                 if let summary = subject?.summary, !summary.isEmpty {
-                    Text(summary).font(.footnote).foregroundStyle(Color.secondary).lineLimit(12)
+                    Text(summary).font(.body).textSelection(.enabled)
                 }
                 HStack(spacing: 12) {
                     if let score = subject?.score, score > 0 {
@@ -346,8 +349,10 @@ struct BangumiDetailView: View {
                         Task { await mark(episode) }
                     } label: {
                         Image(systemName: marking == episode.id ? "clock" : "checkmark.circle")
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("标为已看：\(episode.title.isEmpty ? String(episode.number ?? 0) : episode.title)")
                     .disabled(marking != nil)
                 }
             }

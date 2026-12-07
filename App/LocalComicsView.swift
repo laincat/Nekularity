@@ -31,7 +31,9 @@ struct LocalComicsView: View {
                     ContentUnavailableView {
                         Label("还没有本地漫画", systemImage: "folder.badge.plus")
                     } description: {
-                        Text("导入一个图片文件夹,或一个 .cbz / .zip 压缩包。")
+                        Text("导入一个图片文件夹，或一个 .cbz / .zip 压缩包。")
+                    } actions: {
+                        Button("选择文件") { importing = true }.buttonStyle(.borderedProminent).disabled(busy)
                     }
                 }
             } else {
@@ -54,6 +56,7 @@ struct LocalComicsView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle("本地漫画")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

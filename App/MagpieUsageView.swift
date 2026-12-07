@@ -22,7 +22,7 @@ struct MagpieUsageView: View {
                     Section { ProgressView("正在读取用量…") }
                 }
                 if let error {
-                    Section { Text(error).foregroundStyle(.red) }
+                    Section { Text(error).foregroundStyle(Design.danger) }
                 }
                 if let usage {
                     if !usage.plan.isEmpty || !usage.user.isEmpty {
@@ -63,6 +63,7 @@ struct MagpieUsageView: View {
                     Section { Text("这个插件没有报告用量。").foregroundStyle(.secondary) }
                 }
             }
+            .themedPage()
             .navigationTitle("\(providerName) 用量")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

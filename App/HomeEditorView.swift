@@ -22,6 +22,7 @@ struct SourcePickerView: View {
                     sourceList
                 }
             }
+            .themedPage()
             .navigationTitle(chosen?.name ?? "选择源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

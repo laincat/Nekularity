@@ -12,13 +12,12 @@ import SwiftUI
 struct SourceFavoritesView: View {
     let source: PluginRecord
     @Environment(SourceLibrary.self) private var library
-    @Environment(ThemeStore.self) private var themes
     @State private var model = FavoritesModel()
 
     var body: some View {
         Group {
-            if model.loading && model.page == nil {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            if model.loading && model.comics.isEmpty {
+                ProgressView("正在加载收藏…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error = model.error, model.comics.isEmpty {
                 ContentUnavailableView {
                     Label("加载失败", systemImage: "exclamationmark.triangle")
@@ -40,6 +39,7 @@ struct SourceFavoritesView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle("\(source.name) 的收藏")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: source.key) { await model.open(library.core, source: source.key) }
@@ -51,18 +51,13 @@ struct SourceFavoritesView: View {
             HStack(spacing: 6) {
                 ForEach(model.folderList, id: \.id) { folder in
                     let selected = model.folder == folder.id
-                    let chipFill = selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary)
-                    let chipText = selected ? themes.active.onAccent : Color.primary
                     Button {
                         Task { await model.selectFolder(library.core, folder: folder.id) }
                     } label: {
-                        Text(folder.name)
-                            .font(.callout)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(chipFill, in: Capsule())
-                            .foregroundStyle(chipText)
+                        CatalogFilterLabel(title: folder.name, selected: selected)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
             .padding(.horizontal).padding(.vertical, 8)

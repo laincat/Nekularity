@@ -271,11 +271,20 @@ final class ZZNovelTests: XCTestCase {
         discover.tap()
         reveal(row)
         XCTAssertTrue(row.label.contains("第 2 段"))
+        let homePosition = row.frame.midY
+        capture("resume-01-home-with-progress")
         row.tap()
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline && !showsSecond() { Thread.sleep(forTimeInterval: 0.2) }
         XCTAssertTrue(showsSecond(), "the reader reopened above the saved paragraph")
         XCTAssertTrue(second.label.hasPrefix("塔灯摇曳。"))
+        capture("resume-02-saved-paragraph")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(row.isHittable)
+        XCTAssertTrue(row.label.contains("第 2 段"))
+        XCTAssertEqual(row.frame.midY, homePosition, accuracy: 12, "return moved the continuation row")
+        capture("resume-03-return-to-home")
     }
 
     func testAdaptPausesResumesAndRendersToDisk() throws {

@@ -21,6 +21,7 @@ struct SearchView: View {
     private var scopeSelection: Binding<SearchModel.Scope> {
         Binding(get: { scope }, set: { allSourcesThisVisit = false; storedScope = $0 })
     }
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
     @Environment(SearchHistoryStore.self) private var searches
     @State private var model = SearchModel()
@@ -96,8 +97,8 @@ struct SearchView: View {
 
     private var categoryRoutes: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("按类别浏览").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0) {
+            Text("按类别浏览").font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 225), spacing: 12)], spacing: 12) {
                 if !sources.isEmpty {
                     NavigationLink {
                         List(sources) { source in
@@ -107,35 +108,24 @@ struct SearchView: View {
                         }
                         .navigationTitle("漫画分类").themedPage()
                     } label: { routeLabel("漫画分类", symbol: "square.grid.2x2", detail: "按漫画源浏览分类") }
-                    Divider()
                 }
                 NavigationLink { NovelView() } label: {
                     routeLabel("搜索小说", symbol: "text.book.closed", detail: "小说源与书架")
                 }
                 .accessibilityLabel("搜索小说")
-                Divider()
                 NavigationLink { VideoView(startsInSources: true) } label: {
                     routeLabel("搜索视频", symbol: "play.rectangle", detail: "在线视频源")
                 }
                 .accessibilityLabel("搜索视频")
             }
             .buttonStyle(.plain)
-            .glassCard(radius: Design.smallRadius, padding: 12)
+
         }
     }
 
     private func routeLabel(_ title: String, symbol: String, detail: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol).font(.title2).foregroundStyle(.tint).frame(minWidth: 32)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 10)
-        .contentShape(Rectangle())
+        CollectionRow(title: title, detail: detail, symbol: symbol)
+            .glassCard(padding: 12)
     }
 
     /// The failed sources by name, for the footer and for the empty state.
@@ -168,6 +158,8 @@ struct SearchView: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("清除关键词")
                 .accessibilityIdentifier("search.clear")
             }
         }
@@ -221,29 +213,48 @@ struct SearchView: View {
 
     @ViewBuilder private var results: some View {
         if let error = model.error, model.hits.isEmpty {
-            ContentUnavailableView {
-                Label("搜索失败", systemImage: "exclamationmark.triangle")
-            } description: { Text(error) } actions: { Button("重试") { Task { await search(model.keyword) } } }
+            let offline = ScreenState.of(error) == .offline
+            StatePanel(state: offline ? .offline : .error,
+                       title: offline ? "这台设备现在没有网络" : "搜索失败",
+                       message: offline ? "下载好的章节仍可阅读。连上网络后重试。" : error,
+                       actions: .one("重试") { Task { await search(model.keyword) } },
+                       identifier: "search.error")
         } else if model.hits.isEmpty {
-            if model.loading { ProgressView() }
-            else if model.searched {
+            if model.loading {
+                // The results keep their shape while the sources answer, so the
+                // screen does not flash an empty grid first.
+                ScrollView {
+                    LazyVGrid(columns: ComicCard.columns(for: typeSize), spacing: 16) {
+                        ForEach(0..<6, id: \.self) { _ in
+                            VStack(alignment: .leading, spacing: 6) {
+                                SkeletonTile(width: 128, height: 178)
+                                SkeletonLines(width: 110, lines: 2)
+                            }
+                        }
+                    }
+                    .padding()
+                }
+                .accessibilityIdentifier("search.loading")
+            } else if model.searched {
                 // A source that failed is not a source that found nothing. With an
                 // empty screen the generic "no results" reads as "the sites have
                 // nothing", so the ones that did not answer are named here — the
                 // desktop client makes the same distinction.
                 if model.failedSources.isEmpty {
-                    ContentUnavailableView.search(text: model.keyword)
+                    StatePanel(state: .empty, title: "没有找到「\(model.keyword)」",
+                               message: "换一个关键词,或把搜索范围改成全部源。",
+                               actions: .one("清空关键词") { query = "" },
+                               identifier: "search.empty")
                 } else {
-                    ContentUnavailableView {
-                        Label("没有结果", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("未能完成搜索的源：" + failedSourceNames)
-                    } actions: { Button("重试") { Task { await search(model.keyword) } } }
+                    StatePanel(state: .error, title: "没有结果",
+                               message: "未能完成搜索的源:" + failedSourceNames,
+                               actions: .one("重试") { Task { await search(model.keyword) } },
+                               identifier: "search.partial")
                 }
             }
         } else {
             ScrollView {
-                LazyVGrid(columns: ComicCard.columns, spacing: 16) {
+                LazyVGrid(columns: ComicCard.columns(for: typeSize), spacing: 16) {
                     ForEach(model.hits) { hit in
                         NavigationLink {
                             ComicDetailView(route: ComicRoute(source: hit.source, comic: hit.comic))
@@ -598,8 +609,11 @@ final class SearchModel {
 }
 
 struct ComicCard: View {
-    static var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: 110, maximum: 180), spacing: 12, alignment: .topLeading)]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    static func columns(for typeSize: DynamicTypeSize) -> [GridItem] {
+        if typeSize.isAccessibilitySize { return [GridItem(.flexible())] }
+        return [GridItem(.adaptive(minimum: 128, maximum: 210), spacing: 12, alignment: .topLeading)]
     }
 
     let source: String
@@ -615,20 +629,18 @@ struct ComicCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Color.secondary.opacity(0.15)
-                .aspectRatio(0.72, contentMode: .fit)
-                .overlay {
-                    if let cover = comic.cover, !cover.isEmpty {
-                        SourceImage(key: .init(source: source, url: cover, isThumbnail: true), maxPixel: 400)
-                    }
-                }
+            // A source may omit its cover. The box stays, with the source's
+            // symbol in it: an artwork-less card is still a card, and the grid
+            // keeps its rows aligned instead of collapsing three tiles into text.
+            DiscoverArtwork(comicSource: source, cover: comic.cover, symbol: "book.closed")
+                .aspectRatio(typeSize.isAccessibilitySize ? 2.2 : 0.72, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius, style: .continuous))
-            Text(comic.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+            Text(comic.title).font(.system(.headline, design: .serif)).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             if let sub = comic.subtitle, !sub.isEmpty {
                 Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             if showsSource {
-                Text(sourceLabel).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                Text(sourceLabel).font(.caption).foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .combine)

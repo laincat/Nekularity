@@ -10,6 +10,7 @@ struct MineView: View {
     @State private var showingProfiles = false
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var widthClass
     @State private var selected = Date()
 
     private var calendar: Calendar { Calendar.current }
@@ -19,28 +20,13 @@ struct MineView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     profileBar
-                    Text("活动时间线").font(.title2.bold())
-                        .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-                    weekStrip
-                    dayCard
-                    NavigationLink { CalendarView() } label: {
-                        HStack {
-                            Image(systemName: "calendar")
-                            Text("阅读日历").font(.subheadline.weight(.medium))
-                            Spacer()
-                            Text("\(shelf.history.count) 条记录").font(.caption).foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
+                    let layout = widthClass == .regular && !typeSize.isAccessibilitySize
+                        ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+                        : AnyLayout(VStackLayout(spacing: 20))
+                    layout {
+                        activity
+                        collections
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("mine.calendar")
-                    resumeSection("继续阅读") { RexContinueReading() }
-                    resumeSection("继续观看") { RexContinueWatching() }
-                    shelfLinks
-                    heatmap
-                    watchlist
                 }
                 .padding(16)
             }
@@ -53,9 +39,34 @@ struct MineView: View {
         }
     }
 
+    private var activity: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("活动时间线").font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
+            weekStrip
+            dayCard
+            NavigationLink { CalendarView() } label: {
+                CollectionRow(title: "阅读日历", detail: "\(shelf.history.count) 条记录", symbol: "calendar")
+                    .glassCard()
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("mine.calendar")
+            heatmap
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private var collections: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            resumeSection("继续阅读") { RexContinueReading() }
+            resumeSection("继续观看") { RexContinueWatching() }
+            shelfLinks
+            watchlist
+        }
+    }
+
     private func resumeSection<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text(title).font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
             rows()
         }
         .glassCard()
@@ -161,6 +172,9 @@ struct MineView: View {
     private var heatmap: some View {
         let counts = dayCounts()
         let peak = max(1, counts.values.max() ?? 1)
+        let today = calendar.startOfDay(for: Date())
+        let records = (0..<105).compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
+            .reduce(0) { $0 + (counts[key($1)] ?? 0) }
         return VStack(alignment: .leading, spacing: 8) {
             Text("阅读与观看").font(.headline)
             LazyHGrid(rows: Array(repeating: GridItem(.fixed(10), spacing: 3), count: 7), spacing: 3) {
@@ -175,6 +189,9 @@ struct MineView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 82)
+            .accessibilityHidden(true)
+            Text("最近十五周 · \(records) 条记录")
+                .font(.caption).foregroundStyle(.secondary)
         }
         .glassCard()
     }

@@ -82,6 +82,7 @@ struct ShelfView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
+                .accessibilityLabel("更多书架操作")
                 .accessibilityIdentifier("shelf.more")
             }
             if let error = shelf.lastError {
@@ -177,10 +178,13 @@ private struct HistoryRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Cover(url: entry.cover, source: entry.source, id: entry.id)
+            Cover(url: entry.cover, source: entry.source)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.title).lineLimit(1)
-                Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                Text(entry.title).font(.system(.headline, design: .serif))
+                Text(subtitle).font(.footnote).foregroundStyle(.secondary)
+                if let percent = entry.percent, percent > 0 {
+                    ProgressView(value: Double(min(percent, 100)), total: 100).accessibilityHidden(true)
+                }
             }
         }
     }
@@ -216,9 +220,9 @@ private struct ComicRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Cover(url: comic.cover, source: comic.source, id: comic.id)
+            Cover(url: comic.cover, source: comic.source)
             VStack(alignment: .leading, spacing: 2) {
-                Text(comic.title).lineLimit(1)
+                Text(comic.title).font(.system(.headline, design: .serif))
                 if let author = comic.author, !author.isEmpty {
                     Text(author).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -234,11 +238,12 @@ private struct KeptPageRow: View {
         HStack(spacing: 12) {
             SourceImage(key: ImageLoader.Key(source: page.source, url: page.url,
                                              comicID: page.comicID, chapterID: page.chapterID,
-                                             isThumbnail: true), maxPixel: 180)
-                .frame(width: 44, height: 60)
+                                             isThumbnail: false), maxPixel: 256)
+                .frame(width: 76, height: 100)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(page.comicTitle).lineLimit(1)
+                Text(page.comicTitle).font(.system(.headline, design: .serif))
                 Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
         }
@@ -259,12 +264,18 @@ private struct KeptPageRow: View {
 private struct Cover: View {
     let url: String?
     let source: String
-    let id: String
 
     var body: some View {
-        SourceImage(key: ImageLoader.Key(source: source, url: url ?? "", comicID: id, isThumbnail: true), maxPixel: 180)
-            .frame(width: 44, height: 60)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+        Group {
+            if let url, !url.isEmpty {
+                SourceImage(key: ImageLoader.Key(source: source, url: url, isThumbnail: true), maxPixel: 400)
+            } else {
+                Rectangle().fill(.tint.opacity(0.12)).overlay(Image(systemName: "book.closed").foregroundStyle(.tint))
+            }
+        }
+        .frame(width: 76, height: 100)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .accessibilityHidden(true)
     }
 }
 

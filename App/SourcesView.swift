@@ -11,20 +11,15 @@ struct SourcesView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(SourceLibrary.self) private var library
     @Environment(ShelfStore.self) private var shelf
-    @Environment(SearchHistoryStore.self) private var searches
     @State private var showAdd = false
-    @State private var pickingBackup = false
-    /// Restoring the old single jar's cookies is off unless asked for: they are
-    /// credentials, and the default import has always left them out.
-    @State private var restoreCookies = false
-    /// One notice at a time: a view shows one alert, so failures and the
-    /// import summary share it.
+    /// One notice at a time: a view shows one alert, so failures share it.
     @State private var notice: Notice?
-    /// The exported archive, waiting for the share sheet to take it.
-    @State private var exported: ExportFile?
+    @State private var showBackup = false
     @State private var showLogs = false
     @State private var showAI = false
     @State private var updatingAll = false
+    /// Which source the batch update is on, so a slow batch is not a frozen button.
+    @State private var updateStep: (done: Int, total: Int, name: String)?
     /// The last batch result, shown above the list until dismissed.
     @State private var lastUpdate: String?
 
@@ -39,6 +34,19 @@ struct SourcesView: View {
             // The batch result is shown where the sources are, not in an alert. A
             // report about a list belongs next to the list: it survives a dismiss,
             // it can be read twice, and it does not depend on the alert layer.
+            if let updateStep, updateStep.total > 0 {
+                Section("正在更新") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(value: Double(updateStep.done), total: Double(updateStep.total))
+                        Text(updateStep.name.isEmpty
+                             ? "完成更新"
+                             : "\(updateStep.done)/\(updateStep.total) · \(updateStep.name)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityIdentifier("sources.updateProgress")
+                }
+            }
             if let lastUpdate {
                 Section("更新结果") {
                     Text(lastUpdate)
@@ -48,13 +56,26 @@ struct SourcesView: View {
                 }
             }
             if !library.restoreFailures.isEmpty {
-                Section("未能恢复") {
+                Section {
                     ForEach(restoreFailures, id: \.key) { failure in
                         VStack(alignment: .leading) {
                             Text(failure.key).font(.headline)
                             Text(failure.value).font(.footnote).foregroundStyle(Color.secondary)
                         }
                     }
+                    // A failed restore is not a reason to reinstall everything by
+                    // hand: the fix is almost always one source's script, and the
+                    // add sheet is where that goes.
+                    Button {
+                        showAdd = true
+                    } label: {
+                        Label("重新添加这些源", systemImage: "plus.circle")
+                    }
+                    .accessibilityIdentifier("sources.restoreFix")
+                } header: {
+                    Text("未能恢复")
+                } footer: {
+                    Text("这几次源恢复没有成功,它们的书架记录还在。重新装回同一个源的脚本后,记录会接上。")
                 }
             }
             Section {
@@ -78,12 +99,19 @@ struct SourcesView: View {
                         }
                     }
                 }
-            } footer: {
                 if library.comicSources.isEmpty {
-                    Text("还没有漫画源。点右上角的 + 从订阅或链接添加。")
+                    StatePanel(state: .empty, title: "还没有漫画源",
+                               message: "从一个订阅地址或源链接开始。装好之后,搜索、书架和下载都从它取内容。",
+                               actions: .one("添加漫画源") { showAdd = true },
+                               identifier: "sources.empty")
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                 }
+            } header: {
+                Text("漫画源 · \(library.comicSources.count)")
             }
         }
+        .themedPage()
         .navigationTitle("漫画源")
         .toolbar {
             if showsClose {
@@ -104,15 +132,11 @@ struct SourcesView: View {
             }
             ToolbarItem(placement: .secondaryAction) {
                 Menu {
-                    Button { restoreCookies = false; pickingBackup = true } label: {
-                        Label("导入备份", systemImage: "square.and.arrow.down")
-                    }
-                    Button { restoreCookies = true; pickingBackup = true } label: {
-                        Label("导入备份并恢复登录状态", systemImage: "key")
-                    }
-                    Divider()
-                    Button { Task { await exportBackup() } } label: {
-                        Label("导出备份", systemImage: "square.and.arrow.up")
+                    // Import and export moved to their own page: a menu cannot
+                    // show what a backup holds before writing it, progress while
+                    // it writes, or the sources it could not install.
+                    Button { showBackup = true } label: {
+                        Label("备份与恢复", systemImage: "externaldrive.badge.timemachine")
                     }
                     Button { showLogs = true } label: {
                         Label("源日志", systemImage: "text.alignleft")
@@ -128,21 +152,10 @@ struct SourcesView: View {
             }
         }
         .sheet(isPresented: $showAdd) { AddSourceView() }
-        .fileImporter(isPresented: $pickingBackup, allowedContentTypes: [.data]) { result in
-            switch result {
-            case .success(let url): Task { await importBackup(url) }
-            case .failure(let failure):
-                notice = Notice(title: "导入失败", text: failure.localizedDescription)
-            }
-        }
+        .sheet(isPresented: $showBackup) { NavigationStack { BackupView() } }
         .sheet(isPresented: $showLogs) { SourceLogView() }
         .sheet(isPresented: $showAI) {
             MagpieProvidersView(accounts: magpie, showsClose: true)
-        }
-        .sheet(item: $exported) { file in
-            // The share sheet saves it to Files, mails it, or anything else
-            // the user has: an export is a document, not a private format.
-            ShareSheet(url: file.url)
         }
         .alert(notice?.title ?? "", isPresented: Binding(
             get: { notice != nil },
@@ -153,66 +166,6 @@ struct SourcesView: View {
         .refreshable { await library.refresh() }
     }
 
-    /// Reads a `.venera` file through Core and lands what it holds here.
-    /// The file has to be copied out of its security scope first: Core opens
-    /// a path, and a document picker URL is only readable inside the scope.
-    private func importBackup(_ url: URL) async {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let tmp = FileManager.default.temporaryDirectory
-            .appending(path: "nekularity-\(UUID().uuidString).venera")
-        do {
-            try? FileManager.default.removeItem(at: tmp)
-            try FileManager.default.copyItem(at: url, to: tmp)
-            defer { try? FileManager.default.removeItem(at: tmp) }
-
-            let plan = try await library.core.planBackup(
-                path: tmp.path,
-                tempDir: tmp.deletingLastPathComponent().path,
-                knownKeys: library.sources.map(\.key),
-                includeCookies: restoreCookies)
-            // Only hand the jars over when the user chose cookies: an import that
-            // silently wrote credentials would be worse than one that skipped them.
-            let result = await BackupImporter().apply(
-                plan, library: library, shelf: shelf, searches: searches,
-                jars: restoreCookies ? library.cookieJars : nil)
-            var parts = [
-                "源 \(result.sourcesInstalled) 个",
-                "历史 \(result.historyAdded) 条",
-                "收藏 \(result.favouritesAdded) 部",
-                "搜索 \(result.searchesAdded) 条",
-            ]
-            if result.valuesRestored > 0 {
-                parts.append("源数据 \(result.valuesRestored) 项")
-            }
-            if result.pagesAdded > 0 {
-                parts.append("图片 \(result.pagesAdded) 张")
-            }
-            if result.pagesAlreadyKept > 0 {
-                parts.append("图片已在书架 \(result.pagesAlreadyKept) 页")
-            }
-            if result.picturesSkipped > 0 || result.pagesSkipped > 0 {
-                var line = "图片收藏跳过 \(result.picturesSkipped) 部"
-                if result.pagesSkipped > 0 {
-                    line += "、\(result.pagesSkipped) 页"
-                }
-                parts.append(line)
-            }
-            if result.cookiesAdded > 0 {
-                parts.append("登录状态 \(result.cookiesAdded) 条")
-            }
-            if result.pendingRows > 0 {
-                parts.append("\(result.pendingRows) 条待装源后再导")
-            }
-            if !result.sourcesFailed.isEmpty {
-                parts.append("源失败 " + result.sourcesFailed.joined(separator: "、"))
-            }
-            notice = Notice(title: "导入结果", text: parts.joined(separator: ","))
-        } catch {
-            notice = Notice(title: "导入失败", text: error.localizedDescription)
-        }
-    }
-
     /// Runs the batch update and says what happened.
     ///
     /// The result used to be discarded: the sources updated and the screen showed
@@ -221,8 +174,14 @@ struct SourcesView: View {
     private func updateAll() async {
         guard !updatingAll else { return }
         updatingAll = true
-        defer { updatingAll = false }
-        let results = await library.updateAll()
+        updateStep = (0, 0, "")
+        defer {
+            updatingAll = false
+            updateStep = nil
+        }
+        let results = await library.updateAll { done, total, name in
+            updateStep = (done + 1, total, name)
+        }
         lastUpdate = SourceLibrary.SourceUpdate.summary(results)
     }
 }
@@ -233,36 +192,6 @@ struct SourcesView: View {
 struct ExportFile: Identifiable {
     let id = UUID()
     let url: URL
-}
-
-extension SourcesView {
-    /// Builds a .venera archive from the installed sources and this device's
-    /// search history, then offers it to the share sheet.
-    ///
-    /// Cookies are not in it: Core leaves them out, because they are per-source
-    /// credentials and an export is a file people mail to themselves.
-    func exportBackup() async {
-        do {
-            // The store keeps the newest first; the archive expects oldest first.
-            let data = try await library.core.exportBackup(
-                searchHistory: searches.queries.reversed(),
-                sourceKeys: library.comicSources.map(\.key))
-            let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("nekularity-\(Self.stamp()).venera")
-            try data.write(to: url, options: .atomic)
-            exported = ExportFile(url: url)
-        } catch {
-            notice = Notice(title: "导出失败", text: error.localizedDescription)
-        }
-    }
-
-    /// A file name that sorts by time and carries no spaces: 20261101-010203.
-    static func stamp(_ now: Date = Date()) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyyMMdd-HHmmss"
-        return f.string(from: now)
-    }
 }
 
 /// A share sheet for one file. SwiftUI's ShareLink needs a value known when the
@@ -347,6 +276,7 @@ struct SourceDetailView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle(current.name)
         .disabled(busy)
         .alert("操作失败", isPresented: .constant(error != nil), presenting: error) { _ in
@@ -414,6 +344,7 @@ private struct AddSourceView: View {
                         .accessibilityIdentifier("sources.installScript")
                 }
             }
+            .themedPage()
             .navigationTitle("添加漫画源").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .disabled(busy == "index" || busy == "script")

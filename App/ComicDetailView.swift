@@ -7,36 +7,39 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
     let cover: String?
     let title: String
     let titleFont: Font
+    var isVideo = false
     @ViewBuilder let metadata: () -> Metadata
     @ViewBuilder let action: () -> Action
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(ThemeStore.self) private var themes: ThemeStore?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
                 : AnyLayout(HStackLayout(alignment: .center, spacing: 18))
             layout {
                 if let cover, !cover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    SourceImage(key: .init(source: source, url: cover, isThumbnail: true), maxPixel: 480)
+                    SourceImage(key: isVideo ? .init(videoPosterSource: source, url: cover)
+                                            : .init(source: source, url: cover, isThumbnail: true), maxPixel: 480,
+                                imageLabel: "\(title)封面")
                         .frame(width: 104, height: 148)
                         .background(.thinMaterial)
                         .clipShape(RoundedRectangle(cornerRadius: 5))
                         .shadow(color: .black.opacity(0.16), radius: 3, y: 2)
-                        .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Rectangle().fill(.tint).frame(width: 32, height: 3).accessibilityHidden(true)
                     Text(title).font(titleFont).textSelection(.enabled).accessibilityAddTraits(.isHeader)
                     metadata()
+                    if !typeSize.isAccessibilitySize { action().buttonStyle(.borderedProminent) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            action()
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+            if typeSize.isAccessibilitySize {
+                action().buttonStyle(.borderedProminent).controlSize(.large)
+            }
         }
         .padding(.vertical, 8)
-        .listRowBackground(Color.accentColor.opacity(0.08))
+        .listRowBackground(themes?.active.cardSurface ?? Color(.secondarySystemGroupedBackground))
     }
 }
 
@@ -70,12 +73,27 @@ struct ComicDetailView: View {
         Group {
             if let details {
                 content(details)
+            } else if let error, let chapter = previewChapter {
+                List {
+                    Section {
+                        MediaDetailHeader(source: route.source, cover: route.comic.cover,
+                                          title: route.comic.title, titleFont: .system(.title, design: .serif, weight: .bold)) {
+                            Text(error).font(.footnote).foregroundStyle(.secondary)
+                        } action: {
+                            Button("重试") { Task { await load() } }
+                        }
+                    }
+                    downloadedPreview(chapter)
+                }
             } else if let error {
-                ContentUnavailableView {
-                    Label("加载失败", systemImage: "exclamationmark.triangle")
-                } description: { Text(error) } actions: { Button("重试") { Task { await load() } } }
+                let offline = ScreenState.of(error) == .offline
+                StatePanel(state: offline ? .offline : .error,
+                           title: offline ? "这台设备现在没有网络" : "加载失败",
+                           message: offline ? "作品详情需要网络。下载好的章节在「我的 → 下载」里仍可阅读。" : error,
+                           actions: .one("重试") { Task { await load() } },
+                           identifier: "detail.error")
             } else {
-                ProgressView("正在加载作品详情")
+                loadingSkeleton
             }
         }
         .themedPage()
@@ -120,6 +138,31 @@ struct ComicDetailView: View {
         )) {
             Button("好") { clearNote() }
         }
+    }
+
+    /// Holds the masthead's shape while the source answers, so the page does not
+    /// grow a header out of nothing once the details arrive.
+    private var loadingSkeleton: some View {
+        List {
+            Section {
+                HStack(alignment: .center, spacing: 18) {
+                    SkeletonTile(width: 104, height: 148, radius: 5)
+                    VStack(alignment: .leading, spacing: 10) {
+                        SkeletonLines(width: 200, lines: 3)
+                        SkeletonLines(width: 130, lines: 2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 8)
+                .accessibilityLabel("正在加载作品详情")
+            }
+            Section {
+                ForEach(0..<6, id: \.self) { _ in
+                    SkeletonLines(width: 240, lines: 1).padding(.vertical, 4)
+                }
+            }
+        }
+        .accessibilityIdentifier("detail.loading")
     }
 
     private func load() async {
@@ -231,7 +274,7 @@ struct ComicDetailView: View {
             Section {
                 MediaDetailHeader(source: route.source, cover: d.cover?.isEmpty == false ? d.cover : route.comic.cover,
                                  title: d.title.isEmpty ? route.comic.title : d.title,
-                                 titleFont: .system(.title, design: .rounded, weight: .heavy)) {
+                                 titleFont: .system(.title, design: .serif, weight: .bold)) {
                     Text(library.comicSources.first { $0.key == route.source }?.name ?? route.source)
                         .font(.caption).foregroundStyle(.secondary)
                     if let sub = d.subtitle, !sub.isEmpty { Text(sub).foregroundStyle(.secondary) }
@@ -252,6 +295,7 @@ struct ComicDetailView: View {
                     }
                 }
             }
+            if let chapter = previewChapter { downloadedPreview(chapter) }
             Section {
                 if let desc = d.description, !desc.isEmpty {
                     Text(desc).font(.callout).textSelection(.enabled)
@@ -314,6 +358,30 @@ struct ComicDetailView: View {
                             } label: {
                                 chapterRow(chapter, current: resumeIndex == i)
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var previewChapter: DownloadStore.Chapter? {
+        downloads.chapters(sourceKey: route.source, comicID: route.comic.id).first { !$0.pages.isEmpty }
+    }
+
+    private func downloadedPreview(_ chapter: DownloadStore.Chapter) -> some View {
+        Section("已下载页预览 · \(chapter.chapterTitle)") {
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(Array(chapter.pages.prefix(4).enumerated()), id: \.offset) { index, url in
+                        VStack(alignment: .leading) {
+                            SourceImage(key: .init(source: chapter.sourceKey, url: url, comicID: chapter.comicID,
+                                                   chapterID: chapter.chapterID, isThumbnail: false),
+                                        maxPixel: 600, contentMode: .fit,
+                                        imageLabel: "预览第 \(index + 1) 页", allowNetwork: false)
+                                .frame(width: 148, height: 208)
+                            Text("第 \(index + 1) 页").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                         }
                     }
                 }
@@ -409,6 +477,12 @@ struct ReaderRoute: Hashable {
     /// Empty for a single-chapter comic.
     let chapters: [ComicDetails.Chapter]
     var index: Int
+    /// Pages already on this device. When set, the chapter is read from the
+    /// archive and the source is never asked: that is what "downloaded" means,
+    /// and a plane or a dead site must not turn it into a spinner.
+    var offlinePages: [String]? = nil
+
+    var isOffline: Bool { !(offlinePages ?? []).isEmpty }
 
     var chapterID: String? { chapters.indices.contains(index) ? chapters[index].id : nil }
     var title: String { chapters.indices.contains(index) ? chapters[index].title : "阅读" }
