@@ -21,6 +21,7 @@
 | 项 | 已有工程证据 | 仍缺什么 |
 |---|---|---|
 | 公网 HTTP 源兼容性 | `CleartextPolicy` 单测、`lrr.tvc-16.science` 例外与本地回环 UI | 用户自装公网 HTTP 源在默认 HTTPS 策略下的真实反馈 |
+| 源 API 级别 1.16.0 的完整能力 | 客户端报告 `1.16.0`；同一 Core 的桌面路径已让 `jm` 1.9.4 与 `copy_web_routes` 2.3.2 匿名跑通安装、搜索、详情、章节与首图解码（固定 `vensrc` 批次 `rolling-a24b26e55b1d1951`） | iOS 侧真实源实跑；1.16.0 新增的其余接口、需登录的源、收藏与签到等路径 |
 | 标准 AI 真实端点 | 模拟器流式输出、取消与 401 响应头拒收（`ZZStandardAIStreamTests`） | 真实 OpenAI / Anthropic 端点下的流式增量、截断提示（`max_tokens`）、服务端停止生成与重启凭据恢复 |
 | Magpie 真实供应商账号 | 本地回环 HTTP 夹具与假凭据测试 | 用户授权的真实供应商登录、凭据刷新、额度与重启恢复 |
 | 媒体服务器与外部服务 | 模型解析、回写逻辑与单测 | 真实 Jellyfin / Emby / Plex 服务器连接、浏览、播放与进度回写；Bangumi 令牌；TMDB key；Pixiv 登录 |
