@@ -10,9 +10,9 @@ The novel screen can now install a `novel-js` source from its script URL when th
 
 | Item | Current state | Evidence / notes |
 |---|---|---|
-| Latest public artefact | `v0.4.9` / build `31` (`01016b5`, Core `2bafd88`) | Release CI `42578286568`; IPA 29,963,615 bytes, SHA-256 `b75fa0ea178f7786f3b92e764054172a1255bf38cd17d0a35e17952a0d0be70c`; all three AltStore entries (GitHub Raw / CNB / Release) synced (`42582601315`) |
+| Latest public artefact | `v0.5.0` / build `35` (`b7a15d2`, Core `c7da6f2`) | Release CI `47841814075`; IPA 36,738,312 bytes, SHA-256 `a08c3dae9fa3b8f3050fef43908375651851129759af7118515ea57ecd21bea5`; AltStore stable `0.5.0`/35 and nightly still `0.5.0-beta.2`/35, all three entries byte-identical (`653190c`); steps and rollback in [RELEASE.en.md](RELEASE.en.md) |
 | Latest full Apple CI run | `9b64e1a` (default-HTTPS ATS + `CleartextPolicy`) | CI `42743715195` **success**: Kit **509 tests / 87 suites**, simulator UI **34 PASS / 0 FAIL / 0 SKIP**, Magpie loopback fixture passed |
-| Dependencies and Core tracking | Core pin removed since `e353650` (tracks upstream `main`); player engine tracks `AetherEngine` upstream `main` (FFmpegBuild 4.0.0) | The public IPA is still `0.4.9/31`; subsequent changes reach public builds on the next release |
+| Dependencies and Core tracking | Core pin removed since `e353650` (tracks upstream `main`); player engine tracks `AetherEngine` upstream `main` (FFmpegBuild 4.0.0) | The public IPA is now `0.5.0/35`; subsequent changes reach public builds on the next release |
 | Licence | LGPL-3.0-or-later with App Store / DRM exception | See root [LICENSE](../LICENSE) and [COPYING](../COPYING) |
 
 ## Verified capability map
