@@ -209,8 +209,12 @@ struct SettingsView: View {
                 }
 
                 Section("外观") {
+                    // Bound to the reader's choice, not to what the app draws: dark is
+                    // the first-launch default, and showing it as 暗 would say the
+                    // reader picked it. Choosing still writes, so a stored 亮/暗 or an
+                    // explicit 跟随系统 outlives a relaunch.
                     Picker("亮暗", selection: Binding(
-                        get: { themes.appearance },
+                        get: { themes.appearanceSelection },
                         set: { themes.select(appearance: $0) }
                     )) {
                         ForEach(ThemeAppearance.allCases, id: \.self) { appearance in

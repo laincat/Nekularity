@@ -56,6 +56,43 @@ struct ThemeAppearanceTests {
         #expect(defaults.object(forKey: "theme") == nil)
         #expect(defaults.object(forKey: "appearance") == nil)
         #expect(themes.appearanceOverride == nil)
+        // The picker reads the choice, so it says 跟随系统 even while the page is dark.
+        // Showing the effective value would claim a decision the reader never made.
+        #expect(themes.appearanceSelection == .system)
+    }
+
+    /// The three things the settings picker can show after a choice, and what a
+    /// relaunch sees. Before this, the picker bound to the effective value, so an
+    /// untouched install displayed 暗 on its first dark screen.
+    @Test("the picker follows the reader's choice, not the default")
+    @MainActor
+    func pickerFollowsChoice() {
+        let name = "theme-appearance-4"
+        let (themes, defaults) = store(name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(themes.appearanceSelection == .system)
+        #expect(themes.appearance == .dark)
+
+        themes.select(appearance: .light)
+        #expect(themes.appearanceSelection == .light)
+        #expect(themes.appearance == .light)
+
+        // Relaunch: the same defaults, a fresh store.
+        let again = ThemeStore(directory: FileManager.default.temporaryDirectory
+                                .appending(path: "themes-again-\(UUID().uuidString)"),
+                               defaults: defaults)
+        #expect(again.appearanceSelection == .light)
+        #expect(again.appearance == .light)
+
+        // Clearing the stored choice is what a reinstall or `-appearance ""` leaves
+        // behind, and it has to come back to 跟随系统 rather than stay on 亮.
+        defaults.removeObject(forKey: "appearance")
+        let cleared = ThemeStore(directory: FileManager.default.temporaryDirectory
+                                  .appending(path: "themes-cleared-\(UUID().uuidString)"),
+                                 defaults: defaults)
+        #expect(cleared.appearanceOverride == nil)
+        #expect(cleared.appearanceSelection == .system)
+        #expect(cleared.appearance == .dark)
     }
 
     @Test("an explicit choice wins over the theme and survives a new store")

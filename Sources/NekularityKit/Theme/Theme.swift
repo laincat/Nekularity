@@ -244,7 +244,8 @@ public final class ThemeStore {
         self.defaults = defaults
         reload()
         // A stored value that no longer names a case (an older build, a hand-edited
-        // plist) falls back to "no override" rather than pinning the wrong one.
+        // plist) falls back to "no override" rather than pinning the wrong one. Nothing
+        // is written here: dark is a default, and a default is not a choice.
         appearanceOverride = defaults.string(forKey: "appearance").flatMap(ThemeAppearance.init(rawValue:))
     }
 
@@ -257,6 +258,15 @@ public final class ThemeStore {
         defaults.set(theme.id, forKey: "theme")
     }
 
+    /// What the reader picked, which is what 设置 → 外观 must show.
+    ///
+    /// The picker says 跟随系统 before anything is chosen, so it reads the choice
+    /// rather than `appearance`: the effective value is dark on a first launch by
+    /// design, and showing that as 暗 would claim a decision nobody made.
+    public var appearanceSelection: ThemeAppearance { appearanceOverride ?? .system }
+
+    /// What the interface draws with. Dark is the first-launch answer, which is
+    /// why this is not what the picker shows — see `appearanceSelection`.
     public var appearance: ThemeAppearance { appearanceOverride ?? selectedTheme?.appearance ?? .dark }
 
     /// Records the reader's choice. `.system` is stored as an explicit override so
