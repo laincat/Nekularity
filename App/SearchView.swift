@@ -213,24 +213,43 @@ struct SearchView: View {
 
     @ViewBuilder private var results: some View {
         if let error = model.error, model.hits.isEmpty {
-            ContentUnavailableView {
-                Label("搜索失败", systemImage: "exclamationmark.triangle")
-            } description: { Text(error) } actions: { Button("重试") { Task { await search(model.keyword) } } }
+            let offline = ScreenState.of(error) == .offline
+            StatePanel(state: offline ? .offline : .error,
+                       title: offline ? "这台设备现在没有网络" : "搜索失败",
+                       message: offline ? "下载好的章节仍可阅读。连上网络后重试。" : error,
+                       actions: .one("重试") { Task { await search(model.keyword) } },
+                       identifier: "search.error")
         } else if model.hits.isEmpty {
-            if model.loading { ProgressView() }
-            else if model.searched {
+            if model.loading {
+                // The results keep their shape while the sources answer, so the
+                // screen does not flash an empty grid first.
+                ScrollView {
+                    LazyVGrid(columns: ComicCard.columns(for: typeSize), spacing: 16) {
+                        ForEach(0..<6, id: \.self) { _ in
+                            VStack(alignment: .leading, spacing: 6) {
+                                SkeletonTile(width: 128, height: 178)
+                                SkeletonLines(width: 110, lines: 2)
+                            }
+                        }
+                    }
+                    .padding()
+                }
+                .accessibilityIdentifier("search.loading")
+            } else if model.searched {
                 // A source that failed is not a source that found nothing. With an
                 // empty screen the generic "no results" reads as "the sites have
                 // nothing", so the ones that did not answer are named here — the
                 // desktop client makes the same distinction.
                 if model.failedSources.isEmpty {
-                    ContentUnavailableView.search(text: model.keyword)
+                    StatePanel(state: .empty, title: "没有找到「\(model.keyword)」",
+                               message: "换一个关键词,或把搜索范围改成全部源。",
+                               actions: .one("清空关键词") { query = "" },
+                               identifier: "search.empty")
                 } else {
-                    ContentUnavailableView {
-                        Label("没有结果", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("未能完成搜索的源：" + failedSourceNames)
-                    } actions: { Button("重试") { Task { await search(model.keyword) } } }
+                    StatePanel(state: .error, title: "没有结果",
+                               message: "未能完成搜索的源:" + failedSourceNames,
+                               actions: .one("重试") { Task { await search(model.keyword) } },
+                               identifier: "search.partial")
                 }
             }
         } else {
@@ -610,11 +629,12 @@ struct ComicCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let cover = comic.cover, !cover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                DiscoverArtwork(comicSource: source, cover: cover, symbol: "book.closed")
-                    .aspectRatio(typeSize.isAccessibilitySize ? 2.2 : 0.72, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius, style: .continuous))
-            }
+            // A source may omit its cover. The box stays, with the source's
+            // symbol in it: an artwork-less card is still a card, and the grid
+            // keeps its rows aligned instead of collapsing three tiles into text.
+            DiscoverArtwork(comicSource: source, cover: comic.cover, symbol: "book.closed")
+                .aspectRatio(typeSize.isAccessibilitySize ? 2.2 : 0.72, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius, style: .continuous))
             Text(comic.title).font(.system(.headline, design: .serif)).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             if let sub = comic.subtitle, !sub.isEmpty {
                 Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1)

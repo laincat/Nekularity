@@ -319,19 +319,34 @@ struct VideoView: View {
     @ViewBuilder
     private var results: some View {
         if let failure = model.failure {
-            ContentUnavailableView {
-                Label("搜索失败", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(failure)
-            } actions: {
-                Button("重试") {
-                    Task { await model.search(core: library.core, reset: model.next == nil, retry: true) }
-                }
-            }
+            let offline = ScreenState.of(failure) == .offline
+            StatePanel(state: offline ? .offline : .error,
+                       title: offline ? "这台设备现在没有网络" : "搜索失败",
+                       message: offline ? "视频需要网络。本机视频在「本机」里。" : failure,
+                       actions: .one("重试") {
+                           Task { await model.search(core: library.core, reset: model.next == nil, retry: true) }
+                       },
+                       identifier: "video.searchError")
         } else if model.items.isEmpty {
-            if model.loading { ProgressView() } else {
-                ContentUnavailableView(model.submitted == nil ? "搜索该来源" : "没有找到影片", systemImage: "magnifyingglass",
-                                       description: Text(model.submitted == nil ? "输入关键词后搜索。" : "请换个关键词或来源。"))
+            if model.loading {
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        ForEach(0..<5, id: \.self) { _ in
+                            HStack(alignment: .top, spacing: 12) {
+                                SkeletonTile(width: 88, height: 116, radius: 6)
+                                SkeletonLines(width: 180, lines: 3)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                    .padding()
+                }
+                .accessibilityIdentifier("video.searchLoading")
+            } else {
+                StatePanel(state: .empty,
+                           title: model.submitted == nil ? "搜索该来源" : "没有找到影片",
+                           message: model.submitted == nil ? "输入关键词后搜索。" : "换一个关键词或来源试试。",
+                           identifier: "video.searchEmpty")
             }
         } else {
             List {
@@ -341,13 +356,14 @@ struct VideoView: View {
                                         listingCover: item.cover)
                     } label: {
                         HStack(alignment: .top, spacing: 12) {
-                            if let cover = item.cover, !cover.isEmpty {
-                                SourceImage(key: .init(videoPosterSource: model.sourceKey, url: cover),
-                                            maxPixel: 360, failureSymbol: "film")
-                                    .frame(width: 88, height: 116)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                                    .accessibilityHidden(true)
-                            }
+                            // The poster box stays even when the provider has no
+                            // artwork: a list of text-only rows loses the shape
+                            // that makes a video list scan-able.
+                            DiscoverArtwork(comicSource: nil, cover: item.cover,
+                                            symbol: "film", videoSource: model.sourceKey)
+                                .frame(width: 88, height: 116)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.title).font(.headline)
                                 if let subtitle = item.subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
@@ -465,7 +481,13 @@ struct VideoDetailView: View {
                             if line.episodes.isEmpty { Text("该线路暂无剧集。").foregroundStyle(.secondary) }
                             if opening { ProgressView("正在获取播放地址…") }
                             if let playFailure, let failedEpisode, line.episodes.contains(failedEpisode) {
-                                Text(playFailure).accessibilityIdentifier("video.failure")
+                                Label {
+                                    Text(playFailure).textSelection(.enabled)
+                                        .accessibilityIdentifier("video.failure")
+                                } icon: {
+                                    Image(systemName: "exclamationmark.triangle")
+                                        .foregroundStyle(Design.danger)
+                                }
                                 Button("重试") { Task { await open(details: details, line: line, episode: failedEpisode, restart: retryFromStart) } }
                             }
                             ForEach(line.episodes) { episode in
@@ -486,7 +508,24 @@ struct VideoDetailView: View {
                     }
                 }
             } else {
-                ProgressView()
+                // Keep the masthead's shape while the provider answers, so the
+                // page does not jump from one line of spinner to a full detail.
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .top, spacing: 16) {
+                        SkeletonTile(width: 118, height: 158, radius: 8)
+                        VStack(alignment: .leading, spacing: 8) {
+                            SkeletonLines(width: 200, lines: 3)
+                            SkeletonLines(width: 140, lines: 2)
+                        }
+                    }
+                    ForEach(0..<5, id: \.self) { _ in
+                        SkeletonLines(width: 300, lines: 1)
+                    }
+                    Spacer()
+                }
+                .padding()
+                .accessibilityLabel("正在加载影片详情")
+                .accessibilityIdentifier("video.detailLoading")
             }
         }
         .themedPage()

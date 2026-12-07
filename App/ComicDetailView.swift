@@ -11,6 +11,7 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
     @ViewBuilder let metadata: () -> Metadata
     @ViewBuilder let action: () -> Action
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(ThemeStore.self) private var themes: ThemeStore?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -38,7 +39,7 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
             }
         }
         .padding(.vertical, 8)
-        .listRowBackground(Color(.secondarySystemGroupedBackground))
+        .listRowBackground(themes?.active.cardSurface ?? Color(.secondarySystemGroupedBackground))
     }
 }
 
@@ -85,11 +86,14 @@ struct ComicDetailView: View {
                     downloadedPreview(chapter)
                 }
             } else if let error {
-                ContentUnavailableView {
-                    Label("加载失败", systemImage: "exclamationmark.triangle")
-                } description: { Text(error) } actions: { Button("重试") { Task { await load() } } }
+                let offline = ScreenState.of(error) == .offline
+                StatePanel(state: offline ? .offline : .error,
+                           title: offline ? "这台设备现在没有网络" : "加载失败",
+                           message: offline ? "作品详情需要网络。下载好的章节在「我的 → 下载」里仍可阅读。" : error,
+                           actions: .one("重试") { Task { await load() } },
+                           identifier: "detail.error")
             } else {
-                ProgressView("正在加载作品详情")
+                loadingSkeleton
             }
         }
         .themedPage()
@@ -134,6 +138,31 @@ struct ComicDetailView: View {
         )) {
             Button("好") { clearNote() }
         }
+    }
+
+    /// Holds the masthead's shape while the source answers, so the page does not
+    /// grow a header out of nothing once the details arrive.
+    private var loadingSkeleton: some View {
+        List {
+            Section {
+                HStack(alignment: .center, spacing: 18) {
+                    SkeletonTile(width: 104, height: 148, radius: 5)
+                    VStack(alignment: .leading, spacing: 10) {
+                        SkeletonLines(width: 200, lines: 3)
+                        SkeletonLines(width: 130, lines: 2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 8)
+                .accessibilityLabel("正在加载作品详情")
+            }
+            Section {
+                ForEach(0..<6, id: \.self) { _ in
+                    SkeletonLines(width: 240, lines: 1).padding(.vertical, 4)
+                }
+            }
+        }
+        .accessibilityIdentifier("detail.loading")
     }
 
     private func load() async {
@@ -448,6 +477,12 @@ struct ReaderRoute: Hashable {
     /// Empty for a single-chapter comic.
     let chapters: [ComicDetails.Chapter]
     var index: Int
+    /// Pages already on this device. When set, the chapter is read from the
+    /// archive and the source is never asked: that is what "downloaded" means,
+    /// and a plane or a dead site must not turn it into a spinner.
+    var offlinePages: [String]? = nil
+
+    var isOffline: Bool { !(offlinePages ?? []).isEmpty }
 
     var chapterID: String? { chapters.indices.contains(index) ? chapters[index].id : nil }
     var title: String { chapters.indices.contains(index) ? chapters[index].title : "阅读" }
