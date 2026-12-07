@@ -2,7 +2,7 @@
 
 [English](HANDOFF.en.md) | 简体中文
 
-本页给需要真机、真实账号或外部服务的人工验收步骤。已有工程证据与最新基线见 [STATUS.md](STATUS.md)，未验证项全表见 [UNVERIFIED.md](UNVERIFIED.md)。
+本页给需要真机、真实账号或外部服务的人工验收步骤。五项可一次跑完的 iPhone 清单（后台与锁屏、画中画、VoiceOver、大字号、减少动态效果，含步骤与取证）见 [DEVICE-ACCEPTANCE.md](DEVICE-ACCEPTANCE.md)。已有工程证据与最新基线见 [STATUS.md](STATUS.md)，未验证项全表见 [UNVERIFIED.md](UNVERIFIED.md)。
 
 ## 一、确认验收构建
 

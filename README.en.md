@@ -23,7 +23,8 @@ open Nekularity.xcodeproj
 
 - [App and providers](docs/APP-GUIDE.en.md)
 - [Development guide](docs/DEVELOPMENT.en.md)
-- [Device verification](docs/HANDOFF.en.md)
+- [Device acceptance checklist](docs/DEVICE-ACCEPTANCE.en.md)
+- [External-condition handoff](docs/HANDOFF.en.md)
 - [Verification status](docs/STATUS.en.md)
 
 ## Licence
