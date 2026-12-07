@@ -284,12 +284,14 @@ struct VideoPlayerView: View {
                         }
                     }
                 } else if let engine = model.engine {
-                    AetherPlayerSurface(engine: engine)
-                        .ignoresSafeArea(edges: .bottom)
-                        .overlay { subtitleLayer }
-                        .overlay { nativeCaptionLayer }
-                        .overlay { danmakuLayer }
-                        .overlay(alignment: .bottom) { bottomBar(engine) }
+                    VStack(spacing: 8) {
+                        AetherPlayerSurface(engine: engine)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .overlay { danmakuLayer }
+                            .overlay { nativeCaptionLayer }
+                            .overlay(alignment: .bottom) { subtitleLayer }
+                        bottomBar(engine)
+                    }
                 } else {
                     ProgressView("正在打开…")
                 }
@@ -499,24 +501,18 @@ struct VideoPlayerView: View {
     private var subtitleLayer: some View {
         let lines = engineCueLines
         if !lines.isEmpty {
-            VStack {
-                Spacer()
-                VStack(spacing: 2) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.callout)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.white)
-                            // A caption over a bright frame needs its own ground; a
-                            // shadow alone disappears on a white sky.
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
-                    }
+            VStack(spacing: 2) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.callout)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(reduceTransparency ? 1 : 0.8), in: RoundedRectangle(cornerRadius: 4))
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 96)
             }
+            .padding(.horizontal, 16)
             .allowsHitTesting(false)
         }
     }

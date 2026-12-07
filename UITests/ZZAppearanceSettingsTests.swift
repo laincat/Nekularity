@@ -111,5 +111,12 @@ final class ZZAppearanceSettingsTests: XCTestCase {
         try choose("跟随系统")
         try require(try selectedLabel() == "跟随系统", "picking 跟随系统 did not select it", "system-selected")
         capture("appearance-system")
+
+        app.terminate()
+        app.launch()
+        let settings = settingsTab()
+        try require(settings.waitForExistence(timeout: 30), "no 设置 section after relaunch", "system-relaunch-tab")
+        settings.tap()
+        try require(try selectedLabel() == "跟随系统", "跟随系统 was lost on relaunch", "system-after-relaunch")
     }
 }

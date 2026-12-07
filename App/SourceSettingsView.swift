@@ -33,6 +33,7 @@ struct SourceSettingsView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle("\(source.name) 的设置")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: source.key) { await model.load(library, key: source.key) }

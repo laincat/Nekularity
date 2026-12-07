@@ -133,6 +133,7 @@ struct MagpieSignInView: View {
                     }
                 }
             }
+            .themedPage()
             .navigationTitle("登录 \(providerName)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

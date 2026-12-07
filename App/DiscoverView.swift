@@ -21,6 +21,7 @@ struct DiscoverView: View {
     @Environment(LocalComicStore.self) private var local
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editing = false
     /// Which card the size dialog is for, and whether it is up.
@@ -308,7 +309,8 @@ struct DiscoverView: View {
             .font(.caption.weight(.semibold))
             .foregroundStyle(.primary)
             .frame(width: 30, height: 30)
-            .glassEffect(.regular, in: .circle)
+            .background { if reduceTransparency { Circle().fill(.background) } }
+            .glassEffect(reduceTransparency ? .identity : .regular, in: .circle)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
             .accessibilityLabel("拖动排序")

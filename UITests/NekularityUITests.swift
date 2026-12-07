@@ -1670,7 +1670,7 @@ final class NekularityUITests: XCTestCase {
             print("HLS diagnostic: the player showed no diagnostic element")
         }
 
-        let cue = app.descendants(matching: .any)
+        let cue = app.staticTexts
             .matching(NSPredicate(format: "label CONTAINS %@", "Subtitle rendering proof")).firstMatch
         if !cue.waitForExistence(timeout: 20) {
             // Say what was on screen instead: the cue missing from the
@@ -1687,6 +1687,9 @@ final class NekularityUITests: XCTestCase {
         }
         XCTAssertTrue(cue.exists,
                       "English was chosen but its cue was never drawn; vtt requests: \(server.subtitleFilesRequested())")
+        let seek = element(app, "video.seek")
+        XCTAssertTrue(seek.exists)
+        XCTAssertLessThanOrEqual(cue.frame.maxY, seek.frame.minY, "the caption overlaps playback controls")
         print("HLS subtitle requests: \(server.subtitleFilesRequested())")
 
         showTransport()

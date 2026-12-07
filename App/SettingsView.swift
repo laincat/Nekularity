@@ -115,6 +115,7 @@ struct SettingsView: View {
                                 }
                             }
                         }
+                        .themedPage()
                         .navigationTitle("阅读偏好")
                     } label: {
                         LabeledContent("阅读偏好", value: readingSummary)
@@ -297,6 +298,7 @@ struct SettingsView: View {
                                 .accessibilityIdentifier("settings.themeLinkInstall")
                         }
                     }
+                    .themedPage()
                     .navigationTitle("从链接安装主题")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {

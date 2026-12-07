@@ -30,7 +30,6 @@ struct NekularityApp: App {
                         .environment(env.novelShelf)
                         .environment(env.searches)
                         .environment(env.downloads)
-                        .environment(env.themes)
                         .environment(env.media)
                         .environment(env.servers)
                         .environment(env.metadata)
@@ -47,6 +46,8 @@ struct NekularityApp: App {
                         .sourcePrompts(env.prompts)
                 }
             }
+            .environment(app.themes)
+            .preferredColorScheme(app.themes.appearance.colorScheme)
             .task { await app.start() }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { app.flushShelf() }
@@ -80,7 +81,6 @@ final class AppModel {
         /// comic sources in every way.
         let magpie: MagpieAccounts
         let downloads: DownloadStore
-        let themes: ThemeStore
         let media: VideoLibraryStore
         /// Media servers (Jellyfin, Emby, Plex): an account with a library, kept apart
         /// from comic sources and from each other per environment.
@@ -108,6 +108,13 @@ final class AppModel {
         let services: ServiceStore
     }
 
+    private static let support = URL.applicationSupportDirectory.appending(path: "Nekularity", directoryHint: .isDirectory)
+    let themes: ThemeStore
+
+    init() {
+        themes = ThemeStore(directory: Self.support.appending(path: "Themes", directoryHint: .isDirectory))
+    }
+
     var state: State = .starting
     private var started = false
     /// Kept so a switch can rebuild the graph; the environment hands it to the
@@ -119,9 +126,7 @@ final class AppModel {
         started = true
         state = .starting
         do {
-            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                .appending(path: "Nekularity", directoryHint: .isDirectory)
-            let profiles = ProfileStore(support: support)
+            let profiles = ProfileStore(support: Self.support)
             profileStore = profiles
             // Everything an environment owns lives under its own directory; the
             // themes stay at the root, because a look is not an account.
@@ -193,7 +198,6 @@ final class AppModel {
                 searches: SearchHistoryStore(directory: root),
                 magpie: magpie,
                 downloads: downloads,
-                themes: ThemeStore(directory: support.appending(path: "Themes", directoryHint: .isDirectory)),
                 media: VideoLibraryStore(directory: root.appending(path: "Media", directoryHint: .isDirectory)),
                 servers: MediaServerStore(
                     directory: root,

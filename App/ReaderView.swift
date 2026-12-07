@@ -56,7 +56,7 @@ struct ReaderView: View {
                 }
             }
         }
-        .background(Color.black.opacity(0.03))
+        .themedPage()
         .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(chromeHidden ? .hidden : .visible, for: .navigationBar)

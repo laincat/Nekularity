@@ -225,14 +225,15 @@ extension Theme {
 @Observable
 public final class ThemeStore {
     public private(set) var themes: [Theme] = []
-    public private(set) var active: Theme = BuiltinThemes.system
+    private var selectedTheme: Theme?
+    public var active: Theme { selectedTheme ?? BuiltinThemes.system }
     public private(set) var failure: String?
     /// The appearance the reader picked, if they picked one.
     ///
     /// A theme carries its own `dark` answer, but "follow the system" is the only
     /// shipped theme and the system can be switched from the outside. This is the
     /// override that lets 设置 → 外观 name 系统 / 亮 / 暗 directly, without
-    /// installing a theme file for it. nil means "no override": the theme decides.
+    /// installing a theme file for it. nil lets a selected theme decide, with dark as the first-launch default.
     public private(set) var appearanceOverride: ThemeAppearance?
 
     private let directory: URL
@@ -252,13 +253,11 @@ public final class ThemeStore {
     }}
 
     public func select(_ theme: Theme) {
-        active = theme
+        selectedTheme = theme
         defaults.set(theme.id, forKey: "theme")
     }
 
-    /// What the interface should actually draw with: the reader's choice when they
-    /// made one, otherwise whatever the active theme asks for.
-    public var appearance: ThemeAppearance { appearanceOverride ?? active.appearance }
+    public var appearance: ThemeAppearance { appearanceOverride ?? selectedTheme?.appearance ?? .dark }
 
     /// Records the reader's choice. `.system` is stored as an explicit override so
     /// that picking it is different from never having picked anything: a theme that
@@ -302,8 +301,8 @@ public final class ThemeStore {
             }
         }
         themes = found.sorted { $0.name < $1.name }
-        let wanted = defaults.string(forKey: "theme") ?? BuiltinThemes.system.id
-        active = all.first { $0.id == wanted } ?? BuiltinThemes.system
+        let wanted = defaults.string(forKey: "theme")
+        selectedTheme = all.first { $0.id == wanted }
     }
 
     /// Installs a theme from a link.
