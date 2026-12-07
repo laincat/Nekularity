@@ -208,12 +208,26 @@ public final class DownloadStore {
     }
 
     public var totalBytes: Int64 {
-        chapters.values.reduce(0) { sum, chapter in
-            sum + chapter.files.reduce(0) { inner, file in
-                inner + Int64((try? FileManager.default.attributesOfItem(
-                    atPath: root.appending(path: file).path)[.size] as? Int) ?? 0)
-            }
+        chapters.values.reduce(0) { $0 + bytes(in: $1) }
+    }
+
+    /// What one chapter costs on disk, so a row can say it instead of leaving
+    /// the whole total to explain four chapters.
+    public func bytes(in chapter: Chapter) -> Int64 {
+        chapter.files.reduce(0) { sum, file in
+            sum + Int64((try? FileManager.default.attributesOfItem(
+                atPath: root.appending(path: file).path)[.size] as? Int) ?? 0)
         }
+    }
+
+    /// The first archived page, for a row's thumbnail.
+    ///
+    /// The archive stores page images, not covers: the cover belongs to a
+    /// different request and is not kept. A downloaded row therefore shows a
+    /// page of what it holds, which is also what it will open.
+    public func firstPageData(of chapter: Chapter) -> Data? {
+        guard let file = chapter.files.first else { return nil }
+        return try? Data(contentsOf: root.appending(path: file))
     }
 
     // MARK: - Writing

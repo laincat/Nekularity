@@ -98,6 +98,16 @@ struct ReaderView: View {
                         .accessibilityHidden(true)
                     Text("第 \(max(1, lastPage)) / \(images.count) 页")
                         .font(.footnote.monospacedDigit()).fixedSize(horizontal: true, vertical: false)
+                    if route.isOffline {
+                        // "From the device" is the fact that makes a blank network
+                        // irrelevant; without it the reader looks like it is about
+                        // to fail.
+                        Label("已下载", systemImage: "arrow.down.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .accessibilityIdentifier("reader.offline")
+                    }
                 }
                 .padding(.horizontal, 18).padding(.vertical, 8)
                 .frame(maxWidth: 680)
@@ -243,7 +253,15 @@ struct ReaderView: View {
         let requested = route
         defer { if !Task.isCancelled, route == requested { loading = false } }
         do {
-            let pages = try await library.core.chapterImages(key: route.source, comicID: route.comicID, chapterID: route.chapterID)
+            // A downloaded chapter is read from the archive: the page list is in
+            // the manifest, and asking the source for it would turn "offline"
+            // into "failed" the moment there is no network.
+            let pages: [String]
+            if let offline = route.offlinePages, !offline.isEmpty {
+                pages = offline
+            } else {
+                pages = try await library.core.chapterImages(key: route.source, comicID: route.comicID, chapterID: route.chapterID)
+            }
             guard !Task.isCancelled, route == requested, !pages.isEmpty else { return }
             let saved = shelf.entry(source: route.source, id: route.comicID)
             let wanted = saved?.resumeChapter(in: route.chapters) == route.index ? saved?.page : nil
