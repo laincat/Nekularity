@@ -34,6 +34,14 @@ struct MagpieChatView: View {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        if messages.isEmpty && reply.isEmpty && error == nil {
+                            // A new conversation used to be a blank page above the
+                            // composer: nothing said the box was ready.
+                            StatePanel(state: .empty, title: "开始一段对话",
+                                       message: "问 \(providerName) 任何事。模型、接口和密钥在 AI 供应商里设置。",
+                                       identifier: "chat.empty")
+                                .frame(maxWidth: .infinity, minHeight: 260)
+                        }
                         ForEach(Array(messages.enumerated()), id: \.offset) { item in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.element.role == "user" ? "你" : providerName)
@@ -55,7 +63,7 @@ struct MagpieChatView: View {
                             }
                         }
                         if let error {
-                            Text(error).foregroundStyle(.red).font(.footnote)
+                            Text(error).foregroundStyle(Design.danger).font(.footnote)
                         }
                     }
                     .frame(maxWidth: 720, alignment: .leading)

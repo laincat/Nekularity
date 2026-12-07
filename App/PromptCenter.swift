@@ -183,7 +183,7 @@ private struct PromptSheet: View {
                 }
                 TextField("输入", text: $text).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onSubmit { submitText() }
-                if let error { Text(error).foregroundStyle(.red).font(.footnote) }
+                if let error { Text(error).foregroundStyle(Design.danger).font(.footnote) }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("确定") { submitText() } } }

@@ -129,7 +129,7 @@ struct StandardAIView: View {
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
-                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                if let error { Text(error).font(.footnote).foregroundStyle(Design.danger) }
                 let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .bottom))
                 layout {
                     TextField("说点什么", text: $prompt, axis: .vertical)

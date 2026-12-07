@@ -24,7 +24,7 @@ struct MagpieOptionsView: View {
                     Section { ProgressView("正在读取插件开关…") }
                 }
                 if let error {
-                    Section { Text(error).foregroundStyle(.red) }
+                    Section { Text(error).foregroundStyle(Design.danger) }
                 }
                 if !rows.isEmpty {
                     Section {
