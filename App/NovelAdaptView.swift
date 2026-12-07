@@ -10,8 +10,6 @@ import UIKit
 /// 改编 again continues from it. Rendered panels are written into
 /// `NovelAdaptStore` under the environment's directory. Keys are typed here and
 /// go to the Keychain only; the address/model settings never contain one.
-///
-/// Plain on purpose: the interface will be rewritten, this only has to work.
 struct NovelAdaptView: View {
     let sourceKey: String
     let novelID: String
@@ -34,6 +32,7 @@ struct NovelAdaptView: View {
                 ProgressView().accessibilityIdentifier("adapt.loading")
             }
         }
+        .themedPage()
         .navigationTitle("改编")
         .navigationBarTitleDisplayMode(.inline)
         // Created on appear, not in a task: this only builds an object graph and
@@ -85,6 +84,7 @@ private struct NovelAdaptForm: View {
                     guard let chapter else { return }
                     Task { await bench.adapt(chapter: chapter, callLimit: Int64(callLimit) ?? 0) }
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(bench.busy || chapter == nil)
                 .accessibilityIdentifier("adapt.run")
                 Button("渲染全部分镜") { Task { await bench.renderAll(chapterID: chapterID) } }

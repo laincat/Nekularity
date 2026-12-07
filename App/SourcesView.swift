@@ -78,12 +78,18 @@ struct SourcesView: View {
                         }
                     }
                 }
-            } footer: {
                 if library.comicSources.isEmpty {
-                    Text("还没有漫画源。点右上角的 + 从订阅或链接添加。")
+                    ContentUnavailableView {
+                        Label("还没有漫画源", systemImage: "puzzlepiece.extension")
+                    } description: { Text("从订阅或链接添加漫画源。") } actions: {
+                        Button("添加漫画源") { showAdd = true }.buttonStyle(.borderedProminent)
+                    }
                 }
+            } header: {
+                Text("漫画源 · \(library.comicSources.count)")
             }
         }
+        .themedPage()
         .navigationTitle("漫画源")
         .toolbar {
             if showsClose {

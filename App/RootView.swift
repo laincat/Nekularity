@@ -39,6 +39,9 @@ struct RootView: View {
                 Label("搜索", systemImage: "magnifyingglass")
             }
         }
+        .tabViewStyle(.sidebarAdaptable)
+        .listSectionSpacing(.compact)
+        .environment(\.defaultMinListRowHeight, 48)
         .tint(accent)
         // The theme answers with three states; only the view knows how to turn
         // them into a SwiftUI value, which is why this mapping stays here.

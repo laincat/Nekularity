@@ -11,6 +11,7 @@ struct ReaderView: View {
     @State private var error: String?
     @State private var loading = true
     @State private var chromeHidden = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lastPage = 0
     /// Result of the last "收藏本页", shown briefly in the toolbar.
     @State private var keptNote: String?
@@ -92,16 +93,20 @@ struct ReaderView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if !chromeHidden, !images.isEmpty {
-                Text("第 \(lastPage) / \(images.count) 页")
-                    .font(.caption.monospacedDigit())
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                    .background(.bar)
+                HStack(spacing: 12) {
+                    ProgressView(value: Double(max(1, lastPage)), total: Double(images.count))
+                        .accessibilityHidden(true)
+                    Text("第 \(max(1, lastPage)) / \(images.count) 页")
+                        .font(.footnote.monospacedDigit()).fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 8)
+                .frame(maxWidth: 680)
+                .background(.bar)
             }
         }
         .statusBarHidden(chromeHidden)
         .onTapGesture {
-            if !images.isEmpty { withAnimation { chromeHidden.toggle() } }
+            if !images.isEmpty { withAnimation(reduceMotion ? nil : .default) { chromeHidden.toggle() } }
         }
         .onChange(of: layout) {
             pagedNumber = max(1, lastPage)

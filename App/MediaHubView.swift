@@ -94,6 +94,7 @@ struct MediaHubView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle("媒体库")
         .task { await loadServers() }
         .refreshable { await loadServers() }
@@ -142,15 +143,16 @@ struct MediaHubView: View {
                             .overlay(Image(systemName: "play.rectangle").foregroundStyle(.secondary))
                     }
                 }
-                .frame(width: 52, height: 74)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .frame(width: 68, height: 92)
+                .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius))
+                .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(entry.title).font(.body)
+                    Text(entry.title).font(.system(.headline, design: .serif))
                     if !entry.subtitle.isEmpty {
                         Text(entry.subtitle).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text(entry.sourceName).font(.caption2).foregroundStyle(.tertiary)
+                    Text(entry.sourceName).font(.caption).foregroundStyle(.secondary)
                     if entry.progress > 0 {
                         ProgressView(value: entry.progress)
                     }

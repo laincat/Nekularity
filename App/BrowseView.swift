@@ -9,9 +9,9 @@ import SwiftUI
 /// screen shows sections and rows and lets the model do the rest.
 struct BrowseView: View {
     @Environment(SourceLibrary.self) private var library
-    @Environment(ThemeStore.self) private var themes
     @AppStorage("searchSource") private var sourceKey = ""
     @State private var model = BrowseModel()
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var sources: [PluginRecord] { library.comicSources.filter(\.enabled) }
 
@@ -26,6 +26,7 @@ struct BrowseView: View {
                 content
             }
         }
+        .themedPage()
         .navigationTitle("浏览")
         .toolbar {
             if !sources.isEmpty {
@@ -93,11 +94,7 @@ struct BrowseView: View {
     }
 
     private func tabLabel(_ title: String, selected: Bool) -> some View {
-        Text(title)
-            .font(.callout)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
-            .foregroundStyle(selected ? themes.active.onAccent : Color.primary)
+        CatalogFilterLabel(title: title, selected: selected)
     }
 
     @ViewBuilder private func browseBody(_ model: BrowseModel) -> some View {
@@ -119,7 +116,7 @@ struct BrowseView: View {
                     }
                     ForEach(Array(result.sections.enumerated()), id: \.offset) { _, section in
                         Section {
-                            LazyVGrid(columns: ComicCard.columns, alignment: .leading, spacing: 16) {
+                            LazyVGrid(columns: ComicCard.columns(for: typeSize), alignment: .leading, spacing: 16) {
                                 ForEach(section.comics) { comic in
                                     NavigationLink {
                                         ComicDetailView(route: ComicRoute(source: model.source, comic: comic))

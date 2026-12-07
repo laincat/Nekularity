@@ -167,6 +167,7 @@ struct VideoView: View {
                 ForEach(Mode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
+            .frame(maxWidth: 480)
             .padding(.horizontal)
             .padding(.bottom, 6)
             .accessibilityIdentifier("video.mode")
@@ -252,7 +253,8 @@ struct VideoView: View {
                               start: item.position, local: item)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(item.title).font(prominent ? .headline : .body)
+                Label(item.title, systemImage: prominent ? "play.circle.fill" : "film")
+                    .font(prominent ? Design.sectionTitle : .headline)
                 if item.seconds > 0 {
                     ProgressView(value: item.progress)
                     HStack {
@@ -479,6 +481,7 @@ struct VideoDetailView: View {
                 ProgressView()
             }
         }
+        .themedPage()
         .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: enabled) {

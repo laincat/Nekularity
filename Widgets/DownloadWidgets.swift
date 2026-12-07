@@ -19,30 +19,28 @@ struct DownloadLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DownloadActivity.self) { context in
             // Lock Screen and the banner.
-            HStack(spacing: 14) {
-                ring(context.state)
-                    .frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
                     Text(context.attributes.comicTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Text(context.attributes.shortChapter)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .font(.headline).lineLimit(2)
+                    Spacer(minLength: 4)
+                    Text(context.state.compact).font(.callout.bold().monospacedDigit())
                 }
-                Spacer(minLength: 8)
-                Text(context.state.compact)
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(context.state.failure == nil ? Color.primary : Color.red)
+                Text(context.attributes.chapterTitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                ProgressView(value: context.state.fraction)
+                    .tint(context.state.failure == nil ? Color.accentColor : Color.red)
+                Text(context.state.detail).font(.caption).lineLimit(2)
             }
-            .padding(14)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(context.attributes.comicTitle)，\(context.attributes.chapterTitle)")
+            .accessibilityValue(context.state.detail)
+            .padding(16)
             .activityBackgroundTint(.clear)
             .activitySystemActionForegroundColor(.primary)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    ring(context.state)
+                    ring(context.state).accessibilityHidden(true)
                         .frame(width: 30, height: 30)
                         .padding(.leading, 4)
                 }
@@ -100,10 +98,13 @@ struct DownloadLiveActivity: Widget {
                 .stroke(state.failure == nil ? Color.accentColor : Color.red,
                         style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            if state.isFinished {
-                Image(systemName: "checkmark")
+            if state.isPreparing || state.isFinished || state.failure != nil {
+                Image(systemName: state.isPreparing ? "clock" : (state.failure == nil ? "checkmark" : "exclamationmark"))
                     .font(.system(size: 9, weight: .bold))
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("下载")
+        .accessibilityValue(state.detail)
     }
 }

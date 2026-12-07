@@ -14,10 +14,6 @@ extension EnvironmentValues {
 }
 
 /// Novel sources: pick one, browse its popular list or search it, open a book.
-///
-/// Deliberately plain: the interface is going to be rewritten, so this screen
-/// only has to reach every novel call through the kit (`NovelCatalogCoordinator`
-/// over `CoreClient`), not to look finished.
 struct NovelView: View {
     @Environment(SourceLibrary.self) private var library
     @AppStorage("novelSource") private var sourceKey = ""
@@ -45,6 +41,7 @@ struct NovelView: View {
                 ProgressView()
             }
         }
+        .themedPage()
         .navigationTitle("小说")
         .toolbar {
             if !sources.isEmpty {
@@ -115,12 +112,18 @@ struct NovelView: View {
                     NavigationLink {
                         NovelDetailView(sourceKey: catalog.sourceKey, novelID: item.id, title: item.title)
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title).font(.headline)
-                            if let author = item.author, !author.isEmpty {
-                                Text(author).font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 14) {
+                            DiscoverArtwork(comicSource: nil, cover: item.cover, symbol: "text.book.closed")
+                                .frame(width: 48, height: 68)
+                                .clipShape(RoundedRectangle(cornerRadius: 5))
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(item.title).font(.system(.headline, design: .serif))
+                                if let author = item.author, !author.isEmpty {
+                                    Text(author).font(.subheadline).foregroundStyle(.secondary)
+                                }
                             }
                         }
+                        .padding(.vertical, 3)
                     }
                     .accessibilityIdentifier("novel.item.\(item.id)")
                 }
@@ -205,6 +208,7 @@ struct NovelDetailView: View {
                 ProgressView()
             }
         }
+        .themedPage()
         .navigationTitle(reader?.detail?.title ?? title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: enabled) {
@@ -358,11 +362,13 @@ private struct NovelChapterScroll: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 if let chapter = reader.currentChapter {
-                    Text(chapter.title).font(.title3.bold()).accessibilityIdentifier("novel.chapterTitle")
+                    Text(chapter.title).font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
+                        .padding(.vertical, 12).accessibilityIdentifier("novel.chapterTitle")
                 }
                 ForEach(Array(reader.document.paragraphs.enumerated()), id: \.offset) { offset, paragraph in
                     Text(paragraph)
-                        .font(largeText ? .title2 : .body)
+                        .font(.system(largeText ? .title2 : .body, design: .serif))
+                        .lineSpacing(5)
                         .accessibilityIdentifier("novel.paragraph.\(offset)")
                         .id(offset)
                 }
@@ -378,7 +384,10 @@ private struct NovelChapterScroll: View {
                 .padding(.top, 8)
             }
             .scrollTargetLayout()
-            .padding(16)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
         }
         .toolbar {
             Menu {

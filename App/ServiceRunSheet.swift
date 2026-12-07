@@ -43,6 +43,7 @@ struct ServiceRunSheet: View {
                         .frame(minHeight: 96)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .accessibilityLabel("JSON 参数")
                         .accessibilityIdentifier("service.run.payload")
                 } header: {
                     Text("参数（JSON）")
@@ -66,6 +67,7 @@ struct ServiceRunSheet: View {
                     }
                 }
             }
+            .themedPage()
             .navigationTitle("运行 \(record.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

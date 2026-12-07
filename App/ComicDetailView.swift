@@ -12,7 +12,7 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
                 : AnyLayout(HStackLayout(alignment: .center, spacing: 18))
             layout {
@@ -25,18 +25,18 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Rectangle().fill(.tint).frame(width: 32, height: 3).accessibilityHidden(true)
                     Text(title).font(titleFont).textSelection(.enabled).accessibilityAddTraits(.isHeader)
                     metadata()
+                    if !typeSize.isAccessibilitySize { action().buttonStyle(.borderedProminent) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            action()
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+            if typeSize.isAccessibilitySize {
+                action().buttonStyle(.borderedProminent).controlSize(.large)
+            }
         }
         .padding(.vertical, 8)
-        .listRowBackground(Color.accentColor.opacity(0.08))
+        .listRowBackground(Color(.secondarySystemGroupedBackground))
     }
 }
 
@@ -231,7 +231,7 @@ struct ComicDetailView: View {
             Section {
                 MediaDetailHeader(source: route.source, cover: d.cover?.isEmpty == false ? d.cover : route.comic.cover,
                                  title: d.title.isEmpty ? route.comic.title : d.title,
-                                 titleFont: .system(.title, design: .rounded, weight: .heavy)) {
+                                 titleFont: .system(.title, design: .serif, weight: .bold)) {
                     Text(library.comicSources.first { $0.key == route.source }?.name ?? route.source)
                         .font(.caption).foregroundStyle(.secondary)
                     if let sub = d.subtitle, !sub.isEmpty { Text(sub).foregroundStyle(.secondary) }
