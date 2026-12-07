@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import CoreGraphics
 
-/// Loads comic images with each source's request rules.
+/// Loads source artwork and comic pages with each source's request rules.
 ///
 /// Sources often need a Referer or cookies for images, which `AsyncImage`
 /// cannot send, so images go through the source's own transport partition.
@@ -16,6 +16,20 @@ public actor ImageLoader {
         public var chapterID: String?
         /// Covers use onThumbnailLoad, pages onImageLoad.
         public var isThumbnail: Bool
+        private var isVideoPoster = false
+
+        public init(videoPosterSource source: String, url: String) {
+            self.init(source: source, url: url, isThumbnail: true)
+            isVideoPoster = true
+        }
+
+        var partition: String { isVideoPoster ? CookiePartition.video(source) : CookiePartition.comic(source) }
+
+        func request(core: CoreClient) async throws -> ImageRequest {
+            if isVideoPoster { return ImageRequest(url: url) }
+            if isThumbnail { return try await core.thumbnailRequest(key: source, url: url) }
+            return try await core.imageRequest(key: source, url: url, comicID: comicID ?? "", chapterID: chapterID)
+        }
 
         public init(source: String, url: String, comicID: String? = nil, chapterID: String? = nil, isThumbnail: Bool) {
             self.source = source; self.url = url; self.comicID = comicID; self.chapterID = chapterID; self.isThumbnail = isThumbnail
@@ -30,7 +44,11 @@ public actor ImageLoader {
     private var inFlight: [CacheKey: SharedLoad] = [:]
     private var nextID: Int64 = 1 << 40 // distinct from Core's request ids
 
-    struct CacheKey: Hashable { var key: Key; var limit: Limit }
+    struct CacheKey: Hashable {
+        var key: Key
+        var limit: Limit
+        var allowNetwork: Bool
+    }
 
     /// One download shared by every caller that asked for the same image.
     ///
@@ -85,8 +103,9 @@ public actor ImageLoader {
     }
 
     /// The image for key, scaled so its longer side is at most maxPixel.
-    public func image(_ key: Key, maxPixel: Int) async throws -> CGImageBox {
-        try await image(key, limit: .longerSide(maxPixel))
+    /// With `allowNetwork` off, a decoded cache entry or downloaded copy is required.
+    public func image(_ key: Key, maxPixel: Int, allowNetwork: Bool = true) async throws -> CGImageBox {
+        try await image(key, limit: .longerSide(maxPixel), allowNetwork: allowNetwork)
     }
 
     enum Limit: Hashable, Sendable {
@@ -94,9 +113,9 @@ public actor ImageLoader {
         case longerSide(Int)
     }
 
-    private func image(_ key: Key, limit: Limit) async throws -> CGImageBox {
-        let ck = CacheKey(key: key, limit: limit)
-        let name = "\(key.source)|\(key.isThumbnail)|\(key.comicID ?? "")|\(key.chapterID ?? "")|\(key.url)|\(limit)" as NSString
+    private func image(_ key: Key, limit: Limit, allowNetwork: Bool = true) async throws -> CGImageBox {
+        let ck = CacheKey(key: key, limit: limit, allowNetwork: allowNetwork)
+        let name = "\(key.partition)|\(key.isThumbnail)|\(key.comicID ?? "")|\(key.chapterID ?? "")|\(key.url)|\(limit)" as NSString
         if let hit = cache.object(forKey: name) { return hit }
         if let running = inFlight[ck] {
             running.waiters += 1
@@ -111,13 +130,10 @@ public actor ImageLoader {
         let id = nextID
         let core = self.core
         let task = Task<CGImageBox, Error> {
-            var req: ImageRequest
-            if key.isThumbnail {
-                req = try await core.thumbnailRequest(key: key.source, url: key.url)
-            } else {
-                req = try await core.imageRequest(key: key.source, url: key.url, comicID: key.comicID ?? "", chapterID: key.chapterID)
-            }
-            let partition = CookiePartition.comic(key.source)
+            let saved = await offline?(key)
+            guard allowNetwork || saved != nil else { throw CoreError("image is not available offline") }
+            var req = try await key.request(core: core)
+            let partition = key.partition
             let base = core.host.transport.scheme(partition: partition)
             // A source may name several mirrors and a body transform, and both
             // live in its runtime behind `req.handle`. A mirror that answers
@@ -127,7 +143,7 @@ public actor ImageLoader {
             for _ in 0..<4 {
                 do {
                     var body: Data
-                    if let offline, let saved = await offline(key) {
+                    if let saved {
                         // The archive stores bytes after onResponse. They are
                         // already final: running the source's transform again
                         // would decrypt/rewrite a readable PNG a second time.
@@ -156,7 +172,7 @@ public actor ImageLoader {
                     return CGImageBox(image)
                 } catch {
                     lastError = error
-                    guard req.has("onLoadFailed"),
+                    guard allowNetwork, req.has("onLoadFailed"),
                           let next = try? await core.imageFallback(key: key.source, handle: req.handle) else { throw error }
                     req = next
                 }
@@ -200,14 +216,8 @@ public actor ImageLoader {
     /// callback again. A mirror that fails, or a body that cannot decode, is
     /// still followed to the next one.
     public func raw(_ key: Key) async throws -> Data {
-        var req: ImageRequest
-        if key.isThumbnail {
-            req = try await core.thumbnailRequest(key: key.source, url: key.url)
-        } else {
-            req = try await core.imageRequest(key: key.source, url: key.url,
-                                              comicID: key.comicID ?? "", chapterID: key.chapterID)
-        }
-        let partition = CookiePartition.comic(key.source)
+        var req = try await key.request(core: core)
+        let partition = key.partition
         let base = core.host.transport.scheme(partition: partition)
         var lastError: Error = CoreError("not an image")
         for _ in 0..<4 {

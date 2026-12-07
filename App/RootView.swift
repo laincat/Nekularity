@@ -58,6 +58,8 @@ struct SourceImage: View {
     var maxPixel = 600
     var contentMode: ContentMode = .fill
     var failureSymbol = "photo"
+    var imageLabel: String? = nil
+    var allowNetwork = true
     @Environment(\.imageLoader) private var loader
     @Environment(\.displayScale) private var scale
     @State private var image: CGImage?
@@ -66,7 +68,11 @@ struct SourceImage: View {
     var body: some View {
         ZStack {
             if let image {
-                Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: contentMode)
+                if let imageLabel {
+                    Image(image, scale: 1, label: Text(imageLabel)).resizable().aspectRatio(contentMode: contentMode)
+                } else {
+                    Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: contentMode)
+                }
             } else if failed {
                 Image(systemName: failureSymbol).foregroundStyle(.secondary).imageScale(.large)
             } else {
@@ -77,7 +83,7 @@ struct SourceImage: View {
             image = nil
             failed = false
             do {
-                let loaded = try await loader?.image(key, maxPixel: maxPixel).image
+                let loaded = try await loader?.image(key, maxPixel: maxPixel, allowNetwork: allowNetwork).image
                 guard !Task.isCancelled else { return }
                 image = loaded
             } catch {

@@ -7,6 +7,7 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
     let cover: String?
     let title: String
     let titleFont: Font
+    var isVideo = false
     @ViewBuilder let metadata: () -> Metadata
     @ViewBuilder let action: () -> Action
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -17,12 +18,13 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
                 : AnyLayout(HStackLayout(alignment: .center, spacing: 18))
             layout {
                 if let cover, !cover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    SourceImage(key: .init(source: source, url: cover, isThumbnail: true), maxPixel: 480)
+                    SourceImage(key: isVideo ? .init(videoPosterSource: source, url: cover)
+                                            : .init(source: source, url: cover, isThumbnail: true), maxPixel: 480,
+                                imageLabel: "\(title)封面")
                         .frame(width: 104, height: 148)
                         .background(.thinMaterial)
                         .clipShape(RoundedRectangle(cornerRadius: 5))
                         .shadow(color: .black.opacity(0.16), radius: 3, y: 2)
-                        .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text(title).font(titleFont).textSelection(.enabled).accessibilityAddTraits(.isHeader)
@@ -70,6 +72,18 @@ struct ComicDetailView: View {
         Group {
             if let details {
                 content(details)
+            } else if let error, let chapter = previewChapter {
+                List {
+                    Section {
+                        MediaDetailHeader(source: route.source, cover: route.comic.cover,
+                                          title: route.comic.title, titleFont: .system(.title, design: .serif, weight: .bold)) {
+                            Text(error).font(.footnote).foregroundStyle(.secondary)
+                        } action: {
+                            Button("重试") { Task { await load() } }
+                        }
+                    }
+                    downloadedPreview(chapter)
+                }
             } else if let error {
                 ContentUnavailableView {
                     Label("加载失败", systemImage: "exclamationmark.triangle")
@@ -252,6 +266,7 @@ struct ComicDetailView: View {
                     }
                 }
             }
+            if let chapter = previewChapter { downloadedPreview(chapter) }
             Section {
                 if let desc = d.description, !desc.isEmpty {
                     Text(desc).font(.callout).textSelection(.enabled)
@@ -314,6 +329,30 @@ struct ComicDetailView: View {
                             } label: {
                                 chapterRow(chapter, current: resumeIndex == i)
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var previewChapter: DownloadStore.Chapter? {
+        downloads.chapters(sourceKey: route.source, comicID: route.comic.id).first { !$0.pages.isEmpty }
+    }
+
+    private func downloadedPreview(_ chapter: DownloadStore.Chapter) -> some View {
+        Section("已下载页预览 · \(chapter.chapterTitle)") {
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(Array(chapter.pages.prefix(4).enumerated()), id: \.offset) { index, url in
+                        VStack(alignment: .leading) {
+                            SourceImage(key: .init(source: chapter.sourceKey, url: url, comicID: chapter.comicID,
+                                                   chapterID: chapter.chapterID, isThumbnail: false),
+                                        maxPixel: 600, contentMode: .fit,
+                                        imageLabel: "预览第 \(index + 1) 页", allowNetwork: false)
+                                .frame(width: 148, height: 208)
+                            Text("第 \(index + 1) 页").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                         }
                     }
                 }

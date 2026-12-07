@@ -1392,7 +1392,12 @@ final class NekularityUITests: XCTestCase {
         )).firstMatch
         require(resume)
         XCTAssertTrue(resume.isEnabled)
+        require(app.images["潮汐来信封面"])
         capture("detail", on: "潮汐来信")
+        tab(app, "发现")
+        require(reading)
+        XCTAssertTrue(reading.label.contains("第 3 页"), reading.label)
+        XCTAssertTrue(watching.label.contains("0:12"), watching.label)
     }
 
     func testDiscoverSectionOrderAndEmptyProfile() throws {
@@ -2059,6 +2064,11 @@ final class NekularityUITests: XCTestCase {
             throw XCTSkip("the source did not answer search")
         }
         card.tap()
+        let readingAction = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH '开始阅读' OR label BEGINSWITH '继续阅读'"
+        )).firstMatch
+        XCTAssertTrue(readingAction.waitForExistence(timeout: 30))
+        let originalPosition = readingAction.label
 
         let chapter = firstElement(app, containing: "Chapter 1")
         XCTAssertTrue(scrollToExist(app, chapter), "the detail page lists no chapter")
@@ -2069,6 +2079,19 @@ final class NekularityUITests: XCTestCase {
             throw XCTSkip("no download action on a chapter row")
         }
         keep.tap()
+        let queued = app.alerts.buttons["好"]
+        XCTAssertTrue(queued.waitForExistence(timeout: 15))
+        queued.tap()
+        XCTAssertFalse(app.images["Probe Comic封面"].exists)
+        let preview = app.images["预览第 1 页"]
+        for _ in 0..<8 {
+            if preview.waitForExistence(timeout: 2) { break }
+            app.swipeDown()
+        }
+        XCTAssertTrue(preview.waitForExistence(timeout: 15), "the downloaded page did not decode in the coverless detail")
+        app.swipeDown()
+        XCTAssertTrue(readingAction.waitForExistence(timeout: 10))
+        XCTAssertEqual(readingAction.label, originalPosition)
 
         // The downloads screen lives under 我的 now, next to the calendar.
         tab(app, "我的")

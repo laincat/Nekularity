@@ -27,7 +27,8 @@ struct DiscoverFeaturedView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let lead = picks.first {
+            if let lead = picks.first(where: { $0.comic.cover?.isEmpty == false }) ?? picks.first {
+                let remaining = picks.filter { $0.id != lead.id }
                 link(lead) {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 18) {
@@ -50,19 +51,26 @@ struct DiscoverFeaturedView: View {
                 }
                 if picks.count > 1 {
                     if typeSize.isAccessibilitySize {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(picks.dropFirst()) { pick in
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(remaining) { pick in
                                 link(pick) {
-                                    CollectionRow(title: pick.comic.title, detail: pick.source.name,
-                                                  symbol: pick.source.isNovel ? "text.book.closed" : "book.closed")
-                                        .glassCard(padding: 12)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        if pick.comic.cover?.isEmpty == false {
+                                            artwork(pick).aspectRatio(2.2, contentMode: .fit)
+                                                .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius))
+                                        }
+                                        Text(pick.comic.title).font(.headline)
+                                        Text(pick.source.name).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .glassCard(padding: 12)
                                 }
                             }
                         }
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 14) {
-                                ForEach(picks.dropFirst()) { pick in
+                                ForEach(remaining) { pick in
                                     link(pick) { shelfCover(pick) }
                                 }
                             }

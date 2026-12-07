@@ -252,19 +252,23 @@ struct VideoView: View {
                               cover: nil, play: VideoPlay(url: url.absoluteString, format: "mp4"),
                               start: item.position, local: item)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                Label(item.title, systemImage: prominent ? "play.circle.fill" : "film")
-                    .font(prominent ? Design.sectionTitle : .headline)
-                if item.seconds > 0 {
-                    ProgressView(value: item.progress)
-                    HStack {
-                        Text(PlaybackProgress.clock(item.position)).font(.caption.monospacedDigit())
-                        Spacer()
-                        Text(PlaybackProgress.clock(item.seconds)).font(.caption.monospacedDigit())
+            HStack(alignment: .top, spacing: 12) {
+                DiscoverArtwork(comicSource: nil, cover: nil, symbol: "film", localFile: media.url(for: item))
+                    .frame(width: 92, height: 60)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.title).font(prominent ? Design.sectionTitle : .headline)
+                    if item.seconds > 0 {
+                        ProgressView(value: item.progress)
+                        HStack {
+                            Text(PlaybackProgress.clock(item.position)).font(.caption.monospacedDigit())
+                            Spacer()
+                            Text(PlaybackProgress.clock(item.seconds)).font(.caption.monospacedDigit())
+                        }
+                        .foregroundStyle(.secondary)
+                    } else {
+                        Text("未看").font(.caption).foregroundStyle(.secondary)
                     }
-                    .foregroundStyle(.secondary)
-                } else {
-                    Text("未看").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -333,13 +337,16 @@ struct VideoView: View {
             List {
                 ForEach(model.items) { item in
                     NavigationLink {
-                        VideoDetailView(route: VideoRoute(key: model.sourceKey, id: item.id, title: item.title))
+                        VideoDetailView(route: VideoRoute(key: model.sourceKey, id: item.id, title: item.title),
+                                        listingCover: item.cover)
                     } label: {
                         HStack(alignment: .top, spacing: 12) {
-                            if let cover = item.cover, let url = URL(string: cover) {
-                                SourceImage(key: .init(source: model.sourceKey, url: url.absoluteString, isThumbnail: true), maxPixel: 200)
-                                    .frame(width: 64, height: 88)
+                            if let cover = item.cover, !cover.isEmpty {
+                                SourceImage(key: .init(videoPosterSource: model.sourceKey, url: cover),
+                                            maxPixel: 360, failureSymbol: "film")
+                                    .frame(width: 88, height: 116)
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    .accessibilityHidden(true)
                             }
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.title).font(.headline)
@@ -363,6 +370,7 @@ struct VideoView: View {
 struct VideoDetailView: View {
     let route: VideoRoute
     var resume: ShelfHistory? = nil
+    var listingCover: String? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(SourceLibrary.self) private var library
     @Environment(ShelfStore.self) private var shelf
@@ -401,9 +409,9 @@ struct VideoDetailView: View {
                 let savedEpisode = savedLine?.episodes.first { $0.id == saved?.episodeID }
                 List {
                     Section {
-                        MediaDetailHeader(source: route.key, cover: details.cover,
+                        MediaDetailHeader(source: route.key, cover: poster(for: details),
                                           title: details.title.isEmpty ? route.title : details.title,
-                                          titleFont: .system(.title, weight: .black)) {
+                                          titleFont: .system(.title, weight: .black), isVideo: true) {
                             if let tags = details.tags, !tags.isEmpty {
                                 Text(tags.joined(separator: " · ")).font(.caption)
                             }
@@ -541,6 +549,11 @@ struct VideoDetailView: View {
         }
     }
 
+    private func poster(for details: VideoDetails) -> String? {
+        [details.cover, listingCover, shelf.entry(source: route.key, id: details.id)?.cover]
+            .compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     private func open(details: VideoDetails, line: VideoDetails.Line,
                       episode: VideoDetails.Line.Episode, restart: Bool = false) async {
         guard enabled, !opening else { return }
@@ -562,7 +575,7 @@ struct VideoDetailView: View {
                                   start: restart ? 0 : shelf.playbackStart(provider: route.key, videoID: details.id,
                                                                           lineID: line.id, episodeID: episode.id) ?? 0,
                                   lineID: line.id, episodeID: episode.id,
-                                  cover: details.cover, play: play)
+                                  cover: poster(for: details), play: play)
         } catch {
             playFailure = CoreError.readable(error.localizedDescription)
         }
