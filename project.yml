@@ -13,7 +13,7 @@ packages:
   # answers where an episode plays, the engine plays it.
   AetherEngine:
     url: https://github.com/superuser404notfound/AetherEngine.git
-    from: 7.78.0
+    branch: main
 settings:
   base:
     SWIFT_VERSION: "6.0"
