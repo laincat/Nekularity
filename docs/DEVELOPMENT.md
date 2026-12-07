@@ -25,6 +25,12 @@ open Nekularity.xcodeproj
 
 默认构建 Core 的上游 `main`。也可以传入本地 Core 目录:`scripts/fetch-core.sh '../VeneraCat Core'`。
 
+## macOS 构建范围
+
+本仓库没有 macOS 应用目标:`project.yml` 只生成 iOS App、Widget 扩展和 iOS 界面测试。`Package.swift` 让 NekularityKit 同时声明 macOS,目的是让单测直接在构建 App 的 Mac 上运行。`.github/workflows/kit-macos.yml` 因此在 `macos-26` 上从源码构建 Core 的 macOS slice,执行 `swift build` 与 `swift test --no-parallel`。
+
+这是真实的 macOS 进程与真实的 Core 运行时,但**不是桌面版 App**:没有窗口、没有界面,也不能替代真机验收。需要桌面端时用 Nekophage。
+
 ## 仓库
 
 本仓库是**私有**的:`https://github.com/laincat/Nekularity`。Core 与它不同,是公开的 —— 所以验证机器可以 clone Core,却需要凭据才能拿到这里的源码。

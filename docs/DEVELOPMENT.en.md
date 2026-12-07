@@ -25,6 +25,12 @@ open Nekularity.xcodeproj
 
 The build uses Core's upstream `main` by default. A local Core checkout also works with `scripts/fetch-core.sh '../VeneraCat Core'`.
 
+## macOS build scope
+
+This repository has no macOS application target: `project.yml` generates the iOS app, the widget extension and iOS UI tests only. `Package.swift` declares NekularityKit for macOS as well, so its unit tests can run directly on the Mac that builds the app. `.github/workflows/kit-macos.yml` therefore builds Core’s macOS slice from source on `macos-26`, then runs `swift build` and `swift test --no-parallel`.
+
+That is a real macOS process with a real Core runtime, but it is **not a desktop app**: no window, no interface, and no substitute for device acceptance. Use Nekophage when a desktop client is the subject.
+
 ## The repository
 
 This repository is **private**: `https://github.com/laincat/Nekularity`. Core is not — it is public — so a
