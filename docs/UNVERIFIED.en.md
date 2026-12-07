@@ -21,6 +21,7 @@ This page lists only the hardware, runtime, real-account and live-site boundarie
 | Item | Existing engineering evidence | Still missing |
 |---|---|---|
 | Public HTTP source compatibility | `CleartextPolicy` unit tests, `lrr.tvc-16.science` exception and loopback UI | Real feedback from user-installed public HTTP sources under default-HTTPS ATS |
+| Full capability of source API level 1.16.0 | The client reports `1.16.0`, and the desktop path over the same Core ran `jm` 1.9.4 and `copy_web_routes` 2.3.2 anonymously through install, search, details, chapters and a first-image decode (fixed `vensrc` batch `rolling-a24b26e55b1d1951`) | Live sources on iOS; the rest of the interfaces 1.16.0 adds, sources that need sign-in, and favorites or check-in paths |
 | Real Standard AI endpoints | Simulator streaming output, cancel and 401 header rejection (`ZZStandardAIStreamTests`) | Live OpenAI / Anthropic streaming, `max_tokens` truncation notice, server-side stop confirmation and credential restore after relaunch |
 | Real Magpie provider accounts | Local loopback HTTP fixture and mock-credential tests | User-authorized provider sign-in, token refresh, quota behaviour and relaunch restore |
 | Media servers and external services | Model decoding, write-back logic and unit tests | Live Jellyfin / Emby / Plex server browse, playback and progress write-back; Bangumi token; TMDB key; Pixiv sign-in |
