@@ -31,6 +31,8 @@ This repository has no macOS application target: `project.yml` generates the iOS
 
 That is a real macOS process with a real Core runtime, but it is **not a desktop app**: no window, no interface, and no substitute for device acceptance. Use Nekophage when a desktop client is the subject.
 
+So that a documentation edit does not wait in a macOS queue: push and PR runs are limited to changes under `Sources/`, `Tests/`, `Package.swift`, the scripts that build Core and this workflow itself. A full run also happens every day at 02:30 Asia/Shanghai (18:30 UTC), and `workflow_dispatch` can start one by hand. The scheduled run ignores `paths`, so an upstream Core change or a day with no commits still gets checked. Markdown-only changes in the root or `docs/` do not trigger it.
+
 ## The repository
 
 This repository is **private**: `https://github.com/laincat/Nekularity`. Core is not — it is public — so a
