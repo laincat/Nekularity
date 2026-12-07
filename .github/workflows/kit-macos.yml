@@ -6,6 +6,13 @@ name: macOS kit
 # that builds the app. That is the macOS build this workflow proves: the real
 # kit, the real Core xcframework's macOS slice, and the test bundle launched on
 # a macOS 26 machine. It is not a desktop Nekularity app.
+#
+# Cost is the reason this does not run for every push. Core is built from its
+# upstream main inside the job, which takes about 15 minutes before the kit even
+# starts, and a documentation-only change cannot affect any of it. Push and PR
+# runs are limited to the kit, its tests and the scripts that build Core; the
+# nightly run has no path filter, so an upstream Core change or a day of no
+# commits still gets a full check. workflow_dispatch stays for a manual run.
 
 on:
   push:
@@ -24,6 +31,10 @@ on:
       - 'scripts/fetch-core.sh'
       - 'scripts/check-core-surface.sh'
       - '.github/workflows/kit-macos.yml'
+  # 18:30 UTC is 02:30 in Asia/Shanghai. A scheduled run ignores `paths`, so it
+  # is the full check even when nothing in this repository changed.
+  schedule:
+    - cron: '30 18 * * *'
   workflow_dispatch:
 
 permissions:
