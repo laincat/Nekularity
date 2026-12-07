@@ -6,7 +6,7 @@ This page is the five-part device acceptance run that fits in one connection: ba
 
 ## 0. Preparation
 
-**Build**: install a signed `0.5.0-beta.2` (build `35`) or newer. Do not use the stable `0.4.11` to test this round’s changes; for a newer build, re-sign the unsigned IPA from that commit’s CI run and record the commit.
+**Build**: install the signed stable `0.5.0` (build `35`, commit `b7a15d2`) or newer. Do not use `0.4.11` to test this round’s changes; for a newer build, re-sign the unsigned IPA from that commit’s CI run and record the commit.
 
 **Device**: an iPhone on the target iOS 26. Record the device class (iPhone, no serial number), iOS version and build number; `Settings` (设置) → `Diagnostics` (自检) → “Copy report” (复制报告) gives these without tokens.
 

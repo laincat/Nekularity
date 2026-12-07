@@ -6,7 +6,7 @@ This page covers manual verification steps that require a physical device, live 
 
 ## 1. Confirm the build under test
 
-1. Verify which build you are installing: the latest public release is `v0.4.9` / build `31` (`01016b5`, Core `2bafd88`). To test changes after `0.4.9` (such as default-HTTPS ATS or subsequent refactors), re-sign and install the unsigned IPA from that commit's CI run rather than testing new fixes on an older package.
+1. Verify which build you are installing: the latest public release is `v0.5.0` / build `35` (`b7a15d2`, Core `c7da6f2`). To test changes after this release, re-sign and install the unsigned IPA from that commit's CI run rather than testing new fixes on an older package. To go back one version, install `v0.4.11` (build 33); the steps are in [RELEASE.en.md](RELEASE.en.md).
 2. Existing loopback fixtures serve same-host processes only and cannot be reached directly from a physical phone via `127.0.0.1`; use reachable media or local imports on hardware instead of altering VPN, routing or firewall settings.
 
 ## 2. Physical-device actions and pass criteria
