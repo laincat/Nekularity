@@ -31,6 +31,8 @@ open Nekularity.xcodeproj
 
 这是真实的 macOS 进程与真实的 Core 运行时,但**不是桌面版 App**:没有窗口、没有界面,也不能替代真机验收。需要桌面端时用 Nekophage。
 
+为了不让文档改动排队等 macOS:push 与 PR 只在 `Sources/`、`Tests/`、`Package.swift`、构建 Core 的脚本和本 workflow 自身变化时触发;另有一次每天 02:30(Asia/Shanghai,18:30 UTC)的全量运行,`workflow_dispatch` 可手动跑。定时运行不受 path 过滤限制,所以上游 Core 变了、这一天没人提交,也照样跑一次。只改根目录或 `docs/` 的 Markdown 不会触发它。
+
 ## 仓库
 
 本仓库是**私有**的:`https://github.com/laincat/Nekularity`。Core 与它不同,是公开的 —— 所以验证机器可以 clone Core,却需要凭据才能拿到这里的源码。
