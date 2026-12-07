@@ -22,7 +22,7 @@ struct MagpieUsageView: View {
                     Section { ProgressView("正在读取用量…") }
                 }
                 if let error {
-                    Section { Text(error).foregroundStyle(.red) }
+                    Section { Text(error).foregroundStyle(Design.danger) }
                 }
                 if let usage {
                     if !usage.plan.isEmpty || !usage.user.isEmpty {

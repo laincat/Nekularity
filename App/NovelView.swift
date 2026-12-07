@@ -99,7 +99,7 @@ struct NovelView: View {
     private func list(_ catalog: NovelCatalogCoordinator) -> some View {
         List {
             if case .failed(let message) = catalog.state {
-                Text(message).foregroundStyle(.red).accessibilityIdentifier("novel.error")
+                Text(message).foregroundStyle(Design.danger).accessibilityIdentifier("novel.error")
                 Button("重试") {
                     Task {
                         if catalog.page > 0 { await catalog.loadMore() }
@@ -176,7 +176,7 @@ private struct NovelSourceImportView: View {
                     .disabled(scriptURL == nil)
                     .accessibilityIdentifier("novel.installScript")
                     if installing { ProgressView() }
-                    if let failure { Text(failure).foregroundStyle(.red) }
+                    if let failure { Text(failure).foregroundStyle(Design.danger) }
                 }
             }
             .themedPage()
@@ -226,7 +226,7 @@ struct NovelDetailView: View {
         List {
             if reader.detail == nil {
                 if case .failed(let message) = reader.state {
-                    Text(message).foregroundStyle(.red).accessibilityIdentifier("novel.error")
+                    Text(message).foregroundStyle(Design.danger).accessibilityIdentifier("novel.error")
                     Button("重试") { Task { await reader.loadDetail(autoOpenChapter: false) } }
                 } else { ProgressView("正在读取目录…") }
             }

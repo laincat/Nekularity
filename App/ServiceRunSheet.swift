@@ -63,7 +63,7 @@ struct ServiceRunSheet: View {
 
                 if let problem {
                     Section {
-                        Text(problem).font(.footnote).foregroundStyle(.red)
+                        Text(problem).font(.footnote).foregroundStyle(Design.danger)
                     }
                 }
             }

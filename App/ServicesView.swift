@@ -34,7 +34,7 @@ struct ServicesView: View {
             }
             if let error = services.error {
                 Section {
-                    Text(error).font(.footnote).foregroundStyle(.red)
+                    Text(error).font(.footnote).foregroundStyle(Design.danger)
                 }
             }
             Section {

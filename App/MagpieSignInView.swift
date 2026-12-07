@@ -129,7 +129,7 @@ struct MagpieSignInView: View {
 
                 if let message {
                     Section {
-                        Text(message).foregroundStyle(.red)
+                        Text(message).foregroundStyle(Design.danger)
                     }
                 }
             }

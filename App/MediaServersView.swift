@@ -108,7 +108,7 @@ struct MediaServerAddView: View {
                 }
                 if let failure {
                     Section {
-                        Text(failure).font(.footnote).foregroundStyle(.red)
+                        Text(failure).font(.footnote).foregroundStyle(Design.danger)
                     }
                 }
                 Section {
@@ -178,7 +178,7 @@ struct MediaBrowserView: View {
         List {
             if let failure {
                 Section {
-                    Text(failure).font(.footnote).foregroundStyle(.red)
+                    Text(failure).font(.footnote).foregroundStyle(Design.danger)
                 }
             }
             if !libraries.isEmpty {
