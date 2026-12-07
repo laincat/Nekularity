@@ -1173,6 +1173,23 @@ final class NekularityUITests: XCTestCase {
             XCTAssertGreaterThan(second, first,
                                  "the picture did not advance: \(first)s then \(second)s")
         }
+
+        let seek = app.sliders["video.seek"]
+        XCTAssertTrue(seek.waitForExistence(timeout: 10))
+        XCTAssertEqual(seek.label, "播放进度")
+        let transport = app.buttons["video.playPause"]
+        transport.tap()
+        let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "播放"), object: transport)
+        XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 10), .completed)
+        let length = try XCTUnwrap(seconds(duration.label))
+        seek.adjust(toNormalizedSliderPosition: 0.7)
+        let seekDeadline = Date().addingTimeInterval(10)
+        while Date() < seekDeadline {
+            if let actual = seconds(duration.value as? String ?? ""),
+               abs(Double(actual) - Double(length) * 0.7) <= 2 { return }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        XCTFail("player clock did not reach the scrubbed position: \(String(describing: duration.value))")
     }
 
     /// Opens one of the loopback probe videos and its only episode.

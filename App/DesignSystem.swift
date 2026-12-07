@@ -14,8 +14,9 @@ import NekularityKit
 /// The system supplies navigation glass; installed themes supply the accent,
 /// page background and content surfaces.
 enum Design {
-    static let cardRadius: CGFloat = 22
-    static let smallRadius: CGFloat = 14
+    static let cardRadius: CGFloat = 16
+    static let smallRadius: CGFloat = 10
+    static let sectionTitle = Font.system(.title2, design: .serif, weight: .semibold)
     static let spacing: CGFloat = 12
 }
 
@@ -31,6 +32,11 @@ struct GlassCard: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(themes?.active.cardSurface ?? Color(.secondarySystemGroupedBackground),
                         in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(.separator, lineWidth: 0.5)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
     }
 }
 
@@ -81,6 +87,7 @@ struct Pill: ButtonStyle {
             .font(.subheadline)
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
+            .frame(minHeight: 44)
             // A filled pill carries an action's meaning, so it is tinted rather than
             // glass; an unfilled one is a floating control and is glass.
             .background {
@@ -113,6 +120,49 @@ extension View {
     func themedPage() -> some View { modifier(ThemedPage()) }
 }
 
+struct CatalogFilterLabel: View {
+    let title: String
+    let selected: Bool
+    @Environment(ThemeStore.self) private var themes
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            Text(title).font(.callout.weight(selected ? .bold : .regular))
+        }
+        .padding(.horizontal, 14).frame(minHeight: 44)
+        .foregroundStyle(selected ? themes.active.onAccent : Color.primary)
+        .background(selected ? Color.accentColor : Color.clear, in: Capsule())
+        .glassEffect(selected ? .identity : .regular, in: .capsule)
+    }
+}
+
+/// A consistent symbol and text hierarchy for links into a collection.
+struct CollectionRow: View {
+    let title: String
+    let detail: String
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.title3.weight(.medium)).foregroundStyle(.tint)
+                .frame(width: 42, height: 44)
+                .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.forward").font(.caption.bold()).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// A section title with the chevron that says "there is more behind this".
 struct SectionHeader: View {
     let title: String
@@ -122,7 +172,7 @@ struct SectionHeader: View {
     var body: some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.headline)
+                Text(title).font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
                 if let subtitle {
                     Text(subtitle).font(.caption2).foregroundStyle(.secondary)
                 }
@@ -180,10 +230,11 @@ struct PosterTile: View {
                 }
             }
             if let title {
-                Text(title).font(.caption).lineLimit(1)
+                Text(title).font(.caption.weight(.medium)).lineLimit(2)
             }
         }
         .frame(width: width)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -195,7 +246,7 @@ struct StatValue: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value).font(.system(size: 28, weight: .bold, design: .rounded))
+                Text(value).font(.system(.title, design: .serif, weight: .bold)).monospacedDigit()
                 if let unit { Text(unit).font(.caption).foregroundStyle(.secondary) }
             }
             Text(label).font(.caption2).foregroundStyle(.secondary)

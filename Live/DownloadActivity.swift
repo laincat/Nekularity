@@ -19,9 +19,12 @@ public struct DownloadActivity: ActivityAttributes {
             self.failure = failure
         }
 
-        public var fraction: Double { DownloadProgressText.fraction(done: done, total: total) }
+        public var isPreparing: Bool { total <= 0 && failure == nil }
+        public var fraction: Double { total > 0 ? DownloadProgressText.fraction(done: done, total: total) : 0 }
         public var percent: Int { DownloadProgressText.percent(done: done, total: total) }
-        public var compact: String { DownloadProgressText.compact(done: done, total: total, failure: failure) }
+        public var compact: String {
+            isPreparing ? "准备中" : DownloadProgressText.compact(done: done, total: total, failure: failure)
+        }
         public var detail: String { DownloadProgressText.detail(done: done, total: total, failure: failure) }
         public var isFinished: Bool { failure == nil && total > 0 && done >= total }
     }

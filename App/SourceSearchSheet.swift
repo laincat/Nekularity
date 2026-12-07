@@ -12,6 +12,7 @@ struct SourceSearchSheet: View {
 
     @Environment(SourceLibrary.self) private var library
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var comics: [Comic] = []
     @State private var pending = true
@@ -38,7 +39,7 @@ struct SourceSearchSheet: View {
                 } else {
                     ScrollView {
                         if comics.isEmpty { ContentUnavailableView.search(text: keyword) }
-                        LazyVGrid(columns: ComicCard.columns, spacing: 16) {
+                        LazyVGrid(columns: ComicCard.columns(for: typeSize), spacing: 16) {
                             ForEach(comics) { comic in
                                 NavigationLink(value: ComicRoute(source: source, comic: comic)) {
                                     ComicCard(source: source, comic: comic)

@@ -41,6 +41,7 @@ struct MagpieChatView: View {
                                     .foregroundStyle(.secondary)
                                 Text(item.element.text).textSelection(.enabled)
                             }
+                            .glassCard(radius: Design.smallRadius, padding: 12)
                         }
                         if !reasoning.isEmpty {
                             DisclosureGroup("思考") {
@@ -57,8 +58,8 @@ struct MagpieChatView: View {
                             Text(error).foregroundStyle(.red).font(.footnote)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .padding().frame(maxWidth: .infinity)
                 }
 
                 Divider()
@@ -108,6 +109,7 @@ struct MagpieChatView: View {
                 }
                 .padding()
             }
+            .themedPage()
             .navigationTitle(providerName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

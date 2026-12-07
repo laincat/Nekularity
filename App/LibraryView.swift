@@ -19,7 +19,7 @@ struct LibraryView: View {
     @State private var watching = false
 
     private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2)
+        typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 150, maximum: 280), spacing: 12)]
     }
 
     private var comics: [PluginRecord] { library.comicSources }
@@ -30,12 +30,7 @@ struct LibraryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Button { allSearch = true } label: {
-                        HStack {
-                            Label("全源搜索", systemImage: "magnifyingglass").font(.headline)
-                            Spacer()
-                            Text("\(comics.filter(\.enabled).count) 个漫画源").font(.caption).foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.caption)
-                        }
+                        CollectionRow(title: "全源搜索", detail: "\(comics.filter(\.enabled).count) 个漫画源", symbol: "magnifyingglass")
                         .glassCard(radius: Design.smallRadius)
                     }
                     .buttonStyle(.plain)
@@ -101,7 +96,7 @@ struct LibraryView: View {
                     }
 
                     section("来源与管理") {
-                        LazyVGrid(columns: columns, spacing: 12) {
+                        VStack(spacing: 8) {
                             NavigationLink { MediaServersView() } label: {
                                 tile("媒体服务器",
                                      detail: servers.servers.isEmpty
@@ -135,7 +130,7 @@ struct LibraryView: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text(title).font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
             content()
         }
     }
@@ -180,7 +175,7 @@ struct LibraryView: View {
 
     private func coverTile(_ title: String, poster: Poster?, detail: String, symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Rectangle().fill(.quaternary).frame(height: 94)
+            Rectangle().fill(.tint.opacity(0.10)).aspectRatio(1.65, contentMode: .fit)
                 .overlay {
                     Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
                     switch poster {
@@ -194,17 +189,14 @@ struct LibraryView: View {
             Text(title).font(.headline)
             Text(detail).font(.caption).foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(padding: 10)
+        .accessibilityElement(children: .combine)
         .contentShape(Rectangle())
     }
 
     private func tile(_ title: String, detail: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: symbol).foregroundStyle(.tint)
-            Text(title).font(.subheadline.weight(.semibold))
-            Text(detail).font(.caption2).foregroundStyle(.secondary)
-        }
-        .glassCard()
+        CollectionRow(title: title, detail: detail, symbol: symbol)
+            .glassCard(padding: 12)
     }
 }
 

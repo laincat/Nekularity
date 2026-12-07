@@ -3,6 +3,8 @@ import SwiftUI
 
 struct DiscoverFeaturedView: View {
     @Environment(SourceLibrary.self) private var library
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var widthClass
     @State private var picks: [Pick] = []
     @State private var loading = true
     @State private var failure: String?
@@ -47,20 +49,26 @@ struct DiscoverFeaturedView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 22))
                 }
                 if picks.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 14) {
+                    if typeSize.isAccessibilitySize {
+                        LazyVStack(alignment: .leading, spacing: 8) {
                             ForEach(picks.dropFirst()) { pick in
                                 link(pick) {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        artwork(pick).frame(width: 112, height: 154)
-                                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                                        Text(pick.comic.title).font(.subheadline.bold()).lineLimit(2)
-                                        Text(pick.source.name).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    .frame(width: 112, alignment: .leading)
+                                    CollectionRow(title: pick.comic.title, detail: pick.source.name,
+                                                  symbol: pick.source.isNovel ? "text.book.closed" : "book.closed")
+                                        .glassCard(padding: 12)
                                 }
                             }
                         }
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 14) {
+                                ForEach(picks.dropFirst()) { pick in
+                                    link(pick) { shelfCover(pick) }
+                                }
+                            }
+                            .scrollTargetLayout()
+                        }
+                        .scrollTargetBehavior(.viewAligned)
                     }
                 }
             } else if loading {
@@ -88,6 +96,17 @@ struct DiscoverFeaturedView: View {
         } label: { label() }.buttonStyle(.plain)
     }
 
+    private func shelfCover(_ pick: Pick) -> some View {
+        let width: CGFloat = widthClass == .regular ? 148 : 110
+        return VStack(alignment: .leading, spacing: 6) {
+            artwork(pick).frame(width: width, height: width * 1.4)
+                .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius))
+            Text(pick.comic.title).font(.system(.headline, design: .serif)).lineLimit(2)
+            Text(pick.source.name).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(width: width, alignment: .leading)
+    }
+
     private func artwork(_ pick: Pick) -> some View {
         DiscoverArtwork(comicSource: pick.source.isComic ? pick.source.key : nil, cover: pick.comic.cover,
                         symbol: pick.source.isNovel ? "text.book.closed" : "book.closed")
@@ -103,7 +122,7 @@ struct DiscoverFeaturedView: View {
     private func heroTitle(_ pick: Pick) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(pick.source.name).font(.caption.bold())
-            Text(pick.comic.title).font(.system(.title, design: .serif).bold()).lineLimit(3)
+            Text(pick.comic.title).font(.system(.title, design: .serif).bold()).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
             if let subtitle = pick.comic.subtitle, !subtitle.isEmpty {
                 Text(subtitle).font(.subheadline).lineLimit(2)
             }

@@ -40,7 +40,7 @@ struct DownloadsView: View {
                             }
                         }
                     }
-                    Section {
+                    Section("已保存章节") {
                         ForEach(groups, id: \.id) { group in
                             ForEach(group.chapters) { chapter in
                                 // A downloaded chapter is readable with no network,
@@ -53,12 +53,15 @@ struct DownloadsView: View {
                                 }
                             }
                         }
-                    } footer: {
-                        Text("共 \(downloads.chapters.count) 话，占用 \(Self.size(downloads.totalBytes))")
+                    }
+                    if !downloads.chapters.isEmpty {
+                        LabeledContent("设备空间", value: "\(downloads.chapters.count) 话 · \(Self.size(downloads.totalBytes))")
+                            .font(.footnote)
                     }
                 }
             }
         }
+        .themedPage()
         .navigationTitle("下载")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -95,7 +98,7 @@ struct DownloadsView: View {
         let id = chapter.id
         let progress = downloads.progress[id]
         return VStack(alignment: .leading, spacing: 4) {
-            Text(chapter.comicTitle).font(.headline)
+            Text(chapter.comicTitle).font(.system(.headline, design: .serif))
             HStack {
                 Text(chapter.chapterTitle)
                 Spacer()

@@ -11,10 +11,10 @@ import SwiftUI
 struct CategoryBrowser: View {
     let source: String
     @Environment(SourceLibrary.self) private var library
-    @Environment(ThemeStore.self) private var themes
     /// A category parameter to open on, from a tapped tag.
     var initialParam: String = ""
     @State private var model = CategoryModel()
+    @State private var filtersExpanded = true
 
     var body: some View {
         Group {
@@ -30,12 +30,20 @@ struct CategoryBrowser: View {
                 ContentUnavailableView("这个源没有分类", systemImage: "square.grid.2x2")
             } else if let page = model.page {
                 VStack(spacing: 0) {
-                    dimensions(page)
+                    DisclosureGroup("分类筛选", isExpanded: $filtersExpanded) {
+                        ViewThatFits(in: .vertical) {
+                            dimensions(page).fixedSize(horizontal: false, vertical: true)
+                            ScrollView { dimensions(page) }
+                        }
+                        .frame(maxHeight: 200)
+                    }
+                    .padding(.horizontal).padding(.vertical, 6)
                     Divider()
                     list
                 }
             }
         }
+        .themedPage()
         .task(id: source) { await model.open(library.core, source: source, param: initialParam) }
     }
 
@@ -112,11 +120,7 @@ struct CategoryBrowser: View {
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.callout)
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
-                .foregroundStyle(selected ? themes.active.onAccent : Color.primary)
+            CatalogFilterLabel(title: title, selected: selected)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])

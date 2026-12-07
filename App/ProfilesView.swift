@@ -36,8 +36,9 @@ struct ProfilesView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: profile.id == profiles.activeID ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(profile.id == profiles.activeID ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(profile.name)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(profile.name).font(.headline)
                                     Text(Self.date(profile.created)).font(.caption2).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -47,6 +48,7 @@ struct ProfilesView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(profile.id == profiles.activeID ? .isSelected : [])
                         .accessibilityIdentifier("profile.\(profile.name)")
                         .swipeActions {
                             Button("重命名") { renaming = profile; renameText = profile.name }
@@ -77,6 +79,7 @@ struct ProfilesView: View {
                     renaming = nil
                 }
             }
+            .themedPage()
             .navigationTitle("环境")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

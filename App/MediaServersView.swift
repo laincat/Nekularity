@@ -21,7 +21,9 @@ struct MediaServersView: View {
                     ContentUnavailableView {
                         Label("还没有连接服务器", systemImage: "externaldrive.badge.wifi")
                     } description: {
-                        Text("Jellyfin 或 Emby 的地址、账号和密码。片库留在你自己的服务器上。")
+                        Text("使用你的服务器地址与账号连接片库。")
+                    } actions: {
+                        Button("添加媒体服务器") { adding = true }.buttonStyle(.borderedProminent)
                     }
                 }
             } else {
@@ -46,6 +48,7 @@ struct MediaServersView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle("媒体服务器")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -210,6 +213,7 @@ struct MediaBrowserView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle(server.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadLibraries() }
