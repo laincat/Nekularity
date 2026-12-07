@@ -132,6 +132,12 @@ struct SettingsView: View {
                         Label("漫画源与视频源", systemImage: "puzzlepiece.extension")
                     }
                     .accessibilityIdentifier("settings.sources")
+                    NavigationLink {
+                        BackupView()
+                    } label: {
+                        Label("备份与恢复", systemImage: "externaldrive.badge.timemachine")
+                    }
+                    .accessibilityIdentifier("settings.backup")
                     LabeledContent("漫画源登录", value: "在源的设置里登录")
                         .foregroundStyle(.secondary)
                     NavigationLink {
