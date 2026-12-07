@@ -290,12 +290,17 @@ public final class SourceLibrary {
     /// Sources installed from pasted text have nowhere to update *from*, so they
     /// are skipped rather than reported as failures — that would be the app
     /// blaming a source for a fact about how it was installed.
-    public func updateAll() async -> [SourceUpdate] {
+    public func updateAll(progress: (@MainActor (_ done: Int, _ total: Int, _ name: String) -> Void)? = nil) async -> [SourceUpdate] {
         var results: [SourceUpdate] = []
         let snapshot = (try? await core.plugins()) ?? sources
-        for source in snapshot {
+        let candidates = snapshot.filter { source in
+            guard let origin = source.origin, let url = URL(string: origin) else { return false }
+            return url.scheme?.hasPrefix("http") == true
+        }
+        for (index, source) in candidates.enumerated() {
             guard let origin = source.origin, let url = URL(string: origin),
                   url.scheme?.hasPrefix("http") == true else { continue }
+            progress?(index, candidates.count, source.name)
             let before = source.version
             do {
                 let rec = try await install(type: source.type, from: url, indexURL: source.indexUrl.flatMap(URL.init(string:)))
@@ -306,6 +311,7 @@ public final class SourceLibrary {
             }
         }
         await refresh()
+        progress?(candidates.count, candidates.count, "")
         return results
     }
 
