@@ -115,6 +115,10 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.laincat.nekularity.uitests
+        # Without an explicit name, Xcode 27 builds the .xctest bundle from the
+        # target name and a second copy from the bundle id, which fails the test
+        # action with "Multiple commands produce .../-Runner.app/PlugIns/.xctest".
+        PRODUCT_NAME: NekularityUITests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Nekularity
 schemes:
