@@ -2,7 +2,7 @@
 
 [简体中文](HANDOFF.md) | English
 
-This page covers manual verification steps that require a physical device, live accounts or external servers. Current engineering evidence lives in [STATUS.en.md](STATUS.en.md) and the full unverified boundary table lives in [UNVERIFIED.en.md](UNVERIFIED.en.md).
+This page covers manual verification steps that require a physical device, live accounts or external servers. The five-part one-pass iPhone checklist (background and lock screen, Picture in Picture, VoiceOver, large text, Reduce Motion, with steps and evidence) is [DEVICE-ACCEPTANCE.en.md](DEVICE-ACCEPTANCE.en.md). Current engineering evidence lives in [STATUS.en.md](STATUS.en.md) and the full unverified boundary table lives in [UNVERIFIED.en.md](UNVERIFIED.en.md).
 
 ## 1. Confirm the build under test
 

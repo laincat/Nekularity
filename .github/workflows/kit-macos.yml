@@ -1,0 +1,74 @@
+name: macOS kit
+
+# This repository has no macOS application target: project.yml builds an iOS
+# app, its widget extension and iOS UI tests. The NekularityKit package does
+# declare macOS alongside iOS (Package.swift) so its tests can run on the host
+# that builds the app. That is the macOS build this workflow proves: the real
+# kit, the real Core xcframework's macOS slice, and the test bundle launched on
+# a macOS 26 machine. It is not a desktop Nekularity app.
+
+on:
+  push:
+    paths:
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Package.swift'
+      - 'scripts/fetch-core.sh'
+      - 'scripts/check-core-surface.sh'
+      - '.github/workflows/kit-macos.yml'
+  pull_request:
+    paths:
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Package.swift'
+      - 'scripts/fetch-core.sh'
+      - 'scripts/check-core-surface.sh'
+      - '.github/workflows/kit-macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kit:
+    name: kit build and tests (macos-26)
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Build Core
+        # Builds the macOS slice from Core main, so the macOS run below links
+        # the same source the iOS job uses rather than a cached artifact.
+        run: sh scripts/fetch-core.sh
+      - name: Build the kit for macOS
+        run: |
+          set -o pipefail
+          swift --version
+          swift build 2>&1 | tee "$RUNNER_TEMP/swift-build.log"
+      - name: Run the kit's tests on macOS
+        # The test bundle constructs CoreClient with real Core runtimes, so this
+        # is a launched process on macOS, not a syntax check. Serial for the same
+        # reason the iOS job runs it that way: several runtimes at once was the
+        # only thing earlier hangs had in common.
+        run: |
+          set -o pipefail
+          swift test --no-parallel 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+      - name: Keep logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nekularity-macos-kit
+          path: |
+            ${{ runner.temp }}/swift-build.log
+            ${{ runner.temp }}/swift-test.log
+          if-no-files-found: warn
