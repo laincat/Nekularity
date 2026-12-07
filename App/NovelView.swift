@@ -179,6 +179,7 @@ private struct NovelSourceImportView: View {
                     if let failure { Text(failure).foregroundStyle(.red) }
                 }
             }
+            .themedPage()
             .navigationTitle("添加小说源")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
             .disabled(installing)
@@ -312,12 +313,16 @@ struct NovelReaderView: View {
                 }
                 .id(reader.currentChapter?.id)
             } else if case .failed(let message) = reader.state {
-                Text(message).accessibilityIdentifier("novel.error")
-                Button("重试") { attempt += 1 }
+                ContentUnavailableView {
+                    Label("无法读取章节", systemImage: "exclamationmark.triangle")
+                } description: { Text(message).accessibilityIdentifier("novel.error") } actions: {
+                    Button("重试") { attempt += 1 }
+                }
             } else {
                 ProgressView()
             }
         }
+        .themedPage()
         .navigationTitle(reader.currentChapter?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(enabled)-\(attempt)") {

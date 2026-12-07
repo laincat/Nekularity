@@ -78,11 +78,12 @@ struct Pill: ButtonStyle {
     // preview or a sheet built outside the root into a crash, and white is the same
     // fallback the kit picks when an accent cannot be read.
     @Environment(ThemeStore.self) private var themes: ThemeStore?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var filled = false
     func makeBody(configuration: Configuration) -> some View {
         // Named so the type checker does not have to work it out of a ternary
         // inside a modifier chain.
-        let surface: Glass = filled ? .identity : .regular
+        let surface: Glass = filled || reduceTransparency ? .identity : .regular
         return configuration.label
             .font(.subheadline)
             .padding(.horizontal, 16)
@@ -92,6 +93,7 @@ struct Pill: ButtonStyle {
             // glass; an unfilled one is a floating control and is glass.
             .background {
                 if filled { Capsule().fill(.tint) }
+                else if reduceTransparency { Capsule().fill(.background) }
             }
             .glassEffect(surface, in: .capsule)
             .foregroundStyle(filled ? AnyShapeStyle(themes?.active.onAccent ?? .white) : AnyShapeStyle(.primary))
@@ -123,6 +125,7 @@ extension View {
 struct CatalogFilterLabel: View {
     let title: String
     let selected: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(ThemeStore.self) private var themes
 
     var body: some View {
@@ -132,8 +135,8 @@ struct CatalogFilterLabel: View {
         }
         .padding(.horizontal, 14).frame(minHeight: 44)
         .foregroundStyle(selected ? themes.active.onAccent : Color.primary)
-        .background(selected ? Color.accentColor : Color.clear, in: Capsule())
-        .glassEffect(selected ? .identity : .regular, in: .capsule)
+        .background(selected ? Color.accentColor : (reduceTransparency ? Color(.secondarySystemBackground) : .clear), in: Capsule())
+        .glassEffect(selected || reduceTransparency ? .identity : .regular, in: .capsule)
     }
 }
 

@@ -50,6 +50,7 @@ struct MagpieOptionsView: View {
                     Section { Text("这个插件没有声明开关。").foregroundStyle(.secondary) }
                 }
             }
+            .themedPage()
             .navigationTitle("\(providerName) 开关")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

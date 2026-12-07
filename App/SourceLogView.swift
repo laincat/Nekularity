@@ -42,6 +42,7 @@ struct SourceLogView: View {
                     }
                 }
             }
+            .themedPage()
             .navigationTitle("源日志")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

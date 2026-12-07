@@ -48,11 +48,13 @@ struct ThemeAppearanceTests {
         return (ThemeStore(directory: directory, defaults: defaults), defaults)
     }
 
-    @Test("with no choice the theme decides")
+    @Test("a fresh store uses dark without writing a choice")
     @MainActor
-    func themeDecides() {
-        let (themes, _) = store("theme-appearance-1")
-        #expect(themes.appearance == .system)
+    func freshStoreUsesDark() {
+        let (themes, defaults) = store("theme-appearance-1")
+        #expect(themes.appearance == .dark)
+        #expect(defaults.object(forKey: "theme") == nil)
+        #expect(defaults.object(forKey: "appearance") == nil)
         #expect(themes.appearanceOverride == nil)
     }
 
@@ -83,6 +85,22 @@ struct ThemeAppearanceTests {
         #expect(themes.appearance == .system)
         #expect(defaults.string(forKey: "appearance") == "system")
         defaults.removePersistentDomain(forName: name)
+    }
+
+    @Test("legacy choices survive reopening with and without an appearance override")
+    @MainActor
+    func legacyRecords() {
+        let name = "theme-appearance-legacy"
+        let (_, defaults) = store(name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defaults.set(BuiltinThemes.system.id, forKey: "theme")
+        #expect(ThemeStore(directory: directory, defaults: defaults).appearance == .system)
+        defaults.removeObject(forKey: "theme")
+        for choice in ThemeAppearance.allCases {
+            defaults.set(choice.rawValue, forKey: "appearance")
+            #expect(ThemeStore(directory: directory, defaults: defaults).appearance == choice)
+        }
     }
 
     @Test("every case has a name for the picker")

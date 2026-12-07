@@ -353,6 +353,7 @@ struct SourceDetailView: View {
                 }
             }
         }
+        .themedPage()
         .navigationTitle(current.name)
         .disabled(busy)
         .alert("操作失败", isPresented: .constant(error != nil), presenting: error) { _ in
@@ -418,6 +419,7 @@ private struct AddSourceView: View {
                         .accessibilityIdentifier("sources.installScript")
                 }
             }
+            .themedPage()
             .navigationTitle("添加漫画源").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .disabled(busy == "index" || busy == "script")

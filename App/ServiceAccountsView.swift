@@ -83,6 +83,7 @@ struct ServiceAccountsView: View {
                     }
                 }
             }
+            .themedPage()
             .navigationTitle("账号值")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

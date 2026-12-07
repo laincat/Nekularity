@@ -125,6 +125,7 @@ struct MediaServerAddView: View {
                     .accessibilityIdentifier("media.connect")
                 }
             }
+            .themedPage()
             .navigationTitle("添加服务器")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

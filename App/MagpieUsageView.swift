@@ -63,6 +63,7 @@ struct MagpieUsageView: View {
                     Section { Text("这个插件没有报告用量。").foregroundStyle(.secondary) }
                 }
             }
+            .themedPage()
             .navigationTitle("\(providerName) 用量")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
