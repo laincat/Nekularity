@@ -21,7 +21,7 @@
 | 项 | 已有工程证据 | 仍缺什么 |
 |---|---|---|
 | 公网 HTTP 源兼容性 | `CleartextPolicy` 单测、`lrr.tvc-16.science` 例外与本地回环 UI | 用户自装公网 HTTP 源在默认 HTTPS 策略下的真实反馈 |
-| 源 API 级别 1.17.0 的完整能力 | 客户端报告 `1.17.0`。1.17.0 没有给源新增接口（源运行时在 v1.16.0 与 v1.17.0 逐字节相同，最新接口标注 `@since 1.5.0`），规则差异见 VeneraCat Core 的 `docs/SOURCE-API-LEVELS.md`；本仓库的 kit 用例守住该级别的三条规则。同级别的三条声明源 `photo_deck_geinou_nude` 0.1.4、`photo_deck_gravia` 0.1.4、`photo_deck_idol_area` 0.1.3 已由 `LiveSourceReadTests` 在 macOS runner 上经本 kit 读通（搜索、详情、章节、首图经 `ImageLoader` 下载并解码），另有 Nekophage 桌面与 nsgo-pilot 的各自证据 | iOS 应用界面实跑：模拟器与真机都还没在 1.17.0 下读这三条源，标为未验（只验到 kit 层）；需登录的源、收藏与签到同样未验 |
+| 源 API 级别 1.17.0 的完整能力 | 客户端报告 `1.17.0`。1.17.0 没有给源新增接口（源运行时在 v1.16.0 与 v1.17.0 逐字节相同，最新接口标注 `@since 1.5.0`），规则差异见 VeneraCat Core 的 [源 API 级别页](https://github.com/laincat/VeneraCat-Core/blob/main/docs/SOURCE-API-LEVELS.md)；本仓库的 kit 用例守住该级别的三条规则。同级别的三条声明源 `photo_deck_geinou_nude` 0.1.4、`photo_deck_gravia` 0.1.4、`photo_deck_idol_area` 0.1.3 已由 `LiveSourceReadTests` 在 macOS runner 上经本 kit 读通（搜索、详情、章节、首图经 `ImageLoader` 下载并解码），另有 Nekophage 桌面与 nsgo-pilot 的各自证据 | iOS 应用界面实跑：模拟器与真机都还没在 1.17.0 下读这三条源，标为未验（只验到 kit 层）；需登录的源、收藏与签到同样未验 |
 | 标准 AI 真实端点 | 模拟器流式输出、取消与 401 响应头拒收（`ZZStandardAIStreamTests`） | 真实 OpenAI / Anthropic 端点下的流式增量、截断提示（`max_tokens`）、服务端停止生成与重启凭据恢复 |
 | Magpie 真实供应商账号 | 本地回环 HTTP 夹具与假凭据测试 | 用户授权的真实供应商登录、凭据刷新、额度与重启恢复 |
 | 媒体服务器与外部服务 | 模型解析、回写逻辑与单测 | 真实 Jellyfin / Emby / Plex 服务器连接、浏览、播放与进度回写；Bangumi 令牌；TMDB key；Pixiv 登录 |
