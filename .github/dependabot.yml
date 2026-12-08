@@ -1,0 +1,28 @@
+# Dependabot: one weekly pass over the Actions these workflows run. Patch and
+# minor bumps are grouped into a single PR; a major version is a decision, not a
+# patch, and stays separate. Nothing merges itself — a person merges the green
+# PR.
+#
+# There is no SwiftPM entry, and that is not an oversight: Package.swift's only
+# package dependency is the VeneraCatCore binary target, which
+# scripts/fetch-core.sh builds from Core's main into Vendor/. The one remote
+# package this app uses, AetherEngine, is declared in project.yml by branch
+# (main), which Dependabot does not manage — following a branch is the intent
+# there, recorded in docs/ARCHITECTURE.md.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      time: "09:00"
+      timezone: Asia/Hong_Kong
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+    labels: [dependencies]
+    assignees: [laincat]
+    groups:
+      actions-patch-minor:
+        patterns: ["*"]
+        update-types: [minor, patch]
