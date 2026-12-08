@@ -27,6 +27,10 @@ open Nekularity.xcodeproj
 - [External-condition handoff](docs/HANDOFF.en.md)
 - [Verification status](docs/STATUS.en.md)
 
+## Dependency maintenance
+
+Dependabot checks Actions weekly, groups patch/minor into one PR, leaves a major version as a decision of its own, and **merges nothing by itself**; configuration is `.github/dependabot.yml`.
+
 ## Licence
 
 LGPL-3.0-or-later with the App Store / DRM Exception; see [LICENSE](LICENSE). The GPL-3.0 text it incorporates is in [COPYING](COPYING).

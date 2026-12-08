@@ -27,6 +27,10 @@ open Nekularity.xcodeproj
 - [外部条件交接](docs/HANDOFF.md)
 - [验证状态](docs/STATUS.md)
 
+## 依赖维护
+
+Dependabot 每周检查 Actions,patch/minor 合成一个 PR、major 单独看,**不自动合并**,配置见 `.github/dependabot.yml`。
+
 ## 许可证
 
 LGPL-3.0-or-later,附 App Store / DRM 例外,见 [LICENSE](LICENSE);LGPL 引用的 GPL-3.0 全文见 [COPYING](COPYING)。
