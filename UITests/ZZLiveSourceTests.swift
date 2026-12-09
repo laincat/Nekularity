@@ -78,7 +78,9 @@ final class ZZLiveSourceTests: XCTestCase {
 
     /// Every label on screen, for a failure that has to say what it saw.
     private func screenText() -> String {
-        let labels = app.staticTexts.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
+        // A closure, not a key path: `label` is main-actor isolated, and a key
+        // path to it does not compile under strict concurrency.
+        let labels = app.staticTexts.allElementsBoundByIndex.map { $0.label }.filter { !$0.isEmpty }
         return labels.joined(separator: " | ")
     }
 
@@ -86,7 +88,7 @@ final class ZZLiveSourceTests: XCTestCase {
     private func appSaid() -> String {
         let alert = app.alerts.firstMatch
         if alert.exists {
-            let lines = alert.staticTexts.allElementsBoundByIndex.map(\.label)
+            let lines = alert.staticTexts.allElementsBoundByIndex.map { $0.label }
             return "app said: " + lines.joined(separator: " ")
         }
         let panel = app.descendants(matching: .any)
