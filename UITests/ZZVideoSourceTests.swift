@@ -35,7 +35,7 @@ final class ZZVideoSourceTests: XCTestCase {
         // the video one, which is a few hundred rows: asking every descendant of
         // that screen times the query out, and a timed-out query is reported as
         // "no such element" for a control that is on screen.
-        for query in [app.buttons, app.toggles, app.textFields, app.staticTexts, app.cells, app.otherElements] {
+        for query in [app.buttons, app.textFields, app.staticTexts, app.cells, app.otherElements] {
             let match = query.matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
             if match.exists { return match }
         }
@@ -189,8 +189,15 @@ final class ZZVideoSourceTests: XCTestCase {
             return
         }
         // Preselected, but a case that depends on the default failing silently is
-        // worse than one that sets it.
-        if pick.value as? String != "1" { pick.tap() }
+        // worse than one that sets it. A SwiftUI Toggle in a form is exposed as a
+        // button whose value is the localised state (`开启`/`关闭`) in some iOS
+        // versions and `1`/`0` in others, so both are read as "already on".
+        switch (pick.value as? String ?? "").lowercased() {
+        case "1", "on", "true", "开启", "已开启":
+            break
+        default:
+            pick.tap()
+        }
         let installButton = element("sources.installSelected")
         XCTAssertTrue(reveal(installButton), "no install button for the selected row")
         installButton.tap()
