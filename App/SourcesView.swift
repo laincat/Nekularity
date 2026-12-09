@@ -324,6 +324,9 @@ private struct AddSourceView: View {
 
     private var filledFeeds: [SubscriptionFeed] { feeds.filter { !$0.isEmpty } }
 
+    /// At least one filled address is an http(s) URL, so reading it can work.
+    private var hasFetchableAddress: Bool { filledFeeds.contains(where: { $0.url != nil }) }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -332,7 +335,7 @@ private struct AddSourceView: View {
                     addressField("扩展", text: $extendedAddress, id: "sources.extendedURL")
                     addressField("MOD", text: $modAddress, id: "sources.modURL")
                     Button("读取订阅") { Task { await load() } }
-                        .disabled(busy != nil || !filledFeeds.contains { $0.url != nil })
+                        .disabled(busy != nil || !hasFetchableAddress)
                         .accessibilityIdentifier("sources.loadIndex")
                 } header: { Text("订阅地址") } footer: {
                     Text("可填 1–3 份：主订阅、扩展、MOD。同一个源出现在多份里以主订阅为准；MOD 是第三方维护版，默认不勾选。")
@@ -350,9 +353,7 @@ private struct AddSourceView: View {
                     }
                     if !selection.isEmpty {
                         Section {
-                            Button(progress.map { "正在安装 \($0)" } ?? "安装所选（\(selection.count)）") {
-                                Task { await installSelected() }
-                            }
+                            Button(installTitle) { Task { await installSelected() } }
                             .disabled(busy != nil)
                             .accessibilityIdentifier("sources.installSelected")
                         }
@@ -396,6 +397,12 @@ private struct AddSourceView: View {
                 Button("好") { error = nil }
             } message: { Text($0) }
         }
+    }
+
+    /// A batch in progress says where it is; otherwise it says how many are checked.
+    private var installTitle: String {
+        if let progress { return "正在安装 \(progress)" }
+        return "安装所选（\(selection.count)）"
     }
 
     private func addressField(_ title: String, text: Binding<String>, id: String) -> some View {
