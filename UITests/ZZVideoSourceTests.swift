@@ -35,6 +35,8 @@ final class ZZVideoSourceTests: XCTestCase {
         // the video one, which is a few hundred rows: asking every descendant of
         // that screen times the query out, and a timed-out query is reported as
         // "no such element" for a control that is on screen.
+        // A SwiftUI Toggle in a form is a switch on some iOS versions and a button
+        // on others: both vocabularies are asked before falling back.
         for query in [app.buttons, app.switches, app.textFields, app.staticTexts, app.cells, app.otherElements] {
             let match = query.matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
             if match.exists { return match }
@@ -105,34 +107,6 @@ final class ZZVideoSourceTests: XCTestCase {
         XCTFail("no keyboard appeared after three taps on \(field)")
     }
 
-    /// Empties a field, so one document loads instead of four.
-    ///
-    /// The three comic addresses start on the project's own lists; leaving them
-    /// filled makes 读取订阅 fetch them too, which puts about ninety rows in front
-    /// of the one video row this case is looking for.
-    private func clear(_ field: XCUIElement) {
-        reveal(field)
-        guard !((field.value as? String) ?? "").isEmpty else { return }
-        field.tap()
-        guard app.keyboards.firstMatch.waitForExistence(timeout: 5) else { return }
-        let current = field.value as? String ?? ""
-        field.press(forDuration: 1.2)
-        let all = app.menuItems["全选"].exists ? app.menuItems["全选"] : app.menuItems["Select All"]
-        if all.waitForExistence(timeout: 3) {
-            all.tap()
-            field.typeText(XCUIKeyboardKey.delete.rawValue)
-        } else {
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 4))
-        }
-    }
-
-    /// The subscription's own reasons for skipping a document.
-    private var indexProblems: String {
-        let labels = app.staticTexts.matching(identifier: "sources.indexProblem")
-            .allElementsBoundByIndex.map { $0.label }
-        return labels.isEmpty ? "no document was skipped" : labels.joined(separator: " / ")
-    }
-
     /// Puts `text` into a field that already holds an address, and proves it.
     ///
     /// The subscription fields start on the project's own addresses and are
@@ -155,8 +129,9 @@ final class ZZVideoSourceTests: XCTestCase {
                 if all.waitForExistence(timeout: 3) {
                     all.tap()
                     // Deleting the selection before typing: typing over a selection
-                    // replaced only part of it once, leaving the tail of the old
-                    // address stuck to the new one.
+                    // replaced only part of it once, which left the tail of the old
+                    // address glued to the new one and the app fetched a URL nobody
+                    // had typed.
                     field.typeText(XCUIKeyboardKey.delete.rawValue)
                 } else {
                     field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 4))
@@ -167,6 +142,13 @@ final class ZZVideoSourceTests: XCTestCase {
             print("video: attempt \(attempt) left the field reading \(String(describing: field.value))")
         }
         XCTFail("the address did not reach the field; it reads \(String(describing: field.value))")
+    }
+
+    /// The subscription's own reasons for skipping a document.
+    private var indexProblems: String {
+        let labels = app.staticTexts.matching(identifier: "sources.indexProblem")
+            .allElementsBoundByIndex.map { $0.label }
+        return labels.isEmpty ? "no document was skipped" : labels.joined(separator: " / ")
     }
 
     /// The 线路 picker: a menu in the detail list whose label is the section's.
@@ -213,6 +195,19 @@ final class ZZVideoSourceTests: XCTestCase {
         addTeardownBlock { server.stop() }
 
         app = XCUIApplication()
+        // The add screen starts on the addresses the build ships with, so a case
+        // that installs from a loopback fixture must blank them first. Argument
+        // domain defaults outrank the persisted ones and are not written back, so
+        // this needs no seam in the app and survives a change of default address.
+        // Only the three comic tracks are blanked. The video address is left as
+        // the build ships it and then replaced in the field: an argument-domain
+        // default outranks whatever the app writes back, so blanking that one
+        // would keep the binding empty however much is typed into it.
+        app.launchArguments += [
+            "-lastIndexURL", "",
+            "-lastExtendedIndexURL", "",
+            "-lastModAddress", "",
+        ]
         // The diagnostic row names the route and the cue count, which is what says
         // "the engine is playing this" rather than "a spinner is drawn".
         app.launchEnvironment["NK_VIDEO_DIAGNOSTIC"] = "1"
@@ -240,23 +235,26 @@ final class ZZVideoSourceTests: XCTestCase {
 
         let field = element("sources.videoURL")
         XCTAssertTrue(field.waitForExistence(timeout: 20), "添加 has no video subscription field")
-        // Only the video document: the comic lists add ninety rows and three
-        // network fetches this case does not need.
-        for comic in ["sources.mainURL", "sources.extendedURL", "sources.modURL"] {
-            clear(element(comic))
-        }
         print("video: installing from \(VideoProbeServer.indexURL)")
         replace(field, with: VideoProbeServer.indexURL)
         let load = element("sources.loadIndex")
-        XCTAssertTrue(load.isEnabled, "读取订阅 stayed disabled: the address did not reach the field")
+        // The field's text is bound straight through, but the button's enabled
+        // state is recomputed on the next body pass: reading it the instant typing
+        // ends can catch the previous value and report a field that did arrive.
+        let ready = Date().addingTimeInterval(10)
+        while Date() < ready, !load.isEnabled { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertTrue(load.isEnabled, "读取订阅 stayed disabled: field reads "
+                      + "\(String(describing: field.value)); screen: \(screenText())")
         load.tap()
 
         // The row appears only when Core parsed the vcvideo document.
         let pick = element("sources.pick.video_lines_probe")
-        guard scrollTo(pick, attempts: 24) else {
+        guard scrollTo(pick) else {
             capture("video-install")
-            XCTFail("the video subscription listed no video_lines_probe; \(server.summary()); "
-                    + "skipped: \(indexProblems); screen: \(screenText())")
+            XCTFail("the video subscription listed no video_lines_probe; \(server.summary()); screen: \(screenText()); "
+                    + "switches: \(app.switches.count), buttons: \(app.buttons.count), "
+                    + "identified: \(app.switches.allElementsBoundByIndex.map { $0.identifier }.filter { !$0.isEmpty }); "
+                    + "skipped: \(indexProblems)")
             return
         }
         // Preselected, but a case that depends on the default failing silently is
