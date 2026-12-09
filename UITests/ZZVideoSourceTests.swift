@@ -35,7 +35,7 @@ final class ZZVideoSourceTests: XCTestCase {
         // the video one, which is a few hundred rows: asking every descendant of
         // that screen times the query out, and a timed-out query is reported as
         // "no such element" for a control that is on screen.
-        for query in [app.buttons, app.textFields, app.staticTexts, app.cells, app.otherElements] {
+        for query in [app.buttons, app.switches, app.textFields, app.staticTexts, app.cells, app.otherElements] {
             let match = query.matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
             if match.exists { return match }
         }
@@ -154,6 +154,10 @@ final class ZZVideoSourceTests: XCTestCase {
                 let all = app.menuItems["全选"].exists ? app.menuItems["全选"] : app.menuItems["Select All"]
                 if all.waitForExistence(timeout: 3) {
                     all.tap()
+                    // Deleting the selection before typing: typing over a selection
+                    // replaced only part of it once, leaving the tail of the old
+                    // address stuck to the new one.
+                    field.typeText(XCUIKeyboardKey.delete.rawValue)
                 } else {
                     field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 4))
                 }
