@@ -181,6 +181,16 @@ final class ZZVideoSourceTests: XCTestCase {
         addTeardownBlock { server.stop() }
 
         app = XCUIApplication()
+        // The add screen starts on the addresses the build ships with, so a case
+        // that installs from a loopback fixture must blank them first. Argument
+        // domain defaults outrank the persisted ones and are not written back, so
+        // this needs no seam in the app and survives a change of default address.
+        app.launchArguments += [
+            "-lastIndexURL", "",
+            "-lastExtendedIndexURL", "",
+            "-lastModAddress", "",
+            "-lastVideoIndexURL", "",
+        ]
         // The diagnostic row names the route and the cue count, which is what says
         // "the engine is playing this" rather than "a spinner is drawn".
         app.launchEnvironment["NK_VIDEO_DIAGNOSTIC"] = "1"
