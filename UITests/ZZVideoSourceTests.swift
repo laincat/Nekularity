@@ -247,6 +247,19 @@ final class ZZVideoSourceTests: XCTestCase {
                       + "\(String(describing: field.value)); screen: \(screenText())")
         load.tap()
 
+        // Isolation, asserted rather than assumed: with the three comic tracks
+        // blanked by the argument domain, the video address is the only one left,
+        // so a request for that document is the only way this screen can have
+        // anything to list. If the app had gone to a published index instead, this
+        // server would have seen nothing — which is how the first runs failed.
+        let deadline = Date().addingTimeInterval(120)
+        var askedForIt = false
+        while Date() < deadline {
+            if server.summary().contains("GET /vcvideo.json 200") { askedForIt = true; break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertTrue(askedForIt, "the app never asked the loopback server for the document; \(server.summary())")
+
         // The row appears only when Core parsed the vcvideo document.
         let pick = element("sources.pick.video_lines_probe")
         guard scrollTo(pick) else {
