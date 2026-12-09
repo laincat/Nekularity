@@ -367,10 +367,38 @@ def unknown_identifiers(root: pathlib.Path, files: list[pathlib.Path]) -> list[t
             namespace, _, _ = literal.partition(".")
             if namespace + "." not in {n + "." for n in namespaces}:
                 continue
+            # A tag the app builds from a source's own ids — `video.episode.\(line).\(ep)`
+            # — has no single literal to find, so the boundary where the interpolation
+            # starts is the thing to check. `video.episode.` followed by `\(` in the app
+            # accepts `video.episode.hd.2`, while a typo in the fixed part
+            # (`video.episod.hd.2`) still finds no such boundary and is reported.
             prefix = literal.rsplit(".", 1)[0] + "."
-            if prefix not in app_text and literal not in app_text:
-                problems.append((str(path.relative_to(root)), f"asks for {literal!r}, which no identifier in App or Sources creates"))
+            if prefix in app_text or literal in app_text or dynamic_boundary(literal, app_text):
+                continue
+            problems.append((str(path.relative_to(root)), f"asks for {literal!r}, which no identifier in App or Sources creates"))
     return problems
+
+
+def dynamic_boundary(literal: str, app_text: str) -> bool:
+    """Whether the app builds this tag, with an interpolation where the ids go.
+
+    At least two fixed segments are required (`video.episode.`), and the match has
+    to start a literal: `"history.video.\\(entry.key)"` contains the substring
+    `video.\\(` without being a `video.` tag at all.
+    """
+    parts = literal.split(".")
+    for count in range(len(parts) - 1, 1, -1):
+        needle = "".join(part + "." for part in parts[:count]) + "\\("
+        start = 0
+        while True:
+            index = app_text.find(needle, start)
+            if index < 0:
+                break
+            if index and app_text[index - 1] == '"':
+                return True
+            start = index + 1
+    return False
+
 
 def missing_kit_import(root: pathlib.Path, files: list[pathlib.Path]) -> list[tuple[str, str]]:
     """A file that names a kit type without importing the kit.
