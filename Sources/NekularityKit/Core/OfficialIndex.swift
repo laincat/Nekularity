@@ -20,12 +20,8 @@ public enum OfficialIndex {
     public static let extended = "https://github.com/laincat/vensrc/releases/latest/download/extended.json"
     public static let mods = "https://github.com/laincat/vensrc/releases/latest/download/mods.json"
 
-    /// The address this build prefills for a track, before the reader edits it.
-    public static func address(for lane: SubscriptionLane) -> String {
-        switch lane {
-        case .main: main
-        case .extended: extended
-        case .mod: mods
-        }
-    }
+    /// The video list the project's own collection publishes. It is a
+    /// `vcvideo/1` document, not a comic index, so it has its own address rather
+    /// than a track of the comic ones.
+    public static let video = "https://raw.githubusercontent.com/laincat/VeneraCat-Sources/main/compat/vcvideo.json"
 }
