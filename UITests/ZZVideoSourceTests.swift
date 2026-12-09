@@ -185,11 +185,14 @@ final class ZZVideoSourceTests: XCTestCase {
         // that installs from a loopback fixture must blank them first. Argument
         // domain defaults outrank the persisted ones and are not written back, so
         // this needs no seam in the app and survives a change of default address.
+        // Only the three comic tracks are blanked. The video address is left as
+        // the build ships it and then replaced in the field: an argument-domain
+        // default outranks whatever the app writes back, so blanking that one
+        // would keep the binding empty however much is typed into it.
         app.launchArguments += [
             "-lastIndexURL", "",
             "-lastExtendedIndexURL", "",
             "-lastModAddress", "",
-            "-lastVideoIndexURL", "",
         ]
         // The diagnostic row names the route and the cue count, which is what says
         // "the engine is playing this" rather than "a spinner is drawn".
