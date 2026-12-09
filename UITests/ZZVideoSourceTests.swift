@@ -31,7 +31,31 @@ final class ZZVideoSourceTests: XCTestCase {
     // MARK: - Helpers
 
     private func element(_ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        // Type-scoped first. The subscription sheet lists three comic feeds before
+        // the video one, which is a few hundred rows: asking every descendant of
+        // that screen times the query out, and a timed-out query is reported as
+        // "no such element" for a control that is on screen.
+        for query in [app.buttons, app.toggles, app.textFields, app.staticTexts, app.cells, app.otherElements] {
+            let match = query.matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
+            if match.exists { return match }
+        }
+        return app.buttons.matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
+    }
+
+    /// Waits for an element that a lazy list has not built yet.
+    ///
+    /// The subscription rows are built as they come near the screen, so a plain
+    /// `waitForExistence` on a row below the fold waits out its whole timeout for
+    /// something that appears the moment a person scrolls.
+    @discardableResult
+    private func scrollTo(_ target: XCUIElement, timeout: TimeInterval = 180, attempts: Int = 14) -> Bool {
+        if target.waitForExistence(timeout: 5) { return true }
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            app.swipeUp(velocity: .slow)
+            if target.waitForExistence(timeout: 2) { return true }
+        }
+        return target.exists
     }
 
     private func capture(_ name: String) {
@@ -159,7 +183,7 @@ final class ZZVideoSourceTests: XCTestCase {
 
         // The row appears only when Core parsed the vcvideo document.
         let pick = element("sources.pick.video_lines_probe")
-        guard pick.waitForExistence(timeout: 120) else {
+        guard scrollTo(pick) else {
             capture("video-install")
             XCTFail("the video subscription listed no video_lines_probe; \(server.summary()); screen: \(screenText())")
             return
@@ -168,7 +192,7 @@ final class ZZVideoSourceTests: XCTestCase {
         // worse than one that sets it.
         if pick.value as? String != "1" { pick.tap() }
         let installButton = element("sources.installSelected")
-        XCTAssertTrue(installButton.waitForExistence(timeout: 20), "no install button for the selected row")
+        XCTAssertTrue(reveal(installButton), "no install button for the selected row")
         installButton.tap()
 
         // The row turns into 已安装 and loses its toggle, which is the only signal
