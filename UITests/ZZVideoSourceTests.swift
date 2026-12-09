@@ -105,6 +105,34 @@ final class ZZVideoSourceTests: XCTestCase {
         XCTFail("no keyboard appeared after three taps on \(field)")
     }
 
+    /// Empties a field, so one document loads instead of four.
+    ///
+    /// The three comic addresses start on the project's own lists; leaving them
+    /// filled makes 读取订阅 fetch them too, which puts about ninety rows in front
+    /// of the one video row this case is looking for.
+    private func clear(_ field: XCUIElement) {
+        reveal(field)
+        guard !((field.value as? String) ?? "").isEmpty else { return }
+        field.tap()
+        guard app.keyboards.firstMatch.waitForExistence(timeout: 5) else { return }
+        let current = field.value as? String ?? ""
+        field.press(forDuration: 1.2)
+        let all = app.menuItems["全选"].exists ? app.menuItems["全选"] : app.menuItems["Select All"]
+        if all.waitForExistence(timeout: 3) {
+            all.tap()
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+        } else {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 4))
+        }
+    }
+
+    /// The subscription's own reasons for skipping a document.
+    private var indexProblems: String {
+        let labels = app.staticTexts.matching(identifier: "sources.indexProblem")
+            .allElementsBoundByIndex.map { $0.label }
+        return labels.isEmpty ? "no document was skipped" : labels.joined(separator: " / ")
+    }
+
     /// Puts `text` into a field that already holds an address, and proves it.
     ///
     /// The subscription fields start on the project's own addresses and are
@@ -208,6 +236,11 @@ final class ZZVideoSourceTests: XCTestCase {
 
         let field = element("sources.videoURL")
         XCTAssertTrue(field.waitForExistence(timeout: 20), "添加 has no video subscription field")
+        // Only the video document: the comic lists add ninety rows and three
+        // network fetches this case does not need.
+        for comic in ["sources.mainURL", "sources.extendedURL", "sources.modURL"] {
+            clear(element(comic))
+        }
         print("video: installing from \(VideoProbeServer.indexURL)")
         replace(field, with: VideoProbeServer.indexURL)
         let load = element("sources.loadIndex")
@@ -216,9 +249,10 @@ final class ZZVideoSourceTests: XCTestCase {
 
         // The row appears only when Core parsed the vcvideo document.
         let pick = element("sources.pick.video_lines_probe")
-        guard scrollTo(pick) else {
+        guard scrollTo(pick, attempts: 24) else {
             capture("video-install")
-            XCTFail("the video subscription listed no video_lines_probe; \(server.summary()); screen: \(screenText())")
+            XCTFail("the video subscription listed no video_lines_probe; \(server.summary()); "
+                    + "skipped: \(indexProblems); screen: \(screenText())")
             return
         }
         // Preselected, but a case that depends on the default failing silently is
