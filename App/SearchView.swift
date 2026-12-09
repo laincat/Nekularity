@@ -270,6 +270,9 @@ struct SearchView: View {
                     }
                 }
                 .padding()
+                // Tagged so a case can tell the result grid from the filter
+                // chips' own horizontal scroll view at the top of this screen.
+                .accessibilityIdentifier("search.results")
                 if model.loading { ProgressView().padding() }
                 if !model.failedSources.isEmpty {
                     Text("这些源没有返回:" + failedSourceNames)
@@ -563,6 +566,7 @@ final class SearchModel {
             if generation.isCurrent(current) { loading = false }
         }
         error = nil
+        let started = Date()
         guard let step = paging.next else {
             loading = false
             searched = true
@@ -598,9 +602,12 @@ final class SearchModel {
             let seen = Set(hits.map(\.id))
             hits += result.comics.map { Hit(source: key, comic: $0) }.filter { !seen.contains($0.id) }
             paging.record(result, declaresCursor: declaresCursor)
+            SourceProbe.log("step=search source=\(key) keyword=\(keyword) results=\(result.comics.count)"
+                            + " kept=\(hits.count) page=\(step.page) ms=\(SourceProbe.since(started))")
         } catch {
             guard generation.isCurrent(current) else { return }
             if (error as? CoreError)?.isCancelled != true {
+                SourceProbe.failed("search", source: key, error: error)
                 self.error = error.localizedDescription
             }
         }

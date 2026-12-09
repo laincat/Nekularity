@@ -98,6 +98,7 @@ struct ReaderView: View {
                         .accessibilityHidden(true)
                     Text("第 \(max(1, lastPage)) / \(images.count) 页")
                         .font(.footnote.monospacedDigit()).fixedSize(horizontal: true, vertical: false)
+                        .accessibilityIdentifier("reader.pages")
                     if route.isOffline {
                         // "From the device" is the fact that makes a blank network
                         // irrelevant; without it the reader looks like it is about
@@ -252,6 +253,7 @@ struct ReaderView: View {
         userScrolled = false
         let requested = route
         defer { if !Task.isCancelled, route == requested { loading = false } }
+        let started = Date()
         do {
             // A downloaded chapter is read from the archive: the page list is in
             // the manifest, and asking the source for it would turn "offline"
@@ -263,6 +265,9 @@ struct ReaderView: View {
                 pages = try await library.core.chapterImages(key: route.source, comicID: route.comicID, chapterID: route.chapterID)
             }
             guard !Task.isCancelled, route == requested, !pages.isEmpty else { return }
+            SourceProbe.log("step=chapter source=\(route.source) comic=\(route.comicID)"
+                            + " chapter=\(route.chapterID ?? "null") pages=\(pages.count)"
+                            + " ms=\(SourceProbe.since(started))")
             let saved = shelf.entry(source: route.source, id: route.comicID)
             let wanted = saved?.resumeChapter(in: route.chapters) == route.index ? saved?.page : nil
             let page = min(max(1, wanted ?? 1), pages.count)
@@ -278,7 +283,10 @@ struct ReaderView: View {
                 chapter: route.title, chapterID: route.chapterID, chapterIndex: route.index,
                 page: page, percent: Int((100 * Double(page) / Double(pages.count)).rounded())))
         } catch {
-            if !Task.isCancelled, route == requested, (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
+            if !Task.isCancelled, route == requested, (error as? CoreError)?.isCancelled != true {
+                SourceProbe.failed("chapter", source: route.source, error: error)
+                self.error = error.localizedDescription
+            }
         }
     }
 }
