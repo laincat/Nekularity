@@ -1,0 +1,61 @@
+name: App build
+
+# The kit's tests cover the kit. They do not compile the App, so a change in
+# App/ could ship a build that does not compile and nothing would say so: the
+# only jobs that build the App were the release job and the manual live-source
+# job. This is the cheap check in between — compile, no simulator, no tests.
+#
+# It runs only when App code or its project file changes, because that is the
+# only thing it can break; the kit job already covers the rest.
+on:
+  pull_request:
+    paths:
+      - 'App/**'
+      - 'project.yml'
+      - '.github/workflows/app-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: compile the App for the simulator
+    runs-on: macos-26
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Build Core
+        # The App links the same Core the kit does; without it the project has
+        # nothing to compile against.
+        run: sh scripts/fetch-core.sh
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Compile the App
+        run: |
+          set -o pipefail
+          xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/app-build-derived" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee "$RUNNER_TEMP/app-build.log"
