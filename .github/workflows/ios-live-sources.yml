@@ -1,21 +1,34 @@
 name: iOS live sources
 
-# Reads the three sources that declare source API 1.17.0 through the app on a
-# simulator, with a real network: install through 漫画源 → 添加 → 搜索 → 详情 →
-# 阅读, and a decoded first page at the end.
+# Runs one live source suite through the app on a simulator, with a real
+# network. The `suite` input picks which:
+#
+#   live (default)  the three comic sources that declare source API 1.17.0:
+#                   安装 → 搜索 → 详情 → 阅读, ending in a decoded first page.
+#   video           a video source served from the test runner on loopback whose
+#                   play answer is Apple's public HLS sample: 安装 → 搜索 → 详情 →
+#                   切线路 → 播放, ending in the player's clock advancing.
 #
 # Manual only (`workflow_dispatch`), and deliberately not in the push gates: a
-# site blocking the runner, a site down on a Sunday, or a keyword that stops
-# matching would then decide whether a commit is good. The kit's own live read
-# is manual for the same reason (see kit-macos.yml).
+# site blocking the runner, a site down on a Sunday, a keyword that stops
+# matching, or a CDN that answers slowly from a runner would then decide whether
+# a commit is good. The kit's own live read is manual for the same reason (see
+# kit-macos.yml).
 #
-# Why an app run at all, when `LiveSourceReadTests` already reads these sources
-# on a macOS runner: that case proves Core, the source runtime and the
+# Why an app run at all, when `LiveSourceReadTests` already reads the comic
+# sources on a macOS runner: that case proves Core, the source runtime and the
 # transport. It says nothing about the app — the install path, the search
 # screen, the detail page, the reader — and on iOS no live source had ever been
 # run through the interface. What this job adds is exactly that, plus the
 # numbers a UI test cannot see: how many results, how many pages, and the
-# decoded pixel size and byte count of the first page.
+# decoded pixel size and byte count of the first page. The video suite exists
+# for the same reason: the player had loopback cases, but nothing walked the road
+# to it, and switching lines had never been exercised at all.
+#
+# The comic suite's numbers come from the app's own probe log
+# (`App/SourceProbe.swift`, `scripts/check-live-probe.py`). The video suite
+# asserts from the accessibility tree and leaves no probe behind, so the probe
+# assertion skips there instead of reporting a missing file.
 # Why not `macos-26`: AetherEngine's main branch does not survive Xcode 26.6's
 # type checker ("unable to type-check this expression in reasonable time" in its
 # per-frame benchmark), which is also why the release job pins the Xcode 27
@@ -24,6 +37,13 @@ name: iOS live sources
 on:
   workflow_dispatch:
     inputs:
+      suite:
+        description: 'Which cases: live (three 1.17.0 comic sources) or video (a loopback video source playing Apple HLS)'
+        type: choice
+        options:
+          - live
+          - video
+        default: live
       simulator:
         description: 'Simulator name (empty picks an iOS 26 iPhone, else the first iPhone)'
         required: false
@@ -38,7 +58,7 @@ concurrency:
 
 jobs:
   live:
-    name: read 1.17.0 sources through the app
+    name: ${{ inputs.suite == 'video' && 'play Apple HLS through the app' || 'read 1.17.0 sources through the app' }}
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -132,17 +152,31 @@ jobs:
             echo "could not install $app on $device" >&2
             exit 1
           fi
-          # `NK_SOURCE_PROBE` is set by each case on the app's launch; this is
-          # the switch that lets the cases run at all. xcodebuild passes only
+          # `NK_SOURCE_PROBE` is set by each live case on the app's launch; this is
+          # the switch that lets those cases run at all. xcodebuild passes only
           # `TEST_RUNNER_`-prefixed variables to the runner, with the prefix
-          # removed.
-          TEST_RUNNER_NK_LIVE_SOURCES=1 \
+          # removed. The video suite installs its source from a loopback server and
+          # needs no switch of its own beyond the one in the command below.
+          case "${{ inputs.suite }}" in
+            video)
+              # Needs the network for Apple's sample, not a site; it is not part
+              # of the push gates for the same reason the comic suite is not.
+              class='ZZVideoSourceTests'
+              env='TEST_RUNNER_NK_VIDEO_LIVE=1'
+              ;;
+            *)
+              class='ZZLiveSourceTests'
+              env='TEST_RUNNER_NK_LIVE_SOURCES=1'
+              ;;
+          esac
+          echo "running $class"
+          env $env \
           xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
             -destination "platform=iOS Simulator,name=$device" -jobs 2 \
             -derivedDataPath "$RUNNER_TEMP/nk-live-derived" \
             -resultBundlePath "$RUNNER_TEMP/live-run.xcresult" \
             -parallel-testing-enabled NO COMPILER_INDEX_STORE_ENABLE=NO \
-            test-without-building -only-testing:NekularityUITests/ZZLiveSourceTests \
+            test-without-building -only-testing:NekularityUITests/$class \
             2>&1 | tee "$RUNNER_TEMP/live-run.log"
       - name: Collect what the app recorded
         id: probe
@@ -160,6 +194,8 @@ jobs:
             echo "--- source-probe.log"
             cat "$RUNNER_TEMP/live-probe/source-probe.log"
           else
+            # Expected for the video suite, which installs from a loopback server
+            # and records nothing here; the assertion below skips without a log.
             echo "no source-probe.log in the app container" >&2
           fi
           # Read by the step below. A build or a launch that never got to a
