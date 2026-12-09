@@ -241,7 +241,7 @@ final class ZZVideoSourceTests: XCTestCase {
             capture("video-install")
             XCTFail("the video subscription listed no video_lines_probe; \(server.summary()); screen: \(screenText()); "
                     + "switches: \(app.switches.count), buttons: \(app.buttons.count), "
-                    + "identified: \(app.switches.allElementsBoundByIndex.map(\.identifier).filter { !$0.isEmpty })")
+                    + "identified: \(app.switches.allElementsBoundByIndex.map { $0.identifier }.filter { !$0.isEmpty })")
             return
         }
         // Preselected, but a case that depends on the default failing silently is
