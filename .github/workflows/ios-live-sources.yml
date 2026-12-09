@@ -145,20 +145,27 @@ jobs:
             test-without-building -only-testing:NekularityUITests/ZZLiveSourceTests \
             2>&1 | tee "$RUNNER_TEMP/live-run.log"
       - name: Collect what the app recorded
+        id: probe
         # The four segments' numbers live in the app's container, not in the
         # test log: a test process can see a card appear, not that Core answered
         # with 18 results or that a page decoded from 214 KB at 1200x1800.
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/live-probe"
+          found=false
           data=$(xcrun simctl get_app_container booted com.laincat.nekularity data 2>/dev/null || true)
           if [ -n "$data" ] && [ -f "$data/Documents/source-probe.log" ]; then
             cp "$data/Documents/source-probe.log" "$RUNNER_TEMP/live-probe/source-probe.log"
+            found=true
             echo "--- source-probe.log"
             cat "$RUNNER_TEMP/live-probe/source-probe.log"
           else
             echo "no source-probe.log in the app container" >&2
           fi
+          # Read by the step below. A build or a launch that never got to a
+          # source is already reported by the step that failed; asserting an
+          # absent log would add a second, more confusing failure on top.
+          echo "found=$found" >> "$GITHUB_OUTPUT"
           {
             xcodebuild -version
             git rev-parse HEAD
@@ -168,7 +175,12 @@ jobs:
         # A missing step, a zero result count, a chapter with no pages or a page
         # that decoded to nothing fails the run here. Timings are printed either
         # way, because which step is slow is the other half of the question.
-        if: always()
+        #
+        # Only when there is a log to read: with no log the build or the launch
+        # never reached a source, and that failure is the one to fix. This step
+        # used to run regardless and reported "no such file" — a red herring
+        # in front of the real compile error.
+        if: steps.probe.outputs.found == 'true'
         run: |
           python3 scripts/check-live-probe.py \
             "$RUNNER_TEMP/live-probe/source-probe.log" \
