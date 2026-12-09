@@ -305,6 +305,9 @@ private struct AddSourceView: View {
     @AppStorage("lastIndexURL") private var mainAddress = OfficialIndex.main
     @AppStorage("lastExtendedIndexURL") private var extendedAddress = OfficialIndex.extended
     @AppStorage("lastModAddress") private var modAddress = OfficialIndex.mods
+    // A video list is a different document from a comic index, so it gets its own
+    // address instead of a track of theirs.
+    @AppStorage("lastVideoIndexURL") private var videoAddress = OfficialIndex.video
     @State private var scriptText = ""
     @State private var listing: SubscriptionListing?
     /// Keys checked for a batch install; a loaded list seeds it with its own
@@ -319,7 +322,8 @@ private struct AddSourceView: View {
     private var feeds: [SubscriptionFeed] {
         [SubscriptionFeed(lane: .main, address: mainAddress),
          SubscriptionFeed(lane: .extended, address: extendedAddress),
-         SubscriptionFeed(lane: .mod, address: modAddress)]
+         SubscriptionFeed(lane: .mod, address: modAddress),
+         SubscriptionFeed(lane: .main, address: videoAddress, kind: .video)]
     }
 
     private var filledFeeds: [SubscriptionFeed] { feeds.filter { !$0.isEmpty } }
@@ -334,17 +338,18 @@ private struct AddSourceView: View {
                     addressField("主订阅", text: $mainAddress, id: "sources.mainURL")
                     addressField("扩展", text: $extendedAddress, id: "sources.extendedURL")
                     addressField("MOD", text: $modAddress, id: "sources.modURL")
+                    addressField("视频（vcvideo）", text: $videoAddress, id: "sources.videoURL")
                     Button("读取订阅") { Task { await load() } }
                         .disabled(busy != nil || !hasFetchableAddress)
                         .accessibilityIdentifier("sources.loadIndex")
                 } header: { Text("订阅地址") } footer: {
-                    Text("可填 1–3 份：主订阅、扩展、MOD。同一个源出现在多份里以主订阅为准；MOD 是第三方维护版，默认不勾选。")
+                    Text("可填 1–3 份漫画订阅（主订阅、扩展、MOD）和一份视频订阅。同一个源出现在多份里以主订阅为准；MOD 是第三方维护版，默认不勾选。视频源装好后只出现在视频源列表，不混进漫画源。")
                 }
 
                 if let listing, !listing.isEmpty {
-                    ForEach(listing.lanes) { lane in
-                        Section("\(lane.title)（\(listing.rows(in: lane).count)）") {
-                            ForEach(listing.rows(in: lane)) { row in
+                    ForEach(listing.groups) { group in
+                        Section(group.title) {
+                            ForEach(group.rows) { row in
                                 SubscriptionRow(row: row, selected: selection.contains(row.key), busy: busy == row.key,
                                                  onSelect: { on in select(row, on) },
                                                  onInstall: { Task { await install([row]) } })
@@ -423,8 +428,11 @@ private struct AddSourceView: View {
         let core = library.core
         let loader = SubscriptionIndexLoader(
             fetch: SourceLibrary.plainFetch,
-            compare: { text, url in try await core.compareComicIndex(text, indexURL: url.absoluteString) })
-        let result = await loader.load(filledFeeds)
+            compare: { text, url in try await core.compareComicIndex(text, indexURL: url.absoluteString) },
+            parseVideo: { text, url in try await core.parseVideoIndex(text, indexURL: url.absoluteString) })
+        // Core compares a comic index itself; a video entry's state is worked out
+        // from the installed records, so they travel with the call.
+        let result = await loader.load(filledFeeds, installed: library.sources)
         listing = result
         selection = result.preselected
     }
@@ -446,8 +454,7 @@ private struct AddSourceView: View {
             busy = row.key
             progress = rows.count > 1 ? "\(step + 1)/\(rows.count)" : nil
             do {
-                guard let url = URL(string: row.indexURL) else { throw CoreError("\(row.name) 的订阅地址无效") }
-                try await library.install(entry: row.entry, indexURL: url)
+                try await install(row)
             } catch {
                 failures.append("\(row.name)：\(CoreError.readable(error.localizedDescription))")
             }
@@ -455,6 +462,25 @@ private struct AddSourceView: View {
         progress = nil
         await load() // statuses are Core's answer; ask again rather than guess
         if !failures.isEmpty { error = failures.joined(separator: "\n") }
+    }
+
+    private func install(_ row: SubscriptionListing.Row) async throws {
+        guard let indexURL = URL(string: row.indexURL) else { throw CoreError("\(row.name) 的订阅地址无效") }
+        switch row.kind {
+        case .comic:
+            try await library.install(entry: row.entry, indexURL: indexURL)
+        case .video:
+            guard let scriptURL = URL(string: row.url) else { throw CoreError("\(row.name) 的脚本地址无效") }
+            let record = try await library.install(type: row.pluginType, from: scriptURL,
+                                                   indexURL: indexURL, sha256: row.sha256 ?? "")
+            // Core's bridge has no "install this entry" call for a vcvideo list,
+            // so nothing checked the script's key against the listed one. Undo the
+            // install rather than keep a source the list did not name.
+            guard record.key == row.key else {
+                try? await library.remove(record.key)
+                throw CoreError("索引写的是 \(row.key)，脚本实际是 \(record.key)，已撤下")
+            }
+        }
     }
 
     private func installScript() async {
@@ -506,8 +532,12 @@ private struct SubscriptionRow: View {
                     Text("已从其他订阅安装").font(.caption).foregroundStyle(.secondary)
                 case "too-new":
                     Text("需要更新 App").font(.caption).foregroundStyle(.orange)
+                case "conflict":
+                    Text("同名源已按其他类型安装").font(.caption).foregroundStyle(.orange)
                 default:
-                    if row.allowsPreselection {
+                    if row.status == "new", row.pluginType.isEmpty {
+                        Text("本版装不了这个类型").font(.caption).foregroundStyle(.secondary)
+                    } else if row.allowsPreselection {
                         Toggle(row.name, isOn: Binding(get: { selected }, set: onSelect))
                             .labelsHidden()
                             .accessibilityIdentifier("sources.pick.\(row.key)")
@@ -533,6 +563,11 @@ private struct SubscriptionRow: View {
     private var detail: String {
         var parts = ["v\(row.version)"]
         if let v = row.installedVersion, v != row.version { parts[0] = "v\(v) → v\(row.version)" }
+        // A video index asks for a Core version, which is news; a comic's floor is
+        // already enforced by Core and every row would carry one.
+        if row.kind == .video, let minimum = row.minAppVersion, !minimum.isEmpty {
+            parts.append("需要 Core \(minimum)")
+        }
         if row.selfHosted { parts.append("自托管实例，需手动添加") }
         if let d = row.description, !d.isEmpty { parts.append(d) }
         return parts.joined(separator: " · ")

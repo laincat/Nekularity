@@ -356,6 +356,13 @@ public final class CoreClient: @unchecked Sendable {
         return try Self.decode(ComicIndex.self, out)
     }
 
+    /// Parses a `vcvideo.json` video subscription document through Core, which
+    /// validates the whole file and resolves relative plugin addresses.
+    public func parseVideoIndex(_ data: String, indexURL: String) async throws -> VideoIndex {
+        let out = try await run(cancellable: false) { core, _ in try Self.call { core.parseVideoIndex(data, indexURL: indexURL, error: $0) } }
+        return try Self.decode(VideoIndex.self, out)
+    }
+
     /// Parses a shared `veneracat-source/1-draft` collection and evaluates
     /// per-entry platform and capability compatibility through Core.
     public func parseSourceCollection(
