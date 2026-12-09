@@ -7,6 +7,11 @@ name: App build
 #
 # It runs only when App code or its project file changes, because that is the
 # only thing it can break; the kit job already covers the rest.
+#
+# What this still does not cover: the interface tests. `build` does not compile
+# them (the release job says so too), so a case that stops compiling is caught
+# only by the manual live-source job. Compiling them means build-for-testing,
+# which is several minutes heavier; left out on purpose until that bites.
 on:
   pull_request:
     paths:
