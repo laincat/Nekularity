@@ -221,7 +221,13 @@ final class ZZVideoSourceTests: XCTestCase {
         print("video: installing from \(VideoProbeServer.indexURL)")
         replace(field, with: VideoProbeServer.indexURL)
         let load = element("sources.loadIndex")
-        XCTAssertTrue(load.isEnabled, "读取订阅 stayed disabled: the address did not reach the field")
+        // The field's text is bound straight through, but the button's enabled
+        // state is recomputed on the next body pass: reading it the instant typing
+        // ends can catch the previous value and report a field that did arrive.
+        let ready = Date().addingTimeInterval(10)
+        while Date() < ready, !load.isEnabled { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertTrue(load.isEnabled, "读取订阅 stayed disabled: field reads "
+                      + "\(String(describing: field.value)); screen: \(screenText())")
         load.tap()
 
         // The row appears only when Core parsed the vcvideo document.
