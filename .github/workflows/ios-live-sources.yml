@@ -152,6 +152,15 @@ jobs:
             echo "could not install $app on $device" >&2
             exit 1
           fi
+          # Launch once outside the test and quit again. A first launch on a cold
+          # simulator compiles Core's prelude and touches every container it needs;
+          # the test then has a warm app to start from, and the five-minute launch
+          # timeout is not spent on that work. A run failed with "Failed to launch …
+          # Timed out while launching application via Xcode" before this was here.
+          xcrun simctl launch "$device" com.laincat.nekularity >/dev/null 2>&1 || true
+          sleep 5
+          xcrun simctl terminate "$device" com.laincat.nekularity >/dev/null 2>&1 || true
+          sleep 2
           # `NK_SOURCE_PROBE` is set by each live case on the app's launch; this is
           # the switch that lets those cases run at all. xcodebuild passes only
           # `TEST_RUNNER_`-prefixed variables to the runner, with the prefix
