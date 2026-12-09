@@ -33,6 +33,12 @@ That is a real macOS process with a real Core runtime, but it is **not a desktop
 
 So that a documentation edit does not wait in a macOS queue: push and PR runs are limited to changes under `Sources/`, `Tests/`, `Package.swift`, the scripts that build Core and this workflow itself. A full run also happens every day at 02:30 Asia/Shanghai (18:30 UTC), and `workflow_dispatch` can start one by hand. The scheduled run ignores `paths`, so an upstream Core change or a day with no commits still gets checked. Markdown-only changes in the root or `docs/` do not trigger it.
 
+## Live sources on a simulator
+
+`.github/workflows/ios-live-sources.yml` is manual only and deliberately not a push or PR gate: a site that is down on a Sunday, or a keyword that stops matching, should not decide whether a commit is good. It builds Core, the app and the interface tests (the Xcode 27 toolchain the release uses, because AetherEngine does not survive Xcode 26.6's type checker), then runs `ZZLiveSourceTests`: the three `photo_deck` sources that declare 1.17.0 are installed from their pinned commits through the app's own 添加 → 脚本链接 path, then searched, opened and read, with a first page that has to decode to a width and a height. One case per source, so a blocked site stops that source and not the run.
+
+A UI test cannot see how many results Core returned, how many pages a chapter had, or how many bytes a page decoded from. So with `NK_SOURCE_PROBE=1` the app writes the four segments and their times to `Documents/source-probe.log` in its container, and `scripts/check-live-probe.py` turns that file into a verdict: a missing segment, no results, a chapter with no pages, or a decode with no size or bytes fails the job. The switch is always false in a release build.
+
 ## The repository
 
 This repository is **private**: `https://github.com/laincat/Nekularity`. Core is not — it is public — so a

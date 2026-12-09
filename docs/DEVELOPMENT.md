@@ -33,6 +33,12 @@ open Nekularity.xcodeproj
 
 为了不让文档改动排队等 macOS:push 与 PR 只在 `Sources/`、`Tests/`、`Package.swift`、构建 Core 的脚本和本 workflow 自身变化时触发;另有一次每天 02:30(Asia/Shanghai,18:30 UTC)的全量运行,`workflow_dispatch` 可手动跑。定时运行不受 path 过滤限制,所以上游 Core 变了、这一天没人提交,也照样跑一次。只改根目录或 `docs/` 的 Markdown 不会触发它。
 
+## iOS 模拟器上的真实源
+
+`.github/workflows/ios-live-sources.yml` 只手动触发，不属于 push/PR 门禁：一个站点周日挂了、或者关键词不再命中，不该决定一次提交是否合格。它构建 Core、App 与界面测试（Xcode 27 工具链，与发版一致 —— AetherEngine 的类型检查在 Xcode 26.6 上过不去），然后跑 `ZZLiveSourceTests`：三条声明 1.17.0 的 `photo_deck` 源按固定提交经 App 自己的「添加 → 脚本链接」装进去，再逐段搜索、详情、阅读，首图必须解码出宽高。一个源一个用例，一个站点被挡只停那一条。
+
+界面用例看不见 Core 返回了多少条、多少页、图片多少字节。所以 App 在 `NK_SOURCE_PROBE=1` 时把四段结果和耗时写进容器里的 `Documents/source-probe.log`，`scripts/check-live-probe.py` 把这份日志变成结论：缺一段、没有结果、章节没有页、解码没有尺寸或字节，作业就失败。这个开关在 Release 里恒为假。
+
 ## 仓库
 
 本仓库是**私有**的:`https://github.com/laincat/Nekularity`。Core 与它不同,是公开的 —— 所以验证机器可以 clone Core,却需要凭据才能拿到这里的源码。
