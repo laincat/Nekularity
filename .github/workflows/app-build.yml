@@ -39,6 +39,10 @@ jobs:
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      # Only the xcframework is needed here. Core's own gofmt/vet/race tests run
+      # in the kit job; repeating them spent about fifteen minutes of every pull
+      # request on a check that says nothing about the App.
+      CORE_MAC_VERIFY_ARGS: --build-only
     defaults:
       run:
         shell: bash
