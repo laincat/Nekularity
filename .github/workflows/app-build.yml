@@ -16,6 +16,10 @@ on:
   pull_request:
     paths:
       - 'App/**'
+      # The App imports NekularityKit directly: renaming a public API there keeps
+      # `swift test` green (the tests use their own call sites) while the App
+      # target stops compiling. That is exactly the breakage this job exists for.
+      - 'Sources/**'
       - 'project.yml'
       - '.github/workflows/app-build.yml'
   workflow_dispatch:
