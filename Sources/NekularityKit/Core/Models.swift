@@ -958,6 +958,93 @@ public struct SourceCollectionCheck: Codable, Sendable, Hashable {
     }
 }
 
+/// A `vcvideo.json` video subscription document (mirrors Core `subscription.Index`).
+///
+/// It is deliberately not a comic index: the object shape with a fixed
+/// `$schema` means a comic-only client cannot mistake a video list for one, and
+/// the file name plus that schema string are what other tools search for.
+/// Core parses and validates it (key pattern, duplicate keys, relative URLs,
+/// digest format); this type only decodes what comes back.
+public struct VideoIndex: Codable, Sendable, Hashable {
+    public struct Plugin: Codable, Sendable, Hashable, Identifiable {
+        /// "js" (a VideoSource plugin), "kazumi-rule" or "anibaka-rule".
+        public var type: String
+        public var key: String
+        public var name: String
+        public var version: String
+        /// Absolute: Core resolves it against the index address.
+        public var url: String
+        /// Lower-case hex, when the index declares one; enforced on install.
+        public var sha256: String?
+        public var minCoreVersion: String?
+        public var description: String?
+        public var deprecated: Bool?
+        public var tags: [String]?
+
+        public var id: String { key }
+
+        public init(type: String, key: String, name: String, version: String, url: String,
+                    sha256: String? = nil, minCoreVersion: String? = nil, description: String? = nil,
+                    deprecated: Bool? = nil, tags: [String]? = nil) {
+            self.type = type
+            self.key = key
+            self.name = name
+            self.version = version
+            self.url = url
+            self.sha256 = sha256
+            self.minCoreVersion = minCoreVersion
+            self.description = description
+            self.deprecated = deprecated
+            self.tags = tags
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            // Lenient like the rest of the wire models: a field of the wrong type
+            // is treated as missing rather than failing the whole document.
+            type = (try? c.decodeIfPresent(String.self, forKey: .type)) ?? ""
+            key = (try? c.decodeIfPresent(String.self, forKey: .key)) ?? ""
+            name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+            version = (try? c.decodeIfPresent(String.self, forKey: .version)) ?? ""
+            url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
+            sha256 = try? c.decodeIfPresent(String.self, forKey: .sha256)
+            minCoreVersion = try? c.decodeIfPresent(String.self, forKey: .minCoreVersion)
+            description = try? c.decodeIfPresent(String.self, forKey: .description)
+            deprecated = try? c.decodeIfPresent(Bool.self, forKey: .deprecated)
+            tags = try? c.decodeIfPresent([String].self, forKey: .tags)
+        }
+    }
+
+    public var schema: String
+    public var name: String
+    public var description: String?
+    public var plugins: [Plugin]
+
+    enum CodingKeys: String, CodingKey {
+        case schema = "$schema"
+        case name, description, plugins
+    }
+
+    public init(schema: String = VideoIndex.schema, name: String, description: String? = nil,
+                plugins: [Plugin] = []) {
+        self.schema = schema
+        self.name = name
+        self.description = description
+        self.plugins = plugins
+    }
+
+    /// The one `$schema` value a video index may declare (Core `subscription.SchemaID`).
+    public static let schema = "vcvideo/1"
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schema = (try? c.decodeIfPresent(String.self, forKey: .schema)) ?? ""
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        description = try? c.decodeIfPresent(String.self, forKey: .description)
+        plugins = (try? c.decodeIfPresent([Plugin].self, forKey: .plugins)) ?? []
+    }
+}
+
 // MARK: - Novel adaptation models (Wave 4B)
 
 /// Rendering state of one storyboard panel (mirrors Core `adapt.ImageStatus`).

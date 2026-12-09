@@ -35,16 +35,40 @@ public enum SubscriptionLane: String, Codable, Sendable, Hashable, CaseIterable,
     public var isOptIn: Bool { self == .mod }
 }
 
+/// What kind of plugin a subscription lists.
+///
+/// The two documents do not share a shape: a comic index is a bare JSON array
+/// (Venera and vensrc), a video index is an object with `$schema: vcvideo/1`.
+/// Installing a video entry into the comic list would put a source the comic
+/// screens cannot drive next to the ones they can, so the kind travels with
+/// every row and decides which plugin type Core is asked for.
+public enum SubscriptionKind: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
+    case comic
+    case video
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .comic: "漫画源"
+        case .video: "视频源"
+        }
+    }
+}
+
 /// One address the reader typed for one track.
 public struct SubscriptionFeed: Sendable, Hashable, Identifiable {
     public var lane: SubscriptionLane
+    /// Comic unless the address is a video list.
+    public var kind: SubscriptionKind
     /// The address as typed; empty means the reader left this track out.
     public var address: String
 
-    public var id: String { lane.rawValue }
+    public var id: String { lane.rawValue + "/" + kind.rawValue }
 
-    public init(lane: SubscriptionLane, address: String) {
+    public init(lane: SubscriptionLane, address: String, kind: SubscriptionKind = .comic) {
         self.lane = lane
+        self.kind = kind
         self.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -60,12 +84,45 @@ public struct SubscriptionFeed: Sendable, Hashable, Identifiable {
     }
 }
 
+/// What a fetched document turned out to be.
+public enum SubscriptionDocument: Sendable, Hashable {
+    /// A bare JSON array of comic entries.
+    case comics
+    /// A `vcvideo/1` object, or an array whose entries declare a video kind.
+    case video
+    /// Something this screen cannot read, and why.
+    case unsupported(String)
+
+    /// Decides from the text alone, before any fetch of an installable body.
+    ///
+    /// `$schema` is checked first because it is the one signal a video index is
+    /// required to carry; the array form is recognised from its entries' `kind`,
+    /// which is what a collection-shaped list declares.
+    public static func classify(_ text: String) -> SubscriptionDocument {
+        guard let parsed = try? JSONValue.parse(text) else { return .unsupported("不是 JSON") }
+        if case .array(let items) = parsed {
+            let kinds = items.compactMap { $0["kind"]?.stringValue?.lowercased() }
+            if kinds.contains(where: { $0 == "video-source" || $0 == "video-js" }) { return .video }
+            if kinds.contains(where: { $0 == "novel-source" || $0 == "novel-js" }) {
+                return .unsupported("这是小说源清单，本页只认漫画索引和 vcvideo")
+            }
+            return .comics
+        }
+        if let schema = parsed["$schema"]?.stringValue {
+            if schema == VideoIndex.schema { return .video }
+            return .unsupported("$schema 是 \(schema)，本页认的是 \(VideoIndex.schema) 或漫画索引数组")
+        }
+        return .unsupported("既不是 JSON 数组也不是 vcvideo 文档")
+    }
+}
+
 /// Every track's entries, merged and compared with the installed sources.
 public struct SubscriptionListing: Sendable, Hashable {
     /// What one address yielded, so a broken one can be reported without hiding
     /// the others.
     public struct Document: Sendable, Hashable, Identifiable {
         public var lane: SubscriptionLane
+        public var kind: SubscriptionKind
         public var address: String
         /// Zero-based position among the addresses read; the interface numbers
         /// it from one.
@@ -85,10 +142,19 @@ public struct SubscriptionListing: Sendable, Hashable {
         public var version: String
         public var url: String
         public var description: String?
+        /// A comic entry's declared floor; for a video entry, the index's
+        /// `minCoreVersion`. Shown, not enforced: Core refuses what it cannot run.
         public var minAppVersion: String?
-        /// "new", "update", "installed", "other" or "too-new", as Core reports it.
+        /// "new", "update", "installed", "other", "conflict" (a source with this
+        /// key is installed as another plugin type) or "too-new".
         public var status: String
         public var installedVersion: String?
+        public var kind: SubscriptionKind
+        /// The plugin type Core is asked for: "comic", "video-js", "kazumi-rule"…
+        /// Empty when this client has no way to install the entry.
+        public var pluginType: String
+        /// The index's digest for the body, when it declares one.
+        public var sha256: String?
         /// The track this row survived merging from.
         public var lane: SubscriptionLane
         /// The source runs on its own instance; the address in the list is only
@@ -105,7 +171,7 @@ public struct SubscriptionListing: Sendable, Hashable {
         }
 
         /// There is a script to fetch and a reason to fetch it.
-        public var isInstallable: Bool { status == "new" || status == "update" }
+        public var isInstallable: Bool { (status == "new" || status == "update") && !pluginType.isEmpty }
 
         /// A checkbox may offer this row. A self-hosted source never installs by
         /// itself: its listed address is an example instance, so only a reader who
@@ -122,6 +188,7 @@ public struct SubscriptionListing: Sendable, Hashable {
         /// Zero-based document position.
         public var position: Int
         public var lane: SubscriptionLane
+        public var kind: SubscriptionKind
         /// Zero-based entry position inside the document; nil when the whole
         /// document failed.
         public var item: Int?
@@ -132,10 +199,23 @@ public struct SubscriptionListing: Sendable, Hashable {
 
         /// "第 1 份（主订阅）、第 3 项(abc)：…"
         public var message: String {
-            var text = "第 \(position + 1) 份（\(lane.title)）"
+            var text = "第 \(position + 1) 份（\(lane.title)\(kind == .video ? " · 视频" : "")）"
             if let item { text += "、第 \(item + 1) 项" }
             if let key, !key.isEmpty { text += "(\(key))" }
             return text + "：\(reason)"
+        }
+    }
+
+    /// Rows of one track and one kind, for a grouped list.
+    public struct Group: Sendable, Hashable, Identifiable {
+        public var lane: SubscriptionLane
+        public var kind: SubscriptionKind
+        public var rows: [Row]
+
+        public var id: String { lane.rawValue + "/" + kind.rawValue }
+
+        public var title: String {
+            kind == .video ? "\(lane.title) · 视频源（\(rows.count)）" : "\(lane.title)（\(rows.count)）"
         }
     }
 
@@ -154,44 +234,66 @@ public struct SubscriptionListing: Sendable, Hashable {
 
     public var isEmpty: Bool { rows.isEmpty && problems.isEmpty && documents.isEmpty }
 
-    /// The tracks that have rows, in priority order, for a grouped list.
+    /// Tracks that have rows, in priority order, for a grouped list.
     public var lanes: [SubscriptionLane] {
         SubscriptionLane.allCases.filter { lane in rows.contains { $0.lane == lane } }
     }
 
-    public func rows(in lane: SubscriptionLane) -> [Row] { rows.filter { $0.lane == lane } }
+    /// The sections a list is drawn in: each track's comics, then its videos.
+    public var groups: [Group] {
+        SubscriptionLane.allCases.flatMap { lane in
+            SubscriptionKind.allCases.compactMap { kind -> Group? in
+                let groupRows = rows.filter { $0.lane == lane && $0.kind == kind }
+                return groupRows.isEmpty ? nil : Group(lane: lane, kind: kind, rows: groupRows)
+            }
+        }
+    }
+
+    public func rows(in lane: SubscriptionLane, kind: SubscriptionKind? = nil) -> [Row] {
+        rows.filter { $0.lane == lane && (kind == nil || $0.kind == kind) }
+    }
 }
 
-/// Reads 1–3 index addresses and merges them into one listing.
+/// Reads 1–4 index addresses and merges them into one listing.
 ///
 /// Each address is fetched and parsed on its own, so one unreachable address or
 /// one broken document still leaves the others usable. Core does the parsing and
-/// the comparison with what is installed; the two are injected so this can be
-/// tested without a network or a runtime.
+/// the comparison with what is installed; the three calls are injected so this
+/// can be tested without a network or a runtime.
 public struct SubscriptionIndexLoader: Sendable {
     public typealias Fetch = @Sendable (URL) async throws -> Data
+    /// Core's `compareComicIndex`.
     public typealias Compare = @Sendable (String, URL) async throws -> ComicIndex
+    /// Core's `parseVideoIndex`.
+    public typealias ParseVideo = @Sendable (String, URL) async throws -> VideoIndex
 
     private let fetch: Fetch
     private let compare: Compare
+    private let parseVideo: ParseVideo
 
-    public init(fetch: @escaping Fetch, compare: @escaping Compare) {
+    public init(fetch: @escaping Fetch, compare: @escaping Compare, parseVideo: @escaping ParseVideo) {
         self.fetch = fetch
         self.compare = compare
+        self.parseVideo = parseVideo
     }
 
-    public func load(_ feeds: [SubscriptionFeed]) async -> SubscriptionListing {
-        var read: [(feed: SubscriptionFeed, index: ComicIndex, selfHosted: [String: Bool])] = []
+    /// `installed` decides a video entry's status, because Core has no
+    /// comparison for a vcvideo index — only for a comic one.
+    public func load(_ feeds: [SubscriptionFeed], installed: [PluginRecord] = []) async -> SubscriptionListing {
+        var comics: [(feed: SubscriptionFeed, index: ComicIndex, selfHosted: [String: Bool])] = []
+        var videos: [(feed: SubscriptionFeed, plugins: [VideoIndex.Plugin], selfHosted: [String: Bool])] = []
         var documents: [SubscriptionListing.Document] = []
         var problems: [SubscriptionListing.Problem] = []
 
         for (position, feed) in feeds.enumerated() where !feed.isEmpty {
-            guard let url = feed.url else {
-                let reason = "不是 http 或 https 地址"
-                documents.append(SubscriptionListing.Document(lane: feed.lane, address: feed.address,
+            func fail(_ reason: String) {
+                documents.append(SubscriptionListing.Document(lane: feed.lane, kind: feed.kind, address: feed.address,
                                                              position: position, count: 0, failure: reason))
-                problems.append(SubscriptionListing.Problem(position: position, lane: feed.lane,
+                problems.append(SubscriptionListing.Problem(position: position, lane: feed.lane, kind: feed.kind,
                                                            item: nil, key: nil, reason: reason))
+            }
+            guard let url = feed.url else {
+                fail("不是 http 或 https 地址")
                 continue
             }
             do {
@@ -199,50 +301,152 @@ public struct SubscriptionIndexLoader: Sendable {
                 guard let text = String(data: data, encoding: .utf8) else {
                     throw CoreError("\(url.lastPathComponent) 不是 UTF-8 文本")
                 }
-                let index = try await compare(text, url)
-                documents.append(SubscriptionListing.Document(lane: feed.lane, address: feed.address,
-                                                             position: position, count: index.rows.count,
-                                                             failure: nil))
-                for problem in index.problems ?? [] {
-                    problems.append(SubscriptionListing.Problem(position: position, lane: feed.lane,
-                                                               item: problem.index, key: problem.key,
-                                                               reason: problem.reason))
+                // What the document says it is decides how it is read; a video
+                // list fetched for a comic track is still a video list.
+                let document = SubscriptionDocument.classify(text)
+                switch document {
+                case .unsupported(let reason):
+                    fail(reason)
+                case .comics:
+                    let index = try await compare(text, url)
+                    documents.append(SubscriptionListing.Document(lane: feed.lane, kind: .comic, address: feed.address,
+                                                                 position: position, count: index.rows.count,
+                                                                 failure: nil))
+                    for problem in index.problems ?? [] {
+                        problems.append(SubscriptionListing.Problem(position: position, lane: feed.lane, kind: .comic,
+                                                                   item: problem.index, key: problem.key,
+                                                                   reason: problem.reason))
+                    }
+                    comics.append((feed, index, Self.selfHostedEntries(text)))
+                case .video:
+                    let found = try await Self.videoPlugins(text, url: url, parseVideo: parseVideo)
+                    documents.append(SubscriptionListing.Document(lane: feed.lane, kind: .video, address: feed.address,
+                                                                 position: position, count: found.plugins.count,
+                                                                 failure: nil))
+                    for problem in found.problems {
+                        problems.append(SubscriptionListing.Problem(position: position, lane: feed.lane, kind: .video,
+                                                                   item: problem.item, key: problem.key,
+                                                                   reason: problem.reason))
+                    }
+                    videos.append((feed, found.plugins, Self.selfHostedEntries(text)))
                 }
-                read.append((feed, index, Self.selfHostedEntries(text)))
             } catch {
-                let reason = CoreError.readable(error.localizedDescription)
-                documents.append(SubscriptionListing.Document(lane: feed.lane, address: feed.address,
-                                                             position: position, count: 0, failure: reason))
-                problems.append(SubscriptionListing.Problem(position: position, lane: feed.lane,
-                                                           item: nil, key: nil, reason: reason))
+                fail(CoreError.readable(error.localizedDescription))
             }
         }
 
-        return SubscriptionListing(rows: Self.merge(read), problems: problems, documents: documents)
+        return SubscriptionListing(rows: Self.merge(comics: comics, videos: videos, installed: installed),
+                                   problems: problems, documents: documents)
     }
 
-    /// One row per key, taken from the highest-priority track that lists it.
-    /// Rows keep their order inside a track, and tracks are stacked main →
+    /// One row per (kind, key), taken from the highest-priority track that lists
+    /// it. Rows keep their order inside a track, and tracks are stacked main →
     /// extended → MOD.
-    static func merge(_ read: [(feed: SubscriptionFeed, index: ComicIndex, selfHosted: [String: Bool])])
-        -> [SubscriptionListing.Row] {
+    ///
+    /// Comics and videos are merged separately: the same key can be a comic in
+    /// one list and a video in another, and they are different plugins.
+    static func merge(comics: [(feed: SubscriptionFeed, index: ComicIndex, selfHosted: [String: Bool])],
+                      videos: [(feed: SubscriptionFeed, plugins: [VideoIndex.Plugin], selfHosted: [String: Bool])],
+                      installed: [PluginRecord]) -> [SubscriptionListing.Row] {
         var rows: [SubscriptionListing.Row] = []
         var seen: Set<String> = []
         for lane in SubscriptionLane.allCases {
-            for document in read where document.feed.lane == lane {
-                for row in document.index.rows where !seen.contains(row.key) {
-                    seen.insert(row.key)
+            for document in comics where document.feed.lane == lane {
+                for row in document.index.rows {
+                    let identity = SubscriptionKind.comic.rawValue + ":" + row.key
+                    guard !seen.contains(identity) else { continue }
+                    seen.insert(identity)
                     rows.append(SubscriptionListing.Row(
                         name: row.name, key: row.key, version: row.version, url: row.url,
                         description: row.description, minAppVersion: row.minAppVersion,
                         status: row.status, installedVersion: row.installedVersion,
+                        kind: .comic, pluginType: PluginRecord.comicType, sha256: nil,
                         lane: lane,
                         selfHosted: document.selfHosted[row.key] ?? false,
                         indexURL: document.feed.url?.absoluteString ?? document.feed.address))
                 }
             }
+            for document in videos where document.feed.lane == lane {
+                for plugin in document.plugins {
+                    let identity = SubscriptionKind.video.rawValue + ":" + plugin.key
+                    guard !seen.contains(identity) else { continue }
+                    seen.insert(identity)
+                    let state = Self.videoState(plugin, installed: installed)
+                    rows.append(SubscriptionListing.Row(
+                        name: plugin.name, key: plugin.key, version: plugin.version, url: plugin.url,
+                        description: plugin.description, minAppVersion: plugin.minCoreVersion,
+                        status: state.status, installedVersion: state.installedVersion,
+                        kind: .video, pluginType: Self.pluginType(forVideoType: plugin.type),
+                        sha256: plugin.sha256,
+                        lane: lane,
+                        selfHosted: document.selfHosted[plugin.key] ?? false,
+                        indexURL: document.feed.url?.absoluteString ?? document.feed.address))
+                }
+            }
         }
         return rows
+    }
+
+    /// A video entry's state against what is installed.
+    ///
+    /// Core compares a comic index for the client; a vcvideo index has no such
+    /// call, so the four answers are taken from the installed records here.
+    static func videoState(_ plugin: VideoIndex.Plugin, installed: [PluginRecord])
+        -> (status: String, installedVersion: String?) {
+        guard let record = installed.first(where: { $0.key == plugin.key }) else { return ("new", nil) }
+        guard record.type == pluginType(forVideoType: plugin.type) else {
+            return ("conflict", record.version)
+        }
+        return record.version == plugin.version ? ("installed", record.version) : ("update", record.version)
+    }
+
+    /// The plugin type Core installs a vcvideo entry as.
+    ///
+    /// Mirrors Core's `plugin.FromVideoIndex` mapping, which is not exposed over
+    /// the bridge: the document says `js`, the registry wants `video-js`.
+    static func pluginType(forVideoType type: String) -> String {
+        switch type.lowercased() {
+        case "js", "video-js", "video-source": PluginRecord.videoJSType
+        case "kazumi-rule": PluginRecord.kazumiRuleType
+        case "anibaka-rule": "anibaka-rule"
+        default: ""
+        }
+    }
+
+    /// The entries of a video document, whichever of its two shapes it has.
+    ///
+    /// `vcvideo/1` goes through Core, which validates the whole document and
+    /// resolves relative addresses. A bare array keeps only what a video entry
+    /// needs, so its problems carry a position like a comic index's do.
+    static func videoPlugins(_ text: String, url: URL, parseVideo: ParseVideo) async throws
+        -> (plugins: [VideoIndex.Plugin], problems: [(item: Int?, key: String?, reason: String)]) {
+        switch SubscriptionDocument.classify(text) {
+        case .video:
+            if let items = (try? JSONValue.parse(text))?.array {
+                var plugins: [VideoIndex.Plugin] = []
+                var problems: [(item: Int?, key: String?, reason: String)] = []
+                for (position, item) in items.enumerated() {
+                    let key = item["key"]?.stringValue ?? ""
+                    guard let script = item["url"]?.stringValue, !script.isEmpty,
+                          !key.isEmpty, let address = URL(string: script),
+                          let scheme = address.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
+                        problems.append((position, key.isEmpty ? nil : key, "缺少 key 或 http(s) 脚本地址"))
+                        continue
+                    }
+                    plugins.append(VideoIndex.Plugin(type: item["type"]?.stringValue ?? "js", key: key,
+                                                     name: item["name"]?.stringValue ?? key,
+                                                     version: item["version"]?.stringValue ?? "",
+                                                     url: script,
+                                                     sha256: item["sha256"]?.stringValue,
+                                                     description: item["description"]?.stringValue))
+                }
+                return (plugins, problems)
+            }
+            let index = try await parseVideo(text, url)
+            return (index.plugins, [])
+        default:
+            return ([], [])
+        }
     }
 
     /// Keys whose entry declares `selfHosted: true`.
@@ -251,7 +455,12 @@ public struct SubscriptionIndexLoader: Sendable {
     /// read from the document itself. Anything that is not a `true` boolean — or
     /// the string "true", which a hand-written list may carry — counts as false.
     static func selfHostedEntries(_ text: String) -> [String: Bool] {
-        guard let items = (try? JSONValue.parse(text))?.array else { return [:] }
+        var items: [JSONValue] = []
+        if let array = (try? JSONValue.parse(text))?.array {
+            items = array
+        } else if let object = try? JSONValue.parse(text) {
+            items = object["plugins"]?.array ?? object["entries"]?.array ?? []
+        }
         var flags: [String: Bool] = [:]
         for item in items {
             guard let key = item["key"]?.stringValue?.trimmingCharacters(in: .whitespaces),
