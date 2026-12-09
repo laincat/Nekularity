@@ -296,41 +296,75 @@ struct SourceDetailView: View {
     }
 }
 
-/// Add from an index (index.json) or a script URL.
+/// Add from 1–3 index addresses or a script URL.
 private struct AddSourceView: View {
     @Environment(SourceLibrary.self) private var library
     @Environment(\.dismiss) private var dismiss
-    // The project's own index until the reader picks another; a value they
-    // typed before is kept, so this only fills an empty first run.
-    @AppStorage("lastIndexURL") private var indexText = OfficialIndex.comic
+    // One address per track, remembered separately: editing the extended list
+    // leaves the main one as typed. The published addresses only fill a first run.
+    @AppStorage("lastIndexURL") private var mainAddress = OfficialIndex.main
+    @AppStorage("lastExtendedIndexURL") private var extendedAddress = OfficialIndex.extended
+    @AppStorage("lastModAddress") private var modAddress = OfficialIndex.mods
     @State private var scriptText = ""
-    @State private var index: ComicIndex?
-    @State private var indexURL: URL?
+    @State private var listing: SubscriptionListing?
+    /// Keys checked for a batch install; a loaded list seeds it with its own
+    /// default, which leaves MOD unchecked.
+    @State private var selection: Set<String> = []
+    /// "index", a source key while it installs, or "script".
     @State private var busy: String?
+    /// "3/12" while a batch runs, so a slow list is not a frozen screen.
+    @State private var progress: String?
     @State private var error: String?
+
+    private var feeds: [SubscriptionFeed] {
+        [SubscriptionFeed(lane: .main, address: mainAddress),
+         SubscriptionFeed(lane: .extended, address: extendedAddress),
+         SubscriptionFeed(lane: .mod, address: modAddress)]
+    }
+
+    private var filledFeeds: [SubscriptionFeed] { feeds.filter { !$0.isEmpty } }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("https://…/index.json", text: $indexText)
-                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("读取订阅") { Task { await loadIndex() } }.disabled(URL(string: indexText)?.host() == nil)
-                } header: { Text("订阅") } footer: { Text("兼容 Venera 的 index.json。") }
+                    addressField("主订阅", text: $mainAddress, id: "sources.mainURL")
+                    addressField("扩展", text: $extendedAddress, id: "sources.extendedURL")
+                    addressField("MOD", text: $modAddress, id: "sources.modURL")
+                    Button("读取订阅") { Task { await load() } }
+                        .disabled(busy != nil || !filledFeeds.contains { $0.url != nil })
+                        .accessibilityIdentifier("sources.loadIndex")
+                } header: { Text("订阅地址") } footer: {
+                    Text("可填 1–3 份：主订阅、扩展、MOD。同一个源出现在多份里以主订阅为准；MOD 是第三方维护版，默认不勾选。")
+                }
 
-                if let index, let indexURL {
-                    Section("订阅中的源") {
-                        ForEach(index.rows) { row in
-                            IndexEntryRow(row: row, busy: busy == row.key) {
-                                Task { await install(row.entry, from: indexURL) }
+                if let listing, !listing.isEmpty {
+                    ForEach(listing.lanes) { lane in
+                        Section("\(lane.title)（\(listing.rows(in: lane).count)）") {
+                            ForEach(listing.rows(in: lane)) { row in
+                                SubscriptionRow(row: row, selected: selection.contains(row.key), busy: busy == row.key,
+                                                 onSelect: { on in select(row, on) },
+                                                 onInstall: { Task { await install([row]) } })
                             }
                         }
                     }
-                    if let problems = index.problems, !problems.isEmpty {
-                        Section("已跳过") {
-                            ForEach(problems, id: \.index) { p in
-                                Text("第 \(p.index + 1) 项\(p.key.map { "(\($0))" } ?? ""):\(p.reason)").font(.footnote)
+                    if !selection.isEmpty {
+                        Section {
+                            Button(progress.map { "正在安装 \($0)" } ?? "安装所选（\(selection.count)）") {
+                                Task { await installSelected() }
                             }
+                            .disabled(busy != nil)
+                            .accessibilityIdentifier("sources.installSelected")
+                        }
+                    }
+                    if !listing.problems.isEmpty {
+                        Section {
+                            ForEach(listing.problems) { problem in
+                                Text(problem.message).font(.footnote)
+                                    .accessibilityIdentifier("sources.indexProblem")
+                            }
+                        } header: { Text("已跳过") } footer: {
+                            Text("一份地址读不通不影响其余；上面列出的源仍可安装。")
                         }
                     }
                 }
@@ -347,31 +381,73 @@ private struct AddSourceView: View {
             .themedPage()
             .navigationTitle("添加漫画源").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-            .disabled(busy == "index" || busy == "script")
-            .overlay { if busy == "index" || busy == "script" { ProgressView() } }
+            .disabled(busy != nil)
+            .overlay {
+                if busy != nil {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        if let progress { Text(progress).font(.footnote) }
+                    }
+                    .padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
+            }
             .alert("操作失败", isPresented: .constant(error != nil), presenting: error) { _ in
                 Button("好") { error = nil }
             } message: { Text($0) }
         }
     }
 
-    private func loadIndex() async {
-        guard let url = URL(string: indexText.trimmingCharacters(in: .whitespaces)) else { return }
-        busy = "index"
-        defer { busy = nil }
-        do {
-            index = try await library.loadIndex(url)
-            indexURL = url
-        } catch { self.error = error.localizedDescription }
+    private func addressField(_ title: String, text: Binding<String>, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            TextField("https://…/index.json", text: text)
+                .accessibilityIdentifier(id)
+                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+        }
     }
 
-    private func install(_ entry: IndexEntry, from url: URL) async {
-        busy = entry.key
+    /// Reads every filled address. One broken document is reported under its own
+    /// number and the rest still appear.
+    private func load() async {
+        guard !filledFeeds.isEmpty else { return }
+        busy = "index"
         defer { busy = nil }
-        do {
-            try await library.install(entry: entry, indexURL: url)
-            index = try await library.loadIndex(url) // refresh statuses
-        } catch { self.error = error.localizedDescription }
+        let core = library.core
+        let loader = SubscriptionIndexLoader(
+            fetch: SourceLibrary.plainFetch,
+            compare: { text, url in try await core.compareComicIndex(text, indexURL: url.absoluteString) })
+        let result = await loader.load(filledFeeds)
+        listing = result
+        selection = result.preselected
+    }
+
+    private func select(_ row: SubscriptionListing.Row, _ on: Bool) {
+        guard row.allowsPreselection else { return }
+        if on { selection.insert(row.key) } else { selection.remove(row.key) }
+    }
+
+    private func installSelected() async {
+        await install(listing?.rows.filter { selection.contains($0.key) } ?? [])
+    }
+
+    private func install(_ rows: [SubscriptionListing.Row]) async {
+        guard !rows.isEmpty else { return }
+        defer { busy = nil; progress = nil }
+        var failures: [String] = []
+        for (step, row) in rows.enumerated() {
+            busy = row.key
+            progress = rows.count > 1 ? "\(step + 1)/\(rows.count)" : nil
+            do {
+                guard let url = URL(string: row.indexURL) else { throw CoreError("\(row.name) 的订阅地址无效") }
+                try await library.install(entry: row.entry, indexURL: url)
+            } catch {
+                failures.append("\(row.name)：\(CoreError.readable(error.localizedDescription))")
+            }
+        }
+        progress = nil
+        await load() // statuses are Core's answer; ask again rather than guess
+        if !failures.isEmpty { error = failures.joined(separator: "\n") }
     }
 
     private func installScript() async {
@@ -394,15 +470,22 @@ private struct AddSourceView: View {
     }
 }
 
-private struct IndexEntryRow: View {
-    let row: ComicIndex.Row
+/// One entry of a loaded subscription: a checkbox when the reader may opt in,
+/// a manual button when the entry is self-hosted, and its state otherwise.
+private struct SubscriptionRow: View {
+    let row: SubscriptionListing.Row
+    let selected: Bool
     let busy: Bool
-    let action: () -> Void
+    let onSelect: (Bool) -> Void
+    let onInstall: () -> Void
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.name).font(.headline)
+                HStack(spacing: 6) {
+                    Text(row.name).font(.headline)
+                    if row.selfHosted { tag("自托管") }
+                }
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
@@ -410,20 +493,40 @@ private struct IndexEntryRow: View {
                 ProgressView()
             } else {
                 switch row.status {
-                case "new": Button("安装", action: action).buttonStyle(.borderedProminent)
-                case "update": Button("更新", action: action).buttonStyle(.bordered)
-                case "installed": Text("已安装").font(.caption).foregroundStyle(.secondary)
-                case "other": Text("已从其他订阅安装").font(.caption).foregroundStyle(.secondary)
-                case "too-new": Text("需要更新 App").font(.caption).foregroundStyle(.orange)
-                default: EmptyView()
+                case "installed":
+                    Text("已安装").font(.caption).foregroundStyle(.secondary)
+                case "other":
+                    Text("已从其他订阅安装").font(.caption).foregroundStyle(.secondary)
+                case "too-new":
+                    Text("需要更新 App").font(.caption).foregroundStyle(.orange)
+                default:
+                    if row.allowsPreselection {
+                        Toggle(row.name, isOn: Binding(get: { selected }, set: onSelect))
+                            .labelsHidden()
+                            .accessibilityIdentifier("sources.pick.\(row.key)")
+                    } else if row.isInstallable {
+                        // Self-hosted: the address in a list is an example
+                        // instance, so only a reader who knows their own adds it.
+                        Button("手动安装", action: onInstall)
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("sources.manual.\(row.key)")
+                    }
                 }
             }
         }
     }
 
+    private func tag(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(.quaternary, in: Capsule())
+    }
+
     private var detail: String {
         var parts = ["v\(row.version)"]
         if let v = row.installedVersion, v != row.version { parts[0] = "v\(v) → v\(row.version)" }
+        if row.selfHosted { parts.append("自托管实例，需手动添加") }
         if let d = row.description, !d.isEmpty { parts.append(d) }
         return parts.joined(separator: " · ")
     }
