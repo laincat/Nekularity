@@ -16,11 +16,16 @@ name: iOS live sources
 # run through the interface. What this job adds is exactly that, plus the
 # numbers a UI test cannot see: how many results, how many pages, and the
 # decoded pixel size and byte count of the first page.
+# Why not `macos-26`: AetherEngine's main branch does not survive Xcode 26.6's
+# type checker ("unable to type-check this expression in reasonable time" in its
+# per-frame benchmark), which is also why the release job pins the Xcode 27
+# toolchain. The simulator runtime is picked to prefer iOS 26 when the image has
+# it, and the runtime that was used is printed and kept with the run's records.
 on:
   workflow_dispatch:
     inputs:
       simulator:
-        description: 'Simulator name (empty picks the first available iPhone)'
+        description: 'Simulator name (empty picks an iOS 26 iPhone, else the first iPhone)'
         required: false
         default: ''
 
@@ -33,8 +38,10 @@ concurrency:
 
 jobs:
   live:
-    name: read 1.17.0 sources through the app (macos-26)
-    runs-on: macos-26
+    name: read 1.17.0 sources through the app
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     # The Core build alone is about fifteen minutes before the app is built.
     timeout-minutes: 120
     defaults:
@@ -79,8 +86,11 @@ jobs:
           set -o pipefail
           device="${{ inputs.simulator }}"
           if [ -z "$device" ]; then
-            device=$(xcrun simctl list devices available \
-              | sed -n 's/^ *\(iPhone[^(]*\) (.*/\1/p' | head -1)
+            # An iOS 26 runtime first, since the deployment target is 26.0; the
+            # image's Xcode may only ship the newer one, and any iPhone still
+            # tests the app. One line because a YAML block scalar cannot hold a
+            # python block, and indenting it would break the python.
+            device=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["devices"]; pick=lambda w: next((d["name"] for k,v in r.items() if w in k for d in v if d["name"].startswith("iPhone") and d.get("isAvailable",True)), ""); print(pick("iOS-26") or pick("iOS-"))')
           fi
           if [ -z "$device" ]; then
             echo 'no iPhone simulator is available' >&2
@@ -88,6 +98,7 @@ jobs:
             exit 1
           fi
           echo "running on $device"
+          xcrun simctl list devices available | sed -n '/iPhone/p' | head -20 || true
           # A device that reports "already booted" can be Shutdown a moment
           # later, so the state is checked again before every command that
           # needs it.
