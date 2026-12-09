@@ -201,12 +201,15 @@ final class ZZVideoSourceTests: XCTestCase {
         // this needs no seam in the app and survives a change of default address.
         // Only the three comic tracks are blanked. The video address is left as
         // the build ships it and then replaced in the field: an argument-domain
-        // default outranks whatever the app writes back, so blanking that one
-        // would keep the binding empty however much is typed into it.
+        // default outranks whatever the app writes back, so setting that one here
+        // rather than typing it would be the better answer — the loopback address
+        // is known before the app starts, and a URL that arrives through defaults
+        // cannot be mangled by a keyboard.
         app.launchArguments += [
             "-lastIndexURL", "",
             "-lastExtendedIndexURL", "",
             "-lastModAddress", "",
+            "-lastVideoIndexURL", VideoProbeServer.indexURL,
         ]
         // The diagnostic row names the route and the cue count, which is what says
         // "the engine is playing this" rather than "a spinner is drawn".
@@ -236,7 +239,16 @@ final class ZZVideoSourceTests: XCTestCase {
         let field = element("sources.videoURL")
         XCTAssertTrue(field.waitForExistence(timeout: 20), "添加 has no video subscription field")
         print("video: installing from \(VideoProbeServer.indexURL)")
-        replace(field, with: VideoProbeServer.indexURL)
+        // The address arrives as a default, so nothing is typed in the normal case:
+        // that was the one step that ever went wrong here (a first long press on
+        // the field failed to select the shipped address, and the two were glued
+        // together). Typing is kept as a fallback for a build that ignores the
+        // argument domain, and it is verified either way.
+        if (field.value as? String) != VideoProbeServer.indexURL {
+            replace(field, with: VideoProbeServer.indexURL)
+        }
+        XCTAssertEqual(field.value as? String, VideoProbeServer.indexURL,
+                       "the field does not hold the loopback address")
         let load = element("sources.loadIndex")
         // The field's text is bound straight through, but the button's enabled
         // state is recomputed on the next body pass: reading it the instant typing
