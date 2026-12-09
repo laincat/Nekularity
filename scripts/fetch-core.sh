@@ -24,7 +24,10 @@ if [ -n "$(git -C "$core" status --porcelain --untracked-files=no)" ]; then
 	head="$head-dirty"
 fi
 echo "Core: $head"
-(cd "$core" && sh scripts/mac-verify.sh)
+# mac-verify runs Core's own gofmt/vet/race tests before binding the xcframework.
+# A caller that only needs the framework (the App build) passes --build-only via
+# CORE_MAC_VERIFY_ARGS; the kit job leaves it unset and keeps the full check.
+(cd "$core" && sh scripts/mac-verify.sh ${CORE_MAC_VERIFY_ARGS:-})
 mkdir -p "$root/Vendor"
 rm -rf "$root/Vendor/VeneraCatCore.xcframework"
 cp -R "$core/build/VeneraCatCore.xcframework" "$root/Vendor/"
