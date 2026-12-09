@@ -31,6 +31,8 @@ open Nekularity.xcodeproj
 
 这是真实的 macOS 进程与真实的 Core 运行时,但**不是桌面版 App**:没有窗口、没有界面,也不能替代真机验收。需要桌面端时用 Nekophage。
 
+`kit-macos.yml` 只编译 `Sources/` 与测试,**不编译 `App/`**:改了界面代码而没人编译,只有发布作业或手动的 live-source 作业会发现。`.github/workflows/app-build.yml` 补上这一段——`xcodegen` + `xcodebuild build` 编到模拟器,不起模拟器、不跑用例、不签名,只在 `App/**` 或 `project.yml` 变化时跑。它**不覆盖界面测试**:`build` 不会编译 `UITests/`,那仍然只有 live-source 作业会碰到。
+
 为了不让文档改动排队等 macOS:push 与 PR 只在 `Sources/`、`Tests/`、`Package.swift`、构建 Core 的脚本和本 workflow 自身变化时触发;另有一次每天 02:30(Asia/Shanghai,18:30 UTC)的全量运行,`workflow_dispatch` 可手动跑。定时运行不受 path 过滤限制,所以上游 Core 变了、这一天没人提交,也照样跑一次。只改根目录或 `docs/` 的 Markdown 不会触发它。
 
 ## 仓库
