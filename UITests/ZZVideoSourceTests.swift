@@ -105,6 +105,38 @@ final class ZZVideoSourceTests: XCTestCase {
         XCTFail("no keyboard appeared after three taps on \(field)")
     }
 
+    /// Puts `text` into a field that already holds an address, and proves it.
+    ///
+    /// The subscription fields start on the project's own addresses and are
+    /// remembered across launches (`@AppStorage`), so typing appends to whatever
+    /// is there. The check afterwards is the part that matters: a first run typed
+    /// into this field and the app still fetched its *default* address, which
+    /// reported as a DNS failure for a URL nobody typed.
+    private func replace(_ field: XCUIElement, with text: String) {
+        reveal(field)
+        for attempt in 1...3 {
+            if (field.value as? String) == text { return }
+            field.tap()
+            guard app.keyboards.firstMatch.waitForExistence(timeout: 5) else { continue }
+            let current = field.value as? String ?? ""
+            if !current.isEmpty, current != field.placeholderValue {
+                // Select all then type over it: a long press puts the caret where it
+                // landed, so deleting by length is not reliable at the end of a URL.
+                field.press(forDuration: 1.2)
+                let all = app.menuItems["全选"].exists ? app.menuItems["全选"] : app.menuItems["Select All"]
+                if all.waitForExistence(timeout: 3) {
+                    all.tap()
+                } else {
+                    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 4))
+                }
+            }
+            field.typeText(text)
+            if (field.value as? String) == text { return }
+            print("video: attempt \(attempt) left the field reading \(String(describing: field.value))")
+        }
+        XCTFail("the address did not reach the field; it reads \(String(describing: field.value))")
+    }
+
     /// The 线路 picker: a menu in the detail list whose label is the section's.
     private var linePicker: XCUIElement {
         let asButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '线路'")).firstMatch
@@ -176,7 +208,8 @@ final class ZZVideoSourceTests: XCTestCase {
 
         let field = element("sources.videoURL")
         XCTAssertTrue(field.waitForExistence(timeout: 20), "添加 has no video subscription field")
-        type(VideoProbeServer.indexURL, into: field)
+        print("video: installing from \(VideoProbeServer.indexURL)")
+        replace(field, with: VideoProbeServer.indexURL)
         let load = element("sources.loadIndex")
         XCTAssertTrue(load.isEnabled, "读取订阅 stayed disabled: the address did not reach the field")
         load.tap()
