@@ -35,7 +35,9 @@ final class ZZVideoSourceTests: XCTestCase {
         // the video one, which is a few hundred rows: asking every descendant of
         // that screen times the query out, and a timed-out query is reported as
         // "no such element" for a control that is on screen.
-        for query in [app.buttons, app.textFields, app.staticTexts, app.cells, app.otherElements] {
+        // A SwiftUI Toggle in a form is a switch on some iOS versions and a button
+        // on others: both vocabularies are asked before falling back.
+        for query in [app.buttons, app.switches, app.textFields, app.staticTexts, app.cells, app.otherElements] {
             let match = query.matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
             if match.exists { return match }
         }
@@ -237,7 +239,9 @@ final class ZZVideoSourceTests: XCTestCase {
         let pick = element("sources.pick.video_lines_probe")
         guard scrollTo(pick) else {
             capture("video-install")
-            XCTFail("the video subscription listed no video_lines_probe; \(server.summary()); screen: \(screenText())")
+            XCTFail("the video subscription listed no video_lines_probe; \(server.summary()); screen: \(screenText()); "
+                    + "switches: \(app.switches.count), buttons: \(app.buttons.count), "
+                    + "identified: \(app.switches.allElementsBoundByIndex.map(\.identifier).filter { !$0.isEmpty })")
             return
         }
         // Preselected, but a case that depends on the default failing silently is
