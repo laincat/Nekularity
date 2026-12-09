@@ -167,10 +167,19 @@ struct ComicDetailView: View {
 
     private func load() async {
         error = nil
+        let started = Date()
         do {
             details = try await library.core.details(key: route.source, comicID: route.comic.id)
+            if let details {
+                SourceProbe.log("step=detail source=\(route.source) comic=\(route.comic.id)"
+                                + " chapters=\(details.chapters.count) tags=\(details.tags.count)"
+                                + " ms=\(SourceProbe.since(started))")
+            }
         } catch {
-            if (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
+            if (error as? CoreError)?.isCancelled != true {
+                SourceProbe.failed("detail", source: route.source, error: error)
+                self.error = error.localizedDescription
+            }
         }
         await sourceFavorites.load(library.core, source: route.source, comicID: route.comic.id)
         commentSupport = try? await library.core.commentSupport(key: route.source)
@@ -293,6 +302,7 @@ struct ComicDetailView: View {
                             Label("开始阅读", systemImage: "book")
                         }
                     }
+                    .accessibilityIdentifier("detail.start")
                 }
             }
             if let chapter = previewChapter { downloadedPreview(chapter) }
@@ -358,6 +368,9 @@ struct ComicDetailView: View {
                             } label: {
                                 chapterRow(chapter, current: resumeIndex == i)
                             }
+                            // Numbered by its place in the whole chapter list, so
+                            // two groups' first rows cannot share a tag.
+                            .accessibilityIdentifier("detail.chapter.\(i)")
                         }
                     }
                 }

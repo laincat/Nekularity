@@ -178,6 +178,9 @@ final class AppModel {
             // with no connection at all.
             let downloads = DownloadStore(root: root.appending(path: "Downloads", directoryHint: .isDirectory))
             let images = ImageLoader.forDownloads(core: core, downloads: downloads)
+            // Only under `NK_SOURCE_PROBE=1`: the live-source run wants the pixel
+            // size and byte count of the pages the reader decoded.
+            SourceProbe.observeDecodes(images)
             let services = ServiceStore(
                 directory: root.appending(path: "Services", directoryHint: .isDirectory),
                 host: host,

@@ -378,14 +378,19 @@ private struct AddSourceView: View {
         guard let url = URL(string: scriptText.trimmingCharacters(in: .whitespaces)) else { return }
         busy = "script"
         defer { busy = nil }
+        let started = Date()
         do {
-            try await library.install(from: url)
+            let record = try await library.install(from: url)
+            SourceProbe.log("step=install source=\(record.key) version=\(record.version) ms=\(SourceProbe.since(started))")
             scriptText = ""
             // Leave the sheet. Staying open meant the list underneath — and every
             // control in it — was covered by a panel the user had finished with,
             // which is what a batch update tapped "into nothing" looked like.
             dismiss()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            SourceProbe.failed("install", source: url.lastPathComponent, error: error)
+            self.error = error.localizedDescription
+        }
     }
 }
 

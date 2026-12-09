@@ -1,0 +1,193 @@
+name: iOS live sources
+
+# Reads the three sources that declare source API 1.17.0 through the app on a
+# simulator, with a real network: install through 漫画源 → 添加 → 搜索 → 详情 →
+# 阅读, and a decoded first page at the end.
+#
+# Manual only (`workflow_dispatch`), and deliberately not in the push gates: a
+# site blocking the runner, a site down on a Sunday, or a keyword that stops
+# matching would then decide whether a commit is good. The kit's own live read
+# is manual for the same reason (see kit-macos.yml).
+#
+# Why an app run at all, when `LiveSourceReadTests` already reads these sources
+# on a macOS runner: that case proves Core, the source runtime and the
+# transport. It says nothing about the app — the install path, the search
+# screen, the detail page, the reader — and on iOS no live source had ever been
+# run through the interface. What this job adds is exactly that, plus the
+# numbers a UI test cannot see: how many results, how many pages, and the
+# decoded pixel size and byte count of the first page.
+on:
+  workflow_dispatch:
+    inputs:
+      simulator:
+        description: 'Simulator name (empty picks the first available iPhone)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: read 1.17.0 sources through the app (macos-26)
+    runs-on: macos-26
+    # The Core build alone is about fifteen minutes before the app is built.
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Install XcodeGen
+        run: |
+          brew update
+          brew install xcodegen
+          xcodegen --version
+          xcodebuild -version
+          xcrun simctl list runtimes
+      - name: Build Core
+        # The same Core main the app and the kit are built against everywhere
+        # else; the point is that this run reads the sites through the engine
+        # that ships, not a stand-in.
+        run: sh scripts/fetch-core.sh
+      - name: Generate project
+        run: |
+          xcodegen generate
+          xcodebuild -resolvePackageDependencies -project Nekularity.xcodeproj -scheme Nekularity \
+            -derivedDataPath "$RUNNER_TEMP/nk-live-derived"
+      - name: Build app and interface tests
+        # Signing stays on: a simulator app with no signature has no Keychain,
+        # which is what the interface suite needs for its other cases.
+        run: |
+          set -o pipefail
+          xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
+            -destination 'generic/platform=iOS Simulator' -jobs 2 -quiet \
+            -derivedDataPath "$RUNNER_TEMP/nk-live-derived" \
+            -resultBundlePath "$RUNNER_TEMP/live-build.xcresult" \
+            COMPILER_INDEX_STORE_ENABLE=NO build-for-testing \
+            2>&1 | tee "$RUNNER_TEMP/live-build.log"
+      - name: Run the live source cases
+        timeout-minutes: 45
+        run: |
+          set -o pipefail
+          device="${{ inputs.simulator }}"
+          if [ -z "$device" ]; then
+            device=$(xcrun simctl list devices available \
+              | sed -n 's/^ *\(iPhone[^(]*\) (.*/\1/p' | head -1)
+          fi
+          if [ -z "$device" ]; then
+            echo 'no iPhone simulator is available' >&2
+            xcrun simctl list devices available >&2
+            exit 1
+          fi
+          echo "running on $device"
+          # A device that reports "already booted" can be Shutdown a moment
+          # later, so the state is checked again before every command that
+          # needs it.
+          ensure_booted() {
+            for i in $(seq 1 5); do
+              if xcrun simctl list devices booted | grep -qF "$device"; then
+                return 0
+              fi
+              xcrun simctl boot "$device" || true
+              xcrun simctl bootstatus "$device" -b || true
+              sleep 2
+            done
+            echo "$device is not booted" >&2
+            xcrun simctl list devices booted >&2
+            return 1
+          }
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b || true
+          ensure_booted
+          app="$RUNNER_TEMP/nk-live-derived/Build/Products/Debug-iphonesimulator/Nekularity.app"
+          installed=0
+          for attempt in 1 2 3; do
+            ensure_booted || break
+            if xcrun simctl install "$device" "$app"; then
+              installed=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$installed" -ne 1 ]; then
+            echo "could not install $app on $device" >&2
+            exit 1
+          fi
+          # `NK_SOURCE_PROBE` is set by each case on the app's launch; this is
+          # the switch that lets the cases run at all. xcodebuild passes only
+          # `TEST_RUNNER_`-prefixed variables to the runner, with the prefix
+          # removed.
+          TEST_RUNNER_NK_LIVE_SOURCES=1 \
+          xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
+            -destination "platform=iOS Simulator,name=$device" -jobs 2 \
+            -derivedDataPath "$RUNNER_TEMP/nk-live-derived" \
+            -resultBundlePath "$RUNNER_TEMP/live-run.xcresult" \
+            -parallel-testing-enabled NO COMPILER_INDEX_STORE_ENABLE=NO \
+            test-without-building -only-testing:NekularityUITests/ZZLiveSourceTests \
+            2>&1 | tee "$RUNNER_TEMP/live-run.log"
+      - name: Collect what the app recorded
+        # The four segments' numbers live in the app's container, not in the
+        # test log: a test process can see a card appear, not that Core answered
+        # with 18 results or that a page decoded from 214 KB at 1200x1800.
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/live-probe"
+          data=$(xcrun simctl get_app_container booted com.laincat.nekularity data 2>/dev/null || true)
+          if [ -n "$data" ] && [ -f "$data/Documents/source-probe.log" ]; then
+            cp "$data/Documents/source-probe.log" "$RUNNER_TEMP/live-probe/source-probe.log"
+            echo "--- source-probe.log"
+            cat "$RUNNER_TEMP/live-probe/source-probe.log"
+          else
+            echo "no source-probe.log in the app container" >&2
+          fi
+          {
+            xcodebuild -version
+            git rev-parse HEAD
+            xcrun simctl list devices booted
+          } > "$RUNNER_TEMP/live-probe/environment.txt" 2>&1
+      - name: Assert the four segments per source
+        # A missing step, a zero result count, a chapter with no pages or a page
+        # that decoded to nothing fails the run here. Timings are printed either
+        # way, because which step is slow is the other half of the question.
+        if: always()
+        run: |
+          python3 scripts/check-live-probe.py \
+            "$RUNNER_TEMP/live-probe/source-probe.log" \
+            photo_deck_geinou_nude photo_deck_gravia photo_deck_idol_area
+      - name: Export the run's screenshots
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/live-screenshots"
+          xcrun xcresulttool export attachments \
+            --path "$RUNNER_TEMP/live-run.xcresult" \
+            --output-path "$RUNNER_TEMP/live-screenshots" || true
+          ls -l "$RUNNER_TEMP/live-screenshots" | head -40 || true
+      - name: Keep the run's records
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nekularity-ios-live-sources
+          path: |
+            ${{ runner.temp }}/live-probe
+            ${{ runner.temp }}/live-run.log
+            ${{ runner.temp }}/live-build.log
+            ${{ runner.temp }}/live-screenshots
+            ${{ runner.temp }}/live-run.xcresult
+          if-no-files-found: warn
+      - name: Keep the build diagnostics when the build failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nekularity-ios-live-build-diagnostics
+          path: |
+            ${{ runner.temp }}/live-build.xcresult
+            Nekularity.xcodeproj/project.pbxproj
+          if-no-files-found: warn

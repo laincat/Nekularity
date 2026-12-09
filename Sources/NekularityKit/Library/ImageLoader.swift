@@ -44,6 +44,20 @@ public actor ImageLoader {
     private var inFlight: [CacheKey: SharedLoad] = [:]
     private var nextID: Int64 = 1 << 40 // distinct from Core's request ids
 
+    /// Told about a page that decoded: which image, its pixel size, and how many
+    /// bytes the source served.
+    ///
+    /// Nil everywhere but the interface tests' live-source run, which is the one
+    /// caller that needs the byte count — the reader only ever wants the picture.
+    /// The bytes are known here and nowhere else, which is why the report comes
+    /// from the decode rather than from a second fetch of the same page.
+    private var onDecode: (@Sendable (Key, Int, Int, Int) -> Void)?
+
+    /// Asks for those reports, or passes nil to stop them.
+    public func reportDecodes(to body: (@Sendable (Key, Int, Int, Int) -> Void)?) {
+        onDecode = body
+    }
+
     struct CacheKey: Hashable {
         var key: Key
         var limit: Limit
@@ -129,6 +143,9 @@ public actor ImageLoader {
         nextID += 1
         let id = nextID
         let core = self.core
+        // Read before the task starts: the report belongs to the decode that is
+        // about to happen, not to whatever the hook is set to when it finishes.
+        let report = onDecode
         let task = Task<CGImageBox, Error> {
             let saved = await offline?(key)
             guard allowNetwork || saved != nil else { throw CoreError("image is not available offline") }
@@ -169,6 +186,7 @@ public actor ImageLoader {
                        let fixed = try await Self.pixelPass(req.modifyImage, decoded, source: key.source, core: core) {
                         image = fixed
                     }
+                    report?(key, image.width, image.height, body.count)
                     return CGImageBox(image)
                 } catch {
                     lastError = error
