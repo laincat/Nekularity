@@ -30,8 +30,15 @@ concurrency:
 jobs:
   build:
     name: compile the App for the simulator
-    runs-on: macos-26
+    # Not `macos-26`: AetherEngine's main branch does not survive Xcode 26.6's
+    # type checker ("unable to type-check this expression in reasonable time" in
+    # its per-frame benchmark), which is why the release and live-source jobs pin
+    # the Xcode 27 toolchain too. The first run of this job proved it: it failed
+    # in AetherEngine's PerFrameBenchmark on macos-26 and nowhere near App code.
+    runs-on: xcode-27
     timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     defaults:
       run:
         shell: bash
