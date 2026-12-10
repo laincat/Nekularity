@@ -17,7 +17,6 @@ This page covers manual verification steps that require a physical device, live 
 | Video resume and subtitles | Play a subtitled video longer than 10 s past 7 s, close and reopen it, and confirm playback resumes and subtitle switching/off is visibly rendered |
 | PiP, background and lock screen | Start PiP and confirm active playback in the window; switch to Home Screen and lock screen, verify continuity and clean return to the app |
 | Physical speaker output | Play media with a real audio track and confirm audible output and volume/route changes |
-| Download Live Activity | Trigger a download and a failure-then-retry flow; observe lock-screen and Dynamic Island updates and dismissal after recovery |
 
 ## 3. Live accounts and deferred services
 

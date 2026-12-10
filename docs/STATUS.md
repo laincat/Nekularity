@@ -26,11 +26,11 @@
 | 视频播放与字幕 | `AetherEngine` 画面时钟推进、源 `Referer` 传递、AVPlayer 字幕绘制与中英切换/关闭、30 秒 HLS 7 秒续播恢复 | CI `42199314431`、`42743715195`（共享夹具 `UITests/Fixtures/media/hls-subs/`） |
 | 标准 AI 流式接口 | OpenAI Chat / Responses 与 Anthropic Messages 均已接流式呈现、增量输出、断流与响应头即时拒收（401 等不等待正文） | 提交 `b81b52d`；CI `42193319262`（`ZZStandardAIStreamTests`）及后续完整 UI |
 | Magpie 原生供应商包 | 文件夹与归档导入、Keychain 凭据隔离、设备码/表单/API Key 登录、模型目录、流式对话与截断提示、本地真实 HTTP 回环验收 | `CoreMagpieTests`、`scripts/fixtures/magpie-http/run.py`、CI `42743715195` |
-| 下载 Live Activity | 下载中/失败/重试/清除状态机与灵动岛文案映射 | 提交 `969d2c2`；CI `42545229418`（Kit 状态机单测 + 模拟器下载重试 UI；真机呈现未验） |
+| 下载进度（仅 app 内） | 下载列表与详情页仍逐步显示每章页数进度；锁屏与灵动岛的 Live Activity 已移除（2026-12-10 决定，扩展与 kit 状态机一并删除） | `testAFailedDownloadCanBeRetriedFromTheDownloadsScreen`、`testDownloadedChapterReadsWithNoServer` 等下载 UI 用例；本轮 app-build CI |
 | 主题与自适应布局 | 主题本地 HTTPS 安装与 HTTP 拒绝、iPad 宽屏与 AX5 辅助字号布局 | `scripts/theme-fixture.sh`、CI `42743715195`（UI 34/0/0） |
 
 ## 证据边界与后续工作
 
-- CI 模拟器通过不等于真机签名安装、后台/锁屏播放、PiP、硬件 ActivityKit、扬声器声音、真实账号或真实公网站点通过，详见 [UNVERIFIED.md](UNVERIFIED.md)。
+- CI 模拟器通过不等于真机签名安装、后台/锁屏播放、PiP、扬声器声音、真实账号或真实公网站点通过,详见 [UNVERIFIED.md](UNVERIFIED.md)。
 - 本地 Windows 环境只负责文档结构（`scripts/check-docs.sh`）与 Swift 语法解析（`scripts/check-swift.py`），Swift 类型检查、`swift test` 与 App/UI 构建以 macOS / GitHub Actions 为准。
 - 本轮架构演进与精简路线见 [ROADMAP.md](ROADMAP.md)。
