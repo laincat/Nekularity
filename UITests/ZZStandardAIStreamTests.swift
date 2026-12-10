@@ -40,7 +40,7 @@ final class ZZStandardAIStreamTests: XCTestCase {
 
     private func requireFixture() throws {
         guard let url = URL(string: "http://127.0.0.1:\(port)/events"), (try? Data(contentsOf: url)) != nil else {
-            throw XCTSkip("standard-AI fixture is not listening on 127.0.0.1:\(port); see UITests/Fixtures/standard-ai/README.md")
+            throw XCTSkip("Runtime prerequisite [host service]: standard-AI fixture is not listening on 127.0.0.1:\(port); see UITests/Fixtures/standard-ai/README.md")
         }
     }
 
@@ -191,6 +191,7 @@ final class ZZStandardAIStreamTests: XCTestCase {
     // MARK: - Cases
 
     func testStreamedAnswer() throws {
+        try requireBehavior(.standardAI)
         try requireFixture()
         let before = requestBodies().count
         app = XCUIApplication()
@@ -222,6 +223,7 @@ final class ZZStandardAIStreamTests: XCTestCase {
     }
 
     func testStreamCutoff() throws {
+        try requireBehavior(.standardAI)
         try requireFixture()
         app = XCUIApplication()
         app.launch()

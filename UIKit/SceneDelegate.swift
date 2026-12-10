@@ -1,5 +1,6 @@
 import UIKit
 import NekularityKit
+import OSLog
 
 /// Builds the window, the graph and the navigation root for one scene.
 ///
@@ -29,6 +30,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = navigation
         window.makeKeyAndVisible()
         self.window = window
+
+        Task {
+            do {
+                _ = try await context.openSources()
+            } catch {
+                Logger(subsystem: "com.laincat.nekularityu", category: "Core")
+                    .error("Could not open profile sources: \(error.localizedDescription, privacy: .private)")
+            }
+        }
     }
 
     /// The light/dark answer a theme asks for, in UIKit's terms.
