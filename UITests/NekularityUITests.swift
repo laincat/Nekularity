@@ -161,6 +161,10 @@ final class NekularityUITests: XCTestCase {
         return app.alerts.firstMatch.buttons[label]
     }
 
+    private func downloadedProbeChapter(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label MATCHES %@", #"Chapter 1(\b.*)?"#)).firstMatch
+    }
+
     /// Removes the fixture chapter from the downloads screen if an earlier run
     /// left it there. A download that is already on disk is not fetched again, so
     /// the failed-download case would make no request at all; the cleanup uses the
@@ -168,19 +172,24 @@ final class NekularityUITests: XCTestCase {
     private func removeDownloadedProbeChapter(_ app: XCUIApplication) {
         tab(app, "我的")
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '下载'")).firstMatch
-        guard entry.waitForExistence(timeout: 15) else { return }
+        XCTAssertTrue(entry.waitForExistence(timeout: 15), "我的 has no downloads entry for cleanup")
         entry.tap()
+        XCTAssertTrue(app.navigationBars["下载"].waitForExistence(timeout: 15))
         // A previous run can leave a downloaded chapter and a failure row, which
         // now survives a relaunch; they sit in different sections, so clear until
         // neither is left. A failure left behind would also leave a retry button
         // in front of the one this case is about.
-        for _ in 0..<4 {
-            let row = firstElement(app, containing: "Probe Comic")
-            guard row.waitForExistence(timeout: 3) else { break }
-            row.swipeLeft()
-            let delete = app.buttons["删除"].firstMatch
-            guard delete.waitForExistence(timeout: 3) else { break }
-            delete.tap()
+        let comic = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
+        if comic.waitForExistence(timeout: 3) {
+            let failed = app.cells.containing(.staticText, identifier: "Probe Comic")
+                .containing(.button, identifier: "download.retry").firstMatch
+            for row in [failed, downloadedProbeChapter(app)] where row.exists {
+                row.swipeLeft()
+                let delete = app.buttons["删除"].firstMatch
+                XCTAssertTrue(delete.waitForExistence(timeout: 5), "the fixture chapter has no delete action")
+                delete.tap()
+            }
+            XCTAssertFalse(comic.exists, "the previous fixture download survived cleanup")
         }
         // Leave the pushed screen. Tapping the tab does not pop the stack, so
         // staying here would hide the downloads entry from the rest of the test.
@@ -1777,10 +1786,8 @@ final class NekularityUITests: XCTestCase {
     ///
     /// The engine hands the legible selection to AVPlayer and keeps
     /// `subtitleCues` empty, and AVPlayer composites the caption into its own
-    /// layer as pixels. So the case reads the screen, not the accessibility
-    /// tree, and it picks the track while the picture is playing: an earlier
-    /// version chose one after pausing and asserted after a ten-second clip had
-    /// already ended, which could not have shown a cue at all.
+    /// layer as pixels. Sample both the picture and the host's accessible cue
+    /// during playback. OCR can take most of the clip on a slow simulator.
     ///
     /// AVPlayer drawing the caption is also what carries it into PiP, AirPlay
     /// and an external display, so the host must not draw a second copy. The
@@ -1817,6 +1824,21 @@ final class NekularityUITests: XCTestCase {
         element(app, "video.playPause").tap()
         Thread.sleep(forTimeInterval: 3)
         let screen = app.screenshot()
+        let caption = app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@", "Subtitle rendering proof")).firstMatch
+        let accessibleWhilePlaying = caption.waitForExistence(timeout: 10)
+
+        // Pause inside the cue so it cannot expire while XCTest opens the menu.
+        _ = showClock(app)
+        element(app, "video.playPause").tap()
+        let pausedAt = playedSeconds(app)
+        let accessibleBeforeOff = caption.exists
+        menu.tap()
+        let off = app.buttons["关闭字幕"].firstMatch
+        XCTAssertTrue(off.waitForExistence(timeout: 10), "the menu has no 关闭字幕")
+        off.tap()
+        let disappeared = caption.waitForNonExistence(timeout: 10)
+
         let seen = recognizedText(screen.image)
         print("HLS30 OCR: \(seen)")
         print("HLS30 subtitle requests: \(server.subtitleFilesRequested())")
@@ -1835,21 +1857,12 @@ final class NekularityUITests: XCTestCase {
         let repeats = occurrences(of: "subtitle rendering proof", in: seen)
         XCTAssertEqual(repeats, 1,
                        "the caption is drawn \(repeats) times: \(seen)")
-        // The host overlay draws a real SwiftUI Text, so the same words must
-        // also be readable without looking at pixels.
-        let caption = app.staticTexts["Subtitle rendering proof"]
-        XCTAssertTrue(caption.waitForExistence(timeout: 10),
-                      "the caption is not an accessibility element: \(seen)")
-
-        // Turning captions off withdraws the line.
-        _ = showClock(app)
-        menu.tap()
-        let off = app.buttons["关闭字幕"].firstMatch
-        XCTAssertTrue(off.waitForExistence(timeout: 10), "the menu has no 关闭字幕")
-        off.tap()
-        let goneBy = Date().addingTimeInterval(10)
-        while Date() < goneBy, caption.exists { Thread.sleep(forTimeInterval: 0.2) }
-        XCTAssertFalse(caption.exists, "turning subtitles off left the caption on screen")
+        XCTAssertTrue(accessibleWhilePlaying,
+                      "the playing caption was missing from accessibility: \(seen)")
+        XCTAssertLessThan(try XCTUnwrap(pausedAt, "the paused clock was unreadable"), 30,
+                          "the fixture ended before subtitles were turned off")
+        XCTAssertTrue(accessibleBeforeOff, "the caption disappeared before subtitles were turned off")
+        XCTAssertTrue(disappeared, "turning subtitles off left the accessible caption present")
 
         // Leave the default where it was.
         _ = showClock(app)
@@ -2124,8 +2137,8 @@ final class NekularityUITests: XCTestCase {
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '下载'")).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 15), "我的 has no downloads entry")
         entry.tap()
-        XCTAssertTrue(firstElement(app, containing: "Probe Comic").waitForExistence(timeout: 90),
-                      "the chapter never appeared in downloads")
+        let downloaded = downloadedProbeChapter(app)
+        XCTAssertTrue(downloaded.waitForExistence(timeout: 90), "the chapter never appeared in downloads")
 
         // From here on there is no server: anything that draws is on disk.
         server.stop()
@@ -2133,12 +2146,9 @@ final class NekularityUITests: XCTestCase {
         // The downloads row is the way in, and the only one that can work: asking
         // the source for a chapter list with the server gone would be asking the
         // network to prove that the network is not needed.
-        firstElement(app, containing: "Probe Comic").tap()
-        // The toolbar exists even with no image. ReaderPage exposes this image
-        // label only after ImageLoader has produced a CGImage.
-        let page = app.images.matching(
-            NSPredicate(format: "label BEGINSWITH '第 ' AND label ENDSWITH ' 页'")
-        ).firstMatch
+        downloaded.tap()
+        // ReaderPage assigns this identifier only after ImageLoader returns a CGImage.
+        let page = app.images.matching(identifier: "reader.page.1").firstMatch
         guard page.waitForExistence(timeout: 90) else {
             XCTFail("no decoded page image appeared with the server stopped")
             return
@@ -2191,6 +2201,9 @@ final class NekularityUITests: XCTestCase {
             throw BehaviorFailure("no download action on a chapter row")
         }
         keep.tap()
+        let queued = app.alerts.buttons["好"]
+        XCTAssertTrue(queued.waitForExistence(timeout: 15))
+        queued.tap()
 
         tab(app, "我的")
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '下载'")).firstMatch
@@ -2200,6 +2213,8 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(retry.waitForExistence(timeout: 90),
                       "HTTP 200 garbage did not produce a retryable download failure")
         XCTAssertFalse(app.staticTexts["1 页"].exists,
+                       "undecodable bytes were recorded as a saved page")
+        XCTAssertFalse(downloadedProbeChapter(app).exists,
                        "undecodable bytes were recorded as a completed chapter")
         let failure = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         failure.name = "bad-image-download-failure"
@@ -2213,20 +2228,18 @@ final class NekularityUITests: XCTestCase {
         // The fixture recovers, and the existing retry fetches the real bytes.
         server.setCorruptPages(false)
         retry.tap()
-        // A fresh download in this process still has its progress record, so the
-        // row reads "1/1"; after a relaunch it would read "1 页". The retry row
-        // disappearing is the state transition that matters.
-        XCTAssertTrue(app.staticTexts["1/1"].waitForExistence(timeout: 90),
-                      "retry did not save the recovered page")
+        // The completed chapter link combines its title and the live progress or saved page count.
+        let downloaded = app.buttons.matching(NSPredicate(format: "label MATCHES %@",
+            #"(?s)Chapter 1\b.*(?<![0-9])(?:1/1(?![0-9])|1\s*页).*"#)).firstMatch
+        XCTAssertTrue(downloaded.waitForExistence(timeout: 90),
+                      "retry did not produce a completed Chapter 1 row showing 1/1 or 1 页")
         XCTAssertFalse(retry.exists, "the failure row survived a successful retry")
 
         server.stop()
-        firstElement(app, containing: "Probe Comic").tap()
+        downloaded.tap()
         XCTAssertTrue(app.buttons["收藏本页"].waitForExistence(timeout: 90),
                       "the reader toolbar is missing after the retry")
-        let page = app.images.matching(
-            NSPredicate(format: "label BEGINSWITH '第 ' AND label ENDSWITH ' 页'")
-        ).firstMatch
+        let page = app.images.matching(identifier: "reader.page.1").firstMatch
         guard page.waitForExistence(timeout: 90) else {
             XCTFail("no decoded page image appeared after the recovered download")
             return
@@ -2296,7 +2309,7 @@ final class NekularityUITests: XCTestCase {
                       "the failed download is not listed, so it can never be retried")
         retry.tap()
 
-        XCTAssertTrue(firstElement(app, containing: "Probe Comic").waitForExistence(timeout: 90),
+        XCTAssertTrue(downloadedProbeChapter(app).waitForExistence(timeout: 90),
                       "the retry did not produce a downloaded chapter")
         XCTAssertFalse(app.buttons["download.retry"].exists,
                        "the failure is still listed after a successful retry")
@@ -2349,10 +2362,10 @@ final class NekularityUITests: XCTestCase {
                 .matching(NSPredicate(format: "identifier == %@", "board.handle.\(id)"))
                 .firstMatch
         }
-        func card(_ id: String) -> XCUIElement {
-            app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier == %@", "home.card.\(id)"))
-                .firstMatch
+        func dropTarget(_ id: String) -> XCUIElement {
+            // The title shares home.card.* with other header elements and can sit
+            // under the drag handle. The size button is inside the card's drop area.
+            app.buttons["home.size.\(id)"]
         }
         func attach(_ name: String) {
             let shot = XCTAttachment(screenshot: app.screenshot())
@@ -2380,15 +2393,16 @@ final class NekularityUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(before.count, 3, "the board shows fewer than three cards")
         let first = before[0], second = before[1], third = before[2]
         attach("board-before-drag")
-        XCTAssertTrue(handle(second).waitForExistence(timeout: 10),
-                      "arranging shows no handle for \(second)")
+        let source = handle(second), destination = dropTarget(first)
+        XCTAssertTrue(hittable(source), "drag handle for \(second) is unreachable")
+        XCTAssertTrue(hittable(destination), "drop target for \(first) is unreachable")
 
         // Slow, with a pause before release: SwiftUI's drop target only sees a
         // drag that hovers over it, and the default synthetic drag crosses the
         // card in a few milliseconds, which the runner reported as "the drag
         // changed nothing" while a person's drag reorders the board.
-        handle(second).press(forDuration: 1.0, thenDragTo: card(first),
-                             withVelocity: .slow, thenHoldForDuration: 0.6)
+        source.press(forDuration: 1.0, thenDragTo: destination,
+                     withVelocity: .slow, thenHoldForDuration: 0.6)
         XCTAssertTrue(waitForRelative(second, before: first, set: before),
                       "dragging \(second) before \(first) produced \(order()), expected it before \(first)")
         attach("board-after-drag")
@@ -2418,8 +2432,8 @@ final class NekularityUITests: XCTestCase {
             // column is not a reordering gesture, and the restore then simply does not
             // happen. That is reported, not asserted, so a correct forward drag and
             // relaunch are not turned into a failure by the cleanup.
-            if hittable(card(third)) {
-                handle(second).press(forDuration: 1.0, thenDragTo: card(third),
+            if hittable(dropTarget(third)) {
+                handle(second).press(forDuration: 1.0, thenDragTo: dropTarget(third),
                                      withVelocity: .slow, thenHoldForDuration: 0.6)
                 if !waitForRelative(first, before: second, set: before) {
                     print("NK_DRAG_RESTORE_NO_EFFECT: board is \(order()); left as the forward drag made it")

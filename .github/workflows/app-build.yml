@@ -126,6 +126,16 @@ jobs:
           path: ${{ runner.temp }}/legacy-screenshots
           if-no-files-found: error
 
+      - name: Keep screenshot diagnostics before running the shared suite
+        if: always() && steps.capture.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nekularity-SwiftUI-capture-diagnostics
+          path: |
+            ${{ runner.temp }}/legacy-baseline/run-*.log
+            ${{ runner.temp }}/legacy-baseline/run-*.xcresult
+          if-no-files-found: warn
+
       - name: Run the shared interface tests
         id: shared
         if: always() && steps.simulator.outcome == 'success' && !cancelled()
@@ -165,8 +175,6 @@ jobs:
           name: ${{ matrix.scheme }}-UITests
           path: |
             ${{ runner.temp }}/app-build.log
-            ${{ runner.temp }}/legacy-baseline/run-*.log
-            ${{ runner.temp }}/legacy-baseline/run-*.xcresult
             ${{ runner.temp }}/shared-ui/run-*.log
             ${{ runner.temp }}/shared-ui/run-*.xcresult
             ${{ runner.temp }}/shared-ui/summary.json
