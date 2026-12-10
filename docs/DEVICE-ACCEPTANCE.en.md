@@ -6,7 +6,7 @@ This page is the five-part device acceptance run that fits in one connection: ba
 
 ## 0. Preparation
 
-**Build**: install the signed stable `0.5.0` (build `35`, commit `b7a15d2`) or newer. Do not use `0.4.11` to test this round’s changes; for a newer build, re-sign the unsigned IPA from that commit’s CI run and record the commit.
+**Build**: install the signed stable `0.5.1` (build `36`, commit `3a45c36`) or newer. Do not use `0.4.11` to test this round’s changes; for a newer build, re-sign the unsigned IPA from that commit’s CI run and record the commit.
 
 **Install**: take the unsigned IPA from that commit’s CI artifacts, re-sign it with the existing signing route (AltStore/SideStore or Xcode automatic signing) and install it; then open `Settings` (设置) → `Diagnostics` (自检) and confirm the version and build. The checklist requires no change to the AltStore source.
 
