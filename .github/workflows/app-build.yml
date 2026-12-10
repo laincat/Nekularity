@@ -112,13 +112,52 @@ jobs:
             exit 1
           fi
           echo "running on $device"
-          xcodebuild -project Nekularity.xcodeproj -scheme NekularityU \
-            -destination "platform=iOS Simulator,name=$device" -jobs 2 \
-            -derivedDataPath "$RUNNER_TEMP/shell-derived" \
-            -resultBundlePath "$RUNNER_TEMP/shell-run.xcresult" \
-            -parallel-testing-enabled NO COMPILER_INDEX_STORE_ENABLE=NO \
-            test -only-testing:NekularityUUITests/ShellUITests \
-            2>&1 | tee "$RUNNER_TEMP/shell-run.log"
+          # A device that reports "already booted" can be Shutdown a moment later, so
+          # the state is checked again before every command that needs it. The same
+          # helper as the live-source job, for the same reason.
+          ensure_booted() {
+            for i in $(seq 1 5); do
+              if xcrun simctl list devices booted | grep -qF "$device"; then
+                return 0
+              fi
+              xcrun simctl boot "$device" || true
+              xcrun simctl bootstatus "$device" -b || true
+              sleep 2
+            done
+            echo "$device is not booted" >&2
+            xcrun simctl list devices booted >&2
+            return 1
+          }
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b || true
+          ensure_booted
+          # Retried, because the failure this job actually hit was the simulator's,
+          # not the app's: "Lost pending connection to the test runner before launch"
+          # with DTServiceHubClient refusing to bless the service hub. A case that
+          # passes on the next attempt is a flaky runner, and reporting it as a
+          # broken shell sends someone to read the wrong file.
+          ok=0
+          for attempt in 1 2 3; do
+            echo "attempt $attempt"
+            ensure_booted || break
+            rm -rf "$RUNNER_TEMP/shell-run.xcresult"
+            if xcodebuild -project Nekularity.xcodeproj -scheme NekularityU \
+              -destination "platform=iOS Simulator,name=$device" -jobs 2 \
+              -derivedDataPath "$RUNNER_TEMP/shell-derived" \
+              -resultBundlePath "$RUNNER_TEMP/shell-run.xcresult" \
+              -parallel-testing-enabled NO COMPILER_INDEX_STORE_ENABLE=NO \
+              test -only-testing:NekularityUUITests/ShellUITests \
+              2>&1 | tee "$RUNNER_TEMP/shell-run-$attempt.log"; then
+              ok=1
+              break
+            fi
+            sleep 10
+          done
+          cat "$RUNNER_TEMP"/shell-run-*.log > "$RUNNER_TEMP/shell-run.log" || true
+          if [ "$ok" -ne 1 ]; then
+            echo "the shell case did not pass in three attempts" >&2
+            exit 1
+          fi
 
       - name: Export the shell's screenshots
         if: always()
