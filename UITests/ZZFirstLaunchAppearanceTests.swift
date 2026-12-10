@@ -18,6 +18,7 @@ final class ZZFirstLaunchAppearanceTests: XCTestCase {
     }
 
     func testNeverChosenAppearanceIsDark() throws {
+        try requireBehavior(.discover)
         app.launchArguments += ["-appearance", ""]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 90), "the app never reached the foreground")

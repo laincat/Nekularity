@@ -1,14 +1,6 @@
 import NekularityKit
 import SwiftUI
 
-/// What the adaptation screen needs from the environment: where projects and
-/// rendered panels are written, the non-secret settings file, and the Keychain.
-struct NovelAdaptContext: Sendable {
-    let store: NovelAdaptStore
-    let settings: NovelAdaptSettingsStore
-    let keys: any NovelAdaptKeyStore
-}
-
 extension EnvironmentValues {
     @Entry var novelAdapt: NovelAdaptContext? = nil
 }

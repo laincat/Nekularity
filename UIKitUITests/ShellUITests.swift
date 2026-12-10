@@ -10,8 +10,8 @@ import XCTest
 /// person would check it, on a simulator, and the screenshots it keeps are the
 /// evidence that came out of the run.
 ///
-/// It is not part of the shared `UITests` target on purpose: those cases drive the
-/// SwiftUI app, and they have to keep meaning exactly what they mean today.
+/// This case runs only under NekularityUUITests, alongside the shared behavior
+/// cases that exercise both apps.
 final class ShellUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
