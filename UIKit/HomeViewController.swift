@@ -86,7 +86,7 @@ final class HomeViewController: ThemedViewController {
         catalogButton.addTarget(self, action: #selector(openCatalog), for: .touchUpInside)
         catalogButton.accessibilityIdentifier = "uikit.home.catalog"
 
-        footnoteLabel.text = "\(ScreenCatalog.all.count) 屏待迁移 · Widgets 与 Live Activity 受平台限制留在 SwiftUI"
+        footnoteLabel.text = "\(ScreenCatalog.all.count) 屏待迁移 · 下载 Live Activity 已移除"
         footnoteLabel.numberOfLines = 0
 
         for element in [heroLabel, subheadLabel, bodyLabel, footnoteLabel] {

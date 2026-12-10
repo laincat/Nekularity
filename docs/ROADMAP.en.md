@@ -23,8 +23,12 @@ For novel-source acceptance, start with an empty library, install a script URL, 
 
 ## Work requiring external conditions
 
-- Physical-device signed install, background/lock-screen playback, PiP, hardware ActivityKit, physical speakers, real accounts and live public sites (see [UNVERIFIED.en.md](UNVERIFIED.en.md) and [HANDOFF.en.md](HANDOFF.en.md)).
+- Physical-device signed install, background/lock-screen playback, PiP, physical speakers, real accounts and live public sites (see [UNVERIFIED.en.md](UNVERIFIED.en.md) and [HANDOFF.en.md](HANDOFF.en.md)).
 - Legal confirmation of the LGPL exception before formal App Store / DRM distribution.
+
+## Removed features
+
+- **The download Live Activity (Lock Screen and Dynamic Island) is removed** (decision 2026-12-10, part of the trade that put a UIKit shell in place of SwiftUI): the `Widgets/` extension, the `ActivityAttributes` in `Live/`, the bridge in `App/` and the kit's activity state machine are deleted together, and `NSSupportsLiveActivities` went with the implementation. The reason is that ActivityKit's `ActivityConfiguration` accepts only a SwiftUI View, and nothing outside `App/` keeps SwiftUI any more — the SwiftUI shell itself still ships until P5. **Downloading itself is unchanged**: the downloads list and the detail page still show per-chapter progress and chapters still read offline; the progress simply no longer appears on the Lock Screen or in the Dynamic Island.
 
 ## Execution and stopping rules
 

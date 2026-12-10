@@ -52,7 +52,7 @@ Rules:
 
 - The migration is per screen: a screen leaves the SwiftUI side only after it works in UIKit and passes that screen's UITests. Both shells share `NekularityKit`, so every capability has one implementation.
 - The new interface does not import SwiftUI. Navigation is a `UINavigationController` and the stores arrive through `AppContext`; there is no second copy of the state.
-- `Widgets/` and `Live/` stay in SwiftUI: WidgetKit and Live Activities have no UIKit spelling.
+- Outside `App/` (the SwiftUI app still shipping until P5), the repository no longer holds any SwiftUI: `Widgets/` and `Live/`, the last two, were the download Live Activity and have been deleted outright, so download progress is visible only inside the app (detail page and downloads list).
 - `app-build.yml` compiles both apps, so a change that breaks either one is red.
 
 ## Layers of the Magpie plugin system

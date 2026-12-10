@@ -51,7 +51,7 @@ App/                        SwiftUI 界面(旧,仍在出货)
 
 - 迁移按屏进行:一屏在 UIKit 里实现并通过该屏的 UITests 之后,才从 SwiftUI 一侧摘掉。两版共用 `NekularityKit`,所以能力只有一份实现。
 - 新界面不引 SwiftUI。导航是 `UINavigationController`,store 由 `AppContext` 逐层传入,不另写一份状态。
-- `Widgets/` 与 `Live/` 保持 SwiftUI:WidgetKit 与 Live Activity 只有 SwiftUI DSL。
+- 除 `App/`(仍在出货的 SwiftUI 版,P5 删除)之外,仓库已不再有 SwiftUI:原先仅剩的 `Widgets/` 与 `Live/`(下载 Live Activity)已整体删除,下载进度只在 app 内(详情页与下载列表)可见。
 - `app-build.yml` 同时编两个 app,任一编不过就是红。
 
 ## Magpie 插件层的分层

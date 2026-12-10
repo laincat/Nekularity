@@ -6,7 +6,7 @@ This page records how this repository ships a version, what is checked before sh
 
 ## Release steps
 
-1. The version and build numbers live in both targets of `project.yml` (the app and the Widgets extension); both change together, and the build number goes up with every public artefact.
+1. The version and build numbers live in both app targets of `project.yml` (`Nekularity` and `NekularityU`); both change together, and the build number goes up with every public artefact.
 2. Push the commit to `main`, put an annotated tag `vX.Y.Z` on **that commit** (`vX.Y.Z-beta.N` for a pre-release), and push the tag.
 3. The tag starts `.github/workflows/ios-release.yml`: it builds Core, runs the Magpie loopback acceptance, checks docs and Swift syntax, runs the kit unit tests, builds the unsigned device app and verifies ATS, compiles the interface tests, packages the IPA and uploads the artefact; the last step creates the release with `gh release create --generate-notes`.
 4. `--generate-notes` writes a single compare link, so the real changelog has to replace it after the release exists: `gh release edit vX.Y.Z --notes-file ...`. Do not move the tag, rewrite history, or change how public dependencies are tracked.
@@ -17,7 +17,7 @@ This page records how this repository ships a version, what is checked before sh
 | Check | How | Passes when |
 |---|---|---|
 | Version and build match the commit | Read `Payload/Nekularity.app/Info.plist` from the released IPA | `CFBundleShortVersionString` and `CFBundleVersion` match the tag and `project.yml` |
-| Bundle ID and minimum OS | The same plist, plus `PlugIns/NekularityWidgets.appex/Info.plist` | `com.laincat.nekularity`, `MinimumOSVersion` 26.0; the extension is `com.laincat.nekularity.widgets` with the same version and build |
+| Bundle ID and minimum OS | That plist, plus a check that the bundle carries no `PlugIns/` extension | `com.laincat.nekularity`, `MinimumOSVersion` 26.0; the download Live Activity is gone, so no widget extension should appear in the bundle |
 | Signature and payload | Check for `_CodeSignature` inside the IPA and for `LICENSE` / `COPYING` | Unsigned is expected (the sideloading tool signs on device); the licence texts LGPL asks for travel in the bundle |
 | Artefact integrity | Compare the downloaded IPA with the release asset by SHA-256 | Equal to the asset digest, and `Content-Length` equals its size |
 | Evidence wording | Quote only jobs that actually ran in CI | Each carries a job name, run link and commit; simulator, unit tests and real devices are reported separately |
@@ -55,7 +55,7 @@ The three public entries must be byte-identical before a sync counts as done:
 
 - Signed install, first launch, and upgrading over 0.4.11 on a real device.
 - Background and lock-screen playback, Picture in Picture, and subtitle rendering over AirPlay or an external display.
-- Actual speaker output (the CI fixture carries no audio track) and the download Live Activity on the Lock Screen and Dynamic Island.
+- Actual speaker output (the CI fixture carries no audio track).
 - VoiceOver, large dynamic type and Reduce Motion.
 - Live AI endpoints, Magpie provider accounts, and real Jellyfin / Emby / Plex servers.
 

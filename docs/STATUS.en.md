@@ -26,11 +26,11 @@ The novel screen can now install a `novel-js` source from its script URL when th
 | Video playback and subtitles | `AetherEngine` clock advancement, source `Referer` forwarding, AVPlayer subtitle rendering/switching/off, 30 s HLS resume near 7 s | CI `42199314431`, `42743715195` (shared fixture `UITests/Fixtures/media/hls-subs/`) |
 | Standard AI streaming | OpenAI Chat / Responses and Anthropic Messages stream incrementally with cancel and immediate header-level rejection (401 does not wait for body) | Commit `b81b52d`; CI `42193319262` (`ZZStandardAIStreamTests`) and subsequent full UI runs |
 | Magpie native provider packages | Folder/archive install, Keychain credential isolation, device-code/form/API-key sign-in, model catalogue, streaming chat with truncation outcome, real local HTTP loopback acceptance | `CoreMagpieTests`, `scripts/fixtures/magpie-http/run.py`, CI `42743715195` |
-| Download Live Activity | Active/failed/retry/dismiss state machine and Live Activity text mapping | Commit `969d2c2`; CI `42545229418` (Kit state-machine tests + simulator retry UI; hardware rendering unverified) |
+| Download progress (in-app only) | The downloads list and the detail page still show per-chapter page progress; the Lock Screen / Dynamic Island Live Activity was removed (decision 2026-12-10, extension and kit state machine deleted with it) | Download UI cases `testAFailedDownloadCanBeRetriedFromTheDownloadsScreen`, `testDownloadedChapterReadsWithNoServer`; this round's app-build CI |
 | Themes and adaptive layout | Local HTTPS theme install and HTTP refusal, iPad wide layout and AX5 accessibility font sizing | `scripts/theme-fixture.sh`, CI `42743715195` (UI 34/0/0) |
 
 ## Evidence boundaries and next steps
 
-- Simulator CI passes do not prove signed real-device installation, background/lock-screen playback, PiP, hardware ActivityKit rendering, physical speaker output, real accounts or live third-party sites; see [UNVERIFIED.en.md](UNVERIFIED.en.md).
+- Simulator CI passes do not prove signed real-device installation, background/lock-screen playback, PiP, physical speaker output, real accounts or live third-party sites; see [UNVERIFIED.en.md](UNVERIFIED.en.md).
 - Windows development machines validate only documentation hygiene (`scripts/check-docs.sh`) and Swift syntax parsing (`scripts/check-swift.py`); Swift type-checking, `swift test` and App/UI builds are authoritative on macOS / GitHub Actions.
 - Current architecture decisions and roadmap live in [ROADMAP.en.md](ROADMAP.en.md).

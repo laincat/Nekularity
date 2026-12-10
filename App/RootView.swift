@@ -8,10 +8,7 @@ struct RootView: View {
     /// passed down rather than put in the SwiftUI environment.
     let magpie: MagpieAccounts
     @Environment(ThemeStore.self) private var themes
-    @Environment(DownloadStore.self) private var downloads
     @State private var section = Section.discover
-    /// One Live Activity for the whole app: the island tells one story at a time.
-    @State private var activityBridge = DownloadActivityBridge()
 
     enum Section: Hashable {
         case discover, mine, library, settings, search
@@ -43,12 +40,6 @@ struct RootView: View {
         .listSectionSpacing(.compact)
         .environment(\.defaultMinListRowHeight, 48)
         .tint(accent)
-        // The signature changes on every page written and when a chapter starts or
-        // ends, which is exactly when the island has something to say.
-        .onChange(of: downloads.activitySignature) { _, _ in
-            Task { await activityBridge.sync(downloads) }
-        }
-        .task { await activityBridge.sync(downloads) }
     }
 }
 
