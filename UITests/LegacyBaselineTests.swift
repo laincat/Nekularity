@@ -254,8 +254,15 @@ final class LegacyBaselineTests: XCTestCase {
         do {
             try navigate(id, in: app)
             if let bar, !app.navigationBars[bar].waitForExistence(timeout: 20) { throw Missing("导航栏 \(bar)") }
-            let marker = try visible(anchor, in: app)
-            if id == "reader", marker.elementType != .image { throw Missing("已解码的阅读器页图") }
+            let marker: XCUIElement
+            if id == "reader" {
+                marker = app.images.matching(identifier: anchor).firstMatch
+                guard marker.waitForExistence(timeout: 40), !app.frame.intersection(marker.frame).isEmpty else {
+                    throw Missing("已解码的阅读器页图 \(anchor)")
+                }
+            } else {
+                marker = try visible(anchor, in: app)
+            }
             if id == "local.reader", app.staticTexts["这一页读不出来"].exists { throw Missing("已导入的本地页图") }
             if id == "video.player" {
                 let deadline = Date().addingTimeInterval(15)
