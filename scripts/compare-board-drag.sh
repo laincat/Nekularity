@@ -137,7 +137,8 @@ initial = []
 for arm in ('candidate', 'baseline'):
     orders = {}
     lines = (root / arm / 'run.log').read_text(errors='replace').splitlines()
-    markers = [line for line in lines if 'NK_BOARD_' in line]
+    # swiftc diagnostics can quote the print statements while building the baseline.
+    markers = [line for line in lines if line.startswith('NK_BOARD_')]
     (root / arm / 'board.log').write_text('\n'.join(markers) + '\n')
     for line in markers:
         match = re.search(r'\bNK_BOARD_(INITIAL|AFTER_DRAG|AFTER_RELAUNCH)=(.*)$', line)

@@ -2109,7 +2109,9 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(readingAction.waitForExistence(timeout: 30))
         let originalPosition = readingAction.label
 
-        let chapter = firstElement(app, containing: "Chapter 1")
+        // After a prior read, the resume button also names Chapter 1. Only the
+        // numbered chapter row owns the download context menu.
+        let chapter = app.descendants(matching: .any).matching(identifier: "detail.chapter.0").firstMatch
         XCTAssertTrue(scrollToExist(app, chapter), "the detail page lists no chapter")
         XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
         chapter.press(forDuration: 1.2)
