@@ -6,7 +6,7 @@
 
 ## 发布流程
 
-1. 版本号与构建号写在 `project.yml` 的两个 target（App 与 Widgets 扩展）里，一次改两处；构建号每次公开产物递增。
+1. 版本号与构建号写在 `project.yml` 的两个 app target（`Nekularity` 与 `NekularityU`）里，一次改两处；构建号每次公开产物递增。
 2. 提交推上 `main`，在**该提交**上打注释标签 `vX.Y.Z`（预发布用 `vX.Y.Z-beta.N`），然后推送标签。
 3. 标签推送触发 `.github/workflows/ios-release.yml`：构建 Core、Magpie 回环验收、文档与 Swift 语法检查、Kit 单测、无签名设备构建与 ATS 校验、界面测试编译、打包 IPA 并上传产物；最后一步用 `gh release create --generate-notes` 建 Release。
 4. `--generate-notes` 只写一条 compare 链接，发布后要用真实更新日志覆盖：`gh release edit vX.Y.Z --notes-file ...`。不改标签、不重写历史、不动公共依赖的跟随方式。
@@ -17,7 +17,7 @@
 | 核对项 | 怎么核 | 通过标准 |
 |---|---|---|
 | 版本与构建跟提交一致 | 读发布 IPA 里的 `Payload/Nekularity.app/Info.plist` | `CFBundleShortVersionString`、`CFBundleVersion` 与标签和 `project.yml` 一致 |
-| Bundle ID 与最低系统 | 同一份 plist，另读 `PlugIns/NekularityWidgets.appex/Info.plist` | `com.laincat.nekularity`、`MinimumOSVersion` 26.0；扩展 `com.laincat.nekularity.widgets` 同版本同构建 |
+| Bundle ID 与最低系统 | 读同一份 plist，并确认包里不再有 `PlugIns/` 扩展 | `com.laincat.nekularity`、`MinimumOSVersion` 26.0；下载 Live Activity 已移除，包里不应再出现 widget 扩展 |
 | 签名与包内容 | 看 IPA 内有无 `_CodeSignature`，是否带 `LICENSE` / `COPYING` | 未签名即预期（签名由侧载工具在设备上完成）；LGPL 要求的许可证随包分发 |
 | 发布物完整性 | 本地下载的 IPA 与 Release 附件比对 SHA-256 | 与附件 digest 相等，且 `Content-Length` 等于体积 |
 | 证据口径 | 只写 CI 上真跑过的作业 | 每条带作业名、运行链接与提交；模拟器、单测与真机分开写 |
@@ -55,7 +55,7 @@ Nekularity 的条目由 `laincat/AltStore` 的「更新 SideStore 源」工作�
 
 - 真机签名安装、首次启动与从 0.4.11 覆盖升级。
 - 后台与锁屏播放、画中画，以及字幕在 AirPlay / 外接显示器上的呈现。
-- 实际扬声器出声（CI 夹具没有音轨）、下载 Live Activity 在锁屏与灵动岛上的呈现。
+- 实际扬声器出声（CI 夹具没有音轨）。
 - VoiceOver、动态字体大字号、减少动态效果。
 - 真实 AI 端点与 Magpie 供应商账号、真实 Jellyfin / Emby / Plex 服务器。
 

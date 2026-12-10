@@ -13,7 +13,6 @@ This page lists only the hardware, runtime, real-account and live-site boundarie
 | Background / lock-screen playback and PiP | Simulator loopback playback and resume; simulator reports `AVPictureInPictureController.isPictureInPictureSupported() == false`, so the PiP button never renders | Starting PiP on a real device, backgrounding/locking, and software-decode (VP9/AV1) PiP |
 | Subtitles on AirPlay / external displays | In-simulator AVPlayer subtitle rendering, switching and off | Physical AirPlay and external display verification |
 | Physical speaker audio | HLS fixtures have no audio track and only prove video clock advancement | Real audio-bearing media heard through device speakers/headphones |
-| Download Live Activity hardware rendering | Kit state-machine tests and simulator failure-retry UI (`42545229418`) | Lock-screen / Dynamic Island presentation on hardware, background updates, denied permission and dismissal after retry |
 | Notification permission and airing reminders | Kit scheduling tests and compilation | Real notification delivery after granting permission on a device |
 
 ## Live network, accounts and deferred services
