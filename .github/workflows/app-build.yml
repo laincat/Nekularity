@@ -11,33 +11,33 @@ on:
       - 'project.yml'
       - 'scripts/fetch-core.sh'
       - 'scripts/run-migration-ui.sh'
+      - 'scripts/compare-board-drag.sh'
       - 'scripts/export-legacy-screenshots.py'
       - 'scripts/check-seed.sh'
       - 'scripts/seed-simulator.sh'
       - 'scripts/theme-fixture.sh'
       - '.github/workflows/app-build.yml'
   workflow_dispatch:
+    inputs:
+      drag_base:
+        description: 'Optional full commit SHA to compare with the selected ref using only the SwiftUI board drag test'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: app-build-${{ github.ref }}
+  group: app-build-${{ github.ref }}-${{ inputs.drag_base || 'full' }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: ${{ matrix.name }}
+    name: ${{ inputs.drag_base && 'SwiftUI board drag comparison' || (matrix.scheme == 'Nekularity' && 'SwiftUI baseline' || 'UIKit current') }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: SwiftUI baseline
-            scheme: Nekularity
-            bundle: com.laincat.nekularity
-          - name: UIKit current
-            scheme: NekularityU
-            bundle: com.laincat.nekularityu
+        scheme: ${{ fromJSON(inputs.drag_base && '["Nekularity"]' || '["Nekularity", "NekularityU"]') }}
     # AetherEngine's main branch has failed type checking on Xcode 26.6.
     runs-on: xcode-27
     timeout-minutes: 220
@@ -45,7 +45,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       CORE_MAC_VERIFY_ARGS: --build-only
       NK_UI_SCHEME: ${{ matrix.scheme }}
-      NK_UI_BUNDLE: ${{ matrix.bundle }}
+      NK_UI_BUNDLE: ${{ matrix.scheme == 'Nekularity' && 'com.laincat.nekularity' || 'com.laincat.nekularityu' }}
     defaults:
       run:
         shell: bash
@@ -79,16 +79,22 @@ jobs:
 
       - name: Create a simulator for this job
         id: simulator
-        timeout-minutes: 10
+        env:
+          NK_DRAG_BASE: ${{ inputs.drag_base }}
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           # Prefer an iOS 26 runtime, which is the lowest supported version.
           read -r runtime type < <(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
+          import json, os, sys
           devices = json.load(sys.stdin)["devices"]
+          compare = bool(os.environ.get("NK_DRAG_BASE"))
           for runtime in sorted(devices, key=lambda key: "iOS-26" not in key):
+              if compare and not runtime.endswith(".iOS-27-0"):
+                  continue
               device = next((device for device in devices[runtime]
-                             if device["name"].startswith("iPhone")), None)
+                             if device["name"].startswith("iPhone")
+                             and (not compare or device["name"] == "iPhone 18 Pro")), None)
               if device:
                   print(runtime, device["deviceTypeIdentifier"])
                   break
@@ -98,9 +104,24 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           xcrun simctl list devices booted | grep -F "$device"
 
+      - name: Compare the board drag on both revisions
+        id: compare
+        if: inputs.drag_base != ''
+        env:
+          NK_DRAG_BASE: ${{ inputs.drag_base }}
+        run: bash scripts/compare-board-drag.sh
+
+      - name: Keep the board drag comparison
+        if: always() && inputs.drag_base != '' && steps.compare.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nekularity-board-drag-comparison
+          path: ${{ runner.temp }}/board-drag-comparison
+          if-no-files-found: error
+
       - name: Capture the 53 SwiftUI screens
         id: capture
-        if: matrix.scheme == 'Nekularity'
+        if: matrix.scheme == 'Nekularity' && !inputs.drag_base
         timeout-minutes: 50
         run: bash scripts/run-migration-ui.sh "$NK_UI_SCHEME" "$NK_UI_BUNDLE" legacy-baseline
 
@@ -138,7 +159,7 @@ jobs:
 
       - name: Run the shared interface tests
         id: shared
-        if: always() && steps.simulator.outcome == 'success' && !cancelled()
+        if: always() && steps.simulator.outcome == 'success' && !inputs.drag_base && !cancelled()
         timeout-minutes: 120
         run: bash scripts/run-migration-ui.sh "$NK_UI_SCHEME" "$NK_UI_BUNDLE" shared-ui
 
@@ -169,7 +190,7 @@ jobs:
           PY
 
       - name: Keep logs and result bundles
-        if: always()
+        if: always() && !inputs.drag_base
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.scheme }}-UITests

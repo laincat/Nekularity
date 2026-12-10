@@ -2345,17 +2345,18 @@ final class NekularityUITests: XCTestCase {
         /// card shifts every later entry and comparing whole arrays reports a correct
         /// rearrangement as a failure.
         func waitForRelative(_ moved: String, before other: String,
-                             set: [String], timeout: TimeInterval = 20) -> Bool {
+                             set: [String], timeout: TimeInterval = 20) -> (matches: Bool, order: [String]) {
             let deadline = Date().addingTimeInterval(timeout)
+            var now: [String]
             repeat {
-                let now = order()
+                now = order()
                 if let i = now.firstIndex(of: moved), let j = now.firstIndex(of: other),
                    i < j, Set(now) == Set(set) {
-                    return true
+                    return (true, now)
                 }
                 usleep(200_000)
             } while Date() < deadline
-            return false
+            return (false, now)
         }
         func handle(_ id: String) -> XCUIElement {
             app.descendants(matching: .any)
@@ -2381,6 +2382,8 @@ final class NekularityUITests: XCTestCase {
         let edit = app.buttons.matching(NSPredicate(format: "identifier == 'discover.edit'")).firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 20), "发现 has no edit button")
 
+        attach("board-before-arranging")
+        let arrangeStart = ProcessInfo.processInfo.systemUptime
         edit.tap()
         // The button's own label is the cheapest proof that arranging started. A
         // drag sent while the board is still animating its controls lands on a
@@ -2389,7 +2392,9 @@ final class NekularityUITests: XCTestCase {
         let arrangeBy = Date().addingTimeInterval(10)
         while edit.label != "完成" && Date() < arrangeBy { usleep(200_000) }
         XCTAssertEqual(edit.label, "完成", "编辑 did not put the board into arranging")
+        print("NK_BOARD_ARRANGE_ELAPSED_SECONDS=\(ProcessInfo.processInfo.systemUptime - arrangeStart)")
         let before = order()
+        print("NK_BOARD_INITIAL=\(before.joined(separator: ","))")
         XCTAssertGreaterThanOrEqual(before.count, 3, "the board shows fewer than three cards")
         let first = before[0], second = before[1], third = before[2]
         attach("board-before-drag")
@@ -2397,15 +2402,32 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(hittable(source), "drag handle for \(second) is unreachable")
         XCTAssertTrue(hittable(destination), "drop target for \(first) is unreachable")
 
+        func logGeometry(_ phase: String) {
+            let viewport = app.scrollViews.firstMatch
+            print("NK_BOARD_\(phase)_VIEWPORT=\(viewport.exists ? String(describing: viewport.frame) : "absent")")
+            // The third card gives a reference point for viewport movement during the drag.
+            for (role, element) in [("SOURCE", source), ("DESTINATION", destination),
+                                    ("THIRD_CARD", dropTarget(third))] {
+                let frame = element.exists ? String(describing: element.frame) : "absent"
+                print("NK_BOARD_\(phase)_\(role)_FRAME=\(frame)")
+            }
+        }
+        logGeometry("BEFORE_DRAG")
         // Slow, with a pause before release: SwiftUI's drop target only sees a
         // drag that hovers over it, and the default synthetic drag crosses the
         // card in a few milliseconds, which the runner reported as "the drag
         // changed nothing" while a person's drag reorders the board.
         source.press(forDuration: 1.0, thenDragTo: destination,
                      withVelocity: .slow, thenHoldForDuration: 0.6)
-        XCTAssertTrue(waitForRelative(second, before: first, set: before),
-                      "dragging \(second) before \(first) produced \(order()), expected it before \(first)")
         attach("board-after-drag")
+        logGeometry("AFTER_DRAG")
+        let afterDrag = waitForRelative(second, before: first, set: before)
+        print("NK_BOARD_AFTER_DRAG=\(afterDrag.order.joined(separator: ","))")
+        let previousFailureMode = continueAfterFailure
+        continueAfterFailure = true
+        XCTAssertTrue(afterDrag.matches,
+                      "dragging \(second) before \(first) produced \(afterDrag.order), expected it before \(first)")
+        continueAfterFailure = previousFailureMode
 
         edit.tap()
         app.terminate()
@@ -2413,9 +2435,11 @@ final class NekularityUITests: XCTestCase {
         tab(app, "发现")
         XCTAssertTrue(edit.waitForExistence(timeout: 20))
         edit.tap()
-        XCTAssertTrue(waitForRelative(second, before: first, set: before, timeout: 30),
-                      "after relaunch the board is \(order()), expected \(second) before \(first)")
+        let afterRelaunch = waitForRelative(second, before: first, set: before, timeout: 30)
+        print("NK_BOARD_AFTER_RELAUNCH=\(afterRelaunch.order.joined(separator: ","))")
         attach("board-after-relaunch")
+        XCTAssertTrue(afterRelaunch.matches,
+                      "after relaunch the board is \(afterRelaunch.order), expected \(second) before \(first)")
 
         // Put the starting arrangement back. Reordering the same two cards is the
         // inverse of the drag above and keeps the next case's layout unchanged.
@@ -2435,7 +2459,7 @@ final class NekularityUITests: XCTestCase {
             if hittable(dropTarget(third)) {
                 handle(second).press(forDuration: 1.0, thenDragTo: dropTarget(third),
                                      withVelocity: .slow, thenHoldForDuration: 0.6)
-                if !waitForRelative(first, before: second, set: before) {
+                if !waitForRelative(first, before: second, set: before).matches {
                     print("NK_DRAG_RESTORE_NO_EFFECT: board is \(order()); left as the forward drag made it")
                 }
             } else {
