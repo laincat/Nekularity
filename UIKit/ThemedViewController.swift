@@ -4,17 +4,20 @@ import Observation
 
 /// Base class for every screen in the UIKit shell.
 ///
-/// It does the two things the SwiftUI shell gets for free:
+/// Its job is the mechanism the SwiftUI shell gets for free: keep the active theme
+/// under observation, the way `@Environment(ThemeStore.self)` re-runs a body, so a
+/// theme installed from a file reaches a screen that is already on screen.
 ///
-/// - resolve the design tokens for the traits it is drawn in, and resolve them
-///   again whenever they change — dark mode, Dynamic Type, Reduce Motion, or a
-///   theme installed from a file;
-/// - keep the active theme under observation, the way `@Environment(ThemeStore.self)`
-///   re-runs a body.
+/// It deliberately does **not** listen for trait changes. Everything a screen draws
+/// is either a dynamic system colour (`.label`, `.systemGroupedBackground`,
+/// `.separator`) or a constant from the installed theme, and the labels carry
+/// `adjustsFontForContentSizeCategory`, so dark mode and Dynamic Type are the
+/// system's work, not a callback's. Re-resolving them here would be a second copy
+/// of an answer UIKit already has.
 ///
-/// A subclass overrides `applyPalette()` and reads `palette` from there; the
-/// palette is the only source of colour, so "the screen did not update" cannot
-/// happen quietly in one label out of twenty.
+/// A subclass overrides `applyPalette()` and reads `palette` from there; the palette
+/// is the only source of colour, so "one label out of twenty kept the old theme"
+/// cannot happen quietly.
 @MainActor
 class ThemedViewController: UIViewController {
     let context: AppContext
@@ -37,28 +40,11 @@ class ThemedViewController: UIViewController {
         super.viewDidLoad()
         applyPalette()
         observeTheme()
-        // Reduce Motion is a setting, not a trait, so it arrives as a notification.
+        // Reduce Motion is a setting rather than a trait, so it arrives as a
+        // notification; the palette carries it so a screen does not ask mid-animation.
         NotificationCenter.default.addObserver(
             self, selector: #selector(reduceMotionChanged),
             name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
-    }
-
-    /// A trait changed: dark mode, Dynamic Type, or a different size class.
-    ///
-    /// `registerForTraitChanges` is the modern spelling and it would be used here
-    /// if it could be: its handler is typed `(Self, UITraitCollection)`, and `Self`
-    /// is not a type a base class can name inside a closure — the type checker
-    /// refuses to infer the parameters. The override still arrives, so the tokens
-    /// are re-resolved here; one deprecation warning is the smaller price than a
-    /// screen that quietly keeps yesterday's colours.
-    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-        super.traitCollectionDidChange(previous)
-        guard isViewLoaded else { return }
-        let restyled = previous?.userInterfaceStyle != traitCollection.userInterfaceStyle
-        let retyped = previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
-        let relaid = previous?.horizontalSizeClass != traitCollection.horizontalSizeClass
-        guard restyled || retyped || relaid else { return }
-        refresh()
     }
 
     /// Resolves the tokens again and lets the subclass redraw.
@@ -69,26 +55,26 @@ class ThemedViewController: UIViewController {
 
     /// Override: apply `palette` to the views this screen owns.
     ///
-    /// Called once after the view loads and again for every change that alters what
-    /// the screen should look like, so it has to be safe to run any number of times.
+    /// Called once after the view loads and again for every theme change, so it has
+    /// to be safe to run any number of times.
     func applyPalette() {
         view.backgroundColor = palette.page
     }
 
-    /// The font for a card heading, resolved for this screen's type size.
+    /// A text style, at this screen's current type size.
     func font(_ style: UIFont.TextStyle) -> UIFont {
         Tokens.text(style, compatibleWith: traitCollection)
     }
 
-    /// The serif title a page opens with, at this screen's type size.
+    /// The serif title a page opens with, at this screen's current type size.
     func heroFont() -> UIFont {
         Tokens.hero(compatibleWith: traitCollection)
     }
 
     /// `withObservationTracking` reports a change once, so the subscription is
     /// re-armed after each one. That is the documented pattern for driving a
-    /// UIKit view from an `@Observable`, and it is why there is no second copy of
-    /// the theme's state in this shell.
+    /// UIKit view from an `@Observable`, and it is why this shell has no second
+    /// copy of the theme's state.
     private func observeTheme() {
         withObservationTracking { [context] in
             _ = context.themes.active

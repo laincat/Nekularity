@@ -1,13 +1,14 @@
 import XCTest
 
 /// One case, for one claim: the UIKit shell starts, draws its home screen, opens the
-/// screen list, pushes a placeholder and comes back.
+/// screen list, pushes a placeholder and comes back — and does it again with the type
+/// size at an accessibility setting.
 ///
-/// It exists because nothing else can check that. The app compiles fine with a
-/// blank window, a missing scene delegate or a store that traps on init, and the
-/// machine that writes this code cannot draw a screen. So the claim is checked the
-/// way a person would check it, on a simulator — and the screenshots it keeps are
-/// the evidence that came out of the run.
+/// It exists because nothing else can check that. The app compiles fine with a blank
+/// window, a missing scene delegate or a store that traps on init, and the machine
+/// that writes this code cannot draw a screen. So the claim is checked the way a
+/// person would check it, on a simulator, and the screenshots it keeps are the
+/// evidence that came out of the run.
 ///
 /// It is not part of the shared `UITests` target on purpose: those cases drive the
 /// SwiftUI app, and they have to keep meaning exactly what they mean today.
@@ -43,7 +44,13 @@ final class ShellUITests: XCTestCase {
 
         let placeholder = app.staticTexts["uikit.placeholder.title"]
         XCTAssertTrue(placeholder.waitForExistence(timeout: 20), "the placeholder page did not appear")
-        XCTAssertEqual(placeholder.label, "浏览", "the placeholder is not the screen that was tapped")
+        XCTAssertEqual(placeholder.label, "还没有 UIKit 实现")
+        // The page must name the screen it stands in for: a placeholder that could be
+        // any row would pass the tap and prove nothing about where it landed.
+        let source = app.staticTexts["uikit.placeholder.source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 10), "the placeholder names no SwiftUI file")
+        XCTAssertTrue(source.label.contains("App/BrowseView.swift"),
+                      "the placeholder is not the screen that was tapped: \(source.label)")
         keep(app, named: "3-placeholder")
 
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -53,6 +60,26 @@ final class ShellUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout: 20), "the second back button did not return home")
         XCTAssertTrue(catalogButton.waitForExistence(timeout: 20), "home came back without its screen-list entry")
         keep(app, named: "4-home-again")
+
+        checkAccessibilityTypeSize()
+    }
+
+    /// The other half of "design tokens": at an accessibility size the page still has
+    /// to draw its title and reach its entry point. The screenshots at this size are
+    /// the only place a clipped or overlapping layout shows up before a person sees
+    /// it on a phone.
+    private func checkAccessibilityTypeSize() {
+        let app = XCUIApplication()
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["uikit.home.title"].waitForExistence(timeout: 120),
+                      "the home screen did not draw at an accessibility type size")
+        // Below the fold is fine at this size — present is the claim, not hittable.
+        XCTAssertTrue(app.buttons["uikit.home.catalog"].exists,
+                      "the screen-list entry is gone at an accessibility type size")
+        keep(app, named: "5-home-at-accessibility-type-size")
     }
 
     /// Keeps a screenshot in the result bundle. `keepAlways` matters: the default

@@ -89,6 +89,12 @@ final class HomeViewController: ThemedViewController {
         footnoteLabel.text = "\(ScreenCatalog.all.count) 屏待迁移 · Widgets 与 Live Activity 受平台限制留在 SwiftUI"
         footnoteLabel.numberOfLines = 0
 
+        for element in [heroLabel, subheadLabel, bodyLabel, footnoteLabel] {
+            // Dynamic Type: the label follows the category and re-scales the font it
+            // was given, so no trait callback is needed for a type-size change.
+            element.adjustsFontForContentSizeCategory = true
+        }
+
         for element in [heroLabel, subheadLabel, bodyLabel, factsCard, catalogButton, footnoteLabel] {
             stack.addArrangedSubview(element)
         }
@@ -146,10 +152,10 @@ final class HomeViewController: ThemedViewController {
         factsCard.backgroundColor = palette.card
         factsCard.layer.cornerRadius = palette.cardRadius
         factsCard.layer.cornerCurve = .continuous
-        factsCard.layer.borderWidth = 0.5
-        // A CGColor does not adapt on its own; it is re-set here for every palette,
-        // which is why the base class re-resolves on a trait change.
-        factsCard.layer.borderColor = palette.separator.cgColor
+        // No hairline border: a `borderColor` is a CGColor, which is a snapshot and
+        // would keep the old separator colour after a light/dark switch, while the
+        // card's own background is a dynamic colour that adapts by itself. The
+        // surface contrast is what makes it read as a card.
 
         var configuration = UIButton.Configuration.filled()
         configuration.title = "屏幕清单（\(ScreenCatalog.all.count) 屏）"
