@@ -139,22 +139,36 @@ def missing_core_imports(root: pathlib.Path, files: list[pathlib.Path]) -> list[
     return problems
 
 
+def code_only(text: str) -> str:
+    """The file with string literals and line comments blanked out.
+
+    A kit type named inside a string is not a dependency. The screen catalog, for
+    instance, stores "ComicDetailView.swift" to point at a file it will replace —
+    that is not a use of `Comic`, and reporting it sent someone to add an unused
+    import to a file that needs nothing from the kit.
+    """
+    text = re.sub(r'"""(?:.|\n)*?"""', " ", text)
+    text = re.sub(r'"(?:[^"\\\n]|\\.)*"', " ", text)
+    return re.sub(r"//[^\n]*", " ", text)
+
+
 def missing_kit_imports(root: pathlib.Path, files: list[pathlib.Path]) -> list[tuple[str, str]]:
     """App files that name a kit type without importing the kit.
 
-    Only App/ is checked: the kit imports itself, and the tests use
-    `@testable import NekularityKit`, which contains the same bytes.
+    Only App/, UIKit/ and the tests are checked: the kit imports itself, and the
+    tests use `@testable import NekularityKit`, which contains the same bytes.
     """
     problems: list[tuple[str, str]] = []
-    app = root / "App"
     for path in files:
-        if app not in path.parents:
+        parts = path.relative_to(root).parts
+        if not parts or parts[0] not in ("App", "UIKit"):
             continue
         source = path.read_bytes()
         if KIT_IMPORT in source:
             continue
+        text = code_only(path.read_text(encoding="utf-8"))
         for name in KIT_TYPES:
-            if name.encode() in source:
+            if name in text:
                 problems.append((str(path.relative_to(root)), name))
                 break
     return problems
@@ -357,11 +371,12 @@ def unknown_identifiers(root: pathlib.Path, files: list[pathlib.Path]) -> list[t
     checked, so an email or a URL in a test is not mistaken for a tag.
     """
     app_text = "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*.swift")
-                         if p.relative_to(root).parts[0] in ("App", "Sources"))
+                         if p.relative_to(root).parts[0] in ("App", "UIKit", "Sources"))
     namespaces = set(re.findall(r'"([a-z][A-Za-z0-9_]*)\.', app_text))
     problems: list[tuple[str, str]] = []
     for path in files:
-        if "UITests" not in path.relative_to(root).parts:
+        parts = path.relative_to(root).parts
+        if not any(part.endswith("UITests") for part in parts):
             continue
         for literal in sorted(set(re.findall(r'"([a-z][\w.]*\.[\w.]+)"', path.read_text(encoding="utf-8")))):
             namespace, _, _ = literal.partition(".")
@@ -422,16 +437,18 @@ def missing_kit_import(root: pathlib.Path, files: list[pathlib.Path]) -> list[tu
     problems: list[tuple[str, str]] = []
     for path in files:
         parts = path.relative_to(root).parts
-        if parts[0] not in ("App", "Tests"):
+        if parts[0] not in ("App", "UIKit", "Tests"):
             continue
         text = path.read_text(encoding="utf-8")
         if re.search(r"^\s*(?:@testable\s+)?import NekularityKit\s*$", text, re.M):
             continue
-        # Names this file declares itself are its own.
+        # Names this file declares itself are its own; and a kit type named inside a
+        # string is prose, not a dependency — see `code_only`.
         local = set(re.findall(r"^\s*(?:public\s+)?(?:struct|class|enum|protocol|actor)\s+([A-Z]\w*)",
                                text, re.M))
+        code = code_only(text)
         used = {name for name in declared - local
-                if name in text}
+                if name in code}
         if used:
             problems.append((str(path.relative_to(root)),
                              f"names {', '.join(sorted(used)[:3])} from the kit without importing it"))
