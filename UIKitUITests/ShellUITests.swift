@@ -17,6 +17,10 @@ final class ShellUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    // XCUITest's own API is main-actor isolated, so the case is too. Annotating the
+    // class instead would mean overriding `setUp()` from a different actor, which
+    // does not type-check.
+    @MainActor
     func testHomeOpensTheCatalogPushesAPlaceholderAndReturns() {
         let app = XCUIApplication()
         app.launch()
@@ -68,6 +72,7 @@ final class ShellUITests: XCTestCase {
     /// to draw its title and reach its entry point. The screenshots at this size are
     /// the only place a clipped or overlapping layout shows up before a person sees
     /// it on a phone.
+    @MainActor
     private func checkAccessibilityTypeSize() {
         let app = XCUIApplication()
         app.terminate()
@@ -84,6 +89,7 @@ final class ShellUITests: XCTestCase {
 
     /// Keeps a screenshot in the result bundle. `keepAlways` matters: the default
     /// deletes attachments on success, which is exactly when the evidence is wanted.
+    @MainActor
     private func keep(_ app: XCUIApplication, named name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
