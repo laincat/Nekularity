@@ -10,7 +10,9 @@ import shutil
 
 
 CATALOG = Path(__file__).resolve().parents[1] / "UIKit/ScreenCatalog.swift"
-ATTACHMENT = re.compile(r"baseline-([a-z0-9]+(?:\.[a-z0-9]+)*)(?=_|$)")
+# XCTest inserts an index and UUID before the final extension. For dotted
+# screen IDs the last component becomes that extension (e.g. bangumi_0_UUID.detail).
+XCTEST_SUFFIX = re.compile(r"_\d+_[0-9a-fA-F-]{36}(?=\.[^.]+$)")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
@@ -25,10 +27,9 @@ def export(attachments, output):
     for test in manifest:
         for attachment in test["attachments"]:
             name = attachment.get("suggestedHumanReadableName", "")
-            match = ATTACHMENT.search(Path(name).stem)
-            if not match:
+            if not name.startswith("baseline-"):
                 continue
-            screen = match.group(1)
+            screen = XCTEST_SUFFIX.sub("", name[len("baseline-"):]).removesuffix(".png")
             if screen not in screens or screen in screenshots:
                 raise SystemExit(f"Unexpected or duplicate screen attachment: {name}")
             image = attachments / attachment["exportedFileName"]
