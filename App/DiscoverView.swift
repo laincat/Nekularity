@@ -90,10 +90,14 @@ struct DiscoverView: View {
                         ForEach(layout.visible.filter(showsBoardBlock)) { block in
                             card(block)
                                 .blockSpan(block.span)
-                                .dropDestination(for: String.self) { items, _ in
+                                .dropDestination(for: String.self) { items, point in
+                                    BoardDropTrace.event("card.drop target=\(block.id) items=\(items) local=\(point) before=\(layout.blocks.map(\.id))")
                                     guard let id = items.first else { return false }
                                     layout.moveBlock(id, before: block.id)
+                                    BoardDropTrace.event("card.moved target=\(block.id) after=\(layout.blocks.map(\.id))")
                                     return true
+                                } isTargeted: { active in
+                                    BoardDropTrace.event("card.target target=\(block.id) active=\(active)")
                                 }
                                 .overlay(alignment: .topLeading) {
                                     // The handle owns both gestures. `.draggable` claims the
@@ -105,10 +109,14 @@ struct DiscoverView: View {
                         }
                     }
                     // A drop below the last card means "at the end".
-                    .dropDestination(for: String.self) { items, _ in
+                    .dropDestination(for: String.self) { items, point in
+                        BoardDropTrace.event("container.drop items=\(items) local=\(point) before=\(layout.blocks.map(\.id))")
                         guard let id = items.first else { return false }
                         layout.moveBlockToEnd(id)
+                        BoardDropTrace.event("container.moved after=\(layout.blocks.map(\.id))")
                         return true
+                    } isTargeted: { active in
+                        BoardDropTrace.event("container.target active=\(active)")
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
@@ -116,6 +124,11 @@ struct DiscoverView: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             .navigationTitle("发现")
+            .onAppear { BoardDropTrace.event("discover.appeared order=\(layout.blocks.map(\.id))") }
+            .onChange(of: editing) { _, active in
+                BoardDropTrace.event("editing.changed active=\(active) order=\(layout.blocks.map(\.id))")
+                if active { DispatchQueue.main.async { BoardGestureObserver.shared.attach() } }
+            }
             .overlay {
                 if editing {
                     // Taps land on the editing controls, not on the cards underneath:
@@ -316,6 +329,7 @@ struct DiscoverView: View {
             .accessibilityLabel("拖动排序")
             .accessibilityIdentifier("board.handle.\(block.id)")
             .highPriorityGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in
+                BoardDropTrace.event("handle.longPressEnded id=\(block.id) editing=\(editing)")
                 guard !editing else { return }
                 editPulse += 1
                 withAnimation(reduceMotion ? nil : .snappy) { editing = true }
@@ -335,7 +349,7 @@ struct DiscoverView: View {
                         }
                     }
                 }
-                .draggable(block.id)
+                .draggable(BoardDropTrace.payload(block.id))
                 .sensoryFeedback(.impact(weight: .medium), trigger: editPulse)
         } else {
             handle
