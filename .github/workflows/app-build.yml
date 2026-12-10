@@ -3,10 +3,16 @@ name: App build
 # The kit's tests cover the kit. They do not compile the App, so a change in
 # App/ could ship a build that does not compile and nothing would say so: the
 # only jobs that build the App were the release job and the manual live-source
-# job. This is the cheap check in between — compile, no simulator, no tests.
+# job. This is the cheap check in between — compile, no tests.
 #
-# It runs only when App code or its project file changes, because that is the
-# only thing it can break; the kit job already covers the rest.
+# There are two apps now. `Nekularity` (SwiftUI) keeps shipping; `NekularityU`
+# (UIKit) is being filled in screen by screen. Both are built here, because a kit
+# change that breaks either one has to be red on the pull request that made it,
+# and because the migration's whole premise is that the two shells never drift
+# apart in what they can reach.
+#
+# It runs only when interface code or its project file changes, because that is
+# the only thing it can break; the kit job already covers the rest.
 #
 # It compiles the interface tests too, through `build-for-testing`: a plain
 # build never touches them, so a case could stop compiling and nothing said so
@@ -15,6 +21,8 @@ on:
   pull_request:
     paths:
       - 'App/**'
+      - 'UIKit/**'
+      - 'UIKitUITests/**'
       # The App imports NekularityKit directly: renaming a public API there keeps
       # `swift test` green (the tests use their own call sites) while the App
       # target stops compiling. That is exactly the breakage this job exists for.
@@ -33,14 +41,14 @@ concurrency:
 
 jobs:
   build:
-    name: compile the App for the simulator
+    name: compile both apps for the simulator
     # Not `macos-26`: AetherEngine's main branch does not survive Xcode 26.6's
     # type checker ("unable to type-check this expression in reasonable time" in
     # its per-frame benchmark), which is why the release and live-source jobs pin
     # the Xcode 27 toolchain too. The first run of this job proved it: it failed
     # in AetherEngine's PerFrameBenchmark on macos-26 and nowhere near App code.
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       # Only the xcframework is needed here. Core's own gofmt/vet/race tests run
@@ -63,19 +71,71 @@ jobs:
           xcodegen --version
 
       - name: Build Core
-        # The App links the same Core the kit does; without it the project has
+        # Both apps link the same Core the kit does; without it the project has
         # nothing to compile against.
         run: sh scripts/fetch-core.sh
 
       - name: Generate project
         run: xcodegen generate
 
-      - name: Compile the App and its interface tests
+      - name: Compile both apps and their interface tests
         run: |
           set -o pipefail
-          xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/app-build-derived" \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            build-for-testing 2>&1 | tee "$RUNNER_TEMP/app-build.log"
+          for scheme in Nekularity NekularityU; do
+            echo "== build-for-testing $scheme"
+            xcodebuild -project Nekularity.xcodeproj -scheme "$scheme" \
+              -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath "$RUNNER_TEMP/app-build-derived" \
+              COMPILER_INDEX_STORE_ENABLE=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              build-for-testing 2>&1 | tee "$RUNNER_TEMP/app-build-$scheme.log"
+          done
+
+      # The UIKit shell's one P0 claim is behavioural — it starts, draws a home
+      # screen, opens the screen list, pushes a placeholder and comes back — and
+      # nothing in a compile can show it: a blank window and a missing scene
+      # delegate both build cleanly. No Mac in this workflow draws an interface,
+      # so the claim is checked on a simulator, and the screenshots the case keeps
+      # are the evidence that came out of that run.
+      - name: Run the UIKit shell on a simulator
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          # An iOS 26 runtime first, since the deployment target is 26.0; the
+          # image's Xcode may only ship the newer one, and any iPhone still tests
+          # the app. One line because a YAML block scalar cannot hold a python
+          # block, and indenting it would break the python.
+          device=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["devices"]; pick=lambda w: next((d["name"] for k,v in r.items() if w in k for d in v if d["name"].startswith("iPhone") and d.get("isAvailable",True)), ""); print(pick("iOS-26") or pick("iOS-"))')
+          if [ -z "$device" ]; then
+            echo 'no iPhone simulator is available' >&2
+            xcrun simctl list devices available >&2
+            exit 1
+          fi
+          echo "running on $device"
+          xcodebuild -project Nekularity.xcodeproj -scheme NekularityU \
+            -destination "platform=iOS Simulator,name=$device" -jobs 2 \
+            -derivedDataPath "$RUNNER_TEMP/shell-derived" \
+            -resultBundlePath "$RUNNER_TEMP/shell-run.xcresult" \
+            -parallel-testing-enabled NO COMPILER_INDEX_STORE_ENABLE=NO \
+            test -only-testing:NekularityUUITests/ShellUITests \
+            2>&1 | tee "$RUNNER_TEMP/shell-run.log"
+
+      - name: Export the shell's screenshots
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/shell-screenshots"
+          xcrun xcresulttool export attachments \
+            --path "$RUNNER_TEMP/shell-run.xcresult" \
+            --output-path "$RUNNER_TEMP/shell-screenshots" || true
+          ls -l "$RUNNER_TEMP/shell-screenshots" | head -40 || true
+
+      - name: Keep the shell's records
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: NekularityU-shell
+          path: |
+            ${{ runner.temp }}/shell-screenshots
+            ${{ runner.temp }}/shell-run.log
+            ${{ runner.temp }}/shell-run.xcresult
+          if-no-files-found: warn
