@@ -36,12 +36,29 @@ class ThemedViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         applyPalette()
-        observeTraits()
         observeTheme()
         // Reduce Motion is a setting, not a trait, so it arrives as a notification.
         NotificationCenter.default.addObserver(
             self, selector: #selector(reduceMotionChanged),
             name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+
+    /// A trait changed: dark mode, Dynamic Type, or a different size class.
+    ///
+    /// `registerForTraitChanges` is the modern spelling and it would be used here
+    /// if it could be: its handler is typed `(Self, UITraitCollection)`, and `Self`
+    /// is not a type a base class can name inside a closure — the type checker
+    /// refuses to infer the parameters. The override still arrives, so the tokens
+    /// are re-resolved here; one deprecation warning is the smaller price than a
+    /// screen that quietly keeps yesterday's colours.
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        guard isViewLoaded else { return }
+        let restyled = previous?.userInterfaceStyle != traitCollection.userInterfaceStyle
+        let retyped = previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
+        let relaid = previous?.horizontalSizeClass != traitCollection.horizontalSizeClass
+        guard restyled || retyped || relaid else { return }
+        refresh()
     }
 
     /// Resolves the tokens again and lets the subclass redraw.
@@ -66,16 +83,6 @@ class ThemedViewController: UIViewController {
     /// The serif title a page opens with, at this screen's type size.
     func heroFont() -> UIFont {
         Tokens.hero(compatibleWith: traitCollection)
-    }
-
-    private func observeTraits() {
-        // The block form is used without naming its arguments: `Self` in the
-        // signature is the subclass, which a closure parameter type cannot spell.
-        registerForTraitChanges([UITraitUserInterfaceStyle.self,
-                                  UITraitPreferredContentSizeCategory.self,
-                                  UITraitHorizontalSizeClass.self]) { [weak self] _, _ in
-            self?.refresh()
-        }
     }
 
     /// `withObservationTracking` reports a change once, so the subscription is
