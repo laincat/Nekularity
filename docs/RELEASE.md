@@ -32,28 +32,27 @@ Nekularity 的条目由 `laincat/AltStore` 的「更新 SideStore 源」工作�
 - GitHub raw：`https://raw.githubusercontent.com/laincat/AltStore/main/apps.json`
 - CNB：`https://cnb.cool/laincat/AltStore/-/git/raw/main/apps.json`
 
-## 当前稳定版 0.5.0
+## 当前稳定版 0.5.1
 
 | 项 | 值 |
 |---|---|
-| 标签 / 提交 | `v0.5.0` / `b7a15d2`（从 `0.5.0-beta.2` 那棵树去掉预发布后缀，构建号仍为 35） |
-| 产物 | 36,738,312 字节，SHA-256 `a08c3dae9fa3b8f3050fef43908375651851129759af7118515ea57ecd21bea5` |
-| 身份字段 | `0.5.0`（35），`com.laincat.nekularity`，最低 iOS 26.0，内置 Core `c7da6f2` |
-| 发布 CI | `47841814075`：Kit 单测 589 tests / 102 suites + 34 XCTest、Magpie 回环、文档与语法检查、设备构建与 ATS、界面测试编译、IPA 打包与发布 |
-| 界面用例 | 定向 `ZZFirstLaunchAppearanceTests` 在 `8c9011d` 上 1/1 通过（运行 `47824840322`）；本版树未跑界面用例 |
-| AltStore 稳定轨道 | `0.5.0` / 35（生成提交 `653190c`，首次带上它的运行 `47848759063`） |
-| AltStore nightly 轨道 | 仍为 `0.5.0-beta.2` / 35，未关闭 |
-| 三入口核对 | `apps.json` SHA-256 `d34fec4204cf762221976689b43b1f9d686faff0167fb6dbf4d3911251d33321`，`apps-acg.json` `c5ebad23826d2d10781cc4a39209bfe02ff83c07fa2c03151dff9d94e919e1a5`；三入口与 `origin/main` 同提交逐字节一致 |
+| 标签 / 提交 | [`v0.5.1`](https://github.com/laincat/Nekularity/releases/tag/v0.5.1) / `3a45c36` |
+| 产物 | `Nekularity.ipa`，36,965,230 字节，SHA-256 `993a2ffef95602647d26b355e3ab3c2b3287798a4bed692c965235bf318aa051` |
+| 身份字段 | `0.5.1`（构建 36），`com.laincat.nekularity`，最低 iOS 26.0，内置 Core `bdb3741`。此 IPA 早于 `main` 移除下载实时活动的改动。 |
+| 已发布改动 | [与 0.5.0 对比](https://github.com/laincat/Nekularity/compare/v0.5.0...v0.5.1)：漫画订阅分主订阅、扩展、MOD，另有独立的视频订阅；源 API 级别从 1.16.0 升到 1.17.0。 |
+| 发布 CI | [运行 48430601052](https://github.com/laincat/Nekularity/actions/runs/48430601052)：Kit 单测、未签名设备构建、界面测试编译、IPA 发布通过；跳过了界面测试执行。 |
+| 定向模拟器证据 | [视频运行 48372919127](https://github.com/laincat/Nekularity/actions/runs/48372919127) 在 `c215bf2` 上使用回环目录和 Apple 公共 HLS 样例。这是不同的源码提交，不是对已发布 IPA 或签名真机的测试。 |
+| AltStore | [`bbad2bd`](https://github.com/laincat/AltStore/commit/bbad2bd11fd631c70982290542c818e09a23a026) 的完整、ACG 两份源均收录稳定版 `0.5.1` / 36；该快照的 nightly 仍是 `0.5.0-beta.2` / 35。 |
 
-## 回退到 0.4.11
+## 安装与回退
 
-- **装回旧包**：取 [v0.4.11（构建 33）](https://github.com/laincat/Nekularity/releases/tag/v0.4.11) 的 IPA 重新签名安装。0.5.0 没有改动存储格式（只多了外观与主题相关的偏好键），书架、下载与阅读进度不会因降级丢失；装回后客户端可能仍提示可升级到 0.5.0，忽略即可。
-- **把整版从源上撤回**：在 GitHub 把 `v0.5.0` 标回预发布（`gh release edit v0.5.0 --prerelease`，同时取消 Latest），下一轮刷新后稳定轨道自动回到 `0.4.11`。**不要手改 `apps.json`**；也不必删除标签或重写历史。
-- 撤回后若要重新发同一版本，按上面的流程在新提交上重打标签，不要复用已撤回的那个。
+- IPA 未签名，安装前需重新签名。若覆盖升级，保留同一应用标识和签名配置。源码通过原来的 `lastIndexURL` 键保留已保存的自定义漫画订阅地址，作为主订阅；真机覆盖升级的保留情况未验。
+- 如需旧包，可下载 [`v0.5.0`（构建 35）](https://github.com/laincat/Nekularity/releases/tag/v0.5.0)。先备份；回退后是否保留设置、书架和下载，未在真机上验证。
+- 若需全源回退，先核对生成器会选中哪个较早的稳定版。不要手改 `apps.json`，也不要为修正文案移动标签或替换二进制。
 
 ## 已知未验项
 
-- 真机签名安装、首次启动与从 0.4.11 覆盖升级。
+- 真机签名安装、首次启动、覆盖升级与回退。
 - 后台与锁屏播放、画中画，以及字幕在 AirPlay / 外接显示器上的呈现。
 - 实际扬声器出声（CI 夹具没有音轨）。
 - VoiceOver、动态字体大字号、减少动态效果。
