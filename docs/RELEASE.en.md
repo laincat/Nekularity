@@ -32,28 +32,27 @@ The three public entries must be byte-identical before a sync counts as done:
 - GitHub raw: `https://raw.githubusercontent.com/laincat/AltStore/main/apps.json`
 - CNB: `https://cnb.cool/laincat/AltStore/-/git/raw/main/apps.json`
 
-## Current stable release 0.5.0
+## Current stable release 0.5.1
 
 | Item | Value |
 |---|---|
-| Tag / commit | `v0.5.0` / `b7a15d2` (the `0.5.0-beta.2` tree without the pre-release suffix; the build number stays 35) |
-| Artefact | 36,738,312 bytes, SHA-256 `a08c3dae9fa3b8f3050fef43908375651851129759af7118515ea57ecd21bea5` |
-| Identity | `0.5.0` (35), `com.laincat.nekularity`, minimum iOS 26.0, Core `c7da6f2` |
-| Release CI | `47841814075`: kit tests 589 tests / 102 suites plus 34 XCTest, Magpie loopback, docs and syntax checks, device build with ATS, interface test compile, IPA packaging and release |
-| Interface cases | Targeted `ZZFirstLaunchAppearanceTests` passed 1/1 on `8c9011d` (run `47824840322`); this release tree ran no interface cases |
-| AltStore stable track | `0.5.0` / 35 (generated in commit `653190c`, first carried by run `47848759063`) |
-| AltStore nightly track | Still `0.5.0-beta.2` / 35, left open |
-| Three-entry check | `apps.json` SHA-256 `d34fec4204cf762221976689b43b1f9d686faff0167fb6dbf4d3911251d33321`, `apps-acg.json` `c5ebad23826d2d10781cc4a39209bfe02ff83c07fa2c03151dff9d94e919e1a5`; all three entries byte-identical to `origin/main` at the same commit |
+| Tag / commit | [`v0.5.1`](https://github.com/laincat/Nekularity/releases/tag/v0.5.1) / `3a45c36` |
+| Artefact | `Nekularity.ipa`, 36,965,230 bytes, SHA-256 `993a2ffef95602647d26b355e3ab3c2b3287798a4bed692c965235bf318aa051` |
+| Identity | `0.5.1` (build 36), `com.laincat.nekularity`, minimum iOS 26.0, bundled Core `bdb3741`. This IPA predates the removal of the download Live Activity on `main`. |
+| Released changes | [Comparison with 0.5.0](https://github.com/laincat/Nekularity/compare/v0.5.0...v0.5.1): separate Main, Extended and MOD manga lists and a video subscription; source API level 1.16.0 → 1.17.0. |
+| Release CI | [Run 48430601052](https://github.com/laincat/Nekularity/actions/runs/48430601052): kit tests, unsigned device build, interface test compilation and IPA publication passed. The interface test execution step was skipped. |
+| Targeted simulator evidence | [Video run 48372919127](https://github.com/laincat/Nekularity/actions/runs/48372919127) at `c215bf2` used a loopback catalogue and Apple's public HLS sample. This was a different source revision, not a test of the published IPA or a signed device. |
+| AltStore | Stable `0.5.1` / 36 in the full and ACG feeds at [`bbad2bd`](https://github.com/laincat/AltStore/commit/bbad2bd11fd631c70982290542c818e09a23a026); nightly remained `0.5.0-beta.2` / 35 in that snapshot. |
 
-## Rolling back to 0.4.11
+## Installing or reverting
 
-- **Install the older build**: take the IPA from [v0.4.11 (build 33)](https://github.com/laincat/Nekularity/releases/tag/v0.4.11), sign it again and install. 0.5.0 did not change the storage format (it only added appearance and theme preference keys), so the shelf, downloads and reading progress survive a downgrade; the client may still offer 0.5.0 afterwards, and that offer can be ignored.
-- **Pull the whole release from the source**: mark `v0.5.0` as a pre-release again on GitHub (`gh release edit v0.5.0 --prerelease`, and drop Latest). The next refresh moves the stable track back to `0.4.11`. **Do not hand-edit `apps.json`**, and there is no need to delete the tag or rewrite history.
-- To ship the same version again after pulling it, tag a new commit through the steps above rather than reusing the withdrawn tag.
+- Sign the unsigned IPA before installation. For an in-place upgrade, keep the app identifier and signing setup unchanged. Source code retains the previous custom manga index as the Main address via `lastIndexURL`; preservation during a physical-device upgrade was not verified.
+- If you need the previous package, download [`v0.5.0` (build 35)](https://github.com/laincat/Nekularity/releases/tag/v0.5.0). Back up first: retention of settings, shelf and downloads after reverting to it has not been verified on a device.
+- For a catalogue-wide rollback, first confirm which earlier stable release the generator would select. Do not hand-edit `apps.json`, move a tag or replace a binary to correct release wording.
 
 ## Known unverified items
 
-- Signed install, first launch, and upgrading over 0.4.11 on a real device.
+- Signed install, first launch, upgrade and downgrade on a real device.
 - Background and lock-screen playback, Picture in Picture, and subtitle rendering over AirPlay or an external display.
 - Actual speaker output (the CI fixture carries no audio track).
 - VoiceOver, large dynamic type and Reduce Motion.
