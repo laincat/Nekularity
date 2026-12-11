@@ -5,7 +5,7 @@ import XCTest
 ///
 /// The novel source is `UITests/Fixtures/novel_probe.js`, seeded by CI with the
 /// other fixtures (`scripts/seed-simulator.sh`); it answers from constants, so
-/// nothing here touches a site. Without the seed the cases skip and say so.
+/// nothing here touches a site. These cases require the novel_probe seed.
 ///
 /// The adaptation case points both models at `AdaptFixtureServer`, a loopback
 /// server inside this runner, with the fixed key `fixture-key`. No real AI
@@ -75,7 +75,7 @@ final class ZZNovelTests: XCTestCase {
         reveal(entry)
         entry.tap()
         if app.staticTexts["没有可用的小说源"].waitForExistence(timeout: 3) {
-            throw XCTSkip("no novel source seeded: run scripts/seed-simulator.sh with novel_probe")
+            throw BehaviorFailure("no novel source seeded: run scripts/seed-simulator.sh with novel_probe")
         }
     }
 
@@ -85,7 +85,7 @@ final class ZZNovelTests: XCTestCase {
         picker.tap()
         let probe = app.buttons["Novel Probe"].firstMatch
         guard probe.waitForExistence(timeout: 10) else {
-            throw XCTSkip("Novel Probe is missing from the seeded sources")
+            throw BehaviorFailure("Novel Probe is missing from the seeded sources")
         }
         probe.tap()
     }
@@ -160,6 +160,7 @@ final class ZZNovelTests: XCTestCase {
     // MARK: - Cases
 
     func testNovelBrowseSearchDetailAndRead() throws {
+        try requireBehavior(.novel)
         app = XCUIApplication()
         app.launch()
         let inBar = app.tabBars.buttons["搜索"].firstMatch
@@ -170,7 +171,7 @@ final class ZZNovelTests: XCTestCase {
         XCTAssertTrue(novels.waitForExistence(timeout: 20))
         novels.tap()
         if app.staticTexts["没有可用的小说源"].waitForExistence(timeout: 3) {
-            throw XCTSkip("seed Novel Probe with scripts/seed-simulator.sh")
+            throw BehaviorFailure("seed Novel Probe with scripts/seed-simulator.sh")
         }
         try chooseNovelProbe()
 
@@ -216,6 +217,7 @@ final class ZZNovelTests: XCTestCase {
     }
 
     func testDiscoverResumesNovelAfterReturnAndRelaunch() throws {
+        try requireBehavior(.continueReading)
         app = XCUIApplication()
         // Keep the fixture's two long paragraphs independently scrollable on iPad as well.
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
@@ -288,6 +290,7 @@ final class ZZNovelTests: XCTestCase {
     }
 
     func testAdaptPausesResumesAndRendersToDisk() throws {
+        try requireBehavior(.novelAdapt)
         let server = try AdaptFixtureServer()
         try server.start()
         defer { server.stop() }

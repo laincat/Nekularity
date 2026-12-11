@@ -185,9 +185,10 @@ final class ZZVideoSourceTests: XCTestCase {
     // MARK: - The case
 
     func testInstallsAVideoSourceAndPlaysAnEpisode() throws {
+        try requireBehavior(.player)
         let env = ProcessInfo.processInfo.environment
         guard env["NK_VIDEO_LIVE"] == "1" || env["TEST_RUNNER_NK_VIDEO_LIVE"] == "1" else {
-            throw XCTSkip("live video: run the ios-video-playback job, or pass NK_VIDEO_LIVE=1")
+            throw XCTSkip("Runtime prerequisite [live video]: run the ios-video-playback job, or pass NK_VIDEO_LIVE=1")
         }
 
         let server = try VideoProbeServer()

@@ -1,60 +1,51 @@
 name: App build
 
-# The kit's tests cover the kit. They do not compile the App, so a change in
-# App/ could ship a build that does not compile and nothing would say so: the
-# only jobs that build the App were the release job and the manual live-source
-# job. This is the cheap check in between — compile, no tests.
-#
-# There are two apps now. `Nekularity` (SwiftUI) keeps shipping; `NekularityU`
-# (UIKit) is being filled in screen by screen. Both are built here, because a kit
-# change that breaks either one has to be red on the pull request that made it,
-# and because the migration's whole premise is that the two shells never drift
-# apart in what they can reach.
-#
-# It runs only when interface code or its project file changes, because that is
-# the only thing it can break; the kit job already covers the rest.
-#
-# It compiles the interface tests too, through `build-for-testing`: a plain
-# build never touches them, so a case could stop compiling and nothing said so
-# until the manual live-source job ran — most of an hour to find out.
 on:
   pull_request:
     paths:
       - 'App/**'
       - 'UIKit/**'
       - 'UIKitUITests/**'
-      # The App imports NekularityKit directly: renaming a public API there keeps
-      # `swift test` green (the tests use their own call sites) while the App
-      # target stops compiling. That is exactly the breakage this job exists for.
       - 'Sources/**'
       - 'UITests/**'
       - 'project.yml'
+      - 'scripts/fetch-core.sh'
+      - 'scripts/run-migration-ui.sh'
+      - 'scripts/compare-board-drag.sh'
+      - 'scripts/export-legacy-screenshots.py'
+      - 'scripts/check-seed.sh'
+      - 'scripts/seed-simulator.sh'
+      - 'scripts/theme-fixture.sh'
       - '.github/workflows/app-build.yml'
   workflow_dispatch:
+    inputs:
+      drag_base:
+        description: 'Optional full commit SHA to compare with the selected ref using only the SwiftUI board drag test'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: app-build-${{ github.ref }}
+  group: app-build-${{ github.ref }}-${{ inputs.drag_base || 'full' }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: compile both apps for the simulator
-    # Not `macos-26`: AetherEngine's main branch does not survive Xcode 26.6's
-    # type checker ("unable to type-check this expression in reasonable time" in
-    # its per-frame benchmark), which is why the release and live-source jobs pin
-    # the Xcode 27 toolchain too. The first run of this job proved it: it failed
-    # in AetherEngine's PerFrameBenchmark on macos-26 and nowhere near App code.
+    name: ${{ inputs.drag_base && 'SwiftUI board drag comparison' || (matrix.scheme == 'Nekularity' && 'SwiftUI baseline' || 'UIKit current') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        scheme: ${{ fromJSON(inputs.drag_base && '["Nekularity"]' || '["Nekularity", "NekularityU"]') }}
+    # AetherEngine's main branch has failed type checking on Xcode 26.6.
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 220
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      # Only the xcframework is needed here. Core's own gofmt/vet/race tests run
-      # in the kit job; repeating them spent about fifteen minutes of every pull
-      # request on a check that says nothing about the App.
       CORE_MAC_VERIFY_ARGS: --build-only
+      NK_UI_SCHEME: ${{ matrix.scheme }}
+      NK_UI_BUNDLE: ${{ matrix.scheme == 'Nekularity' && 'com.laincat.nekularity' || 'com.laincat.nekularityu' }}
     defaults:
       run:
         shell: bash
@@ -66,115 +57,153 @@ jobs:
           go-version: stable
 
       - name: Install XcodeGen
-        run: |
-          brew install xcodegen
-          xcodegen --version
+        run: brew install xcodegen
 
       - name: Build Core
-        # Both apps link the same Core the kit does; without it the project has
-        # nothing to compile against.
         run: sh scripts/fetch-core.sh
 
       - name: Generate project
-        run: xcodegen generate
+        run: |
+          xcodegen generate
+          echo "NK_UI_DERIVED=$RUNNER_TEMP/app-build-derived" >> "$GITHUB_ENV"
 
-      - name: Compile both apps and their interface tests
+      - name: Build the app and interface tests
+        timeout-minutes: 55
         run: |
           set -o pipefail
-          for scheme in Nekularity NekularityU; do
-            echo "== build-for-testing $scheme"
-            xcodebuild -project Nekularity.xcodeproj -scheme "$scheme" \
-              -destination 'generic/platform=iOS Simulator' \
-              -derivedDataPath "$RUNNER_TEMP/app-build-derived" \
-              COMPILER_INDEX_STORE_ENABLE=NO \
-              CODE_SIGNING_ALLOWED=NO \
-              build-for-testing 2>&1 | tee "$RUNNER_TEMP/app-build-$scheme.log"
-          done
+          # Simulator signing stays on to exercise the app's Keychain paths.
+          xcodebuild -project Nekularity.xcodeproj -scheme "$NK_UI_SCHEME" \
+            -destination 'generic/platform=iOS Simulator' -jobs 2 \
+            -derivedDataPath "$NK_UI_DERIVED" COMPILER_INDEX_STORE_ENABLE=NO \
+            build-for-testing 2>&1 | tee "$RUNNER_TEMP/app-build.log"
 
-      # The UIKit shell's one P0 claim is behavioural — it starts, draws a home
-      # screen, opens the screen list, pushes a placeholder and comes back — and
-      # nothing in a compile can show it: a blank window and a missing scene
-      # delegate both build cleanly. No Mac in this workflow draws an interface,
-      # so the claim is checked on a simulator, and the screenshots the case keeps
-      # are the evidence that came out of that run.
-      - name: Run the UIKit shell on a simulator
-        timeout-minutes: 25
+      - name: Create a simulator for this job
+        id: simulator
+        env:
+          NK_DRAG_BASE: ${{ inputs.drag_base }}
+        timeout-minutes: 15
         run: |
-          set -o pipefail
-          # An iOS 26 runtime first, since the deployment target is 26.0; the
-          # image's Xcode may only ship the newer one, and any iPhone still tests
-          # the app. One line because a YAML block scalar cannot hold a python
-          # block, and indenting it would break the python.
-          device=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["devices"]; pick=lambda w: next((d["name"] for k,v in r.items() if w in k for d in v if d["name"].startswith("iPhone") and d.get("isAvailable",True)), ""); print(pick("iOS-26") or pick("iOS-"))')
-          if [ -z "$device" ]; then
-            echo 'no iPhone simulator is available' >&2
-            xcrun simctl list devices available >&2
-            exit 1
-          fi
-          echo "running on $device"
-          # A device that reports "already booted" can be Shutdown a moment later, so
-          # the state is checked again before every command that needs it. The same
-          # helper as the live-source job, for the same reason.
-          ensure_booted() {
-            for i in $(seq 1 5); do
-              if xcrun simctl list devices booted | grep -qF "$device"; then
-                return 0
-              fi
-              xcrun simctl boot "$device" || true
-              xcrun simctl bootstatus "$device" -b || true
-              sleep 2
-            done
-            echo "$device is not booted" >&2
-            xcrun simctl list devices booted >&2
-            return 1
-          }
-          xcrun simctl boot "$device" || true
-          xcrun simctl bootstatus "$device" -b || true
-          ensure_booted
-          # Retried, because the failure this job actually hit was the simulator's,
-          # not the app's: "Lost pending connection to the test runner before launch"
-          # with DTServiceHubClient refusing to bless the service hub. A case that
-          # passes on the next attempt is a flaky runner, and reporting it as a
-          # broken shell sends someone to read the wrong file.
-          ok=0
-          for attempt in 1 2 3; do
-            echo "attempt $attempt"
-            ensure_booted || break
-            rm -rf "$RUNNER_TEMP/shell-run.xcresult"
-            if xcodebuild -project Nekularity.xcodeproj -scheme NekularityU \
-              -destination "platform=iOS Simulator,name=$device" -jobs 2 \
-              -derivedDataPath "$RUNNER_TEMP/shell-derived" \
-              -resultBundlePath "$RUNNER_TEMP/shell-run.xcresult" \
-              -parallel-testing-enabled NO COMPILER_INDEX_STORE_ENABLE=NO \
-              test -only-testing:NekularityUUITests/ShellUITests \
-              2>&1 | tee "$RUNNER_TEMP/shell-run-$attempt.log"; then
-              ok=1
-              break
-            fi
-            sleep 10
-          done
-          cat "$RUNNER_TEMP"/shell-run-*.log > "$RUNNER_TEMP/shell-run.log" || true
-          if [ "$ok" -ne 1 ]; then
-            echo "the shell case did not pass in three attempts" >&2
-            exit 1
-          fi
+          set -euo pipefail
+          # Prefer an iOS 26 runtime, which is the lowest supported version.
+          read -r runtime type < <(xcrun simctl list devices available --json | python3 -c '
+          import json, os, sys
+          devices = json.load(sys.stdin)["devices"]
+          compare = bool(os.environ.get("NK_DRAG_BASE"))
+          for runtime in sorted(devices, key=lambda key: "iOS-26" not in key):
+              if compare and not runtime.endswith(".iOS-27-0"):
+                  continue
+              device = next((device for device in devices[runtime]
+                             if device["name"].startswith("iPhone")
+                             and (not compare or device["name"] == "iPhone 18 Pro")), None)
+              if device:
+                  print(runtime, device["deviceTypeIdentifier"])
+                  break
+          ')
+          device=$(xcrun simctl create "Nekularity CI ${GITHUB_RUN_ID} ${NK_UI_SCHEME}" "$type" "$runtime")
+          echo "NK_UI_DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl list devices booted | grep -F "$device"
 
-      - name: Export the shell's screenshots
-        if: always()
-        run: |
-          mkdir -p "$RUNNER_TEMP/shell-screenshots"
-          xcrun xcresulttool export attachments \
-            --path "$RUNNER_TEMP/shell-run.xcresult" \
-            --output-path "$RUNNER_TEMP/shell-screenshots" || true
-          ls -l "$RUNNER_TEMP/shell-screenshots" | head -40 || true
+      - name: Compare the board drag on both revisions
+        id: compare
+        if: inputs.drag_base != ''
+        env:
+          NK_DRAG_BASE: ${{ inputs.drag_base }}
+        run: bash scripts/compare-board-drag.sh
 
-      - name: Keep the shell's records
-        if: always()
+      - name: Keep the board drag comparison
+        if: always() && inputs.drag_base != '' && steps.compare.outcome != 'skipped'
         uses: actions/upload-artifact@v7
         with:
-          name: NekularityU-shell
+          name: Nekularity-board-drag-comparison
+          path: ${{ runner.temp }}/board-drag-comparison
+          if-no-files-found: error
+
+      - name: Capture the 53 SwiftUI screens
+        id: capture
+        if: matrix.scheme == 'Nekularity' && !inputs.drag_base
+        timeout-minutes: 50
+        run: bash scripts/run-migration-ui.sh "$NK_UI_SCHEME" "$NK_UI_BUNDLE" legacy-baseline
+
+      - name: Verify and name the screenshots
+        id: screenshots
+        if: always() && steps.capture.outcome == 'success'
+        run: |
+          set -euo pipefail
+          result=$(<"$RUNNER_TEMP/legacy-baseline/result-path")
+          attachments="$RUNNER_TEMP/legacy-baseline/attachments"
+          screenshots="$RUNNER_TEMP/legacy-screenshots"
+          xcrun xcresulttool export attachments --path "$result" --output-path "$attachments"
+          python3 scripts/export-legacy-screenshots.py "$attachments" "$screenshots"
+          xcodebuild -version > "$screenshots/xcode.txt"
+          xcrun simctl list devices | grep -F "$NK_UI_DEVICE" > "$screenshots/device.txt"
+          git rev-parse HEAD > "$screenshots/commit.txt"
+
+      - name: Keep the verified SwiftUI baseline
+        if: always() && steps.screenshots.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nekularity-SwiftUI-baseline-53-screens
+          path: ${{ runner.temp }}/legacy-screenshots
+          if-no-files-found: error
+
+      - name: Keep screenshot diagnostics before running the shared suite
+        if: always() && steps.capture.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nekularity-SwiftUI-capture-diagnostics
           path: |
-            ${{ runner.temp }}/shell-screenshots
-            ${{ runner.temp }}/shell-run.log
-            ${{ runner.temp }}/shell-run.xcresult
+            ${{ runner.temp }}/legacy-baseline/run-*.log
+            ${{ runner.temp }}/legacy-baseline/run-*.xcresult
           if-no-files-found: warn
+
+      - name: Run the shared interface tests
+        id: shared
+        if: always() && steps.simulator.outcome == 'success' && !inputs.drag_base && !cancelled()
+        timeout-minutes: 120
+        run: bash scripts/run-migration-ui.sh "$NK_UI_SCHEME" "$NK_UI_BUNDLE" shared-ui
+
+      - name: Summarize UI test results
+        if: always() && steps.shared.outcome != 'skipped'
+        run: |
+          set -euo pipefail
+          result=$(<"$RUNNER_TEMP/shared-ui/result-path")
+          xcrun xcresulttool get test-results summary --path "$result" > "$RUNNER_TEMP/shared-ui/summary.json"
+          xcrun xcresulttool get test-results tests --path "$result" > "$RUNNER_TEMP/shared-ui/cases.json"
+          python3 - "$RUNNER_TEMP/shared-ui/summary.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+
+          summary = json.loads(Path(sys.argv[1]).read_text())
+          scheme = os.environ["NK_UI_SCHEME"]
+          print(f"### {scheme} UI tests\n")
+          counts = {label: summary[label + "Tests"] for label in ("passed", "failed", "skipped")}
+          for label, count in counts.items():
+              print(f"- {label.capitalize()} {count}")
+          shared_cases = sum(
+              len(re.findall(r"\bfunc test\w+\(", source.read_text(encoding="utf-8")))
+              for source in Path("UITests").glob("*.swift") if source.stem != "LegacyBaselineTests"
+          ) - 1  # testVisualComparison runs with its own simulator seed.
+          expected = shared_cases + (scheme == "NekularityU")  # UIKit also runs ShellUITests.
+          if sum(counts.values()) < expected or counts["passed"] == 0:
+              sys.exit(f"Incomplete UI results: expected at least {expected} cases and a passing case")
+          PY
+
+      - name: Keep logs and result bundles
+        if: always() && !inputs.drag_base
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.scheme }}-UITests
+          path: |
+            ${{ runner.temp }}/app-build.log
+            ${{ runner.temp }}/shared-ui/run-*.log
+            ${{ runner.temp }}/shared-ui/run-*.xcresult
+            ${{ runner.temp }}/shared-ui/summary.json
+            ${{ runner.temp }}/shared-ui/cases.json
+            ${{ runner.temp }}/shared-ui/*server.log
+            ${{ runner.temp }}/shared-ui/theme-fixture.log
+          if-no-files-found: warn
+
+      - name: Remove the disposable simulator
+        if: always() && env.NK_UI_DEVICE != ''
+        run: xcrun simctl delete "$NK_UI_DEVICE"

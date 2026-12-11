@@ -41,6 +41,36 @@ struct ProfileStoreTests {
         #expect(store.keychainService(for: second.id) != store.keychainService(for: first.id))
     }
 
+    @Test("opening a profile restores only its own sources and cookies")
+    func environmentIsolation() async throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profiles = ProfileStore(support: root, defaults: defaults())
+        let firstID = profiles.activeID
+        let first = ProfileEnvironment(profiles: profiles)
+        let opened = try await SourceEnvironment(profile: first, ui: nil)
+        try await opened.library.install(script: """
+        class ProfileProbe extends ComicSource {
+            name = "Profile Probe"; key = "profile_probe"; version = "1.0.0"
+            search = { load: async () => ({ comics: [], maxPage: 1 }) }
+        }
+        """, origin: "test")
+        let url = try #require(URL(string: "https://profile-fixture.test"))
+        let partition = CookiePartition.comic("profile_probe")
+        first.cookies.store(partition: partition, url: url, setCookieHeaders: ["sid=first; Max-Age=3600; Path=/"])
+
+        let other = try profiles.create(name: "另一环境")
+        profiles.activate(other.id)
+        let second = try await SourceEnvironment(profile: ProfileEnvironment(profiles: profiles), ui: nil)
+        #expect(second.library.comicSources.isEmpty)
+        #expect(second.library.core.host.cookies.header(partition: partition, url: url) == nil)
+
+        profiles.activate(firstID)
+        let reopened = try await SourceEnvironment(profile: ProfileEnvironment(profiles: profiles), ui: nil)
+        #expect(reopened.library.comicSources.map(\.key) == ["profile_probe"])
+        #expect(reopened.library.core.host.cookies.header(partition: partition, url: url) == "sid=first")
+    }
+
     @Test("switching, renaming and reopening survive a relaunch")
     func persistence() throws {
         let root = try temporary()

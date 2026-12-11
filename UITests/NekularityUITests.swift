@@ -9,9 +9,7 @@ import XCTest
 /// and callback buttons were unsupported after both had been implemented.
 ///
 /// The sources come from `scripts/seed-simulator.sh`, which writes the store file
-/// a client restores from. Without it the source list is empty and the tests skip
-/// rather than pass on nothing. Anything that needs a live site skips too, so a
-/// network outage is not reported as a broken screen.
+/// a client restores from. A missing fixture row fails the seeded behavior check.
 final class NekularityUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -43,21 +41,21 @@ final class NekularityUITests: XCTestCase {
     private func openSearch(_ app: XCUIApplication) throws {
         tab(app, "发现")
         let button = element(app, "discover.search")
-        guard button.waitForExistence(timeout: 20) else { throw XCTSkip("发现 has no search button") }
+        guard button.waitForExistence(timeout: 20) else { throw BehaviorFailure("发现 has no search button") }
         button.tap()
     }
 
     private func openBrowse(_ app: XCUIApplication) throws {
         tab(app, "发现")
         let button = element(app, "discover.browse")
-        guard button.waitForExistence(timeout: 20) else { throw XCTSkip("发现 has no browse button") }
+        guard button.waitForExistence(timeout: 20) else { throw BehaviorFailure("发现 has no browse button") }
         button.tap()
     }
 
     private func openSources(_ app: XCUIApplication) throws {
         tab(app, "设置")
         let button = element(app, "settings.sources")
-        guard button.waitForExistence(timeout: 20) else { throw XCTSkip("设置 has no sources entry") }
+        guard button.waitForExistence(timeout: 20) else { throw BehaviorFailure("设置 has no sources entry") }
         button.tap()
     }
 
@@ -71,7 +69,7 @@ final class NekularityUITests: XCTestCase {
     private func openVideo(_ app: XCUIApplication) throws {
         tab(app, "资源库")
         let link = element(app, "library.video")
-        guard link.waitForExistence(timeout: 20) else { throw XCTSkip("资源库 has no video entry") }
+        guard link.waitForExistence(timeout: 20) else { throw BehaviorFailure("资源库 has no video entry") }
         link.tap()
     }
 
@@ -163,6 +161,10 @@ final class NekularityUITests: XCTestCase {
         return app.alerts.firstMatch.buttons[label]
     }
 
+    private func downloadedProbeChapter(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label MATCHES %@", #"Chapter 1(\b.*)?"#)).firstMatch
+    }
+
     /// Removes the fixture chapter from the downloads screen if an earlier run
     /// left it there. A download that is already on disk is not fetched again, so
     /// the failed-download case would make no request at all; the cleanup uses the
@@ -170,19 +172,24 @@ final class NekularityUITests: XCTestCase {
     private func removeDownloadedProbeChapter(_ app: XCUIApplication) {
         tab(app, "我的")
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '下载'")).firstMatch
-        guard entry.waitForExistence(timeout: 15) else { return }
+        XCTAssertTrue(entry.waitForExistence(timeout: 15), "我的 has no downloads entry for cleanup")
         entry.tap()
+        XCTAssertTrue(app.navigationBars["下载"].waitForExistence(timeout: 15))
         // A previous run can leave a downloaded chapter and a failure row, which
         // now survives a relaunch; they sit in different sections, so clear until
         // neither is left. A failure left behind would also leave a retry button
         // in front of the one this case is about.
-        for _ in 0..<4 {
-            let row = firstElement(app, containing: "Probe Comic")
-            guard row.waitForExistence(timeout: 3) else { break }
-            row.swipeLeft()
-            let delete = app.buttons["删除"].firstMatch
-            guard delete.waitForExistence(timeout: 3) else { break }
-            delete.tap()
+        let comic = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
+        if comic.waitForExistence(timeout: 3) {
+            let failed = app.cells.containing(.staticText, identifier: "Probe Comic")
+                .containing(.button, identifier: "download.retry").firstMatch
+            for row in [failed, downloadedProbeChapter(app)] where row.exists {
+                row.swipeLeft()
+                let delete = app.buttons["删除"].firstMatch
+                XCTAssertTrue(delete.waitForExistence(timeout: 5), "the fixture chapter has no delete action")
+                delete.tap()
+            }
+            XCTAssertFalse(comic.exists, "the previous fixture download survived cleanup")
         }
         // Leave the pushed screen. Tapping the tab does not pop the stack, so
         // staying here would hide the downloads entry from the rest of the test.
@@ -286,12 +293,12 @@ final class NekularityUITests: XCTestCase {
         let picker = app.navigationBars.buttons
             .matching(NSPredicate(format: "label BEGINSWITH '漫画源'")).firstMatch
         guard picker.waitForExistence(timeout: 15) else {
-            throw XCTSkip("this screen has no source picker")
+            throw BehaviorFailure("this screen has no source picker")
         }
         picker.tap()
         let target = app.buttons[name].firstMatch
         guard target.waitForExistence(timeout: 10) else {
-            throw XCTSkip("the source \(name) is not in the list")
+            throw BehaviorFailure("the source \(name) is not in the list")
         }
         target.tap()
         let switched = app.navigationBars.buttons
@@ -304,7 +311,7 @@ final class NekularityUITests: XCTestCase {
         try openSources(app)
         let row = element(app, "source.\(key)")
         guard row.waitForExistence(timeout: 25) else {
-            throw XCTSkip("no sources seeded: run scripts/seed-simulator.sh first")
+            throw BehaviorFailure("no sources seeded: run scripts/seed-simulator.sh first")
         }
         row.tap()
         let settings = element(app, "source.settings")
@@ -314,7 +321,8 @@ final class NekularityUITests: XCTestCase {
 
     /// The five tabs are the whole surface of the app; if one is missing its
     /// screen is unreachable and no other test means anything.
-    func testTabsExist() {
+    func testTabsExist() throws {
+        try requireBehavior(.discover, .mine, .library, .settings, .search)
         let app = launch()
         for title in ["发现", "我的", "资源库", "设置", "搜索"] {
             tab(app, title)
@@ -323,6 +331,7 @@ final class NekularityUITests: XCTestCase {
     }
 
     func testReadingPreferenceSummarySurvivesRelaunch() throws {
+        try requireBehavior(.settings)
         let app = launch()
         let row = app.buttons["settings.reading"].firstMatch
         let toggle = app.buttons["settings.novelLargeText"].firstMatch
@@ -377,7 +386,8 @@ final class NekularityUITests: XCTestCase {
         assertValue(toggle, changed)
     }
 
-    func testSwitchingTabsPreservesDiscoveryEditing() {
+    func testSwitchingTabsPreservesDiscoveryEditing() throws {
+        try requireBehavior(.discover)
         let app = launch()
         tab(app, "发现")
         let edit = element(app, "discover.edit")
@@ -391,7 +401,8 @@ final class NekularityUITests: XCTestCase {
         edit.tap()
     }
 
-    func testLibraryModuleLinksOpenTheirPages() {
+    func testLibraryModuleLinksOpenTheirPages() throws {
+        try requireBehavior(.library)
         let app = launch()
         tab(app, "资源库")
         // A direct button query: at accessibility sizes the tree is large enough that
@@ -415,6 +426,7 @@ final class NekularityUITests: XCTestCase {
 
     /// Seeded sources appear, which is the precondition for every other check.
     func testSeededSourcesAppear() throws {
+        try requireBehavior(.sources)
         let app = launch()
         try openSources(app)
         // The seed the repository ships carries the two sources the other cases
@@ -426,7 +438,7 @@ final class NekularityUITests: XCTestCase {
         // longer than the 25 s the other cases wait: this one runs first and saw
         // an empty list while the next case found the same row in a second.
         guard element(app, "source.callback_probe").waitForExistence(timeout: 60) else {
-            throw XCTSkip("no sources seeded: run scripts/seed-simulator.sh first")
+            throw BehaviorFailure("no sources seeded: run scripts/seed-simulator.sh first")
         }
         // The video source is a video source: it is not in this list at all, so
         // asking for it here would fail on a perfectly good seed. What the case
@@ -441,6 +453,7 @@ final class NekularityUITests: XCTestCase {
     /// A source that logs in on its own page must offer that, not a sentence
     /// saying the client cannot.
     func testSourceOffersInPageLogin() throws {
+        try requireBehavior(.login)
         let app = launch()
         // The repository's own source declares the browser login real sources
         // declare, so this runs without `nhentai` and without a site. The URL it
@@ -470,6 +483,7 @@ final class NekularityUITests: XCTestCase {
     /// that reports what it did, with nobody's network in the way, is what makes a
     /// failure here a failure of the client.
     func testCallbackSettingRuns() throws {
+        try requireBehavior(.sourceSettings)
         let app = launch()
         try openSettings(app, source: "callback_probe")
 
@@ -540,6 +554,7 @@ final class NekularityUITests: XCTestCase {
     /// source's own `comic.onClickTag` could never run. This uses the repository's
     /// own source, so the answer depends on the client and not on a site.
     func testTagTapOpensTheSourcesRule() throws {
+        try requireBehavior(.sourceSearch)
         let app = launch()
         try openSearch(app)
 
@@ -587,6 +602,7 @@ final class NekularityUITests: XCTestCase {
     /// Searching from the search tab reaches a comic's detail page with tags,
     /// which is the path the reading flow depends on.
     func testSearchReachesDetailWithTags() throws {
+        try requireBehavior(.detail)
         let app = launch()
         try openSearch(app)
         // The repository's own source: no network, and a comic with tags. Inheriting
@@ -657,6 +673,7 @@ final class NekularityUITests: XCTestCase {
     /// ever opened the screen, so this case uses the repository's own source, which
     /// now answers `loadComments`.
     func testCommentsShowTheSourcesThread() throws {
+        try requireBehavior(.comments)
         let app = launch()
         try openSearch(app)
         try chooseSource(app, "Callback Probe")
@@ -674,7 +691,7 @@ final class NekularityUITests: XCTestCase {
             tree.name = "comments-search-tree"
             tree.lifetime = .keepAlways
             add(tree)
-            throw XCTSkip("the source returned no results: it did not answer search")
+            throw BehaviorFailure("the source returned no results: it did not answer search")
         }
         card.tap()
 
@@ -718,6 +735,7 @@ final class NekularityUITests: XCTestCase {
     /// the simulator's loopback, so a server in the runner serves one page and the
     /// chapter points at it — a real decode, no network.
     func testReaderDrawsTheChaptersPage() throws {
+        try requireBehavior(.reader)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -791,6 +809,7 @@ final class NekularityUITests: XCTestCase {
     /// `categoryComics` carries the options and the loader, so a client that reads
     /// only the first shows choosers that never load anything.
     func testCategoryPageListsItsPartsAndComics() throws {
+        try requireBehavior(.category)
         let app = launch()
         try openBrowse(app)
         try chooseSource(app, "Callback Probe")
@@ -845,6 +864,7 @@ final class NekularityUITests: XCTestCase {
     /// path that had no iOS evidence: the pages arrive from the runner's own server
     /// (see LocalImageServer) and the shelf has to remember the visit afterwards.
     func testReadingPutsTheComicOnTheShelf() throws {
+        try requireBehavior(.shelf)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -917,12 +937,13 @@ final class NekularityUITests: XCTestCase {
     /// which is the kind of thing a client gets wrong silently: the screen opens
     /// and shows its empty state.
     func testSourceFavoritesShowWhatTheSourceKeeps() throws {
+        try requireBehavior(.sourceFavorites)
         let app = launch()
         try openSources(app)
 
         let row = element(app, "source.callback_probe")
         guard row.waitForExistence(timeout: 25) else {
-            throw XCTSkip("the test source is not seeded")
+            throw BehaviorFailure("the test source is not seeded")
         }
         row.tap()
 
@@ -961,6 +982,7 @@ final class NekularityUITests: XCTestCase {
     /// store can be correct and the app can still fail to write it, or to read it
     /// back on the next launch.
     func testSearchHistorySurvivesRelaunch() throws {
+        try requireBehavior(.search)
         let app = launch()
         try openSearch(app)
         try chooseSource(app, "Callback Probe")
@@ -976,7 +998,7 @@ final class NekularityUITests: XCTestCase {
         let card = app.scrollViews.buttons
             .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
         guard card.waitForExistence(timeout: 60) else {
-            throw XCTSkip("the source did not answer search, so nothing was recorded")
+            throw BehaviorFailure("the source did not answer search, so nothing was recorded")
         }
 
         app.terminate()
@@ -1005,6 +1027,7 @@ final class NekularityUITests: XCTestCase {
     /// the comics. The source now declares two, so the chips are part of what is
     /// being checked, along with the switch between them.
     func testBrowseLoadsSections() throws {
+        try requireBehavior(.browse)
         let app = launch()
         try openBrowse(app)
         try chooseSource(app, "Callback Probe")
@@ -1058,6 +1081,7 @@ final class NekularityUITests: XCTestCase {
     /// a search screen that silently searches one source is not what the entry
     /// promised.
     func testLibraryHubReachesItsEntries() throws {
+        try requireBehavior(.library)
         let app = launch()
         tab(app, "资源库")
 
@@ -1068,10 +1092,10 @@ final class NekularityUITests: XCTestCase {
         element(app, "library.searchAll").tap()
         // A client with no sources has nothing to search: the screen says so
         // instead of drawing a field. That is the empty case, not a broken
-        // entry, so it skips the way the other seeded cases do.
+        // entry. The seeded CI run requires the fixture to be present.
         if !element(app, "search.field").waitForExistence(timeout: 20) {
             if app.staticTexts["没有可用的漫画源"].exists {
-                throw XCTSkip("no sources seeded: run scripts/seed-simulator.sh first")
+                throw BehaviorFailure("no sources seeded: run scripts/seed-simulator.sh first")
             }
             XCTFail("全源搜索 opened nothing to type in")
         }
@@ -1090,6 +1114,7 @@ final class NekularityUITests: XCTestCase {
     /// duration only exists once frames are being produced, which is why the
     /// assertion waits for it rather than for the player screen opening.
     func testVideoPlaysTheSourcesClip() throws {
+        try requireBehavior(.player)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -1102,12 +1127,12 @@ final class NekularityUITests: XCTestCase {
         if online.waitForExistence(timeout: 10) { online.tap() }
         let picker = element(app, "video.source")
         guard picker.waitForExistence(timeout: 20) else {
-            throw XCTSkip("the 视频 tab has no source picker")
+            throw BehaviorFailure("the 视频 tab has no source picker")
         }
         picker.tap()
         let provider = app.buttons["Video Probe"].firstMatch
         guard provider.waitForExistence(timeout: 10) else {
-            throw XCTSkip("the video fixture is not seeded: run scripts/seed-simulator.sh")
+            throw BehaviorFailure("the video fixture is not seeded: run scripts/seed-simulator.sh")
         }
         provider.tap()
 
@@ -1123,7 +1148,7 @@ final class NekularityUITests: XCTestCase {
         // fails for having run out of clip rather than for being broken.
         let card = firstElement(app, containing: "Probe Resume")
         guard card.waitForExistence(timeout: 60) else {
-            throw XCTSkip("the video fixture did not answer search")
+            throw BehaviorFailure("the video fixture did not answer search")
         }
         card.tap()
 
@@ -1206,7 +1231,7 @@ final class NekularityUITests: XCTestCase {
         if online.waitForExistence(timeout: 10) { online.tap() }
         let picker = element(app, "video.source")
         guard picker.waitForExistence(timeout: 20) else {
-            throw XCTSkip("the 视频 tab has no source picker")
+            throw BehaviorFailure("the 视频 tab has no source picker")
         }
         picker.tap()
         // First launch after an install reads the seed while Core is still
@@ -1214,7 +1239,7 @@ final class NekularityUITests: XCTestCase {
         // skipped with the source present all along.
         let provider = app.buttons["Video Probe"].firstMatch
         guard provider.waitForExistence(timeout: 60) else {
-            throw XCTSkip("the video fixture is not seeded: run scripts/seed-simulator.sh")
+            throw BehaviorFailure("the video fixture is not seeded: run scripts/seed-simulator.sh")
         }
         provider.tap()
         let field = element(app, "video.query")
@@ -1280,6 +1305,7 @@ final class NekularityUITests: XCTestCase {
 
     /// Run on the simulator prepared by scripts/seed-visual-comparison.py.
     func testVisualComparison() throws {
+        try requireBehavior(.discover, .mine, .library, .settings, .search, .detail)
         let server = try LocalImageServer()
         try server.start()
         defer { server.stop() }
@@ -1401,6 +1427,7 @@ final class NekularityUITests: XCTestCase {
     }
 
     func testDiscoverSectionOrderAndEmptyProfile() throws {
+        try requireBehavior(.discover, .profiles)
         let app = launch()
         let name = "Discover-\(UUID().uuidString.prefix(8))"
         let switcher = app.buttons["profile.switch"]
@@ -1456,6 +1483,7 @@ final class NekularityUITests: XCTestCase {
     }
 
     func testDiscoverResumesVideoAfterReturnAndRelaunch() throws {
+        try requireBehavior(.continueWatching)
         // Leave time for XCUI queries while playback advances on a busy simulator.
         let server = try LocalImageServer(resumePlaylist: "resume/discover.m3u8")
         try server.start()
@@ -1516,6 +1544,7 @@ final class NekularityUITests: XCTestCase {
     /// both edges. The case uses a fresh UUID-named shelf file, so it neither
     /// inherits nor leaves a position in the app's default `shelf.json`.
     func testResumeStartsWhereTheVideoWasLeft() throws {
+        try requireBehavior(.player)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -1579,6 +1608,7 @@ final class NekularityUITests: XCTestCase {
     /// the English track can be chosen, its cue is actually drawn (the overlay's
     /// text, not the track name in a menu), and turning subtitles off removes it.
     func testHLSPlaysAndSwitchesSubtitles() throws {
+        try requireBehavior(.player)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -1593,12 +1623,12 @@ final class NekularityUITests: XCTestCase {
         if online.waitForExistence(timeout: 10) { online.tap() }
         let picker = element(app, "video.source")
         guard picker.waitForExistence(timeout: 20) else {
-            throw XCTSkip("the 视频 tab has no source picker")
+            throw BehaviorFailure("the 视频 tab has no source picker")
         }
         picker.tap()
         let provider = app.buttons["Video Probe"].firstMatch
         guard provider.waitForExistence(timeout: 10) else {
-            throw XCTSkip("the video fixture is not seeded: run scripts/seed-simulator.sh")
+            throw BehaviorFailure("the video fixture is not seeded: run scripts/seed-simulator.sh")
         }
         provider.tap()
         let field = element(app, "video.query")
@@ -1608,7 +1638,7 @@ final class NekularityUITests: XCTestCase {
 
         let card = firstElement(app, containing: "Probe HLS")
         guard card.waitForExistence(timeout: 60) else {
-            throw XCTSkip("the seeded video fixture predates the HLS entry: regenerate the seed")
+            throw BehaviorFailure("the seeded video fixture predates the HLS entry: regenerate the seed")
         }
         card.tap()
         let episode = firstElement(app, containing: "Episode 1")
@@ -1756,15 +1786,14 @@ final class NekularityUITests: XCTestCase {
     ///
     /// The engine hands the legible selection to AVPlayer and keeps
     /// `subtitleCues` empty, and AVPlayer composites the caption into its own
-    /// layer as pixels. So the case reads the screen, not the accessibility
-    /// tree, and it picks the track while the picture is playing: an earlier
-    /// version chose one after pausing and asserted after a ten-second clip had
-    /// already ended, which could not have shown a cue at all.
+    /// layer as pixels. Sample both the picture and the host's accessible cue
+    /// during playback. OCR can take most of the clip on a slow simulator.
     ///
     /// AVPlayer drawing the caption is also what carries it into PiP, AirPlay
     /// and an external display, so the host must not draw a second copy. The
     /// case therefore checks that the words appear exactly once.
     func testHLSLongSubtitlesAreDrawnInThePicture() throws {
+        try requireBehavior(.player)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -1795,6 +1824,21 @@ final class NekularityUITests: XCTestCase {
         element(app, "video.playPause").tap()
         Thread.sleep(forTimeInterval: 3)
         let screen = app.screenshot()
+        let caption = app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@", "Subtitle rendering proof")).firstMatch
+        let accessibleWhilePlaying = caption.waitForExistence(timeout: 10)
+
+        // Pause inside the cue so it cannot expire while XCTest opens the menu.
+        _ = showClock(app)
+        element(app, "video.playPause").tap()
+        let pausedAt = playedSeconds(app)
+        let accessibleBeforeOff = caption.exists
+        menu.tap()
+        let off = app.buttons["关闭字幕"].firstMatch
+        XCTAssertTrue(off.waitForExistence(timeout: 10), "the menu has no 关闭字幕")
+        off.tap()
+        let disappeared = caption.waitForNonExistence(timeout: 10)
+
         let seen = recognizedText(screen.image)
         print("HLS30 OCR: \(seen)")
         print("HLS30 subtitle requests: \(server.subtitleFilesRequested())")
@@ -1813,21 +1857,12 @@ final class NekularityUITests: XCTestCase {
         let repeats = occurrences(of: "subtitle rendering proof", in: seen)
         XCTAssertEqual(repeats, 1,
                        "the caption is drawn \(repeats) times: \(seen)")
-        // The host overlay draws a real SwiftUI Text, so the same words must
-        // also be readable without looking at pixels.
-        let caption = app.staticTexts["Subtitle rendering proof"]
-        XCTAssertTrue(caption.waitForExistence(timeout: 10),
-                      "the caption is not an accessibility element: \(seen)")
-
-        // Turning captions off withdraws the line.
-        _ = showClock(app)
-        menu.tap()
-        let off = app.buttons["关闭字幕"].firstMatch
-        XCTAssertTrue(off.waitForExistence(timeout: 10), "the menu has no 关闭字幕")
-        off.tap()
-        let goneBy = Date().addingTimeInterval(10)
-        while Date() < goneBy, caption.exists { Thread.sleep(forTimeInterval: 0.2) }
-        XCTAssertFalse(caption.exists, "turning subtitles off left the caption on screen")
+        XCTAssertTrue(accessibleWhilePlaying,
+                      "the playing caption was missing from accessibility: \(seen)")
+        XCTAssertLessThan(try XCTUnwrap(pausedAt, "the paused clock was unreadable"), 30,
+                          "the fixture ended before subtitles were turned off")
+        XCTAssertTrue(accessibleBeforeOff, "the caption disappeared before subtitles were turned off")
+        XCTAssertTrue(disappeared, "turning subtitles off left the accessible caption present")
 
         // Leave the default where it was.
         _ = showClock(app)
@@ -1845,6 +1880,7 @@ final class NekularityUITests: XCTestCase {
     /// the loopback server, presses 更新全部, and expects the answer "already current"
     /// rather than a failure list.
     func testUpdateAllReportsCurrentRatherThanFailing() throws {
+        try requireBehavior(.sources)
         // Its own port: the seeded fixtures need 18731, and two cases in a row both
         // binding it is what failed the video case after this one.
         let server = try LocalImageServer(port: 18741)
@@ -1928,6 +1964,7 @@ final class NekularityUITests: XCTestCase {
     /// 编辑 is the entry this case uses. The long-press entry and persistence across
     /// a fresh process are exercised separately below.
     func testArrangingTheBoardShowsItsControls() throws {
+        try requireBehavior(.discover)
         let app = launch()
         tab(app, "发现")
 
@@ -1979,6 +2016,7 @@ final class NekularityUITests: XCTestCase {
     /// The press goes on the handle, not the whole card: a card long press belongs to
     /// `.draggable` and never reaches a simultaneous long-press gesture on the board.
     func testBoardLongPressAndSizeSurviveRelaunch() throws {
+        try requireBehavior(.discover)
         let app = launch()
         tab(app, "发现")
         defer {
@@ -2038,6 +2076,7 @@ final class NekularityUITests: XCTestCase {
     /// bytes came from disk — which is the whole promise of a download, and the
     /// one thing a "the file exists" assertion would not prove.
     func testDownloadedChapterReadsWithNoServer() throws {
+        try requireBehavior(.downloads)
         let server = try LocalImageServer()
         try server.start()
         // Always stop it: a case that fails before this point used to hold port
@@ -2061,7 +2100,7 @@ final class NekularityUITests: XCTestCase {
         let card = app.scrollViews.buttons
             .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
         guard card.waitForExistence(timeout: 60) else {
-            throw XCTSkip("the source did not answer search")
+            throw BehaviorFailure("the source did not answer search")
         }
         card.tap()
         let readingAction = app.buttons.matching(NSPredicate(
@@ -2070,13 +2109,15 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(readingAction.waitForExistence(timeout: 30))
         let originalPosition = readingAction.label
 
-        let chapter = firstElement(app, containing: "Chapter 1")
+        // After a prior read, the resume button also names Chapter 1. Only the
+        // numbered chapter row owns the download context menu.
+        let chapter = app.descendants(matching: .any).matching(identifier: "detail.chapter.0").firstMatch
         XCTAssertTrue(scrollToExist(app, chapter), "the detail page lists no chapter")
         XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
         chapter.press(forDuration: 1.2)
         let keep = app.buttons["下载这一话"].firstMatch
         guard keep.waitForExistence(timeout: 10) else {
-            throw XCTSkip("no download action on a chapter row")
+            throw BehaviorFailure("no download action on a chapter row")
         }
         keep.tap()
         let queued = app.alerts.buttons["好"]
@@ -2098,8 +2139,8 @@ final class NekularityUITests: XCTestCase {
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '下载'")).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 15), "我的 has no downloads entry")
         entry.tap()
-        XCTAssertTrue(firstElement(app, containing: "Probe Comic").waitForExistence(timeout: 90),
-                      "the chapter never appeared in downloads")
+        let downloaded = downloadedProbeChapter(app)
+        XCTAssertTrue(downloaded.waitForExistence(timeout: 90), "the chapter never appeared in downloads")
 
         // From here on there is no server: anything that draws is on disk.
         server.stop()
@@ -2107,12 +2148,9 @@ final class NekularityUITests: XCTestCase {
         // The downloads row is the way in, and the only one that can work: asking
         // the source for a chapter list with the server gone would be asking the
         // network to prove that the network is not needed.
-        firstElement(app, containing: "Probe Comic").tap()
-        // The toolbar exists even with no image. ReaderPage exposes this image
-        // label only after ImageLoader has produced a CGImage.
-        let page = app.images.matching(
-            NSPredicate(format: "label BEGINSWITH '第 ' AND label ENDSWITH ' 页'")
-        ).firstMatch
+        downloaded.tap()
+        // ReaderPage assigns this identifier only after ImageLoader returns a CGImage.
+        let page = app.images.matching(identifier: "reader.page.1").firstMatch
         guard page.waitForExistence(timeout: 90) else {
             XCTFail("no decoded page image appeared with the server stopped")
             return
@@ -2133,6 +2171,7 @@ final class NekularityUITests: XCTestCase {
     /// stopped. This replaces the old negative control, which asserted the
     /// incorrect "bad bytes still form a chapter" behaviour.
     func testDownloadedChapterBadImageFailsThenRetries() throws {
+        try requireBehavior(.downloads)
         let server = try LocalImageServer(corruptPages: true)
         try server.start()
         addTeardownBlock { server.stop() }
@@ -2151,7 +2190,7 @@ final class NekularityUITests: XCTestCase {
         let card = app.scrollViews.buttons
             .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
         guard card.waitForExistence(timeout: 60) else {
-            throw XCTSkip("the source did not answer search")
+            throw BehaviorFailure("the source did not answer search")
         }
         card.tap()
 
@@ -2161,9 +2200,12 @@ final class NekularityUITests: XCTestCase {
         chapter.press(forDuration: 1.2)
         let keep = app.buttons["下载这一话"].firstMatch
         guard keep.waitForExistence(timeout: 10) else {
-            throw XCTSkip("no download action on a chapter row")
+            throw BehaviorFailure("no download action on a chapter row")
         }
         keep.tap()
+        let queued = app.alerts.buttons["好"]
+        XCTAssertTrue(queued.waitForExistence(timeout: 15))
+        queued.tap()
 
         tab(app, "我的")
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '下载'")).firstMatch
@@ -2173,6 +2215,8 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(retry.waitForExistence(timeout: 90),
                       "HTTP 200 garbage did not produce a retryable download failure")
         XCTAssertFalse(app.staticTexts["1 页"].exists,
+                       "undecodable bytes were recorded as a saved page")
+        XCTAssertFalse(downloadedProbeChapter(app).exists,
                        "undecodable bytes were recorded as a completed chapter")
         let failure = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         failure.name = "bad-image-download-failure"
@@ -2186,20 +2230,18 @@ final class NekularityUITests: XCTestCase {
         // The fixture recovers, and the existing retry fetches the real bytes.
         server.setCorruptPages(false)
         retry.tap()
-        // A fresh download in this process still has its progress record, so the
-        // row reads "1/1"; after a relaunch it would read "1 页". The retry row
-        // disappearing is the state transition that matters.
-        XCTAssertTrue(app.staticTexts["1/1"].waitForExistence(timeout: 90),
-                      "retry did not save the recovered page")
+        // The completed chapter link combines its title and the live progress or saved page count.
+        let downloaded = app.buttons.matching(NSPredicate(format: "label MATCHES %@",
+            #"(?s)Chapter 1\b.*(?<![0-9])(?:1/1(?![0-9])|1\s*页).*"#)).firstMatch
+        XCTAssertTrue(downloaded.waitForExistence(timeout: 90),
+                      "retry did not produce a completed Chapter 1 row showing 1/1 or 1 页")
         XCTAssertFalse(retry.exists, "the failure row survived a successful retry")
 
         server.stop()
-        firstElement(app, containing: "Probe Comic").tap()
+        downloaded.tap()
         XCTAssertTrue(app.buttons["收藏本页"].waitForExistence(timeout: 90),
                       "the reader toolbar is missing after the retry")
-        let page = app.images.matching(
-            NSPredicate(format: "label BEGINSWITH '第 ' AND label ENDSWITH ' 页'")
-        ).firstMatch
+        let page = app.images.matching(identifier: "reader.page.1").firstMatch
         guard page.waitForExistence(timeout: 90) else {
             XCTFail("no decoded page image appeared after the recovered download")
             return
@@ -2218,6 +2260,7 @@ final class NekularityUITests: XCTestCase {
     /// failure left no record: the row showed nothing, the downloads screen was
     /// empty, and the chapter the user asked for silently never arrived.
     func testAFailedDownloadCanBeRetriedFromTheDownloadsScreen() throws {
+        try requireBehavior(.downloads)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -2242,7 +2285,7 @@ final class NekularityUITests: XCTestCase {
         let card = app.scrollViews.buttons
             .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
         guard card.waitForExistence(timeout: 60) else {
-            throw XCTSkip("the source did not answer search")
+            throw BehaviorFailure("the source did not answer search")
         }
         card.tap()
 
@@ -2252,7 +2295,7 @@ final class NekularityUITests: XCTestCase {
         chapter.press(forDuration: 1.2)
         let download = app.buttons["下载这一话"].firstMatch
         guard download.waitForExistence(timeout: 10) else {
-            throw XCTSkip("no download action on a chapter row")
+            throw BehaviorFailure("no download action on a chapter row")
         }
         download.tap()
 
@@ -2268,7 +2311,7 @@ final class NekularityUITests: XCTestCase {
                       "the failed download is not listed, so it can never be retried")
         retry.tap()
 
-        XCTAssertTrue(firstElement(app, containing: "Probe Comic").waitForExistence(timeout: 90),
+        XCTAssertTrue(downloadedProbeChapter(app).waitForExistence(timeout: 90),
                       "the retry did not produce a downloaded chapter")
         XCTAssertFalse(app.buttons["download.retry"].exists,
                        "the failure is still listed after a successful retry")
@@ -2281,6 +2324,7 @@ final class NekularityUITests: XCTestCase {
     /// call the layout's move methods: it presses and drags the control a person
     /// would, then reads the card identifiers back from the screen.
     func testBoardDragOrderSurvivesRelaunch() throws {
+        try requireBehavior(.discover)
         let app = launch()
         tab(app, "发现")
 
@@ -2303,27 +2347,28 @@ final class NekularityUITests: XCTestCase {
         /// card shifts every later entry and comparing whole arrays reports a correct
         /// rearrangement as a failure.
         func waitForRelative(_ moved: String, before other: String,
-                             set: [String], timeout: TimeInterval = 20) -> Bool {
+                             set: [String], timeout: TimeInterval = 20) -> (matches: Bool, order: [String]) {
             let deadline = Date().addingTimeInterval(timeout)
+            var now: [String]
             repeat {
-                let now = order()
+                now = order()
                 if let i = now.firstIndex(of: moved), let j = now.firstIndex(of: other),
                    i < j, Set(now) == Set(set) {
-                    return true
+                    return (true, now)
                 }
                 usleep(200_000)
             } while Date() < deadline
-            return false
+            return (false, now)
         }
         func handle(_ id: String) -> XCUIElement {
             app.descendants(matching: .any)
                 .matching(NSPredicate(format: "identifier == %@", "board.handle.\(id)"))
                 .firstMatch
         }
-        func card(_ id: String) -> XCUIElement {
-            app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier == %@", "home.card.\(id)"))
-                .firstMatch
+        func dropTarget(_ id: String) -> XCUIElement {
+            // The title shares home.card.* with other header elements and can sit
+            // under the drag handle. The size button is inside the card's drop area.
+            app.buttons["home.size.\(id)"]
         }
         func attach(_ name: String) {
             let shot = XCTAttachment(screenshot: app.screenshot())
@@ -2339,6 +2384,8 @@ final class NekularityUITests: XCTestCase {
         let edit = app.buttons.matching(NSPredicate(format: "identifier == 'discover.edit'")).firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 20), "发现 has no edit button")
 
+        attach("board-before-arranging")
+        let arrangeStart = ProcessInfo.processInfo.systemUptime
         edit.tap()
         // The button's own label is the cheapest proof that arranging started. A
         // drag sent while the board is still animating its controls lands on a
@@ -2347,22 +2394,42 @@ final class NekularityUITests: XCTestCase {
         let arrangeBy = Date().addingTimeInterval(10)
         while edit.label != "完成" && Date() < arrangeBy { usleep(200_000) }
         XCTAssertEqual(edit.label, "完成", "编辑 did not put the board into arranging")
+        print("NK_BOARD_ARRANGE_ELAPSED_SECONDS=\(ProcessInfo.processInfo.systemUptime - arrangeStart)")
         let before = order()
+        print("NK_BOARD_INITIAL=\(before.joined(separator: ","))")
         XCTAssertGreaterThanOrEqual(before.count, 3, "the board shows fewer than three cards")
         let first = before[0], second = before[1], third = before[2]
         attach("board-before-drag")
-        XCTAssertTrue(handle(second).waitForExistence(timeout: 10),
-                      "arranging shows no handle for \(second)")
+        let source = handle(second), destination = dropTarget(first)
+        XCTAssertTrue(hittable(source), "drag handle for \(second) is unreachable")
+        XCTAssertTrue(hittable(destination), "drop target for \(first) is unreachable")
 
+        func logGeometry(_ phase: String) {
+            let viewport = app.scrollViews.firstMatch
+            print("NK_BOARD_\(phase)_VIEWPORT=\(viewport.exists ? String(describing: viewport.frame) : "absent")")
+            // The third card gives a reference point for viewport movement during the drag.
+            for (role, element) in [("SOURCE", source), ("DESTINATION", destination),
+                                    ("THIRD_CARD", dropTarget(third))] {
+                let frame = element.exists ? String(describing: element.frame) : "absent"
+                print("NK_BOARD_\(phase)_\(role)_FRAME=\(frame)")
+            }
+        }
+        logGeometry("BEFORE_DRAG")
         // Slow, with a pause before release: SwiftUI's drop target only sees a
         // drag that hovers over it, and the default synthetic drag crosses the
         // card in a few milliseconds, which the runner reported as "the drag
         // changed nothing" while a person's drag reorders the board.
-        handle(second).press(forDuration: 1.0, thenDragTo: card(first),
-                             withVelocity: .slow, thenHoldForDuration: 0.6)
-        XCTAssertTrue(waitForRelative(second, before: first, set: before),
-                      "dragging \(second) before \(first) produced \(order()), expected it before \(first)")
+        source.press(forDuration: 1.0, thenDragTo: destination,
+                     withVelocity: .slow, thenHoldForDuration: 0.6)
         attach("board-after-drag")
+        logGeometry("AFTER_DRAG")
+        let afterDrag = waitForRelative(second, before: first, set: before)
+        print("NK_BOARD_AFTER_DRAG=\(afterDrag.order.joined(separator: ","))")
+        let previousFailureMode = continueAfterFailure
+        continueAfterFailure = true
+        XCTAssertTrue(afterDrag.matches,
+                      "dragging \(second) before \(first) produced \(afterDrag.order), expected it before \(first)")
+        continueAfterFailure = previousFailureMode
 
         edit.tap()
         app.terminate()
@@ -2370,9 +2437,11 @@ final class NekularityUITests: XCTestCase {
         tab(app, "发现")
         XCTAssertTrue(edit.waitForExistence(timeout: 20))
         edit.tap()
-        XCTAssertTrue(waitForRelative(second, before: first, set: before, timeout: 30),
-                      "after relaunch the board is \(order()), expected \(second) before \(first)")
+        let afterRelaunch = waitForRelative(second, before: first, set: before, timeout: 30)
+        print("NK_BOARD_AFTER_RELAUNCH=\(afterRelaunch.order.joined(separator: ","))")
         attach("board-after-relaunch")
+        XCTAssertTrue(afterRelaunch.matches,
+                      "after relaunch the board is \(afterRelaunch.order), expected \(second) before \(first)")
 
         // Put the starting arrangement back. Reordering the same two cards is the
         // inverse of the drag above and keeps the next case's layout unchanged.
@@ -2389,10 +2458,10 @@ final class NekularityUITests: XCTestCase {
             // column is not a reordering gesture, and the restore then simply does not
             // happen. That is reported, not asserted, so a correct forward drag and
             // relaunch are not turned into a failure by the cleanup.
-            if hittable(card(third)) {
-                handle(second).press(forDuration: 1.0, thenDragTo: card(third),
+            if hittable(dropTarget(third)) {
+                handle(second).press(forDuration: 1.0, thenDragTo: dropTarget(third),
                                      withVelocity: .slow, thenHoldForDuration: 0.6)
-                if !waitForRelative(first, before: second, set: before) {
+                if !waitForRelative(first, before: second, set: before).matches {
                     print("NK_DRAG_RESTORE_NO_EFFECT: board is \(order()); left as the forward drag made it")
                 }
             } else {
