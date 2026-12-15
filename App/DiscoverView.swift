@@ -90,28 +90,26 @@ struct DiscoverView: View {
                         ForEach(layout.visible.filter(showsBoardBlock)) { block in
                             card(block)
                                 .blockSpan(block.span)
+                                .overlay(alignment: .topLeading) { editHandle(block) }
+                                .contentShape(.interaction, Rectangle())
                                 .dropDestination(for: String.self) { items, _ in
-                                    guard let id = items.first else { return false }
+                                    guard editing, let id = items.first else { return false }
                                     layout.moveBlock(id, before: block.id)
                                     return true
                                 }
-                                .overlay(alignment: .topLeading) {
-                                    // The handle owns both gestures. `.draggable` claims the
-                                    // long press on the card and keeps it from the board, so
-                                    // a long press that only enters arranging lives here,
-                                    // where a press that becomes a drag is still a drag.
-                                    editHandle(block)
-                                }
                         }
-                    }
-                    // A drop below the last card means "at the end".
-                    .dropDestination(for: String.self) { items, _ in
-                        guard let id = items.first else { return false }
-                        layout.moveBlockToEnd(id)
-                        return true
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
+                    if editing {
+                        // Keep the end target outside the cards so it cannot claim a card drop.
+                        Color.clear.frame(height: 44).contentShape(Rectangle())
+                            .dropDestination(for: String.self) { items, _ in
+                                guard let id = items.first else { return false }
+                                layout.moveBlockToEnd(id)
+                                return true
+                            }
+                    }
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
@@ -315,11 +313,7 @@ struct DiscoverView: View {
             .contentShape(Rectangle())
             .accessibilityLabel("拖动排序")
             .accessibilityIdentifier("board.handle.\(block.id)")
-            .highPriorityGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in
-                guard !editing else { return }
-                editPulse += 1
-                withAnimation(reduceMotion ? nil : .snappy) { editing = true }
-            })
+
         if editing {
             let visible = layout.visible
             let index = visible.firstIndex { $0.id == block.id }
@@ -339,6 +333,10 @@ struct DiscoverView: View {
                 .sensoryFeedback(.impact(weight: .medium), trigger: editPulse)
         } else {
             handle
+                .highPriorityGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in
+                    editPulse += 1
+                    withAnimation(reduceMotion ? nil : .snappy) { editing = true }
+                })
                 .accessibilityAction { editing = true }
                 .sensoryFeedback(.impact(weight: .medium), trigger: editPulse)
         }
