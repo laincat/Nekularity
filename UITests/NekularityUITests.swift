@@ -1207,14 +1207,25 @@ final class NekularityUITests: XCTestCase {
         let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "播放"), object: transport)
         XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 10), .completed)
         let length = try XCTUnwrap(seconds(duration.label))
-        seek.adjust(toNormalizedSliderPosition: 0.7)
+        let start = try XCTUnwrap(seconds(duration.value as? String ?? ""))
+        guard length > 0 else { throw BehaviorFailure("Video duration must be positive") }
+        // The slider's accessibility increments are ten seconds. Drag the thumb
+        // directly to 70% and check playback against the independent engine clock.
+        let goal = 0.7
+        let thumb = seek.coordinate(withNormalizedOffset: CGVector(dx: CGFloat(start) / CGFloat(length), dy: 0.5))
+        let target = seek.coordinate(withNormalizedOffset: CGVector(dx: CGFloat(goal), dy: 0.5))
+        thumb.press(forDuration: 0.2, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.2)
+        let expected = Double(length) * goal
         let seekDeadline = Date().addingTimeInterval(10)
         while Date() < seekDeadline {
             if let actual = seconds(duration.value as? String ?? ""),
-               abs(Double(actual) - Double(length) * 0.7) <= 2 { return }
+               abs(Double(actual) - expected) <= 2 {
+                print("NK_VIDEO_SEEK start=\(start) target=\(expected) actual=\(actual)")
+                return
+            }
             Thread.sleep(forTimeInterval: 0.2)
         }
-        XCTFail("player clock did not reach the scrubbed position: \(String(describing: duration.value))")
+        XCTFail("Scrub from \(start)s to \(expected)s left the player clock at \(String(describing: duration.value))")
     }
 
     /// Opens one of the loopback probe videos and its only episode.
