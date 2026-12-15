@@ -18,9 +18,8 @@ final class AiringReminders {
     private let center = UNUserNotificationCenter.current()
 
     func refreshStatus() async {
-        let settings = await center.notificationSettings()
-        authorised = settings.authorizationStatus == .authorized
-            || settings.authorizationStatus == .provisional
+        let status = await center.notificationSettings().authorizationStatus
+        authorised = status == .authorized || status == .provisional
         pending = await center.pendingNotificationRequests()
             .filter { $0.identifier.hasPrefix("airing:") }.count
     }
