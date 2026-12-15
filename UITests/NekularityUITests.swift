@@ -1030,7 +1030,8 @@ final class NekularityUITests: XCTestCase {
         try requireBehavior(.browse)
         let app = launch()
         try openBrowse(app)
-        try chooseSource(app, "Callback Probe")
+        let current = app.navigationBars.buttons.matching(NSPredicate(format: "label BEGINSWITH '漫画源' AND label CONTAINS 'Callback Probe'")).firstMatch
+        if !current.waitForExistence(timeout: 5) { try chooseSource(app, "Callback Probe") }
 
         let shelf = app.buttons["Probe Shelf"].firstMatch
         guard shelf.waitForExistence(timeout: 30) else {
@@ -1046,9 +1047,23 @@ final class NekularityUITests: XCTestCase {
 
         // The first section's comic: a chip row over an empty list is a section
         // that did not load.
-        let comic = app.staticTexts["Probe Comic"].firstMatch
-        let comicShown = comic.waitForExistence(timeout: 30)
-            || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch.exists
+        func waitForComic(_ title: String) -> Bool {
+            let text = app.staticTexts[title].firstMatch
+            let link = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+            let deadline = Date().addingTimeInterval(30)
+            repeat {
+                if text.exists || link.exists { return true }
+                Thread.sleep(forTimeInterval: 0.2)
+            } while Date() < deadline
+            return false
+        }
+        let comicShown = waitForComic("Probe Comic")
+        if !comicShown {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "browse-first-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
         XCTAssertTrue(comicShown, "the first section loaded no comic")
 
         // Switching sections has to change the list, not only the selection.
@@ -1058,9 +1073,7 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(scrollToHittable(app, second, horizontal: true),
                       "the second section chip never became tappable")
         second.tap()
-        let other = app.staticTexts["Probe Other"].firstMatch
-        let otherShown = other.waitForExistence(timeout: 30)
-            || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Probe Other'")).firstMatch.exists
+        let otherShown = waitForComic("Probe Other")
         if !otherShown {
             let tree = XCTAttachment(string: app.debugDescription)
             tree.name = "browse-second-tree"
