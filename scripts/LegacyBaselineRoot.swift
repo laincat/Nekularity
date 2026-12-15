@@ -27,7 +27,7 @@ struct LegacyBaselineRoot: View {
             if let problem { Text(problem).accessibilityIdentifier("legacy.fixture.failure") }
             else if ready {
                 destination.environment(shelf).environment(novels)
-                    .environment(screen == "local" || screen == "local.reader" ? localStore : env.profile.local)
+                    .environment(screen == "local" || screen == "local.reader" ? localStore : env.local)
             }
             else { ProgressView() }
         }
@@ -37,10 +37,10 @@ struct LegacyBaselineRoot: View {
         }
     }
 
-    private var accounts: MagpieAccounts { env.sources.magpie }
+    private var accounts: MagpieAccounts { env.magpie }
     private var root: RootView { RootView(magpie: accounts) }
     private var comic: ComicRoute { ComicRoute(source: sourceKey, comic: Comic(id: "1", title: "Probe Comic")) }
-    private var source: PluginRecord? { env.sources.library.comicSources.first { $0.key == sourceKey && $0.enabled } }
+    private var source: PluginRecord? { env.library.comicSources.first { $0.key == sourceKey && $0.enabled } }
 
     @ViewBuilder private var destination: some View {
         switch screen {
