@@ -1,0 +1,94 @@
+name: Local Xcode CAS pilot
+
+# Only dispatch trusted revisions. Labels route jobs but do not isolate a public
+# repository's runner from other workflows. Restrict runner access separately.
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: nekularity-local-cas
+
+jobs:
+  measure:
+    if: github.repository == 'laincat/Nekularity' && github.actor == github.repository_owner
+    runs-on: [self-hosted, macOS, nekularity-cas]
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      CORE_MAC_VERIFY_ARGS: --build-only
+      CORE_REV: fbf29ee30f11477e13b7092fb055aac7c0731f54
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: pilot/Nekularity
+          persist-credentials: false
+
+      - name: Build for testing and measure local reuse
+        working-directory: pilot/Nekularity
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export PATH="$HOME/.local/bin:$HOME/.local/lib/go1.27.3/bin:$PATH"
+          export NK_CAS_PATH="$HOME/Library/Caches/Nekularity/ci-cas"
+          export NK_DERIVED_DATA="$RUNNER_TEMP/cas-derived-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          export NK_SCHEME=Nekularity NK_CONFIGURATION=Debug
+          logs="$RUNNER_TEMP/cas-logs"
+          mkdir -p "$logs" "$NK_CAS_PATH"
+          mkdir "$NK_DERIVED_DATA"
+          test "$(basename "$(pwd -P)")" = Nekularity
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export XCODE_XCCONFIG_FILE="$RUNNER_TEMP/cas.xcconfig"
+          echo 'COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES' > "$XCODE_XCCONFIG_FILE"
+          measure() {
+            local phase=$1
+            shift
+            { time -p "$@" 2>&1 | tee "$logs/$phase.log"; } 2>> "$logs/$phase.time"
+            printf '%s ' "$phase" >> "$logs/metrics.txt"
+            grep '^real ' "$logs/$phase.time" >> "$logs/metrics.txt"
+          }
+          {
+            echo "revision $GITHUB_SHA, local CAS only (no cache transfer)"
+            xcodebuild -version
+            go version
+            xcodegen version
+            du -sk "$NK_CAS_PATH"
+          } | tee "$logs/metrics.txt"
+          measure fetch git clone --quiet https://github.com/laincat/VeneraCat-Core.git build/core
+          git -C build/core checkout --quiet --detach "$CORE_REV"
+          measure core sh scripts/fetch-core.sh build/core
+          measure generate xcodegen generate
+          measure resolve xcodebuild -resolvePackageDependencies -project Nekularity.xcodeproj \
+            -scheme "$NK_SCHEME" -derivedDataPath "$NK_DERIVED_DATA"
+          cp Nekularity.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved "$logs/"
+          shasum -a 256 "$logs/Package.resolved" >> "$logs/metrics.txt"
+          measure app scripts/xcode-cas-build.sh
+          grep -E 'hits / [0-9]+ cacheable tasks|^AllCounters' "$logs/app.log" >> "$logs/metrics.txt"
+          awk -F "'" '/Replay cache (hit|miss) .*in target/ {print $2, $4, ($0 ~ /Replay cache hit/ ? "hit" : "miss")}' \
+            "$logs/app.log" | sort | uniq -c >> "$logs/metrics.txt"
+
+      - name: Remove this checkout and DerivedData, retain CAS
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          logs="$RUNNER_TEMP/cas-logs"
+          mkdir -p "$logs"
+          {
+            for path in "$RUNNER_TEMP/cas-derived-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$GITHUB_WORKSPACE/pilot/Nekularity"; do
+              if [[ -d "$path" ]]; then
+                du -sk "$path"
+                time -p rm -rf -- "$path"
+              fi
+            done
+            du -sk "$HOME/Library/Caches/Nekularity/ci-cas"
+          } >> "$logs/metrics.txt" 2>&1
+          { echo '```'; cat "$logs/metrics.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: cas-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cas-logs
+          retention-days: 7
+          if-no-files-found: error

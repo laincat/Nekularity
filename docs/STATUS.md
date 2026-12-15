@@ -10,9 +10,9 @@
 
 | 项 | 现行状态 | 证据 / 备注 |
 |---|---|---|
-| 最近公开产物 | `v0.5.0` / build `35`（`b7a15d2`，内置 Core `c7da6f2`） | 发布 CI `47841814075`；IPA 36,738,312 字节，SHA-256 `a08c3dae9fa3b8f3050fef43908375651851129759af7118515ea57ecd21bea5`；AltStore 稳定轨道 `0.5.0`/35、nightly 仍 `0.5.0-beta.2`/35，三入口逐字节一致（`653190c`）；流程与回退见 [RELEASE.md](RELEASE.md) |
+| 最近公开产物 | [`v0.5.1`](https://github.com/laincat/Nekularity/releases/tag/v0.5.1) / 构建 36（`3a45c36`，Core `bdb3741`） | [发布 CI](https://github.com/laincat/Nekularity/actions/runs/48430601052) 编译界面测试但未执行；IPA 身份、摘要和分发证据见 [RELEASE.md](RELEASE.md)。 |
 | 最近完整 Apple CI 回归 | `9b64e1a`（ATS 默认 HTTPS + `CleartextPolicy`） | CI `42743715195` **success**：Kit **509 tests / 87 suites**，模拟器界面 **34 PASS / 0 FAIL / 0 SKIP**，Magpie 回环夹具通过 |
-| 依赖与 Core 策略 | `e353650` 起移除 Core pin，默认跟上游 `main`；播放引擎跟 `AetherEngine` 上游 `main`（FFmpegBuild 4.0.0） | 公开 IPA 现为 `0.5.0/35`，后续改动需新版本发布才会进入公开包 |
+| 依赖与 Core 策略 | `e353650` 起移除 Core pin，默认跟上游 `main`；播放引擎跟 `AetherEngine` 上游 `main`（FFmpegBuild 4.0.0） | 公开 IPA 为 `0.5.1`/36，不包含之后的 `main` 改动 |
 | 许可证 | LGPL-3.0-or-later 附 App Store / DRM 例外 | 见根目录 [LICENSE](../LICENSE) 与 [COPYING](../COPYING) |
 
 ## 已证实能力地图

@@ -25,6 +25,19 @@ open Nekularity.xcodeproj
 
 The build uses Core's upstream `main` by default. A local Core checkout also works with `scripts/fetch-core.sh '../VeneraCat Core'`.
 
+### Sharing the compiler cache across worktrees (Xcode 27+)
+
+Use paths such as `A/Nekularity` and `B/Nekularity`. SwiftPM derives `-package-name` from the physical directory name. Different names invalidate Kit and app cache entries. Prepare the same Core version and run `xcodegen generate` in each tree. Resolve dependencies in the first tree and copy `Nekularity.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` to the same location in the others.
+
+```sh
+xcodebuild -resolvePackageDependencies -project Nekularity.xcodeproj -scheme Nekularity
+scripts/xcode-cas-build.sh
+NK_SCHEME=NekularityU NK_CONFIGURATION=Debug scripts/xcode-cas-build.sh
+du -sh ~/Library/Caches/Nekularity/{CAS,DerivedData}
+```
+
+The script defaults to a Debug build of Nekularity and its UI test bundle for iOS Simulator. It disables indexing and signing and skips test execution. Release is also supported. `NK_CAS_PATH` and `NK_DERIVED_DATA` accept absolute paths. The defaults share the CAS above and isolate DerivedData by worktree path. Reuse the cache only for code you trust and keep read and write access private to your account. After stopping all builds using it, delete `~/Library/Caches/Nekularity/CAS` to reclaim space. The next compilation recreates it.
+
 ## macOS build scope
 
 This repository has no macOS application target: `project.yml` generates the iOS app, the widget extension and iOS UI tests only. `Package.swift` declares NekularityKit for macOS as well, so its unit tests can run directly on the Mac that builds the app. `.github/workflows/kit-macos.yml` therefore builds Core’s macOS slice from source on `macos-26`, then runs `swift build` and `swift test --no-parallel`.
