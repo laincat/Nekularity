@@ -24,6 +24,9 @@ struct DiscoverView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editing = false
+    @State private var cardFrames: [String: CGRect] = [:]
+    @State private var endFrame = CGRect.zero
+    @GestureState private var draggedHandle: (id: String, offset: CGSize)? = nil
     /// Which card the size dialog is for, and whether it is up.
     @State private var sizeTarget: HomeBlock?
     @State private var sizing = false
@@ -91,27 +94,26 @@ struct DiscoverView: View {
                             card(block)
                                 .blockSpan(block.span)
                                 .overlay(alignment: .topLeading) { editHandle(block) }
-                                .contentShape(.interaction, Rectangle())
-                                .dropDestination(for: String.self) { items, _ in
-                                    guard editing, let id = items.first else { return false }
-                                    layout.moveBlock(id, before: block.id)
-                                    return true
+                                .onGeometryChange(for: CGRect?.self) { [editing] proxy in
+                                    editing ? proxy.frame(in: .named("home.board")) : nil
+                                } action: { frame in
+                                    cardFrames[block.id] = frame
                                 }
+                                .onDisappear { cardFrames.removeValue(forKey: block.id) }
+                                .zIndex(draggedHandle?.id == block.id ? 1 : 0)
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     if editing {
-                        // Keep the end target outside the cards so it cannot claim a card drop.
-                        Color.clear.frame(height: 44).contentShape(Rectangle())
-                            .dropDestination(for: String.self) { items, _ in
-                                guard let id = items.first else { return false }
-                                layout.moveBlockToEnd(id)
-                                return true
-                            }
+                        Color.clear.frame(height: 44)
+                            .onGeometryChange(for: CGRect.self) {
+                                $0.frame(in: .named("home.board"))
+                            } action: { endFrame = $0 }
                     }
                 }
             }
+            .coordinateSpace(name: "home.board")
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             .navigationTitle("发现")
             .overlay {
@@ -294,13 +296,7 @@ struct DiscoverView: View {
         .jiggling(editing)
     }
 
-    /// The board's entry into arranging: a long press here, visible before it is
-    /// used, and carrying the drag once the board is arranging.
-    ///
-    /// The drag is attached only while arranging. `.draggable` starts on a long
-    /// press of its own, so attaching it to the same handle before arranging took
-    /// the press that was meant to switch modes — the handle existed and pressing
-    /// it did nothing.
+    /// Only the handle claims drags. The rest of each card still scrolls the board.
     @ViewBuilder
     private func editHandle(_ block: HomeBlock) -> some View {
         let handle = Image(systemName: "line.3.horizontal")
@@ -329,7 +325,21 @@ struct DiscoverView: View {
                         }
                     }
                 }
-                .draggable(block.id)
+                .offset(draggedHandle?.id == block.id ? (draggedHandle?.offset ?? .zero) : .zero)
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named("home.board"))
+                        .updating($draggedHandle) { value, state, _ in
+                            state = (block.id, value.translation)
+                        }
+                        .onEnded { value in
+                            guard editing else { return }
+                            if let target = visible.first(where: { cardFrames[$0.id]?.contains(value.location) == true }) {
+                                layout.moveBlock(block.id, before: target.id)
+                            } else if endFrame.contains(value.location) {
+                                layout.moveBlockToEnd(block.id)
+                            }
+                        }
+                )
                 .sensoryFeedback(.impact(weight: .medium), trigger: editPulse)
         } else {
             handle

@@ -46,11 +46,6 @@ sh scripts/seed-simulator.sh UITests/Fixtures/seed/plugins.json "$bundle" "$NK_U
 
 if [[ "$variant" == legacy-baseline ]]; then
     xcrun simctl status_bar "$NK_UI_DEVICE" override --time '9:41' --batteryState discharging --batteryLevel 100
-    # Give the cold simulator its first app launch before XCTest requests its
-    # background assertion. The capture case then launches with its own route.
-    xcrun simctl launch "$NK_UI_DEVICE" "$bundle"
-    sleep 5
-    xcrun simctl terminate "$NK_UI_DEVICE" "$bundle"
 else
     python3 UITests/Fixtures/standard-ai/serve.py --port 18796 --log "$output/ai.jsonl" >"$output/ai-server.log" 2>&1 &
     ai_pid=$!
@@ -63,6 +58,12 @@ else
     NK_SERVE_ONLY=1 NK_PID_FILE="$output/theme.pid" \
         sh scripts/theme-fixture.sh "$NK_UI_DEVICE" | tee "$output/theme-fixture.log"
 fi
+
+# Each suite reinstalls the app. Warm that install before XCTest requests its
+# background assertion, including the shared suite after screenshot capture.
+xcrun simctl launch "$NK_UI_DEVICE" "$bundle"
+sleep 5
+xcrun simctl terminate "$NK_UI_DEVICE" "$bundle"
 
 # Only a runner launch failure is retried. An assertion failure is immediately red.
 for attempt in 1 2 3; do
