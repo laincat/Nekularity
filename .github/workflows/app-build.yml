@@ -13,6 +13,8 @@ on:
       - 'scripts/run-migration-ui.sh'
       - 'scripts/compare-board-drag.sh'
       - 'scripts/export-legacy-screenshots.py'
+      - 'scripts/legacy-capture-project.py'
+      - 'scripts/LegacyBaselineRoot.swift'
       - 'scripts/check-seed.sh'
       - 'scripts/seed-simulator.sh'
       - 'scripts/theme-fixture.sh'
@@ -123,7 +125,17 @@ jobs:
         id: capture
         if: matrix.scheme == 'Nekularity' && !inputs.drag_base
         timeout-minutes: 50
-        run: bash scripts/run-migration-ui.sh "$NK_UI_SCHEME" "$NK_UI_BUNDLE" legacy-baseline
+        run: |
+          set -euo pipefail
+          python3 scripts/legacy-capture-project.py
+          cp build/capture/project.yml capture.yml
+          trap 'rm -f capture.yml; xcodegen generate' EXIT
+          xcodegen generate --spec capture.yml
+          export NK_UI_DERIVED="$RUNNER_TEMP/capture-derived"
+          xcodebuild -project Nekularity.xcodeproj -scheme "$NK_UI_SCHEME" \
+            -destination 'generic/platform=iOS Simulator' -jobs 2 -quiet \
+            -derivedDataPath "$NK_UI_DERIVED" COMPILER_INDEX_STORE_ENABLE=NO build-for-testing
+          bash scripts/run-migration-ui.sh "$NK_UI_SCHEME" "$NK_UI_BUNDLE" legacy-baseline
 
       - name: Verify and name the screenshots
         id: screenshots
