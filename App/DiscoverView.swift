@@ -24,6 +24,9 @@ struct DiscoverView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editing = false
+    @State private var cardFrames: [String: CGRect] = [:]
+    @State private var endFrame = CGRect.zero
+    @GestureState private var draggedHandle: (id: String, offset: CGSize)? = nil
     /// Which card the size dialog is for, and whether it is up.
     @State private var sizeTarget: HomeBlock?
     @State private var sizing = false
@@ -90,30 +93,27 @@ struct DiscoverView: View {
                         ForEach(layout.visible.filter(showsBoardBlock)) { block in
                             card(block)
                                 .blockSpan(block.span)
-                                .dropDestination(for: String.self) { items, _ in
-                                    guard let id = items.first else { return false }
-                                    layout.moveBlock(id, before: block.id)
-                                    return true
+                                .overlay(alignment: .topLeading) { editHandle(block) }
+                                .onGeometryChange(for: CGRect?.self) { [editing] proxy in
+                                    editing ? proxy.frame(in: .named("home.board")) : nil
+                                } action: { frame in
+                                    cardFrames[block.id] = frame
                                 }
-                                .overlay(alignment: .topLeading) {
-                                    // The handle owns both gestures. `.draggable` claims the
-                                    // long press on the card and keeps it from the board, so
-                                    // a long press that only enters arranging lives here,
-                                    // where a press that becomes a drag is still a drag.
-                                    editHandle(block)
-                                }
+                                .onDisappear { cardFrames.removeValue(forKey: block.id) }
+                                .zIndex(draggedHandle?.id == block.id ? 1 : 0)
                         }
-                    }
-                    // A drop below the last card means "at the end".
-                    .dropDestination(for: String.self) { items, _ in
-                        guard let id = items.first else { return false }
-                        layout.moveBlockToEnd(id)
-                        return true
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
+                    if editing {
+                        Color.clear.frame(height: 44)
+                            .onGeometryChange(for: CGRect.self) {
+                                $0.frame(in: .named("home.board"))
+                            } action: { endFrame = $0 }
+                    }
                 }
             }
+            .coordinateSpace(name: "home.board")
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             .navigationTitle("发现")
             .overlay {
@@ -296,13 +296,7 @@ struct DiscoverView: View {
         .jiggling(editing)
     }
 
-    /// The board's entry into arranging: a long press here, visible before it is
-    /// used, and carrying the drag once the board is arranging.
-    ///
-    /// The drag is attached only while arranging. `.draggable` starts on a long
-    /// press of its own, so attaching it to the same handle before arranging took
-    /// the press that was meant to switch modes — the handle existed and pressing
-    /// it did nothing.
+    /// Only the handle claims drags. The rest of each card still scrolls the board.
     @ViewBuilder
     private func editHandle(_ block: HomeBlock) -> some View {
         let handle = Image(systemName: "line.3.horizontal")
@@ -315,11 +309,7 @@ struct DiscoverView: View {
             .contentShape(Rectangle())
             .accessibilityLabel("拖动排序")
             .accessibilityIdentifier("board.handle.\(block.id)")
-            .highPriorityGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in
-                guard !editing else { return }
-                editPulse += 1
-                withAnimation(reduceMotion ? nil : .snappy) { editing = true }
-            })
+
         if editing {
             let visible = layout.visible
             let index = visible.firstIndex { $0.id == block.id }
@@ -335,10 +325,28 @@ struct DiscoverView: View {
                         }
                     }
                 }
-                .draggable(block.id)
+                .offset(draggedHandle?.id == block.id ? (draggedHandle?.offset ?? .zero) : .zero)
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named("home.board"))
+                        .updating($draggedHandle) { value, state, _ in
+                            state = (block.id, value.translation)
+                        }
+                        .onEnded { value in
+                            guard editing else { return }
+                            if let target = visible.first(where: { cardFrames[$0.id]?.contains(value.location) == true }) {
+                                layout.moveBlock(block.id, before: target.id)
+                            } else if endFrame.contains(value.location) {
+                                layout.moveBlockToEnd(block.id)
+                            }
+                        }
+                )
                 .sensoryFeedback(.impact(weight: .medium), trigger: editPulse)
         } else {
             handle
+                .highPriorityGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in
+                    editPulse += 1
+                    withAnimation(reduceMotion ? nil : .snappy) { editing = true }
+                })
                 .accessibilityAction { editing = true }
                 .sensoryFeedback(.impact(weight: .medium), trigger: editPulse)
         }
