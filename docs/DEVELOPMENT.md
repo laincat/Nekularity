@@ -25,6 +25,19 @@ open Nekularity.xcodeproj
 
 默认构建 Core 的上游 `main`。也可以传入本地 Core 目录:`scripts/fetch-core.sh '../VeneraCat Core'`。
 
+### 多个工作树共享编译缓存（Xcode 27+）
+
+把工作树放在 `A/Nekularity`、`B/Nekularity` 这样的路径下。SwiftPM 用真实目录名生成 `-package-name`，名字不同会让 Kit 和 App 缓存失效。先在各树准备同一版本的 Core 并运行 `xcodegen generate`。在第一棵树解析依赖，将生成的 `Nekularity.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` 复制到其他树的相同位置。
+
+```sh
+xcodebuild -resolvePackageDependencies -project Nekularity.xcodeproj -scheme Nekularity
+scripts/xcode-cas-build.sh
+NK_SCHEME=NekularityU NK_CONFIGURATION=Debug scripts/xcode-cas-build.sh
+du -sh ~/Library/Caches/Nekularity/{CAS,DerivedData}
+```
+
+脚本默认以 Debug 编译 Nekularity 和对应的 UI 测试包，使用 iOS 模拟器目标，关闭索引和签名，不运行测试。可选 Release。`NK_CAS_PATH` 和 `NK_DERIVED_DATA` 接受绝对路径，默认共享上述 CAS，按工作树路径隔离 DerivedData。只在自己信任的代码之间复用 CAS，目录仅限本人读写。停止相关构建后可删除 `~/Library/Caches/Nekularity/CAS` 释放空间，下次编译会重建缓存。
+
 ## macOS 构建范围
 
 本仓库没有 macOS 应用目标:`project.yml` 只生成 iOS App、Widget 扩展和 iOS 界面测试。`Package.swift` 让 NekularityKit 同时声明 macOS,目的是让单测直接在构建 App 的 Mac 上运行。`.github/workflows/kit-macos.yml` 因此在 `macos-26` 上从源码构建 Core 的 macOS slice,执行 `swift build` 与 `swift test --no-parallel`。

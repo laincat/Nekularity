@@ -10,9 +10,9 @@ The novel screen can now install a `novel-js` source from its script URL when th
 
 | Item | Current state | Evidence / notes |
 |---|---|---|
-| Latest public artefact | `v0.5.0` / build `35` (`b7a15d2`, Core `c7da6f2`) | Release CI `47841814075`; IPA 36,738,312 bytes, SHA-256 `a08c3dae9fa3b8f3050fef43908375651851129759af7118515ea57ecd21bea5`; AltStore stable `0.5.0`/35 and nightly still `0.5.0-beta.2`/35, all three entries byte-identical (`653190c`); steps and rollback in [RELEASE.en.md](RELEASE.en.md) |
+| Latest public artefact | [`v0.5.1`](https://github.com/laincat/Nekularity/releases/tag/v0.5.1) / build 36 (`3a45c36`, Core `bdb3741`) | [Release CI](https://github.com/laincat/Nekularity/actions/runs/48430601052) compiled interface tests but did not run them; IPA identity, digest and catalogue evidence are in [RELEASE.en.md](RELEASE.en.md). |
 | Latest full Apple CI run | `9b64e1a` (default-HTTPS ATS + `CleartextPolicy`) | CI `42743715195` **success**: Kit **509 tests / 87 suites**, simulator UI **34 PASS / 0 FAIL / 0 SKIP**, Magpie loopback fixture passed |
-| Dependencies and Core tracking | Core pin removed since `e353650` (tracks upstream `main`); player engine tracks `AetherEngine` upstream `main` (FFmpegBuild 4.0.0) | The public IPA is now `0.5.0/35`; subsequent changes reach public builds on the next release |
+| Dependencies and Core tracking | Core pin removed since `e353650` (tracks upstream `main`); player engine tracks `AetherEngine` upstream `main` (FFmpegBuild 4.0.0) | The public IPA is `0.5.1`/36; later `main` changes are not in it |
 | Licence | LGPL-3.0-or-later with App Store / DRM exception | See root [LICENSE](../LICENSE) and [COPYING](../COPYING) |
 
 ## Verified capability map
