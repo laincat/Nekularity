@@ -116,13 +116,16 @@ struct RootView: View {
                         case .mine: MineView()
                         case .settings: SettingsView(magpie: magpie)
                         }
-                    }.toolbar(wide ? .hidden : .automatic, for: .tabBar)
+                    }
                 }
             }
         }
         // Native tab chrome and page backgrounds draw beyond the safe-area frame.
         .tabViewStyle(.tabBarOnly)
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        // Resolve visibility at the owner of the native tab bar, not on each
+        // tab's root where an automatic policy can override a pushed reader.
+        .toolbar(wide || chrome.immersive ? .hidden : .automatic, for: .tabBar)
     }
 }
 

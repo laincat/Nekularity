@@ -225,7 +225,9 @@ final class ZZNovelTests: XCTestCase {
         let body = app.staticTexts["novel.paragraph.0"]
         XCTAssertTrue(body.waitForExistence(timeout: 30))
         XCTAssertEqual(body.label, "第二章正文:塔顶有风。")
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "novel reading did not hide root navigation")
         app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: true), "leaving the novel did not restore navigation")
         XCTAssertTrue(chapter.waitForExistence(timeout: 10))
 
         let discover = sectionControl(app, "发现")
@@ -239,6 +241,7 @@ final class ZZNovelTests: XCTestCase {
         row.tap()
         XCTAssertTrue(body.waitForExistence(timeout: 30))
         XCTAssertEqual(body.label, "第二章正文:塔顶有风。")
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "resumed novel reading did not hide root navigation")
 
         let previous = element("novel.previous")
         reveal(previous)

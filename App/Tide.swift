@@ -2,7 +2,11 @@ import SwiftUI
 import NekularityKit
 
 @MainActor @Observable final class TideChrome {
-    var immersive = false
+    private var owners = Set<UUID>()
+    var immersive: Bool { !owners.isEmpty }
+
+    func enter(_ owner: UUID) { owners.insert(owner) }
+    func leave(_ owner: UUID) { owners.remove(owner) }
 }
 
 extension EnvironmentValues {
@@ -46,10 +50,12 @@ struct TideMasthead<Art: View, Content: View>: View {
 
 private struct Immersive: ViewModifier {
     @Environment(TideChrome.self) private var chrome: TideChrome?
+    @State private var owner = UUID()
+
     func body(content: Content) -> some View {
         content.toolbar(.hidden, for: .tabBar)
-            .onAppear { chrome?.immersive = true }
-            .onDisappear { chrome?.immersive = false }
+            .onAppear { chrome?.enter(owner) }
+            .onDisappear { chrome?.leave(owner) }
     }
 }
 

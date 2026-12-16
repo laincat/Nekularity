@@ -1,5 +1,19 @@
 import XCTest
 
+/// Poll the rendered chrome, including its hide/show transition. A hidden rail
+/// may leave the tree entirely while a native tab bar remains non-hittable.
+func waitForSectionChrome(_ app: XCUIApplication, _ title: String, visible: Bool,
+                          timeout: TimeInterval = 12) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    repeat {
+        let control = sectionControl(app, title)
+        if visible, control.exists, control.isHittable { return true }
+        if !visible, !control.exists || !control.isHittable { return true }
+        Thread.sleep(forTimeInterval: 0.2)
+    } while Date() < deadline
+    return false
+}
+
 /// Library tiles below the shelf enter the accessibility tree only as the grid scrolls.
 /// Keep querying the action's identifier, even when the initial snapshot has no tile.
 func libraryAction(_ app: XCUIApplication, _ id: String, returningUp: Bool = false) throws -> XCUIElement {

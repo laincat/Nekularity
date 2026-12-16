@@ -810,7 +810,7 @@ final class NekularityUITests: XCTestCase {
         }
         XCTAssertFalse(empty, "the reader says the chapter has no pages")
         XCTAssertTrue(keep.isEnabled, "the decoded page could not be kept")
-        XCTAssertFalse(sectionButton(app, "发现").isHittable, "the root section bar is still covering the reader")
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "the root section bar is still covering the reader")
 
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "reader-page"
@@ -820,6 +820,14 @@ final class NekularityUITests: XCTestCase {
         // Going back to the detail page and forward again must not lose the pages.
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(chapter.waitForExistence(timeout: 20), "the detail page did not come back")
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: true), "returning from the reader did not restore the root tabs")
+        XCTAssertTrue(scrollToHittable(app, chapter))
+        chapter.tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 40), "reopening the chapter did not draw its page")
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "the reopened reader did not hide the root tabs")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(chapter.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: true), "the second return did not restore the root tabs")
     }
 
     /// A source that declares a category page gets one, with its parts, its
@@ -1203,6 +1211,8 @@ final class NekularityUITests: XCTestCase {
         let duration = element(app, "video.duration")
         XCTAssertTrue(duration.waitForExistence(timeout: 90),
                       "no duration: \(server.clipSummary())")
+        XCTAssertTrue(waitForSectionChrome(app, "资源库", visible: false), "the root navigation stayed exposed behind the player")
+        XCTAssertTrue(seekControlPresent(app), "seek, transport and options should be present with the player")
 
         // A duration exists as soon as decoding starts, even if the picture then
         // stalls on its first frame. The element's value is the engine's own
@@ -1249,11 +1259,20 @@ final class NekularityUITests: XCTestCase {
             if let actual = seconds(duration.value as? String ?? ""),
                abs(Double(actual) - expected) <= 2 {
                 print("NK_VIDEO_SEEK start=\(start) target=\(expected) actual=\(actual)")
+                player.tap()
+                XCTAssertTrue(player.waitForNonExistence(timeout: 15))
+                XCTAssertTrue(waitForSectionChrome(app, "资源库", visible: true), "closing the player did not restore navigation")
                 return
             }
             Thread.sleep(forTimeInterval: 0.2)
         }
         XCTFail("Scrub from \(start)s to \(expected)s left the player clock at \(String(describing: duration.value))")
+    }
+
+    private func seekControlPresent(_ app: XCUIApplication) -> Bool {
+        app.sliders["video.seek"].exists && app.buttons["video.playPause"].exists
+            && app.buttons["video.back15"].exists && app.buttons["video.forward15"].exists
+            && app.buttons["video.speed"].exists && app.buttons["video.danmaku"].exists
     }
 
     /// Opens one of the loopback probe videos and its only episode.
