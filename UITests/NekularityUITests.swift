@@ -1467,14 +1467,21 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(scrollToHittable(app, novel))
         novel.tap()
         let chapter = app.buttons["novel.chapter.ch2"].firstMatch
-        XCTAssertTrue(scrollToHittable(app, chapter))
-        chapter.tap()
         let font = app.staticTexts["novel.effectiveSize"]
-        XCTAssertTrue(font.waitForExistence(timeout: 20))
-        XCTAssertEqual(font.label, "\(points + (enlarged ? 4 : 0)) pt")
-        XCTAssertTrue(app.staticTexts["novel.paragraph.0"].label.contains("塔顶有风"))
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(chapter.waitForExistence(timeout: 15))
+        let paragraph = app.staticTexts["novel.paragraph.0"]
+        for _ in 0..<2 {
+            XCTAssertTrue(scrollToHittable(app, chapter))
+            chapter.tap()
+            XCTAssertTrue(font.waitForExistence(timeout: 20))
+            XCTAssertEqual(font.label, "\(points + (enlarged ? 4 : 0)) pt")
+            XCTAssertTrue(paragraph.waitForExistence(timeout: 15))
+            XCTAssertTrue(paragraph.label.contains("塔顶有风"))
+            XCTAssertTrue(waitForSectionChrome(app, "搜索", visible: false), "search reader left root navigation exposed")
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(chapter.waitForExistence(timeout: 15))
+            XCTAssertTrue(waitForSectionChrome(app, "搜索", visible: true), "search reader did not restore navigation")
+            XCTAssertTrue(sectionControl(app, "搜索").isSelected)
+        }
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(novel.waitForExistence(timeout: 15))
         XCTAssertEqual(app.textFields["search.field"].value as? String, "tide")
@@ -1484,12 +1491,62 @@ final class NekularityUITests: XCTestCase {
         app.terminate(); app.launch()
         tab(app, "我的")
         app.buttons["mine.timeline"].tap()
-        let row = app.buttons["rex.reading.novel.novel_probe.n1"]
-        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        let timeline = app.navigationBars["全部记录"].firstMatch
+        let row = app.buttons["rex.reading.novel.novel_probe.n1"].firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 15))
+        XCTAssertTrue(scrollToHittable(app, row))
         XCTAssertTrue(row.label.contains("第二章"))
+        XCTAssertTrue(sectionControl(app, "我的").isSelected)
+
+        func captureTimelineResume(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let historyTab = sectionControl(app, "我的")
+        let searchTab = sectionControl(app, "搜索")
         row.tap()
         XCTAssertTrue(font.waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["novel.paragraph.0"].label.contains("塔顶有风"))
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 15))
+        XCTAssertTrue(paragraph.label.contains("塔顶有风"))
+        XCTAssertTrue(waitForSectionChrome(app, "我的", visible: false), "timeline reader did not hide navigation")
+        captureTimelineResume("timeline-resume-01-open")
+        // Check continuously after the push settles, so a late navigation
+        // lifecycle callback cannot reveal tabs between the two screenshots.
+        let observationEnd = Date().addingTimeInterval(2)
+        repeat {
+            XCTAssertFalse(historyTab.exists && historyTab.isHittable, "History tab reappeared while reading")
+            XCTAssertFalse(searchTab.exists && searchTab.isHittable, "Search tab reappeared while reading")
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < observationEnd
+        XCTAssertTrue(paragraph.label.contains("塔顶有风"))
+        captureTimelineResume("timeline-resume-02-still-reading")
+
+        app.navigationBars["第二章 塔顶"].buttons.firstMatch.tap()
+        XCTAssertTrue(timeline.waitForExistence(timeout: 15), "reader back did not return to the timeline")
+        XCTAssertTrue(font.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(waitForSectionChrome(app, "我的", visible: true), "timeline reader did not restore navigation")
+        XCTAssertTrue(sectionControl(app, "我的").isSelected, "reader back changed the selected tab")
+        XCTAssertTrue(row.isHittable)
+        XCTAssertTrue(row.label.contains("第二章"))
+        captureTimelineResume("timeline-resume-03-back")
+
+        tab(app, "搜索")
+        XCTAssertTrue(app.textFields["search.field"].waitForExistence(timeout: 15))
+        XCTAssertTrue(sectionControl(app, "搜索").isSelected)
+        tab(app, "我的")
+        XCTAssertTrue(timeline.waitForExistence(timeout: 15), "switching tabs discarded the timeline")
+        XCTAssertTrue(sectionControl(app, "我的").isSelected)
+        XCTAssertTrue(row.isHittable)
+        row.tap()
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 15))
+        XCTAssertTrue(paragraph.label.contains("塔顶有风"))
+        XCTAssertTrue(waitForSectionChrome(app, "我的", visible: false), "switching tabs broke timeline immersion")
+        app.navigationBars["第二章 塔顶"].buttons.firstMatch.tap()
+        XCTAssertTrue(timeline.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitForSectionChrome(app, "我的", visible: true))
+        XCTAssertTrue(sectionControl(app, "我的").isSelected)
     }
 
     func testTideVideoJumpNextAndResume() throws {
