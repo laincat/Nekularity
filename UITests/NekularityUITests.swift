@@ -2162,8 +2162,9 @@ final class NekularityUITests: XCTestCase {
         // start can land on the horizontal chip row or the floating tab bar.
         let categories = app.staticTexts["按类别浏览"].firstMatch
         require(categories)
-        let searchScroll = app.scrollViews.matching(NSPredicate(format: "frame.width > 100 AND frame.height > 40")).allElementsBoundByIndex.first {
-            $0.exists && $0.frame.intersects(categories.frame)
+        let searchScroll = app.scrollViews.allElementsBoundByIndex.first {
+            $0.exists && $0.frame.width > 100 && $0.frame.height > 40
+                && $0.frame.intersects(categories.frame)
                 && abs($0.frame.midX - categories.frame.midX) < $0.frame.width * 0.45
         }
         let scrollFrame = searchScroll?.frame ?? .zero
