@@ -2,11 +2,6 @@ import Foundation
 import NekularityKit
 import SwiftUI
 
-private struct TideWindowMetrics: Equatable {
-    let size: CGSize
-    let safeTop: CGFloat
-}
-
 /// Keep one TabView alive across rotation and split-window resizing.
 struct RootView: View {
     /// Magpie accounts are a plain class, not an Observable one, so they are
@@ -16,7 +11,6 @@ struct RootView: View {
     @State private var section = Section.discover
 
     @State private var window = CGSize.zero
-    @State private var sceneSafeTop = 0.0
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
@@ -47,9 +41,14 @@ struct RootView: View {
     }
     private var wide: Bool { layout.hasRail }
     private var windowChromeClearance: CGFloat {
-        CGFloat(TideLayout.windowChromeClearance(
-            topSafeArea: sceneSafeTop,
-            hasWindowControls: TideWindowProbe.hasSystemWindowControls))
+        let screen = TideWindowProbe.screenSize
+        let nativeWindow = TideWindowProbe.windowSize
+        return CGFloat(TideLayout.windowChromeClearance(
+            topSafeArea: Double(TideWindowProbe.topSafeArea),
+            hasWindowControls: TideWindowProbe.hasSystemWindowControls,
+            isTablet: UIDevice.current.userInterfaceIdiom == .pad,
+            windowWidth: Double(nativeWindow.width), windowHeight: Double(nativeWindow.height),
+            screenWidth: Double(screen.width), screenHeight: Double(screen.height)))
     }
     private var nativeTabVisibility: Visibility {
         wide || chrome.immersive ? .hidden : .automatic
@@ -109,15 +108,11 @@ struct RootView: View {
             if wide && !chrome.immersive { rail }
             tabs
         }
-        .onGeometryChange(for: TideWindowMetrics.self) { proxy in
-            TideWindowMetrics(size: CGSize(width: proxy.size.width,
-                                           height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom),
-                              safeTop: proxy.safeAreaInsets.top)
-        } action: { metrics in
-            window = metrics.size
-            sceneSafeTop = Double(metrics.safeTop)
-        }
         .padding(.top, windowChromeClearance)
+        .onGeometryChange(for: CGSize.self) { proxy in
+            CGSize(width: proxy.size.width,
+                   height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
+        } action: { window = $0 }
         .background {
             if windowChromeClearance > 0 {
                 themes.active.pageSurface.ignoresSafeArea(edges: .top)
@@ -125,8 +120,7 @@ struct RootView: View {
         }
         .overlay(alignment: .topLeading) {
             if ProcessInfo.processInfo.environment["NK_TIDE_WINDOW_DIAGNOSTIC"] == "1" {
-                let controls = TideWindowProbe.hasSystemWindowControls
-                Text("controls=\(controls ? "true" : "false") safeTop=\(String(format: "%.1f", sceneSafeTop)) clearance=\(String(format: "%.1f", windowChromeClearance)) window=\(Int(window.width.rounded()))x\(Int(window.height.rounded())) \(TideWindowProbe.diagnostic)")
+                Text("compensated=\(windowChromeClearance > 0 ? "true" : "false") safeTop=\(String(format: "%.1f", TideWindowProbe.topSafeArea)) clearance=\(String(format: "%.1f", windowChromeClearance)) layoutWindow=\(Int(window.width.rounded()))x\(Int(window.height.rounded())) \(TideWindowProbe.diagnostic)")
                     .font(.caption2).foregroundStyle(.clear).frame(width: 1, height: 1)
                     .accessibilityIdentifier("tide.window.diagnostic")
             }

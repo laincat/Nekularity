@@ -34,12 +34,32 @@ import Testing
     }
 
     @Test func desktopWindowControlsReserveTopClearance() {
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 0, hasWindowControls: true) == 32)
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 24, hasWindowControls: true) == 8)
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 47, hasWindowControls: true) == 0)
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 24, hasWindowControls: false) == 0)
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 0, hasWindowControls: false) == 0)
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 59, hasWindowControls: false) == 0)
+        func inset(_ safe: Double, controls: Bool = false, tablet: Bool = true,
+                   _ width: Double, _ height: Double, _ screenWidth: Double = 1376, _ screenHeight: Double = 1032) -> Double {
+            TideLayout.windowChromeClearance(topSafeArea: safe, hasWindowControls: controls, isTablet: tablet,
+                                             windowWidth: width, windowHeight: height,
+                                             screenWidth: screenWidth, screenHeight: screenHeight)
+        }
+        // Observed M5 floating windows: real native bounds differ from screen and safeTop=10.
+        #expect(inset(10, 375, 600) == 22)
+        #expect(inset(10, 621, 531) == 22)
+        #expect(inset(24, 678, 1024) == 0) // reduced-size split window with normal status inset is untouched
+        #expect(inset(10, 375, 600, 0, 0) == 0)
+        #expect(inset(10, 0, 0) == 0)
+        // Full-screen portrait and landscape match the screen and keep their native safe area.
+        #expect(inset(32, 1376, 1032) == 0)
+        #expect(inset(32, 1032, 1376) == 0)
+        #expect(inset(10, 1376, 1032) == 0)
+        #expect(inset(10, 1032, 1376) == 0)
+        #expect(inset(32, 744, 1133, 744, 1133) == 0)
+        // Phone idioms and full-screen Duo matches never receive tablet window clearance.
+        #expect(inset(10, tablet: false, 382, 678, 466, 678) == 0)
+        #expect(inset(10, tablet: false, 375, 600) == 0)
+        #expect(inset(24, 375, 600) == 0)
+        #expect(inset(0, controls: true, 0, 0) == 32) // explicit Mac signal does not need scene geometry
+        #expect(inset(0, controls: true, 375, 600) == 32)
+        #expect(inset(24, controls: true, 1376, 1032) == 8)
+        #expect(inset(47, controls: true, 1376, 1032) == 0)
     }
 
     @Test func foldAndRotateAcrossSystemInsets() {

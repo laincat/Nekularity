@@ -1700,31 +1700,37 @@ final class NekularityUITests: XCTestCase {
         let search = app.buttons["discover.search"].firstMatch
         XCTAssertTrue(edit.exists && browse.exists && search.exists)
         XCTAssertTrue(edit.isHittable && browse.isHittable && search.isHittable)
-        if info.contains("controls=true") {
-            XCTAssertFalse(info.contains("clearance=0.0 "), "window controls reported without reserving clearance: \(info)")
-            // Traffic lights sit outside UIKit's top safe area in resizable
-            // iPadOS and Mac-hosted windows.
+        XCTAssertTrue(info.contains("isFullScreen=") && info.contains("windowingControlStyle="), "missing raw scene signals: \(info)")
+        let appFrame = app.frame
+        let screen = UIScreen.main.bounds.size
+        let sameScreen = (abs(appFrame.width - screen.width) <= 2 && abs(appFrame.height - screen.height) <= 2)
+            || (abs(appFrame.width - screen.height) <= 2 && abs(appFrame.height - screen.width) <= 2)
+        // The expected window state comes from the UI runner's independent
+        // window bounds, not from the app's diagnostic or compensation value.
+        let expectsWindowControls = ProcessInfo.processInfo.isiOSAppOnMac || !sameScreen
+        func localTop(_ control: XCUIElement) -> CGFloat { control.frame.minY - appFrame.minY }
+        if expectsWindowControls {
+            XCTAssertFalse(info.contains("clearance=0.0 "), "windowed frame received no top clearance: \(info)")
+            // Traffic lights sit outside UIKit's top safe area. XCUI reports
+            // global coordinates for a floating window whose origin is non-zero.
             for control in [brand, edit, browse, search] {
-                XCTAssertGreaterThanOrEqual(control.frame.minY, 32, "window controls overlap \(control.identifier)")
-                XCTAssertTrue(control.frame.intersects(app.frame))
+                XCTAssertGreaterThanOrEqual(localTop(control), 32, "window controls overlap \(control.identifier): localY=\(localTop(control)), frame=\(appFrame), \(info)")
+                XCTAssertTrue(control.frame.intersects(appFrame))
             }
             let homeShot = XCTAttachment(screenshot: app.screenshot())
-            homeShot.name = "desktop-window-controls-home"
+            homeShot.name = "window-controls-home"
             homeShot.lifetime = .keepAlways
             add(homeShot)
             tab(app, "资源库")
             let shelfTitle = app.staticTexts["tide.shelf.title"].firstMatch
             XCTAssertTrue(shelfTitle.waitForExistence(timeout: 15))
-            XCTAssertGreaterThanOrEqual(shelfTitle.frame.minY, 32, "window controls overlap the shelf title")
+            XCTAssertGreaterThanOrEqual(localTop(shelfTitle), 32, "window controls overlap the shelf title: localY=\(localTop(shelfTitle)), frame=\(appFrame), \(info)")
             let shelfShot = XCTAttachment(screenshot: app.screenshot())
-            shelfShot.name = "desktop-window-controls-shelf"
+            shelfShot.name = "window-controls-shelf"
             shelfShot.lifetime = .keepAlways
             add(shelfShot)
         } else {
-            XCTAssertTrue(info.contains("clearance=0.0 "), "unsupported extra clearance: \(info)")
-            if UIDevice.current.userInterfaceIdiom == .phone, !ProcessInfo.processInfo.isiOSAppOnMac {
-                XCTAssertFalse(info.contains("controls=true"), "phone layout must not reserve window controls")
-            }
+            XCTAssertTrue(info.contains("clearance=0.0 "), "unsupported extra clearance for full-screen window: \(info)")
         }
     }
 

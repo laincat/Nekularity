@@ -3,29 +3,53 @@ import SwiftUI
 import UIKit
 import NekularityKit
 
-/// A resizable iPadOS scene represents its traffic-light controls with a
-/// windowing-behaviors object. This is independent of the device idiom and of
-/// whether the app is hosted on a Mac; full-screen scenes have none.
+/// Scene facts used to distinguish iPad windows with traffic-light controls.
+/// iPadOS may report no windowing-behaviors for a floating window, so the
+/// window's reduced top safe area and screen bounds remain part of the check.
 @MainActor enum TideWindowProbe {
-    static var hasSystemWindowControls: Bool {
-        if ProcessInfo.processInfo.isiOSAppOnMac { return true }
+    private static var scene: UIWindowScene? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive }
-        let scene = scenes.first { scene in scene.windows.contains { $0.isKeyWindow } } ?? scenes.first
+        return scenes.first { scene in scene.windows.contains { $0.isKeyWindow } } ?? scenes.first
+    }
+
+    private static var window: UIWindow? {
+        scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first
+    }
+
+    static var hasSystemWindowControls: Bool {
+        if ProcessInfo.processInfo.isiOSAppOnMac { return true }
         return scene?.windowingBehaviors != nil
     }
 
+    static var isFullScreen: Bool { scene?.isFullScreen ?? true }
+
+    static var windowingControlStyleName: String {
+        guard let scene else { return "nil" }
+        let style: UIWindowScene.WindowingControlStyle? = scene.windowingControlStyle
+        guard let style else { return "nil" }
+        if style == .minimal { return "minimal" }
+        if style == .unified { return "unified" }
+        if style == .automatic { return "automatic" }
+        return String(describing: style)
+    }
+
+    static var screenSize: CGSize { scene?.screen.bounds.size ?? .zero }
+    /// Real UIKit window frame used only for chrome compensation. SwiftUI's
+    /// measured size remains the source of layout breakpoints and page geometry.
+    static var windowSize: CGSize { window?.frame.size ?? .zero }
+    /// Unlike a view's measured inset, the window retains this value when the
+    /// SwiftUI root adds clearance of its own.
+    static var topSafeArea: CGFloat { window?.safeAreaInsets.top ?? 0 }
+
     /// Explicitly requested by the simulator test runner, never shown to users.
     static var diagnostic: String {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .filter { $0.activationState == .foregroundActive }
-        let scene = scenes.first { scene in scene.windows.contains { $0.isKeyWindow } } ?? scenes.first
-        let window = scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first
         let screen = scene?.screen.bounds ?? .zero
         let frame = window?.frame ?? .zero
         let safeTop = window?.safeAreaInsets.top ?? 0
         let behaviors = scene?.windowingBehaviors != nil
-        return String(format: "behaviors=%@ screen=%.1fx%.1f windowFrame=%.1f,%.1f,%.1f,%.1f windowSafeTop=%.1f",
+        return String(format: "isFullScreen=%@ windowingControlStyle=%@ behaviors=%@ screen=%.1fx%.1f windowFrame=%.1f,%.1f,%.1f,%.1f windowSafeTop=%.1f",
+                      isFullScreen ? "true" : "false", windowingControlStyleName,
                       behaviors ? "non-nil" : "nil", screen.width, screen.height,
                       frame.minX, frame.minY, frame.width, frame.height, safeTop)
     }

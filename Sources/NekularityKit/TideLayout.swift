@@ -4,10 +4,27 @@ public struct TideLayout: Sendable, Equatable {
     public let height: Double
     public let accessible: Bool
 
-    /// Windowed scenes can have traffic-light controls outside the UIKit safe
-    /// area. Reserve titlebar clearance only when the scene reports those controls.
-    public static func windowChromeClearance(topSafeArea: Double, hasWindowControls: Bool) -> Double {
-        guard hasWindowControls else { return 0 }
+    /// Resizable iPad windows draw traffic-light controls outside an UIKit safe
+    /// area that shrinks to 10pt. Identify them with the real native window and
+    /// screen bounds plus that reduced top inset. Full-screen scenes have matching
+    /// bounds and a normal inset. Hosted Mac scenes explicitly report controls
+    /// even when their inset is zero and do not depend on window geometry.
+    public static func windowChromeClearance(topSafeArea: Double, hasWindowControls: Bool,
+                                             isTablet: Bool,
+                                             windowWidth: Double, windowHeight: Double,
+                                             screenWidth: Double, screenHeight: Double) -> Double {
+        // Hosted Mac windows explicitly report controls, so they still work if
+        // geometry is temporarily unavailable. Other scenes need real bounds.
+        if hasWindowControls { return max(0, 32 - max(0, topSafeArea)) }
+        guard windowWidth > 0, windowHeight > 0, screenWidth > 0, screenHeight > 0 else { return 0 }
+        let screen = max(screenWidth, screenHeight)
+        let other = min(screenWidth, screenHeight)
+        let windowLong = max(windowWidth, windowHeight)
+        let windowShort = min(windowWidth, windowHeight)
+        let matchesScreen = abs(windowLong - screen) <= 2 && abs(windowShort - other) <= 2
+        let smallerThanScreen = !matchesScreen
+        let floatingTabletWindow = isTablet && topSafeArea < 20 && smallerThanScreen
+        guard floatingTabletWindow else { return 0 }
         return max(0, 32 - max(0, topSafeArea))
     }
 
