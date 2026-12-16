@@ -1415,18 +1415,24 @@ final class NekularityUITests: XCTestCase {
         } else { XCTAssertFalse(split.exists) }
         if stats.label == "切换圆环" { stats.tap() }
         expectLabel(stats, "切换横条")
-        XCTAssertTrue((stats.value as? String)?.contains("阅读 3%") == true)
+        let singleBook = ProcessInfo.processInfo.environment["NK_VISUAL_SINGLE_BOOK"] == "1"
+        // 3/8 of the first of two chapters, averaged over eight works.
+        let readingValue = singleBook ? "阅读 38%" : "阅读 2%"
+        XCTAssertTrue((stats.value as? String)?.contains(readingValue) == true)
         capture("library", on: "资源库")
         capture(pad ? "ipad-shelf-expanded" : "iphone-shelf", on: "资源库")
         func checkColumns(_ count: Int) {
+            if singleBook {
+                XCTAssertFalse(app.buttons["tide.work.comic.visual_archive/2"].exists)
+                return
+            }
             let next = app.buttons["tide.work.comic.visual_archive/\(count)"]
             require(next)
             XCTAssertEqual(first.frame.minY, next.frame.minY, accuracy: 2)
-            if count < 7 {
-                let secondRow = app.buttons["tide.work.comic.visual_archive/\(count + 1)"]
-                require(secondRow)
-                XCTAssertGreaterThan(secondRow.frame.minY, first.frame.minY + 44)
-            }
+            let secondRow = app.buttons["tide.work.comic.visual_archive/\(count + 1)"]
+            require(secondRow)
+            XCTAssertGreaterThan(secondRow.frame.minY, first.frame.minY + 44)
+            XCTAssertEqual(secondRow.frame.minX, first.frame.minX, accuracy: 2)
         }
         if !pad { checkColumns(3) }
         if app.frame.width == 1024 { checkColumns(4) }
@@ -1458,7 +1464,7 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue((stats.value as? String)?.contains("阅读 0%") == true)
         app.buttons["tide.undo"].tap()
         require(first)
-        XCTAssertTrue((stats.value as? String)?.contains("阅读 3%") == true)
+        XCTAssertTrue((stats.value as? String)?.contains(readingValue) == true)
         XCTAssertTrue(scrollToExist(app, element(app, "library.shelf")))
         tab(app, "设置")
         require(element(app, "settings.profiles"))

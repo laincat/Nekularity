@@ -3,7 +3,7 @@ class VisualArchive extends ComicSource {
     key = "visual_archive"
     version = "1.0.0"
 
-    works = ["潮汐来信", "青岚山志", "绯色远行", "夜航手记", "雪国车站", "落日航线", "山野有声"].map((title, index) => ({
+    works = ["潮汐来信", "青岚山志", "绯色远行", "夜航手记", "雪国车站", "落日航线", "山野有声", "月海潜行"].map((title, index) => ({
         id: String(index + 1), title,
         cover: `http://127.0.0.1:18731/visual-cover-${index % 4 + 1}.jpg`,
         subTitle: "山海绘本系列",

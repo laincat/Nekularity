@@ -25,7 +25,7 @@ def plugin(kind, key, name, filename):
                 enabled=True, attribution={}, indexAttribution={})
 
 
-def seed(support):
+def seed(support, single_book=False):
     manifest = support / "profiles.json"
     profiles = json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else []
     for profile in (EMPTY, POPULATED):
@@ -47,7 +47,11 @@ def seed(support):
     history[0].update(pageCount=8, unitCount=2)
     items = [comic] + [dict(source="visual_archive", id=str(i), title=title,
                             cover=f"{origin}{(i - 1) % 4 + 1}.jpg")
-                       for i, title in enumerate(["青岚山志", "绯色远行", "夜航手记", "雪国车站", "落日航线", "山野有声"], 2)]
+                       for i, title in enumerate(["青岚山志", "绯色远行", "夜航手记", "雪国车站", "落日航线", "山野有声", "月海潜行"], 2)]
+    if single_book:
+        items = [comic]
+        history[0].pop("pageCount")
+        history[0].pop("unitCount")
     save(full / "shelf.json", dict(history=history, folders=[dict(name="收藏", items=items)]))
     save(full / "searches.json", {"queries": ["山海", "旅行"]})
     save(manifest, profiles)
@@ -57,7 +61,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("udid")
     parser.add_argument("bundle", nargs="?", default="com.laincat.nekularity")
+    parser.add_argument("--single-book", action="store_true", help="Restore the one-book legacy shelf fixture")
     args = parser.parse_args()
     container = subprocess.check_output(["xcrun", "simctl", "get_app_container", args.udid,
                                          args.bundle, "data"], text=True).strip()
-    seed(Path(container) / "Library/Application Support/Nekularity")
+    seed(Path(container) / "Library/Application Support/Nekularity", single_book=args.single_book)
