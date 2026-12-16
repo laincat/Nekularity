@@ -2230,13 +2230,62 @@ final class NekularityUITests: XCTestCase {
         require(timelineBar)
         XCTAssertFalse(app.buttons["video.close"].exists)
         timelineBar.buttons.firstMatch.tap()
+        require(reading)
         require(watching)
-        XCTAssertTrue(watching.isHittable)
+        let homeHeading = app.staticTexts["discover.resume"].firstMatch
+        func revealResumeCard(_ card: XCUIElement) -> Bool {
+            var log = ["NK_HOME_SCROLL card=\(card.identifier) started=\(hittable(card)) frame=\(card.frame)"]
+            for _ in 0..<6 {
+                if hittable(card) { break }
+                let candidates = app.scrollViews.allElementsBoundByIndex.filter { view in
+                    view.exists && view.frame.width > 100 && view.frame.height > 80
+                        && homeHeading.exists
+                        && view.frame.contains(CGPoint(x: view.frame.midX, y: homeHeading.frame.midY))
+                }
+                guard let vertical = candidates.max(by: { $0.frame.height < $1.frame.height }) else {
+                    log.append("no vertical container for \(card.identifier)")
+                    break
+                }
+                let visible = vertical.frame.intersection(app.frame)
+                // Keep the drag in the left gutter: outside both the horizontal
+                // card strip and the centred floating tab bar.
+                let x = visible.minX + min(12, max(4, visible.width * 0.02))
+                let startY = min(visible.maxY - 16, max(visible.minY + 32, app.frame.maxY - max(40, app.frame.height * 0.12)))
+                let distance = max(56, min(128, app.frame.height * 0.32))
+                let endY = max(visible.minY + 12, startY - distance)
+                let before = card.frame
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: startY))
+                    .press(forDuration: 0.05,
+                           thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: endY)),
+                           withVelocity: .slow, thenHoldForDuration: 0.2)
+                log.append("container=\(vertical.frame) drag=(\(x),\(startY))→(\(x),\(endY)) before=\(before) after=\(card.frame) hittable=\(hittable(card))")
+            }
+            print(log.joined(separator: " | "))
+            return hittable(card)
+        }
+        XCTAssertTrue(revealResumeCard(watching), "Resume video is behind the tab bar or outside the viewport")
         watching.tap()
         require(app.buttons["video.close"])
         XCTAssertTrue(showClock(app), server.clipSummary())
         app.buttons["video.close"].tap()
         XCTAssertTrue(app.buttons["video.close"].waitForNonExistence(timeout: 15))
+        // Playback updates the video history timestamp. Reopen the comic once
+        // so its unchanged position becomes newest again for the next run.
+        require(reading)
+        if !hittable(reading) {
+            watching.swipeRight()
+        }
+        XCTAssertTrue(revealResumeCard(reading), "Reading card is not tappable for order cleanup")
+        reading.tap()
+        let pages = app.staticTexts["reader.pages"].firstMatch
+        XCTAssertTrue(pages.waitForExistence(timeout: 30))
+        XCTAssertTrue(pages.label.contains("第 3 / 8 页"), pages.label)
+        let readerBack = app.navigationBars["海岸线"].buttons.element(boundBy: 0)
+        XCTAssertTrue(readerBack.waitForExistence(timeout: 15))
+        readerBack.tap()
+        require(reading)
+        require(watching)
+        XCTAssertLessThan(reading.frame.minX, watching.frame.minX, "Visual fixture order was not restored")
     }
 
     func testDiscoverSectionOrderAndEmptyProfile() throws {
