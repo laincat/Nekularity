@@ -114,8 +114,16 @@ struct RootView: View {
     }
 
     var body: some View {
+        // Keep both structural slots alive. Removing the rail when entering
+        // from compact inserted/removed a sibling beside the live navigation
+        // stack and cleared its UIKit bar items on the Duo inner display.
+        let showsRail = wide && !chrome.immersive
         HStack(spacing: 0) {
-            if wide && !chrome.immersive { rail }
+            rail
+                .frame(width: showsRail ? span : 0)
+                .clipped()
+                .allowsHitTesting(showsRail)
+                .accessibilityHidden(!showsRail)
             tabs
         }
         .padding(.top, windowChromeClearance)
