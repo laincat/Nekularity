@@ -17,22 +17,7 @@ import NekularityKit
         scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first
     }
 
-    static var hasSystemWindowControls: Bool {
-        if ProcessInfo.processInfo.isiOSAppOnMac { return true }
-        return scene?.windowingBehaviors != nil
-    }
-
-    static var isFullScreen: Bool { scene?.isFullScreen ?? true }
-
-    static var windowingControlStyleName: String {
-        guard let scene else { return "nil" }
-        let style: UIWindowScene.WindowingControlStyle? = scene.windowingControlStyle
-        guard let style else { return "nil" }
-        if style == .minimal { return "minimal" }
-        if style == .unified { return "unified" }
-        if style == .automatic { return "automatic" }
-        return String(describing: style)
-    }
+    static var hasSystemWindowControls: Bool { ProcessInfo.processInfo.isiOSAppOnMac }
 
     static var screenSize: CGSize { scene?.screen.bounds.size ?? .zero }
     /// Real UIKit window frame used only for chrome compensation. SwiftUI's
@@ -48,8 +33,8 @@ import NekularityKit
         let frame = window?.frame ?? .zero
         let safeTop = window?.safeAreaInsets.top ?? 0
         let behaviors = scene?.windowingBehaviors != nil
-        return String(format: "isFullScreen=%@ windowingControlStyle=%@ behaviors=%@ screen=%.1fx%.1f windowFrame=%.1f,%.1f,%.1f,%.1f windowSafeTop=%.1f",
-                      isFullScreen ? "true" : "false", windowingControlStyleName,
+        return String(format: "isFullScreen=%@ behaviors=%@ screen=%.1fx%.1f windowFrame=%.1f,%.1f,%.1f,%.1f windowSafeTop=%.1f",
+                      scene.map { $0.isFullScreen ? "true" : "false" } ?? "unavailable",
                       behaviors ? "non-nil" : "nil", screen.width, screen.height,
                       frame.minX, frame.minY, frame.width, frame.height, safeTop)
     }

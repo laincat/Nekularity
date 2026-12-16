@@ -1681,7 +1681,7 @@ final class NekularityUITests: XCTestCase {
         }
     }
 
-    func testTopChromeClearsWindowControls() throws {
+    @MainActor func testTopChromeClearsWindowControls() throws {
         let app = XCUIApplication()
         app.launchEnvironment["NK_TIDE_WINDOW_DIAGNOSTIC"] = "1"
         app.launch()
@@ -1700,7 +1700,9 @@ final class NekularityUITests: XCTestCase {
         let search = app.buttons["discover.search"].firstMatch
         XCTAssertTrue(edit.exists && browse.exists && search.exists)
         XCTAssertTrue(edit.isHittable && browse.isHittable && search.isHittable)
-        XCTAssertTrue(info.contains("isFullScreen=") && info.contains("windowingControlStyle="), "missing raw scene signals: \(info)")
+        for field in ["screen=", "windowFrame=", "windowSafeTop=", "layoutWindow=", "clearance="] {
+            XCTAssertTrue(info.contains(field), "missing \(field) in window diagnostic: \(info)")
+        }
         let appFrame = app.frame
         let screen = UIScreen.main.bounds.size
         let sameScreen = (abs(appFrame.width - screen.width) <= 2 && abs(appFrame.height - screen.height) <= 2)
