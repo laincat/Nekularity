@@ -6,7 +6,7 @@ func waitForSectionChrome(_ app: XCUIApplication, _ title: String, visible: Bool
                           timeout: TimeInterval = 12) -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     repeat {
-        let control = sectionControl(app, title)
+        let control = navigationSectionControl(app, title)
         if visible, control.exists, control.isHittable { return true }
         if !visible, !control.exists || !control.isHittable { return true }
         Thread.sleep(forTimeInterval: 0.2)
@@ -41,11 +41,21 @@ func libraryAction(_ app: XCUIApplication, _ id: String, returningUp: Bool = fal
     throw BehaviorFailure("No enabled, hittable library action \(id) after scrolling.\n\(viewport.debugDescription)")
 }
 
-/// Accept native bottom or side tabs, the wide rail, and the pre-Tide drag baseline.
-func sectionControl(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+/// The actual owner of navigation chrome: the wide rail when present, otherwise
+/// the native tab bar. Never fall back to a page button that happens to share a
+/// tab's title when checking whether navigation is visible or selected.
+func navigationSectionControl(_ app: XCUIApplication, _ title: String) -> XCUIElement {
     let label = ["发现": "精选", "我的": "足迹", "资源库": "书架"][title] ?? title
     let rail = app.buttons["tide.tab." + label].firstMatch
     if rail.exists { return rail }
+    return app.tabBars.buttons[label].firstMatch
+}
+
+/// Resolve a section for interaction, including the pre-Tide baseline's buttons.
+func sectionControl(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+    let label = ["发现": "精选", "我的": "足迹", "资源库": "书架"][title] ?? title
+    let navigation = navigationSectionControl(app, title)
+    if navigation.exists { return navigation }
     let tab = app.tabBars.buttons[label].firstMatch
     if tab.exists { return tab }
     let older = app.tabBars.buttons[title].firstMatch

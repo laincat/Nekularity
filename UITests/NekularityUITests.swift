@@ -1480,7 +1480,7 @@ final class NekularityUITests: XCTestCase {
             app.navigationBars.buttons.firstMatch.tap()
             XCTAssertTrue(chapter.waitForExistence(timeout: 15))
             XCTAssertTrue(waitForSectionChrome(app, "搜索", visible: true), "search reader did not restore navigation")
-            XCTAssertTrue(sectionControl(app, "搜索").isSelected)
+            XCTAssertTrue(navigationSectionControl(app, "搜索").isSelected)
         }
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(novel.waitForExistence(timeout: 15))
@@ -1496,7 +1496,7 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(timeline.waitForExistence(timeout: 15))
         XCTAssertTrue(scrollToHittable(app, row))
         XCTAssertTrue(row.label.contains("第二章"))
-        XCTAssertTrue(sectionControl(app, "我的").isSelected)
+        XCTAssertTrue(navigationSectionControl(app, "我的").isSelected)
 
         func captureTimelineResume(_ name: String) {
             let attachment = XCTAttachment(screenshot: app.screenshot())
@@ -1504,8 +1504,8 @@ final class NekularityUITests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
-        let historyTab = sectionControl(app, "我的")
-        let searchTab = sectionControl(app, "搜索")
+        let historyTab = navigationSectionControl(app, "我的")
+        let searchTab = navigationSectionControl(app, "搜索")
         row.tap()
         XCTAssertTrue(font.waitForExistence(timeout: 15))
         XCTAssertTrue(paragraph.waitForExistence(timeout: 15))
@@ -1527,17 +1527,17 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(timeline.waitForExistence(timeout: 15), "reader back did not return to the timeline")
         XCTAssertTrue(font.waitForNonExistence(timeout: 10))
         XCTAssertTrue(waitForSectionChrome(app, "我的", visible: true), "timeline reader did not restore navigation")
-        XCTAssertTrue(sectionControl(app, "我的").isSelected, "reader back changed the selected tab")
+        XCTAssertTrue(navigationSectionControl(app, "我的").isSelected, "reader back changed the selected tab")
         XCTAssertTrue(row.isHittable)
         XCTAssertTrue(row.label.contains("第二章"))
         captureTimelineResume("timeline-resume-03-back")
 
         tab(app, "搜索")
         XCTAssertTrue(app.textFields["search.field"].waitForExistence(timeout: 15))
-        XCTAssertTrue(sectionControl(app, "搜索").isSelected)
+        XCTAssertTrue(navigationSectionControl(app, "搜索").isSelected)
         tab(app, "我的")
         XCTAssertTrue(timeline.waitForExistence(timeout: 15), "switching tabs discarded the timeline")
-        XCTAssertTrue(sectionControl(app, "我的").isSelected)
+        XCTAssertTrue(navigationSectionControl(app, "我的").isSelected)
         XCTAssertTrue(row.isHittable)
         row.tap()
         XCTAssertTrue(paragraph.waitForExistence(timeout: 15))
@@ -1546,7 +1546,7 @@ final class NekularityUITests: XCTestCase {
         app.navigationBars["第二章 塔顶"].buttons.firstMatch.tap()
         XCTAssertTrue(timeline.waitForExistence(timeout: 15))
         XCTAssertTrue(waitForSectionChrome(app, "我的", visible: true))
-        XCTAssertTrue(sectionControl(app, "我的").isSelected)
+        XCTAssertTrue(navigationSectionControl(app, "我的").isSelected)
     }
 
     func testTideVideoJumpNextAndResume() throws {

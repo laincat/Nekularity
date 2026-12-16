@@ -242,6 +242,15 @@ final class ZZNovelTests: XCTestCase {
         XCTAssertTrue(body.waitForExistence(timeout: 30))
         XCTAssertEqual(body.label, "第二章正文:塔顶有风。")
         XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "resumed novel reading did not hide root navigation")
+        capture("novel-resumed-01-reading")
+        let hiddenUntil = Date().addingTimeInterval(2)
+        repeat {
+            let tabs = app.tabBars.firstMatch
+            XCTAssertFalse(tabs.exists && tabs.isHittable, "native tab bar returned while resumed novel was open")
+            XCTAssertTrue(body.label.contains("塔顶有风"))
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < hiddenUntil
+        capture("novel-resumed-02-still-reading")
 
         let previous = element("novel.previous")
         reveal(previous)
@@ -262,6 +271,8 @@ final class ZZNovelTests: XCTestCase {
         XCTAssertTrue(showsSecond())
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: true), "leaving resumed novel did not restore navigation")
+        XCTAssertTrue(navigationSectionControl(app, "发现").isSelected)
         let savedLabel = row.label
         for text in ["星塔夜雨", "第一章 夜雨", "第 2 段", "继续阅读"] {
             XCTAssertEqual(savedLabel.components(separatedBy: text).count - 1, 1, savedLabel)
@@ -281,10 +292,13 @@ final class ZZNovelTests: XCTestCase {
         while Date() < deadline && !showsSecond() { Thread.sleep(forTimeInterval: 0.2) }
         XCTAssertTrue(showsSecond(), "the reader reopened above the saved paragraph")
         XCTAssertTrue(second.label.hasPrefix("塔灯摇曳。"))
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "relaunched novel reading exposed navigation")
         capture("resume-02-saved-paragraph")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertTrue(row.isHittable)
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: true))
+        XCTAssertTrue(navigationSectionControl(app, "发现").isSelected)
         XCTAssertTrue(row.label.contains("第 2 段"))
         XCTAssertEqual(row.frame.midY, homePosition, accuracy: 12, "return moved the continuation row")
         capture("resume-03-return-to-home")
