@@ -4,6 +4,10 @@ import SwiftUI
     var immersive = false
 }
 
+extension EnvironmentValues {
+    @Entry var tideWindow: CGSize = .zero
+}
+
 enum Tide {
     static let coral = Color(red: 0.895, green: 0.408, blue: 0.267)
     static let teal = Color(red: 0.078, green: 0.62, blue: 0.604)
@@ -16,14 +20,21 @@ enum Tide {
 }
 
 struct TideMasthead<Art: View, Content: View>: View {
-    @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.tideWindow) private var window
+    private var height: CGFloat {
+        if window.width >= 1100 { return min(640, max(410, window.width * 0.36)) }
+        if window.width >= 620 { return min(550, max(380, window.width * 0.47)) }
+        return min(550, max(410, window.height * 0.55))
+    }
     @ViewBuilder let art: () -> Art
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) { content() }
-            .padding(size == .regular ? 36 : 20)
-            .frame(maxWidth: .infinity, minHeight: size == .regular ? 408 : 376, alignment: .bottomLeading)
+            .padding(.horizontal, window.width >= 620 ? window.width * 0.04 : 20)
+            .padding(.bottom, window.width >= 620 ? height * 0.12 : 28)
+            .padding(.top, 90)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
             .foregroundStyle(.white)
             .background {
                 GeometryReader { proxy in

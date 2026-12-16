@@ -44,7 +44,11 @@ def seed(support):
                dict(source="visual_cinema", id="ridge", title="山脊以北", cover=origin + "4.jpg",
                     chapter="第一集", chapterIndex=0, lineID="main", episodeID="first", kind="video",
                     seconds=12, duration=30, percent=40, time=timestamp - 60)]
-    save(full / "shelf.json", dict(history=history, folders=[dict(name="收藏", items=[comic])]))
+    history[0].update(pageCount=8, unitCount=2)
+    items = [comic] + [dict(source="visual_archive", id=str(i), title=title,
+                            cover=f"{origin}{(i - 1) % 4 + 1}.jpg")
+                       for i, title in enumerate(["青岚山志", "绯色远行", "夜航手记", "雪国车站", "落日航线", "山野有声"], 2)]
+    save(full / "shelf.json", dict(history=history, folders=[dict(name="收藏", items=items)]))
     save(full / "searches.json", {"queries": ["山海", "旅行"]})
     save(manifest, profiles)
 

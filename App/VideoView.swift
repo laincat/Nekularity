@@ -13,6 +13,7 @@ struct VideoRoute: Codable, Hashable, Identifiable {
     let key: String
     let id: String
     let title: String
+    var cover: String? = nil
 }
 
 @MainActor
@@ -456,7 +457,9 @@ struct VideoDetailView: View {
                         }
                         Text(details.description.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无简介")
                             .font(.callout).foregroundStyle(.secondary)
-                        VideoWatchlist(profile: profiles.activeID, route: route, sources: library.sources)
+                        VideoWatchlist(profile: profiles.activeID,
+                                       route: VideoRoute(key: route.key, id: route.id, title: route.title, cover: poster(for: details)),
+                                       sources: library.sources)
                         if saved?.resumeSeconds != nil, let line = savedLine, let episode = savedEpisode {
                             Button("从头播放") {
                                 lineID = line.id
@@ -541,10 +544,13 @@ struct VideoDetailView: View {
             VideoPlayerView(title: pending.episode ?? pending.title, play: pending.play,
                             provider: pending.provider, showTitle: pending.title,
                             startPosition: pending.start) { position, seconds in
+                let episodes = details?.lines.first { $0.id == pending.lineID }?.episodes
+                let index = episodes?.firstIndex { $0.id == pending.episodeID }
                 shelf.recordVideo(provider: pending.provider, videoID: pending.videoID, title: pending.title,
                                   cover: pending.cover, episode: pending.episode,
                                   lineID: pending.lineID, episodeID: pending.episodeID,
-                                  seconds: position, duration: seconds)
+                                  seconds: position, duration: seconds,
+                                  episodeIndex: index ?? 0, episodeCount: index == nil ? nil : episodes?.count)
             }
         }
     }

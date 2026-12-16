@@ -6,6 +6,8 @@ import QuickLookThumbnailing
 struct LibraryView: View {
     let magpie: MagpieAccounts
     @Environment(SourceLibrary.self) private var library
+    @Environment(ProfileStore.self) private var profiles
+    @Environment(\.tideWindow) private var window
     @Environment(MediaServerStore.self) private var servers
     @Environment(LocalComicStore.self) private var local
     @Environment(VideoLibraryStore.self) private var media
@@ -29,6 +31,8 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    TideCollection(profile: profiles.activeID).id(profiles.activeID)
+                    Divider()
                     Button { allSearch = true } label: {
                         CollectionRow(title: "全源搜索", detail: "\(comics.filter(\.enabled).count) 个漫画源", symbol: "magnifyingglass")
                         .glassCard(radius: Design.smallRadius)
@@ -119,9 +123,11 @@ struct LibraryView: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(.vertical, 16)
+                .padding(.horizontal, window.width < 620 ? 20 : window.width * (window.width < 1100 ? 0.04 : 0.035))
             }
             .navigationTitle("资源库")
+            .navigationBarTitleDisplayMode(.inline)
             .themedPage()
             .navigationDestination(isPresented: $allSearch) { SearchView(startsInAllSources: true) }
             .navigationDestination(isPresented: $watching) { VideoView() }

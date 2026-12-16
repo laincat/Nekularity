@@ -172,7 +172,7 @@ public final class NovelShelfStore {
     /// Adds a novel to the bookshelf (or refreshes its metadata if already kept).
     /// Returns true if the item was newly added.
     @discardableResult
-    public func add(_ item: NovelShelfItem) -> Bool {
+    public func add(_ item: NovelShelfItem, at position: Int = 0) -> Bool {
         guard !item.source.isEmpty, !item.novelID.isEmpty else {
             lastError = "a novel shelf item needs a source and a novel id"
             return false
@@ -185,7 +185,7 @@ public final class NovelShelfStore {
             save()
             return false
         }
-        items.insert(item, at: 0)
+        items.insert(item, at: min(items.count, max(0, position)))
         save()
         return true
     }

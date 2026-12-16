@@ -13,6 +13,7 @@ struct DiscoverView: View {
     let openHistory: () -> Void
     @Environment(NovelShelfStore.self) private var novels
     @Environment(HomeLayout.self) private var layout
+    @Environment(ProfileStore.self) private var profiles
     @Environment(ShelfStore.self) private var shelf
     @Environment(SearchHistoryStore.self) private var searches
     @Environment(DownloadStore.self) private var downloads
@@ -78,7 +79,7 @@ struct DiscoverView: View {
                         Spacer()
                         libraryButton.frame(minHeight: 44)
                     }.padding(.horizontal, 20)
-                    TideShelfPreview().padding(.horizontal, 20)
+                    TideShelfPreview(profile: profiles.activeID).id(profiles.activeID).padding(.horizontal, 20)
                 }
                 if editing && layout.visible.isEmpty {
                     ContentUnavailableView("首页是空的", systemImage: "square.grid.2x2",
@@ -110,11 +111,15 @@ struct DiscoverView: View {
                 }
             }
             .coordinateSpace(name: "home.board")
+            .ignoresSafeArea(.container, edges: editing ? [] : .top)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             .navigationTitle("发现")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(editing ? .automatic : .hidden, for: .navigationBar)
             .toolbar { ToolbarItem(placement: .principal) {
                 Label("Nekularity", systemImage: "water.waves").labelStyle(.titleAndIcon).font(.headline)
+                    .padding(.horizontal, 10).frame(minHeight: 36).background(.regularMaterial, in: Capsule())
+                    .accessibilityIdentifier("tide.brand")
             } }
             .overlay {
                 if editing {

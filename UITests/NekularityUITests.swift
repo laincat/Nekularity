@@ -1302,7 +1302,11 @@ final class NekularityUITests: XCTestCase {
     }
 
     /// Run on the simulator prepared by scripts/seed-visual-comparison.py.
-    func testVisualComparison() throws {
+    @MainActor func testVisualComparison() throws {
+        let previousOrientation = XCUIDevice.shared.orientation
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = pad ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = previousOrientation }
         let server = try LocalImageServer()
         try server.start()
         defer { server.stop() }
@@ -1382,7 +1386,10 @@ final class NekularityUITests: XCTestCase {
         let hero = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
                                                    "潮汐来信", "查看详情")).firstMatch
         require(hero)
+        XCTAssertEqual(app.frame.width > app.frame.height, pad)
+        XCTAssertTrue(hero.isHittable)
         capture("discover", on: "发现")
+        capture(pad ? "ipad-home" : "iphone-home", on: "发现")
 
         tab(app, "我的")
         require(app.staticTexts["山海书房"])
@@ -1392,8 +1399,67 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(dayVideo.label.contains("0:12"), dayVideo.label)
         capture("mine", on: "我的")
         tab(app, "资源库")
-        require(element(app, "library.shelf"))
+        let stats = app.buttons["tide.stats"]
+        let split = app.buttons["tide.split"]
+        let first = app.buttons["tide.work.comic.visual_archive/1"]
+        require(stats)
+        require(first)
+        func expectLabel(_ control: XCUIElement, _ label: String) {
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: control)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+        }
+        if pad {
+            require(split)
+            if split.label == "展开目录" { split.tap() }
+            expectLabel(split, "收起目录")
+        } else { XCTAssertFalse(split.exists) }
+        if stats.label == "切换圆环" { stats.tap() }
+        expectLabel(stats, "切换横条")
+        XCTAssertTrue((stats.value as? String)?.contains("阅读 3%") == true)
         capture("library", on: "资源库")
+        capture(pad ? "ipad-shelf-expanded" : "iphone-shelf", on: "资源库")
+        func checkColumns(_ count: Int) {
+            let next = app.buttons["tide.work.comic.visual_archive/\(count)"]
+            require(next)
+            XCTAssertEqual(first.frame.minY, next.frame.minY, accuracy: 2)
+            if count < 7 {
+                let secondRow = app.buttons["tide.work.comic.visual_archive/\(count + 1)"]
+                require(secondRow)
+                XCTAssertGreaterThan(secondRow.frame.minY, first.frame.minY + 44)
+            }
+        }
+        if !pad { checkColumns(3) }
+        if app.frame.width == 1024 { checkColumns(4) }
+        if app.frame.width == 1376 { checkColumns(6) }
+        let initialLeft = first.frame.minX
+        if pad {
+            split.tap()
+            expectLabel(split, "展开目录")
+            capture("ipad-shelf-compact", on: "资源库")
+            XCTAssertLessThan(first.frame.minX, initialLeft - 70)
+            if app.frame.width == 1024 { checkColumns(5) }
+            if app.frame.width == 1376 { checkColumns(7) }
+        }
+        stats.tap()
+        expectLabel(stats, "切换圆环")
+        capture(pad ? "ipad-shelf-bars" : "iphone-shelf-bars", on: "资源库")
+        stats.tap()
+        expectLabel(stats, "切换横条")
+        if pad {
+            let start = split.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 113, dy: 0)))
+            expectLabel(split, "收起目录")
+        }
+        app.buttons["tide.select"].tap()
+        app.buttons["tide.all"].tap()
+        app.buttons["tide.remove"].tap()
+        require(app.buttons["tide.undo"])
+        XCTAssertTrue(first.waitForNonExistence(timeout: 5))
+        XCTAssertTrue((stats.value as? String)?.contains("阅读 0%") == true)
+        app.buttons["tide.undo"].tap()
+        require(first)
+        XCTAssertTrue((stats.value as? String)?.contains("阅读 3%") == true)
+        XCTAssertTrue(scrollToExist(app, element(app, "library.shelf")))
         tab(app, "设置")
         require(element(app, "settings.profiles"))
         capture("settings", on: "设置")

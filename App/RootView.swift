@@ -9,7 +9,7 @@ struct RootView: View {
     @Environment(ThemeStore.self) private var themes
     @State private var section = Section.discover
 
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var window = CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @AppStorage("tide.railWidth") private var savedWidth = 195.0
@@ -34,14 +34,14 @@ struct RootView: View {
         return Color(hex: themes.active.accent) ?? .accentColor
     }
 
-    private var wide: Bool { sizeClass == .regular }
+    private var wide: Bool { window.width >= 620 }
 
     private func width(_ value: CGFloat) -> CGFloat {
         value < 132 ? 82 : min(300, max(166, value))
     }
 
     private var rail: some View {
-        let span = section == .library ? width(savedWidth + offset) : 82
+        let span: CGFloat = section == .library ? width(savedWidth + offset) : (window.width >= 1100 ? 195 : 82)
         let expanded = span > 82
         return VStack(spacing: 12) {
             HStack {
@@ -88,6 +88,21 @@ struct RootView: View {
     }
 
     var body: some View {
+        HStack(spacing: 0) {
+            if wide && !chrome.immersive { rail }
+            tabs
+        }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            CGSize(width: proxy.size.width, height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
+        } action: { window = $0 }
+        .environment(\.tideWindow, window)
+        .environment(chrome)
+        .listSectionSpacing(.compact)
+        .environment(\.defaultMinListRowHeight, 48)
+        .tint(accent)
+    }
+
+    private var tabs: some View {
         TabView(selection: $section) {
             ForEach(Section.allCases, id: \.self) { item in
                 Tab(item.rawValue, systemImage: item.icon, value: item) {
@@ -104,13 +119,7 @@ struct RootView: View {
             }
         }
         .tabViewStyle(.tabBarOnly)
-        .safeAreaInset(edge: .leading, spacing: 0) {
-            if wide && !chrome.immersive { rail }
-        }
-        .environment(chrome)
-        .listSectionSpacing(.compact)
-        .environment(\.defaultMinListRowHeight, 48)
-        .tint(accent)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

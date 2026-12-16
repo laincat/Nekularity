@@ -34,6 +34,8 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
     public var chapterID: String?
     /// Its index in the chapter list when it was read.
     public var chapterIndex: Int
+    public var unitCount: Int? = nil
+    public var pageCount: Int? = nil
     /// The page last seen, nil when unknown.
     public var page: Int?
     /// How far into the chapter reading stopped, 0–100.
@@ -69,6 +71,8 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
         chapterIndex: Int = 0,
         page: Int? = nil,
         percent: Int? = nil,
+        unitCount: Int? = nil,
+        pageCount: Int? = nil,
         time: Int = Int(Date().timeIntervalSince1970)
     ) {
         self.source = comic.source
@@ -79,6 +83,8 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
         self.chapter = chapter
         self.chapterID = chapterID
         self.chapterIndex = chapterIndex
+        self.unitCount = unitCount
+        self.pageCount = pageCount
         self.page = page
         self.percent = percent
         self.time = time
@@ -342,13 +348,17 @@ public final class ShelfStore {
     /// player closes, so an episode opened and abandoned still shows up.
     public func recordVideo(provider: String, videoID: String, title: String, cover: String? = nil,
                             episode: String? = nil, lineID: String? = nil, episodeID: String? = nil,
-                            serverID: String? = nil, seconds: Double, duration: Double) {
+                            serverID: String? = nil, seconds: Double, duration: Double,
+                            episodeIndex: Int = 0, episodeCount: Int? = nil) {
         guard !provider.isEmpty, !videoID.isEmpty,
               let savedSeconds = Int(exactly: seconds.rounded()), savedSeconds >= 0,
               let savedDuration = Int(exactly: duration.rounded()), savedDuration >= 0 else { return }
-        record(ShelfHistory(provider: provider, videoID: videoID, title: title, cover: cover,
-                            episode: episode, lineID: lineID, episodeID: episodeID, serverID: serverID,
-                            seconds: savedSeconds, duration: savedDuration))
+        var entry = ShelfHistory(provider: provider, videoID: videoID, title: title, cover: cover,
+                                 episode: episode, lineID: lineID, episodeID: episodeID, serverID: serverID,
+                                 seconds: savedSeconds, duration: savedDuration)
+        entry.chapterIndex = episodeIndex
+        entry.unitCount = episodeCount
+        record(entry)
     }
 
     public func record(_ entry: ShelfHistory) {
@@ -436,11 +446,12 @@ public final class ShelfStore {
     /// Keeps a comic in a folder, creating the folder. Returns whether it was
     /// new there.
     @discardableResult
-    public func add(_ comic: ShelfComic, to folderName: String = ShelfStore.defaultFolder) -> Bool {
+    public func add(_ comic: ShelfComic, to folderName: String = ShelfStore.defaultFolder, at position: Int? = nil) -> Bool {
         let name = folderName.isEmpty ? Self.defaultFolder : folderName
         if let index = folders.firstIndex(where: { $0.name == name }) {
             if folders[index].items.contains(where: { $0.key == comic.key }) { return false }
-            folders[index].items.append(comic)
+            let count = folders[index].items.count
+            folders[index].items.insert(comic, at: min(count, max(0, position ?? count)))
         } else {
             folders.append(ShelfFolder(name: name, items: [comic]))
         }

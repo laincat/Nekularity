@@ -222,7 +222,8 @@ struct ReaderView: View {
                                  chapter: route.title, chapterIndex: route.index,
                                  page: lastPage, percent: percent) {
             shelf.record(ShelfHistory(comic: comic, chapter: route.title, chapterID: route.chapterID,
-                                     chapterIndex: route.index, page: lastPage, percent: percent))
+                                     chapterIndex: route.index, page: lastPage, percent: percent,
+                                     unitCount: route.chapters.count, pageCount: images.count))
         }
     }
 
@@ -281,7 +282,8 @@ struct ReaderView: View {
                                   title: route.comicTitle.isEmpty ? route.title : route.comicTitle,
                                   author: route.author, cover: route.cover),
                 chapter: route.title, chapterID: route.chapterID, chapterIndex: route.index,
-                page: page, percent: Int((100 * Double(page) / Double(pages.count)).rounded())))
+                page: page, percent: Int((100 * Double(page) / Double(pages.count)).rounded()),
+                unitCount: route.chapters.count, pageCount: pages.count))
         } catch {
             if !Task.isCancelled, route == requested, (error as? CoreError)?.isCancelled != true {
                 SourceProbe.failed("chapter", source: route.source, error: error)
