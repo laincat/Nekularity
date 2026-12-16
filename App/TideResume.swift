@@ -80,6 +80,7 @@ struct TideResume: View {
                     }
                 }.scrollTargetLayout()
             }.scrollTargetBehavior(.viewAligned)
+                .padding(.bottom, layout.hasRail ? 20 : 12)
         }
     }
 }

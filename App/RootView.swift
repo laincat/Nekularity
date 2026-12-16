@@ -134,8 +134,17 @@ struct RootView: View {
             if section == .discover && !chrome.immersive {
                 GeometryReader { proxy in
                     let top = proxy.safeAreaInsets.top
-                    Color(uiColor: .systemBackground)
-                        .frame(height: top).offset(y: -top)
+                    if !wide && UIDevice.current.userInterfaceIdiom == .phone {
+                        // Keep the artwork behind the clock. Match the system's
+                        // foreground polarity without changing the scene theme.
+                        let base = scheme == .dark ? Color.black : Color.white
+                        LinearGradient(colors: [base.opacity(0.78), base.opacity(0.68), base.opacity(0.58)],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: top).offset(y: -top)
+                    } else {
+                        Color(uiColor: .systemBackground)
+                            .frame(height: top).offset(y: -top)
+                    }
                 }
                 .allowsHitTesting(false).accessibilityHidden(true)
             }

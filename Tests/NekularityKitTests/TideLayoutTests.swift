@@ -17,6 +17,19 @@ import Testing
         #expect(TideLayout(width: 375, height: 667, accessible: true).columns(rail: 0) == 1)
     }
 
+    @Test func onlyNarrowLandscapeArtMovesToTheReferenceFocus() {
+        let phone = TideLayout(width: 393, height: 852)
+        let height = phone.masthead
+        let width = height * 1600 / 900
+        let shift = phone.heroOffset(imageWidth: width, imageHeight: height, viewportWidth: 393)
+        let lighthouse = 1150 * height / 900 - (width - 393) / 2 + shift
+        #expect(abs(lighthouse - 280) < 3)
+        #expect(phone.heroOffset(imageWidth: 393, imageHeight: 557, viewportWidth: 393) == 0)
+        #expect(phone.heroOffset(imageWidth: 440, imageHeight: 520, viewportWidth: 393) == 0)
+        let pad = TideLayout(width: 1376, height: 1032)
+        #expect(pad.heroOffset(imageWidth: 1600, imageHeight: 900, viewportWidth: 1181) == 0)
+    }
+
     @Test func mastheadTypographyFollowsAvailableWindow() {
         let m5 = TideLayout(width: 1376, height: 1032)
         #expect(abs(m5.heroTitleSize - 78.432) < 0.001)

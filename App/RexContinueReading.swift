@@ -31,7 +31,7 @@ struct RexContinueReading: View {
                     ResumeCard(style: featured ? .reading : .compact, title: entry.title, sourceName: source?.name ?? entry.sourceKey,
                                comicSource: source?.isComic == true ? entry.sourceKey : nil,
                                cover: reason == nil ? entry.cover : nil, symbol: entry.symbol,
-                               position: entry.position, percent: entry.percent,
+                               position: entry.position, percent: entry.percent, badge: entry.badge,
                                action: reason ?? "继续阅读", actionSymbol: reason == nil ? "book.fill" : "exclamationmark.circle")
                 }
                 .buttonStyle(.plain)
@@ -52,19 +52,27 @@ struct DiscoverArtwork: View {
     var localFile: URL? = nil
     var videoSource: String? = nil
     var maxPixel = 400
+    var heroWindow: TideLayout? = nil
+
+    @ViewBuilder private func positioned<Art: View>(@ViewBuilder art: () -> Art) -> some View {
+        if let heroWindow { TideHeroCrop(window: heroWindow) { art() } }
+        else { art() }
+    }
 
     var body: some View {
         Rectangle().fill(.tint.opacity(0.14)).overlay {
             if let cover, !cover.isEmpty {
                 if let comicSource {
-                    SourceImage(key: .init(source: comicSource, url: cover, isThumbnail: true),
-                                maxPixel: maxPixel, failureSymbol: symbol)
+                    positioned {
+                        SourceImage(key: .init(source: comicSource, url: cover, isThumbnail: true),
+                                    maxPixel: maxPixel, failureSymbol: symbol)
+                    }
                 } else if let videoSource {
                     SourceImage(key: .init(videoPosterSource: videoSource, url: cover),
                                 maxPixel: 400, failureSymbol: symbol)
                 } else {
                     AsyncImage(url: URL(string: cover)) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill() }
+                        if let image = phase.image { positioned { image.resizable().scaledToFill() } }
                         else { fallback }
                     }
                 }
@@ -122,6 +130,9 @@ struct ResumeCard: View {
     let symbol: String
     let position: String
     let percent: Int?
+    let badge: String?
+    @Environment(\.tideLayout) private var window
+    @ScaledMetric(relativeTo: .title3) private var cardScale: CGFloat = 1
     let action: String
     let actionSymbol: String
     var localFile: URL? = nil
@@ -145,8 +156,22 @@ struct ResumeCard: View {
                     .aspectRatio(1.84, contentMode: .fit)
                     .overlay(Tide.shade)
                     .overlay(alignment: .bottomLeading) {
-                        Text(title).font(.system(.title3, design: .serif).bold()).foregroundStyle(.white)
-                            .lineLimit(typeSize.isAccessibilitySize ? 3 : 2).padding(12).accessibilityHidden(true)
+                        if !typeSize.isAccessibilitySize {
+                            let size = min(34, max(21, window.width * (window.hasRail ? 0.023 : 0.06)))
+                            Text(title).font(Tide.displayFont(for: title, size: CGFloat(size) * cardScale))
+                                .foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.75)
+                                .padding(.leading, window.hasRail ? 24 : 16).padding(.trailing, 12)
+                                .padding(.bottom, badge == nil ? 16 : 36)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if let badge {
+                            Text(badge).font(.caption2.bold().monospacedDigit()).foregroundStyle(.white)
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 6))
+                                .padding(10).accessibilityHidden(true)
+                        }
                     }
                     .overlay(alignment: .bottomLeading) {
                         if let percent {
@@ -155,7 +180,8 @@ struct ResumeCard: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                Text(position).font(.subheadline).foregroundStyle(.primary.opacity(0.85))
+                Text(title).font(.subheadline.bold()).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                Text(position).font(.footnote).foregroundStyle(.primary.opacity(0.8))
                 if actionSymbol == "exclamationmark.circle" { Text(action).font(.caption) }
             }
         }
@@ -214,6 +240,13 @@ enum ReadingEntry: Identifiable {
     }
     var percent: Int? {
         switch self { case .novel(let n): n.percent; case .comic(let c): c.percent }
+    }
+    var badge: String? {
+        if case .comic(let entry) = self, let page = entry.page, page > 0 {
+            if let total = entry.pageCount, total >= page { return "\(page) / \(total)" }
+            return "第 \(page) 页"
+        }
+        return percent.map { "\(min(100, max(0, $0)))%" }
     }
     var position: String {
         switch self {

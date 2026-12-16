@@ -174,7 +174,7 @@ struct DiscoverView: View {
             }
             Spacer(minLength: 0)
             if let block = layout.visible.first(where: { $0.kind == .template(.history) }) {
-                editHandle(block).onTapGesture { editing = true }
+                editHandle(block, inToolbar: true).onTapGesture { editing = true }
                     .background(controlBackdrop, in: Circle())
             }
             homeButton("编辑", icon: "pencil", id: "discover.edit") { editing = true }
@@ -274,13 +274,13 @@ struct DiscoverView: View {
 
     /// Only the handle claims drags. The rest of each card still scrolls the board.
     @ViewBuilder
-    private func editHandle(_ block: HomeBlock) -> some View {
+    private func editHandle(_ block: HomeBlock, inToolbar: Bool = false) -> some View {
         let handle = Image(systemName: "line.3.horizontal")
             .font(.caption.weight(.semibold))
-            .foregroundStyle(.primary)
+            .foregroundStyle(inToolbar ? Color.white : Color.primary)
             .frame(width: 30, height: 30)
-            .background { if reduceTransparency { Circle().fill(.background) } }
-            .glassEffect(reduceTransparency ? .identity : .regular, in: .circle)
+            .background { if !inToolbar && reduceTransparency { Circle().fill(.background) } }
+            .glassEffect(inToolbar || reduceTransparency ? .identity : .regular, in: .circle)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
             .accessibilityLabel("拖动排序")

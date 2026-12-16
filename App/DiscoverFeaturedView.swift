@@ -83,7 +83,10 @@ struct DiscoverFeaturedView<Resume: View>: View {
                             .accessibilityIdentifier("discover.featured.retry")
                     }
                 }
-            }.padding(.horizontal, window.inset).padding(.vertical, 12)
+            }
+            .padding(.horizontal, window.inset)
+            .padding(.top, window.hasRail ? 27 : 21)
+            .padding(.bottom, 12)
         }
         .task(id: Request(sources: sources, revision: revision)) { await load() }
     }
@@ -106,10 +109,14 @@ struct DiscoverFeaturedView<Resume: View>: View {
         let saved = pick.source.isNovel ? novels.contains(source: pick.source.key, novelID: pick.comic.id)
             : shelf.folderHolding(source: pick.source.key, id: pick.comic.id) != nil
         return TideMasthead {
-            if pick.comic.cover?.isEmpty == false { artwork(pick).id(pick.id) }
+            if pick.comic.cover?.isEmpty == false { artwork(pick, hero: true).id(pick.id) }
             else { coast }
         } content: {
-            Text("今日精选   \(slide + 1) / \(count)").tracking(2).font(.caption.bold())
+            HStack(spacing: 10) {
+                Rectangle().fill(Color(red: 1, green: 0.72, blue: 0.55)).frame(width: 25, height: 2)
+                    .accessibilityHidden(true)
+                Text("今日精选   \(slide + 1) / \(count)").tracking(2).font(.caption.bold())
+            }
             heroTitle(pick.comic.title)
             Text([pick.source.name, pick.comic.subtitle].compactMap { $0 }.joined(separator: "  ·  "))
                 .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
@@ -117,6 +124,7 @@ struct DiscoverFeaturedView<Resume: View>: View {
                !summary.isEmpty {
                 Text(summary).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     .frame(maxWidth: 540, alignment: .leading)
+                    .padding(.top, 6).padding(.bottom, 14)
                     .accessibilityIdentifier("tide.hero.summary")
             }
             let stacked = typeSize >= .xxLarge || window.width < 360
@@ -158,7 +166,7 @@ struct DiscoverFeaturedView<Resume: View>: View {
     private func heroTitle(_ title: String) -> some View {
         let size = CGFloat(window.heroTitleSize) * titleScale
         return Text(title)
-            .font(.system(size: size, weight: .black, design: .serif))
+            .font(Tide.displayFont(for: title, size: size))
             .tracking(size * 0.04)
             .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
             .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.7)
@@ -187,9 +195,10 @@ struct DiscoverFeaturedView<Resume: View>: View {
         } label: { label() }.buttonStyle(.plain)
     }
 
-    private func artwork(_ pick: Pick) -> some View {
+    private func artwork(_ pick: Pick, hero: Bool = false) -> some View {
         DiscoverArtwork(comicSource: pick.source.isComic ? pick.source.key : nil, cover: pick.comic.cover,
-                        symbol: pick.source.isNovel ? "text.book.closed" : "book.closed", maxPixel: 1400)
+                        symbol: pick.source.isNovel ? "text.book.closed" : "book.closed", maxPixel: 1400,
+                        heroWindow: hero && !window.hasRail ? window : nil)
     }
 
     private func load() async {

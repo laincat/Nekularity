@@ -86,7 +86,8 @@ struct RexContinueWatching: View {
         return ResumeCard(style: featured ? .video : .compact, title: entry.title, sourceName: provider?.name ?? entry.source,
                           comicSource: nil, cover: entry.cover, symbol: "film",
                           position: [entry.chapter, clock].compactMap { $0 }.joined(separator: " · "),
-                          percent: entry.videoPercent, action: unavailable ? "来源不可用" : "继续播放",
+                          percent: entry.videoPercent, badge: entry.seconds == nil ? nil : clock,
+                          action: unavailable ? "来源不可用" : "继续播放",
                           actionSymbol: unavailable ? "exclamationmark.circle" : "play.fill", localFile: file,
                           videoSource: entry.serverID == nil && !isLocal ? provider?.key : nil)
     }

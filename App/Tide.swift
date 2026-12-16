@@ -53,6 +53,22 @@ extension EnvironmentValues {
 }
 
 enum Tide {
+    // Use only installed faces. System serif can fall back to sans-serif for Han glyphs.
+    @MainActor private static let songFace: String? = {
+        let installed = UIFont.fontNames(forFamilyName: "Songti SC")
+        return installed.first { $0.hasSuffix("-Bold") }
+            ?? installed.first { $0.hasSuffix("-Black") }
+            ?? installed.first { $0.hasSuffix("-Regular") }
+    }()
+
+    @MainActor static func displayFont(for text: String, size: CGFloat) -> Font {
+        if let songFace, text.unicodeScalars.contains(where: { (0x3400...0x9FFF).contains($0.value) }) {
+            // Callers have applied Dynamic Type already.
+            return .custom(songFace, fixedSize: size)
+        }
+        return .system(size: size, weight: .bold, design: .serif)
+    }
+
     static let coral = Color(red: 0.895, green: 0.408, blue: 0.267)
     static let teal = Color(red: 0.078, green: 0.62, blue: 0.604)
     static let paper = Color(uiColor: UIColor { traits in
@@ -61,6 +77,25 @@ enum Tide {
             : UIColor(red: 0.985, green: 0.98, blue: 0.961, alpha: 1)
     })
     static let shade = LinearGradient(colors: [.clear, .black.opacity(0.18), Color(red: 0.01, green: 0.10, blue: 0.14).opacity(0.97)], startPoint: .top, endPoint: .bottom)
+}
+
+/// Measure the actual scaled artwork, including the part outside its viewport.
+/// The enclosing DiscoverArtwork clips at the viewport after placement.
+struct TideHeroCrop: Layout {
+    let window: TideLayout
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let viewport = ProposedViewSize(bounds.size)
+        for view in subviews {
+            let image = view.sizeThatFits(viewport)
+            let shift = window.heroOffset(imageWidth: image.width, imageHeight: image.height, viewportWidth: bounds.width)
+            view.place(at: CGPoint(x: bounds.midX + shift, y: bounds.midY), anchor: .center, proposal: viewport)
+        }
+    }
 }
 
 struct TideMasthead<Art: View, Content: View>: View {

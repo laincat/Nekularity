@@ -1902,6 +1902,13 @@ final class NekularityUITests: XCTestCase {
         XCTAssertGreaterThan(watching.frame.minX, reading.frame.minX)
         XCTAssertTrue(reading.isEnabled && reading.label.contains("第 3 页"), reading.label)
         XCTAssertTrue(watching.label.contains("0:12") && watching.label.contains("第一集"), watching.label)
+        // Artwork, caption and badge share a single spoken label per work.
+        for token in ["潮汐来信", "第 3 页"] {
+            XCTAssertEqual(reading.label.components(separatedBy: token).count - 1, 1, reading.label)
+        }
+        for token in ["山脊以北", "0:12"] {
+            XCTAssertEqual(watching.label.components(separatedBy: token).count - 1, 1, watching.label)
+        }
         let hero = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
                                                    "潮汐来信", "查看详情")).firstMatch
         require(hero)

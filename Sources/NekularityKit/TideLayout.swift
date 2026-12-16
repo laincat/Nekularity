@@ -57,6 +57,13 @@ public struct TideLayout: Sendable, Equatable {
         return min(96, width * (width >= 1100 ? 0.057 : 0.066))
     }
 
+    /// The reference positions landscape art at 72% on a portrait masthead.
+    /// Only shift the excess width, leaving ordinary posters and wide layouts centered.
+    public func heroOffset(imageWidth: Double, imageHeight: Double, viewportWidth: Double) -> Double {
+        guard !hasRail, imageWidth > imageHeight, imageHeight > 0, viewportWidth > 0 else { return 0 }
+        return -0.22 * max(0, imageWidth - viewportWidth)
+    }
+
     public var heroBottomInset: Double {
         if !hasRail { return height < 500 ? 12 : 28 }
         return masthead * (width >= 1100 ? 0.14 : 0.12)
