@@ -2230,35 +2230,46 @@ final class NekularityUITests: XCTestCase {
         require(timelineBar)
         XCTAssertFalse(app.buttons["video.close"].exists)
         timelineBar.buttons.firstMatch.tap()
+        XCTAssertTrue(timelineBar.waitForNonExistence(timeout: 15), "history did not exit")
+        XCTAssertTrue(app.buttons["discover.edit"].firstMatch.waitForExistence(timeout: 15))
         require(reading)
         require(watching)
         let homeHeading = app.staticTexts["discover.resume"].firstMatch
         func revealResumeCard(_ card: XCUIElement) -> Bool {
-            var log = ["NK_HOME_SCROLL card=\(card.identifier) started=\(hittable(card)) frame=\(card.frame)"]
+            var log = ["NK_HOME_SCROLL card=\(card.identifier) started=\(hittable(card)) frame=\(card.frame) heading=\(homeHeading.exists ? String(describing: homeHeading.frame) : "absent")"]
             for _ in 0..<6 {
                 if hittable(card) { break }
-                let candidates = app.scrollViews.allElementsBoundByIndex.filter { view in
-                    view.exists && view.frame.width > 100 && view.frame.height > 80
-                        && homeHeading.exists
-                        && view.frame.contains(CGPoint(x: view.frame.midX, y: homeHeading.frame.midY))
-                }
-                guard let vertical = candidates.max(by: { $0.frame.height < $1.frame.height }) else {
-                    log.append("no vertical container for \(card.identifier)")
+                guard homeHeading.exists && hittable(homeHeading) else {
+                    log.append("heading is not an actionable drag origin")
                     break
                 }
-                let visible = vertical.frame.intersection(app.frame)
-                // Keep the drag in the left gutter: outside both the horizontal
-                // card strip and the centred floating tab bar.
-                let x = visible.minX + min(12, max(4, visible.width * 0.02))
-                let startY = min(visible.maxY - 16, max(visible.minY + 32, app.frame.maxY - max(40, app.frame.height * 0.12)))
-                let distance = max(56, min(128, app.frame.height * 0.32))
-                let endY = max(visible.minY + 12, startY - distance)
+                let candidates = app.scrollViews.allElementsBoundByIndex.filter { view in
+                    view.exists && view.frame.width > 100 && view.frame.height > 80
+                        && view.frame.contains(CGPoint(x: view.frame.midX, y: homeHeading.frame.midY))
+                }
+                let vertical = candidates.max(by: { $0.frame.height < $1.frame.height })
+                let bottom = app.tabBars.firstMatch.exists
+                    ? min(app.frame.maxY, app.tabBars.firstMatch.frame.minY) : app.frame.maxY
+                // Include the card's whole visible surface above the floating bar.
+                let overhang = card.frame.maxY - (bottom - 8)
+                let startX = homeHeading.frame.midX
+                let startY = homeHeading.frame.midY
+                let start = homeHeading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let availableUp = max(0, startY - (app.frame.minY + 24))
+                let distance = min(availableUp, max(56, min(220, overhang)))
+                guard distance >= 48 else {
+                    log.append("insufficient drag distance=\(distance) overhang=\(overhang)")
+                    break
+                }
+                let end = start.withOffset(CGVector(dx: 0, dy: -distance))
                 let before = card.frame
-                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: startY))
-                    .press(forDuration: 0.05,
-                           thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: endY)),
-                           withVelocity: .slow, thenHoldForDuration: 0.2)
-                log.append("container=\(vertical.frame) drag=(\(x),\(startY))→(\(x),\(endY)) before=\(before) after=\(card.frame) hittable=\(hittable(card))")
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+                let after = card.frame
+                log.append("container=\(vertical?.frame ?? .zero) bottom=\(bottom) drag=(\(startX),\(startY))→(\(startX),\(startY - distance)) distance=\(distance) before=\(before) after=\(after) moved=\(before.minY - after.minY) hittable=\(hittable(card))")
+                if abs(after.minY - before.minY) < 1 {
+                    log.append("no vertical movement")
+                    break
+                }
             }
             print(log.joined(separator: " | "))
             return hittable(card)
