@@ -813,6 +813,59 @@ final class NekularityUITests: XCTestCase {
         add(shot)
     }
 
+    /// Keep the direction when known. XCTest may report unknown or face-up
+    /// even though the foreground window already has a usable orientation.
+    private func restorableOrientation(_ frame: CGRect) -> UIDeviceOrientation {
+        let device = XCUIDevice.shared.orientation
+        if frame.width > frame.height {
+            return device.isLandscape ? device : .landscapeLeft
+        }
+        return device.isPortrait ? device : .portrait
+    }
+
+    private func rotateWindow(_ app: XCUIApplication, to orientation: UIDeviceOrientation,
+                              line: UInt = #line) {
+        XCUIDevice.shared.orientation = orientation
+        let deadline = Date().addingTimeInterval(10)
+        var prior: CGSize?
+        repeat {
+            let size = app.windows.firstMatch.frame.size
+            let matches = orientation.isLandscape ? size.width > size.height : size.height > size.width
+            if matches && size.width > 0 && size.height > 0 {
+                if prior == size { return }
+                prior = size
+            } else { prior = nil }
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < deadline
+        XCTFail("Window did not settle at \(orientation.rawValue): \(app.windows.firstMatch.frame)", line: line)
+    }
+
+    /// A loaded detail has a persistent toolbar action even when the chapter
+    /// link is still below the viewport in the lazy list.
+    private func probeChapter(_ app: XCUIApplication, line: UInt = #line) throws -> XCUIElement {
+        let detail = app.navigationBars["Probe Comic"].firstMatch
+        let download = app.descendants(matching: .any).matching(identifier: "detail.download").firstMatch
+        let deadline = Date().addingTimeInterval(20)
+        func remaining() -> TimeInterval { max(0, deadline.timeIntervalSinceNow) }
+        guard detail.waitForExistence(timeout: remaining()), download.waitForExistence(timeout: remaining()),
+              waitForSectionChrome(app, "发现", visible: true, timeout: min(12, remaining())) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "reader-detail-tree-\(line)"
+            tree.lifetime = .keepAlways
+            add(tree)
+            throw BehaviorFailure("Probe Comic detail or root navigation missing at line \(line)")
+        }
+        let chapter = app.descendants(matching: .any).matching(identifier: "detail.chapter.0").firstMatch
+        guard scrollToHittable(app, chapter) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "reader-chapter-tree-\(line)"
+            tree.lifetime = .keepAlways
+            add(tree)
+            throw BehaviorFailure("Probe Comic chapter 0 never became tappable at line \(line)")
+        }
+        return chapter
+    }
+
     /// The reader draws the pages a chapter hands back.
     ///
     /// Reading was the one stretch of the main path with no iOS evidence: it needs
@@ -836,20 +889,7 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 60), "the fixture browse section has no comic")
         card.tap()
 
-        // The chapter list is part of the detail page. A row in a list may surface
-        // as a button, a cell or just its text depending on the SwiftUI version, so
-        // all three are tried before giving up.
-        let chapter = element(app, "detail.chapter.0")
-        guard scrollToExist(app, chapter) else {
-            let tree = XCTAttachment(string: app.debugDescription)
-            tree.name = "reader-chapter-tree"
-            tree.lifetime = .keepAlways
-            add(tree)
-            XCTFail("the detail page listed no chapter")
-            return
-        }
-        XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
-        chapter.tap()
+        try probeChapter(app).tap()
 
         let page = app.images["第 1 页"]
         XCTAssertTrue(page.waitForExistence(timeout: 40), "the fixture page did not decode")
@@ -877,11 +917,17 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(keep.isEnabled, "the decoded page could not be kept")
         XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "the root section bar is still covering the reader")
 
-        let originalOrientation = XCUIDevice.shared.orientation
+        let initialFrame = app.windows.firstMatch.frame
+        let originalOrientation = restorableOrientation(initialFrame)
         defer { XCUIDevice.shared.orientation = originalOrientation }
-        XCUIDevice.shared.orientation = originalOrientation.isLandscape ? .portrait : .landscapeLeft
+        rotateWindow(app, to: originalOrientation.isLandscape ? .portrait : .landscapeLeft)
+        XCTAssertTrue(page.exists, "rotation lost the decoded image")
         XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "rotation exposed root tabs in the reader")
-        XCUIDevice.shared.orientation = originalOrientation
+        rotateWindow(app, to: originalOrientation)
+        let restored = app.windows.firstMatch.frame
+        XCTAssertEqual(restored.width, initialFrame.width, accuracy: 1)
+        XCTAssertEqual(restored.height, initialFrame.height, accuracy: 1)
+        XCTAssertTrue(page.exists, "restoring orientation lost the decoded image")
         XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "restoring orientation exposed root tabs")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "reader-page"
@@ -889,16 +935,18 @@ final class NekularityUITests: XCTestCase {
         add(shot)
 
         // Going back to the detail page and forward again must not lose the pages.
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(chapter.waitForExistence(timeout: 20), "the detail page did not come back")
-        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: true), "returning from the reader did not restore the root tabs")
-        XCTAssertTrue(scrollToHittable(app, chapter))
-        chapter.tap()
+        let readerBar = app.navigationBars["Chapter 1"].firstMatch
+        XCTAssertTrue(readerBar.waitForExistence(timeout: 10))
+        readerBar.buttons.firstMatch.tap()
+        let reopened = try probeChapter(app)
+        XCTAssertFalse(page.exists, "first return did not leave the reader")
+        reopened.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 40), "reopening the chapter did not draw its page")
         XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "the reopened reader did not hide the root tabs")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(chapter.waitForExistence(timeout: 20))
-        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: true), "the second return did not restore the root tabs")
+        XCTAssertTrue(readerBar.waitForExistence(timeout: 10))
+        readerBar.buttons.firstMatch.tap()
+        _ = try probeChapter(app)
+        XCTAssertFalse(page.exists, "second return did not leave the reader")
     }
 
     /// A source that declares a category page gets one, with its parts, its
@@ -976,9 +1024,7 @@ final class NekularityUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 60))
         card.tap()
-        let chapter = element(app, "detail.chapter.0")
-        XCTAssertTrue(scrollToHittable(app, chapter))
-        chapter.tap()
+        try probeChapter(app).tap()
         let page = app.images["第 1 页"]
         XCTAssertTrue(page.waitForExistence(timeout: 40), "the fixture page did not decode")
         // Moving the reader is what makes it write progress rather than merely open.
@@ -1645,10 +1691,10 @@ final class NekularityUITests: XCTestCase {
     }
 
     func testResponsiveNavigationHasOneOwner() throws {
-        let previousOrientation = XCUIDevice.shared.orientation
-        defer { XCUIDevice.shared.orientation = previousOrientation }
         let app = XCUIApplication()
         app.launch()
+        let previousOrientation = restorableOrientation(app.windows.firstMatch.frame)
+        defer { XCUIDevice.shared.orientation = previousOrientation }
         let labels = ["精选", "搜索", "书架", "足迹", "设置"]
         func railButton(_ label: String) -> XCUIElement { app.buttons["tide.tab." + label].firstMatch }
         func visibleNativeNavigation() -> Int {
@@ -1767,11 +1813,8 @@ final class NekularityUITests: XCTestCase {
 
     /// Run on the simulator prepared by scripts/seed-visual-comparison.py.
     @MainActor func testVisualComparison() throws {
-        let previousOrientation = XCUIDevice.shared.orientation
         let orientation = ProcessInfo.processInfo.environment["NK_VISUAL_ORIENTATION"]
         let landscape = orientation.map { $0 == "landscape" } ?? (UIDevice.current.userInterfaceIdiom == .pad)
-        if orientation != "current" { XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait }
-        defer { XCUIDevice.shared.orientation = previousOrientation }
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -1784,6 +1827,9 @@ final class NekularityUITests: XCTestCase {
             XCTAssertEqual(image.size, CGSize(width: 480, height: 680))
         }
         let app = launch()
+        let previousOrientation = restorableOrientation(app.windows.firstMatch.frame)
+        if orientation != "current" { rotateWindow(app, to: landscape ? .landscapeLeft : .portrait) }
+        defer { if orientation != "current" { XCUIDevice.shared.orientation = previousOrientation } }
         func require(_ item: XCUIElement, line: UInt = #line) {
             XCTAssertTrue(item.waitForExistence(timeout: 30), "Missing \(item)", line: line)
         }
@@ -1966,11 +2012,12 @@ final class NekularityUITests: XCTestCase {
         pick.tap()
         XCTAssertTrue(pick.isSelected)
         if orientation != "current" {
-            let before = XCUIDevice.shared.orientation
-            XCUIDevice.shared.orientation = landscape ? .portrait : .landscapeLeft
+            let before = restorableOrientation(app.windows.firstMatch.frame)
+            rotateWindow(app, to: landscape ? .portrait : .landscapeLeft)
             require(pick)
             XCTAssertTrue(pick.isSelected, "Rotation discarded shelf selection")
-            XCUIDevice.shared.orientation = before
+            rotateWindow(app, to: before)
+            XCTAssertTrue(pick.isSelected, "Restoring orientation discarded shelf selection")
         }
         tab(app, "设置")
         tab(app, "资源库")
