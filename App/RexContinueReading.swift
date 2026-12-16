@@ -128,8 +128,17 @@ struct ResumeCard: View {
     var videoSource: String? = nil
 
     var body: some View {
+        // The enclosing Button or NavigationLink owns the action. Give it one
+        // label element regardless of the number of text and progress children.
+        content
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([sourceName, title, position, action].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityValue(percent.map { "\(min(100, max(0, $0)))%" } ?? "")
+    }
+
+    @ViewBuilder private var content: some View {
         switch style {
-        case .compact: compactCard.accessibilityLabel([sourceName, title, position, action].joined(separator: ", "))
+        case .compact: compactCard
         case .reading, .video:
             VStack(alignment: .leading, spacing: 6) {
                 DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile, videoSource: videoSource)
@@ -148,7 +157,7 @@ struct ResumeCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 Text(position).font(.subheadline).foregroundStyle(.primary.opacity(0.85))
                 if actionSymbol == "exclamationmark.circle" { Text(action).font(.caption) }
-            }.accessibilityLabel([sourceName, title, position, action].joined(separator: ", "))
+            }
         }
     }
 

@@ -43,7 +43,7 @@ final class LegacyBaselineTests: XCTestCase {
 
     @MainActor func testReader() throws {
         let server = try LegacyBaselineHTTP(port: LocalImageServer.fixturePort)
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
         try capture("reader", anchor: "reader.page.1")
     }
 
@@ -70,14 +70,14 @@ final class LegacyBaselineTests: XCTestCase {
     @MainActor func testLocal() throws {
         let server = try LocalImageServer()
         try server.start()
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
         try capture("local", bar: "本地漫画", anchor: "本地画册")
     }
 
     @MainActor func testLocalReader() throws {
         let server = try LocalImageServer()
         try server.start()
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
         try capture("local.reader", bar: "本地画册", anchor: "local.page")
     }
 
@@ -123,7 +123,7 @@ final class LegacyBaselineTests: XCTestCase {
 
     @MainActor func testWebviewLogin() throws {
         let login = try LegacyBaselineHTTP(port: LocalImageServer.fixturePort)
-        defer { login.stop() }
+        addTeardownBlock { login.stop() }
         try capture("webview.login", bar: "登录 callback_probe", anchor: "Callback Probe 登录")
     }
 
@@ -138,7 +138,7 @@ final class LegacyBaselineTests: XCTestCase {
     @MainActor func testVideoPlayer() throws {
         let server = try LocalImageServer()
         try server.start()
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
         try capture("video.player", bar: "Episode 1", anchor: "video.duration")
     }
 
@@ -156,7 +156,7 @@ final class LegacyBaselineTests: XCTestCase {
 
     @MainActor func testMediaBrowser() throws {
         let jellyfin = try LegacyBaselineHTTP(port: 18732)
-        defer { jellyfin.stop() }
+        addTeardownBlock { jellyfin.stop() }
         try capture("media.browser", bar: "测试片库", anchor: "星塔夜雨 剧场版")
     }
 

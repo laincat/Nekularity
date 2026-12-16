@@ -879,8 +879,9 @@ final class NekularityUITests: XCTestCase {
             tab(app, title)
             XCTAssertTrue(screenAnchor(app, title).waitForExistence(timeout: 20))
             XCTAssertTrue(scrollToHittable(app, resume))
-            for text in ["Probe Comic", "Chapter 1", "第 1 页"] {
-                XCTAssertTrue(resume.label.contains(text), "\(title) resume row omitted \(text)")
+            for text in ["Probe Comic", "Chapter 1", "第 1 页", "继续阅读"] {
+                XCTAssertEqual(resume.label.components(separatedBy: text).count - 1, 1,
+                               "\(title) should announce \(text) once: \(resume.label)")
             }
         }
         resume.tap()
@@ -1388,7 +1389,7 @@ final class NekularityUITests: XCTestCase {
     func testTideVideoJumpNextAndResume() throws {
         let server = try LocalImageServer(resumePlaylist: "resume/discover.m3u8")
         try server.start()
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
         let app = launch(diagnostic: true, environment: ["NK_SHELF_FILE": "tide-\(UUID()).json"])
         tab(app, "设置")
         let setting = app.buttons["settings.playbackRate"].firstMatch
@@ -1472,7 +1473,7 @@ final class NekularityUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = previousOrientation }
         let server = try LocalImageServer()
         try server.start()
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
         for index in 1...4 {
             let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18731/visual-cover-\(index).jpg"))
             let image = try XCTUnwrap(UIImage(data: try Data(contentsOf: url)))
@@ -1760,7 +1761,8 @@ final class NekularityUITests: XCTestCase {
         // Leave time for XCUI queries while playback advances on a busy simulator.
         let server = try LocalImageServer(resumePlaylist: "resume/discover.m3u8")
         try server.start()
-        defer { server.stop() }
+        // XCTest can abort the test without unwinding Swift defers when an assertion fails.
+        addTeardownBlock { server.stop() }
         XCTAssertNotNil(LocalImageServer.hlsDirectory)
         let app = launch(diagnostic: true, environment: ["NK_SHELF_FILE": "discover-\(UUID()).json"])
         tab(app, "我的")
@@ -1771,6 +1773,11 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(screenAnchor(app, "我的").waitForExistence(timeout: 20))
         XCTAssertTrue(scrollToHittable(app, row))
         let mineProgress = row.label
+        func assertSinglePlaybackLabel(_ label: String, line: UInt = #line) {
+            XCTAssertTrue(label.range(of: #"^Video Probe, Probe Resume, Episode 1 · [0-9]+:[0-5][0-9], 继续播放$"#,
+                                      options: .regularExpression) != nil, label, line: line)
+        }
+        assertSinglePlaybackLabel(mineProgress)
         tab(app, "发现")
         let watching = app.staticTexts["discover.resume"]
         XCTAssertTrue(watching.waitForExistence(timeout: 20))
@@ -1783,6 +1790,7 @@ final class NekularityUITests: XCTestCase {
         app.launch()
         tab(app, "发现")
         XCTAssertTrue(scrollToHittable(app, row))
+        XCTAssertEqual(row.label, mineProgress, "Relaunch changed the saved video label")
         row.tap()
         let close = element(app, "video.close")
         XCTAssertTrue(close.waitForExistence(timeout: 30))
@@ -1807,6 +1815,7 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(watching.waitForExistence(timeout: 20))
         XCTAssertTrue(scrollToHittable(app, row))
         XCTAssertTrue(row.label.contains("Episode 1"))
+        assertSinglePlaybackLabel(row.label)
     }
 
     /// Watching a 30 s clip past 7 s, closing it, relaunching the app, and

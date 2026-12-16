@@ -259,8 +259,10 @@ final class ZZNovelTests: XCTestCase {
         XCTAssertTrue(showsSecond())
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10))
-        XCTAssertTrue(row.label.contains("第一章 夜雨"))
-        XCTAssertTrue(row.label.contains("第 2 段"))
+        let savedLabel = row.label
+        for text in ["星塔夜雨", "第一章 夜雨", "第 2 段", "继续阅读"] {
+            XCTAssertEqual(savedLabel.components(separatedBy: text).count - 1, 1, savedLabel)
+        }
 
         app.terminate()
         app.launch()
@@ -268,6 +270,7 @@ final class ZZNovelTests: XCTestCase {
         discover.tap()
         reveal(row)
         XCTAssertTrue(row.label.contains("第 2 段"))
+        XCTAssertEqual(row.label, savedLabel)
         let homePosition = row.frame.midY
         capture("resume-01-home-with-progress")
         row.tap()
@@ -287,7 +290,7 @@ final class ZZNovelTests: XCTestCase {
     func testAdaptPausesResumesAndRendersToDisk() throws {
         let server = try AdaptFixtureServer()
         try server.start()
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
 
         app = XCUIApplication()
         app.launch()
