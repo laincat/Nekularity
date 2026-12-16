@@ -215,7 +215,7 @@ final class ZZVideoSourceTests: XCTestCase {
         app.launch()
 
         install(server)
-        search()
+        try search()
         checkLines()
         playSecondEpisode()
     }
@@ -305,7 +305,7 @@ final class ZZVideoSourceTests: XCTestCase {
         capture("video-install")
     }
 
-    private func search() {
+    private func search() throws {
         // Reach the video screen from 资源库, the way a person does.
         tab("资源库")
         do {
