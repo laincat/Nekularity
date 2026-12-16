@@ -2158,9 +2158,41 @@ final class NekularityUITests: XCTestCase {
         tab(app, "搜索")
         require(app.textFields["search.field"])
         let recent = app.buttons["山海"].firstMatch
-        // On short landscape windows the category routes fill the viewport;
-        // recent searches remain reachable at the bottom of their scroll view.
-        XCTAssertTrue(scrollToHittable(app, recent), "recent search is not reachable in this window")
+        // Use the actual vertical search container, not a whole-app swipe whose
+        // start can land on the horizontal chip row or the floating tab bar.
+        let categories = app.staticTexts["按类别浏览"].firstMatch
+        require(categories)
+        let searchScroll = app.scrollViews.matching(NSPredicate(format: "frame.width > 100 AND frame.height > 40")).allElementsBoundByIndex.first {
+            $0.exists && $0.frame.intersects(categories.frame)
+                && abs($0.frame.midX - categories.frame.midX) < $0.frame.width * 0.45
+        }
+        let scrollFrame = searchScroll?.frame ?? .zero
+        let appFrame = app.frame
+        let visibleScroll = scrollFrame.intersection(appFrame)
+        // The compact native tab bar floats over the middle of the scroll area.
+        // Stay on its left shoulder while using the actual container's height.
+        let dragX = visibleScroll.minX + max(24, min(140, visibleScroll.width * 0.17))
+        let dragStartY = min(visibleScroll.maxY - 12,
+                             max(visibleScroll.minY + 30, appFrame.maxY - max(40, appFrame.height * 0.12)))
+        let dragDistance = max(48, min(120, appFrame.height * 0.24))
+        let dragEndY = max(visibleScroll.minY + 12, dragStartY - dragDistance)
+        var searchLog: [String] = ["NK_SEARCH_SCROLL container=\(scrollFrame) visible=\(visibleScroll) drag=(\(dragX),\(dragStartY))→(\(dragX),\(dragEndY)) recentExists=\(recent.exists)"]
+        if let searchScroll, visibleScroll.height > 48, visibleScroll.width > dragX - visibleScroll.minX {
+            for attempt in 0..<8 {
+                if hittable(recent) { break }
+                let before = categories.exists ? categories.frame : .zero
+                let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: dragX, dy: dragStartY))
+                let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: dragX, dy: dragEndY))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+                let after = categories.exists ? categories.frame : .zero
+                let state = "attempt=\(attempt + 1) container=\(searchScroll.frame) before=\(before) after=\(after) recentExists=\(recent.exists) recentFrame=\(recent.exists ? String(describing: recent.frame) : "absent") hittable=\(hittable(recent))"
+                searchLog.append(state)
+                print("NK_SEARCH_SCROLL " + state)
+            }
+        } else {
+            print(searchLog[0])
+        }
+        XCTAssertTrue(hittable(recent), "recent search is not reachable: \(searchLog.joined(separator: " | "))")
         capture("search", on: "搜索")
         recent.tap()
         let result = app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "潮汐来信")).firstMatch
