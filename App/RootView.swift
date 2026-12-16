@@ -120,9 +120,9 @@ struct RootView: View {
                 }
             }
         }
+        // Native tab chrome and page backgrounds draw beyond the safe-area frame.
         .tabViewStyle(.tabBarOnly)
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
     }
 }
 

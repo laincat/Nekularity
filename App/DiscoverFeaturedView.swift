@@ -88,8 +88,15 @@ struct DiscoverFeaturedView<Resume: View>: View {
 
     @ViewBuilder private var coast: some View {
         if let image = UIImage(named: "TideCoast") {
-            Image(uiImage: image).resizable().scaledToFill()
-                .accessibilityLabel("海岸与灯塔").accessibilityIdentifier("tide.coast")
+            GeometryReader { proxy in
+                // Match the coast illustration's 72% horizontal focal point.
+                let size = proxy.size
+                let overflow = max(0, size.height * image.size.width / image.size.height - size.width)
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: size.width, height: size.height)
+                    .offset(x: -0.22 * overflow)
+                    .accessibilityLabel("海岸与灯塔").accessibilityIdentifier("tide.coast")
+            }
         }
     }
 
