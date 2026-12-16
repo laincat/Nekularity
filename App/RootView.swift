@@ -1,3 +1,4 @@
+import Foundation
 import NekularityKit
 import SwiftUI
 
@@ -48,7 +49,7 @@ struct RootView: View {
     private var windowChromeClearance: CGFloat {
         CGFloat(TideLayout.windowChromeClearance(
             topSafeArea: sceneSafeTop,
-            hostedOnMac: ProcessInfo.processInfo.isiOSAppOnMac))
+            hasWindowControls: TideWindowProbe.hasSystemWindowControls))
     }
     private var nativeTabVisibility: Visibility {
         wide || chrome.immersive ? .hidden : .automatic
@@ -120,6 +121,14 @@ struct RootView: View {
         .background {
             if windowChromeClearance > 0 {
                 themes.active.pageSurface.ignoresSafeArea(edges: .top)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if ProcessInfo.processInfo.environment["NK_TIDE_WINDOW_DIAGNOSTIC"] == "1" {
+                let controls = TideWindowProbe.hasSystemWindowControls
+                Text("controls=\(controls ? "true" : "false") safeTop=\(String(format: "%.1f", sceneSafeTop)) clearance=\(String(format: "%.1f", windowChromeClearance)) window=\(Int(window.width.rounded()))x\(Int(window.height.rounded()))")
+                    .font(.caption2).foregroundStyle(.clear).frame(width: 1, height: 1)
+                    .accessibilityIdentifier("tide.window.diagnostic")
             }
         }
         .environment(\.tideLayout, layout)

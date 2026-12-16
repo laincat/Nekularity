@@ -1681,21 +1681,33 @@ final class NekularityUITests: XCTestCase {
         }
     }
 
-    func testTopChromeClearsDesktopWindowControls() throws {
-        let app = launch()
+    func testTopChromeClearsWindowControls() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["NK_TIDE_WINDOW_DIAGNOSTIC"] = "1"
+        app.launch()
         let brand = app.descendants(matching: .any).matching(identifier: "tide.brand").firstMatch
         XCTAssertTrue(brand.waitForExistence(timeout: 20))
+        let diagnostic = app.descendants(matching: .any).matching(identifier: "tide.window.diagnostic").firstMatch
+        XCTAssertTrue(diagnostic.waitForExistence(timeout: 10), "window layout diagnostic missing")
+        let info = diagnostic.label
+        print("NK_TIDE_WINDOW=\(info)")
+        let diagnosticAttachment = XCTAttachment(string: info)
+        diagnosticAttachment.name = "window-controls-layout"
+        diagnosticAttachment.lifetime = .keepAlways
+        add(diagnosticAttachment)
         let edit = app.buttons["discover.edit"].firstMatch
         let browse = app.buttons["discover.browse"].firstMatch
         let search = app.buttons["discover.search"].firstMatch
         XCTAssertTrue(edit.exists && browse.exists && search.exists)
-        if ProcessInfo.processInfo.isiOSAppOnMac {
-            // macOS traffic lights sit outside UIKit's top safe area.
+        XCTAssertTrue(edit.isHittable && browse.isHittable && search.isHittable)
+        if info.contains("controls=true") {
+            XCTAssertFalse(info.contains("clearance=0.0 "), "window controls reported without reserving clearance: \(info)")
+            // Traffic lights sit outside UIKit's top safe area in resizable
+            // iPadOS and Mac-hosted windows.
             for control in [brand, edit, browse, search] {
                 XCTAssertGreaterThanOrEqual(control.frame.minY, 32, "window controls overlap \(control.identifier)")
                 XCTAssertTrue(control.frame.intersects(app.frame))
             }
-            XCTAssertTrue(edit.isHittable && browse.isHittable && search.isHittable)
             let homeShot = XCTAttachment(screenshot: app.screenshot())
             homeShot.name = "desktop-window-controls-home"
             homeShot.lifetime = .keepAlways
@@ -1709,7 +1721,10 @@ final class NekularityUITests: XCTestCase {
             shelfShot.lifetime = .keepAlways
             add(shelfShot)
         } else {
-            XCTAssertTrue(edit.isHittable && browse.isHittable && search.isHittable)
+            XCTAssertTrue(info.contains("clearance=0.0 "), "unsupported extra clearance: \(info)")
+            if UIDevice.current.userInterfaceIdiom == .phone, !ProcessInfo.processInfo.isiOSAppOnMac {
+                XCTAssertFalse(info.contains("controls=true"), "phone layout must not reserve window controls")
+            }
         }
     }
 

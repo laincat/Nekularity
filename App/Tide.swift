@@ -1,5 +1,19 @@
 import SwiftUI
+import UIKit
 import NekularityKit
+
+/// A resizable iPadOS scene represents its traffic-light controls with a
+/// windowing-behaviors object. This is independent of the device idiom and of
+/// whether the app is hosted on a Mac; full-screen scenes have none.
+@MainActor enum TideWindowProbe {
+    static var hasSystemWindowControls: Bool {
+        if ProcessInfo.processInfo.isiOSAppOnMac { return true }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+        let scene = scenes.first { scene in scene.windows.contains { $0.isKeyWindow } } ?? scenes.first
+        return scene?.windowingBehaviors != nil
+    }
+}
 
 @MainActor @Observable final class TideChrome {
     private var owners = Set<UUID>()

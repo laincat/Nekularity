@@ -34,12 +34,12 @@ import Testing
     }
 
     @Test func desktopWindowControlsReserveTopClearance() {
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 0, hostedOnMac: true) == 32)
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 24, hostedOnMac: true) == 8)
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 47, hostedOnMac: true) == 0)
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 24, hostedOnMac: false) == 0)
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 0, hostedOnMac: false) == 0)
-        #expect(TideLayout.windowChromeClearance(topSafeArea: 59, hostedOnMac: false) == 0)
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 0, hasWindowControls: true) == 32)
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 24, hasWindowControls: true) == 8)
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 47, hasWindowControls: true) == 0)
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 24, hasWindowControls: false) == 0)
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 0, hasWindowControls: false) == 0)
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 59, hasWindowControls: false) == 0)
     }
 
     @Test func foldAndRotateAcrossSystemInsets() {
