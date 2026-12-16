@@ -542,6 +542,24 @@ final class NekularityUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
         app.launch()
+        tab(app, "发现")
+        let brand = app.descendants(matching: .any).matching(identifier: "tide.brand").firstMatch
+        XCTAssertTrue(brand.waitForExistence(timeout: 20))
+        XCTAssertEqual(brand.label, "Nekularity")
+        XCTAssertTrue(brand.frame.intersects(app.frame))
+        let edit = app.buttons["discover.edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(brand.frame.maxX, edit.frame.minX + 1, "the brand overlaps the home controls")
+        for id in ["discover.edit", "discover.browse", "discover.search"] {
+            let action = app.buttons[id].firstMatch
+            XCTAssertTrue(action.exists && action.isHittable, "\(id) is not tappable at large text sizes")
+            XCTAssertGreaterThanOrEqual(action.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(action.frame.height, 44)
+        }
+        let homeShot = XCTAttachment(screenshot: app.screenshot())
+        homeShot.name = "home-brand-accessibility"
+        homeShot.lifetime = .keepAlways
+        add(homeShot)
         try openSearch(app)
         let current = app.buttons["当前源"].firstMatch
         let all = app.buttons["全部源"].firstMatch
@@ -775,7 +793,7 @@ final class NekularityUITests: XCTestCase {
         // The chapter list is part of the detail page. A row in a list may surface
         // as a button, a cell or just its text depending on the SwiftUI version, so
         // all three are tried before giving up.
-        let chapter = firstElement(app, containing: "Chapter 1")
+        let chapter = element(app, "detail.chapter.0")
         guard scrollToExist(app, chapter) else {
             let tree = XCTAttachment(string: app.debugDescription)
             tree.name = "reader-chapter-tree"
@@ -812,6 +830,12 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(keep.isEnabled, "the decoded page could not be kept")
         XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "the root section bar is still covering the reader")
 
+        let originalOrientation = XCUIDevice.shared.orientation
+        defer { XCUIDevice.shared.orientation = originalOrientation }
+        XCUIDevice.shared.orientation = originalOrientation.isLandscape ? .portrait : .landscapeLeft
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "rotation exposed root tabs in the reader")
+        XCUIDevice.shared.orientation = originalOrientation
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "restoring orientation exposed root tabs")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "reader-page"
         shot.lifetime = .keepAlways
@@ -905,7 +929,7 @@ final class NekularityUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 60))
         card.tap()
-        let chapter = firstElement(app, containing: "Chapter 1")
+        let chapter = element(app, "detail.chapter.0")
         XCTAssertTrue(scrollToHittable(app, chapter))
         chapter.tap()
         let page = app.images["第 1 页"]
@@ -2520,7 +2544,7 @@ final class NekularityUITests: XCTestCase {
         }
         card.tap()
 
-        let chapter = firstElement(app, containing: "Chapter 1")
+        let chapter = element(app, "detail.chapter.0")
         XCTAssertTrue(scrollToExist(app, chapter), "the detail page lists no chapter")
         XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
         chapter.press(forDuration: 1.2)
@@ -2614,7 +2638,7 @@ final class NekularityUITests: XCTestCase {
         }
         card.tap()
 
-        let chapter = firstElement(app, containing: "Chapter 1")
+        let chapter = element(app, "detail.chapter.0")
         XCTAssertTrue(scrollToExist(app, chapter), "the detail page lists no chapter")
         XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
         chapter.press(forDuration: 1.2)

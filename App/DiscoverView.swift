@@ -160,8 +160,17 @@ struct DiscoverView: View {
 
     private var homeControls: some View {
         HStack(spacing: 4) {
-            Label("Nekularity", systemImage: "water.waves").labelStyle(.titleAndIcon).font(.headline.bold())
-                .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("tide.brand")
+            // Never squeeze the word into a shortened brand. The wave alone
+            // remains visible and the full name stays available to VoiceOver.
+            ViewThatFits(in: .horizontal) {
+                Label("Nekularity", systemImage: "water.waves")
+                    .labelStyle(.titleAndIcon).font(.headline.bold()).fixedSize()
+                Label("Nekularity", systemImage: "water.waves")
+                    .labelStyle(.iconOnly).font(.headline.bold()).frame(minWidth: 32, minHeight: 44)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Nekularity")
+            .accessibilityIdentifier("tide.brand")
             Spacer(minLength: 0)
             if let block = layout.visible.first(where: { $0.kind == .template(.history) }) {
                 editHandle(block).onTapGesture { editing = true }
