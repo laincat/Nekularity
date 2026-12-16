@@ -60,9 +60,7 @@ final class NekularityUITests: XCTestCase {
 
     private func openVideo(_ app: XCUIApplication) throws {
         tab(app, "资源库")
-        let link = element(app, "library.video")
-        guard link.waitForExistence(timeout: 20) else { throw BehaviorFailure("资源库 has no video entry") }
-        link.tap()
+        try libraryAction(app, "library.video").tap()
     }
 
     /// `diagnostic` turns on the player's hidden one-line report of who owns
@@ -111,11 +109,10 @@ final class NekularityUITests: XCTestCase {
             let match = query.matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
             if match.exists { return match }
         }
-        let tagged = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
-        if tagged.exists { return tagged }
+        // An offscreen lazy row can be absent now and acquire its identifier
+        // after scrolling. Keep that branch of the live query for later snapshots.
         return app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", identifier)).firstMatch
+            .matching(NSPredicate(format: "identifier == %@ OR label == %@", identifier, identifier)).firstMatch
     }
 
     /// A button inside the dialog that is on screen, not anywhere in the app.
@@ -1083,10 +1080,11 @@ final class NekularityUITests: XCTestCase {
         tab(app, "资源库")
 
         for id in ["library.searchAll", "library.shelf", "library.video", "library.downloads"] {
-            XCTAssertTrue(element(app, id).waitForExistence(timeout: 20), "资源库 has no \(id)")
+            let action = try libraryAction(app, id)
+            XCTAssertTrue(action.exists && action.isHittable, "资源库 has no tappable \(id)")
         }
 
-        element(app, "library.searchAll").tap()
+        try libraryAction(app, "library.searchAll", returningUp: true).tap()
         // A client with no sources has nothing to search: the screen says so
         // instead of drawing a field. That is the empty case, not a broken
         // entry. The seeded CI run requires the fixture to be present.
@@ -1667,7 +1665,13 @@ final class NekularityUITests: XCTestCase {
             require(second)
             XCTAssertGreaterThan(second.frame.minX, first.frame.minX, "Undo changed the shelf order")
         }
-        XCTAssertTrue(scrollToExist(app, element(app, "library.shelf")))
+        let shelfLink = try libraryAction(app, "library.shelf")
+        XCTAssertTrue(shelfLink.exists && shelfLink.isHittable)
+        shelfLink.tap()
+        require(app.navigationBars["书架"])
+        require(app.buttons["shelf.more"])
+        let folder = app.textFields["新收藏夹的名字"].firstMatch
+        XCTAssertTrue(scrollToHittable(app, folder), "书库没有可操作的收藏夹输入框")
         tab(app, "设置")
         require(element(app, "settings.profiles"))
         capture("settings", on: "设置")

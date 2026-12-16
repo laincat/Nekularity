@@ -308,13 +308,12 @@ final class ZZVideoSourceTests: XCTestCase {
     private func search() {
         // Reach the video screen from 资源库, the way a person does.
         tab("资源库")
-        let video = element("library.video")
-        guard video.waitForExistence(timeout: 20) else {
+        do {
+            try libraryAction(app, "library.video").tap()
+        } catch {
             capture("video-search")
-            XCTFail("资源库 has no video entry")
-            return
+            throw error
         }
-        video.tap()
 
         // The video tab opens on 本机; the provider search, and with it the source
         // picker, is the other segment.
