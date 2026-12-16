@@ -321,16 +321,19 @@ final class ZZLiveSourceTests: XCTestCase {
     /// and the other two sources still report instead of the run ending at the
     /// first site that is blocked.
     func testGeinouNudeReadsThroughTheApp() throws {
+        try requireBehavior(.reader)
         try requireLive()
         read(sources[0])
     }
 
     func testGraviaReadsThroughTheApp() throws {
+        try requireBehavior(.reader)
         try requireLive()
         read(sources[1])
     }
 
     func testIdolAreaReadsThroughTheApp() throws {
+        try requireBehavior(.reader)
         try requireLive()
         read(sources[2])
     }
@@ -342,7 +345,7 @@ final class ZZLiveSourceTests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         guard env["NK_LIVE_SOURCES"] == "1"
                 || env["TEST_RUNNER_NK_LIVE_SOURCES"] == "1" else {
-            throw XCTSkip("live sources: run the iOS live sources workflow, or pass NK_LIVE_SOURCES=1")
+            throw XCTSkip("Runtime prerequisite [live network]: run the iOS live sources workflow, or pass NK_LIVE_SOURCES=1")
         }
     }
 }

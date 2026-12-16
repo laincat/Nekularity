@@ -99,10 +99,12 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: UITests
+      - &behaviorTests
+        path: UITests
         # These servers run on the host. Copying both into the flat test
         # bundle would give them the same serve.py output path.
         excludes:
+          - LegacyBaselineTests.swift
           - Fixtures/theme/serve.py
           - Fixtures/standard-ai/serve.py
           # The seed goes into the app's container before a run; it is not a
@@ -111,9 +113,12 @@ targets:
           # Copied below as one folder: flattened, its playlists' relative URIs
           # would point at files that no longer sit beside them.
           - Fixtures/media/hls-subs/**
-      - path: UITests/Fixtures/media/hls-subs
+      - &hlsFixtures
+        path: UITests/Fixtures/media/hls-subs
         type: folder
         buildPhase: resources
+      - path: UITests/LegacyBaselineTests.swift
+        optional: true
     dependencies:
       - target: Nekularity
     settings:
@@ -125,12 +130,13 @@ targets:
         PRODUCT_NAME: NekularityUITests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Nekularity
-  # The shell's own cases. Separate from NekularityUITests because a UI-test target
-  # drives exactly one app, and those cases must keep testing the SwiftUI app.
+  # Compile the same behavior cases and fixtures against the UIKit application.
   NekularityUUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
+      - *behaviorTests
+      - *hlsFixtures
       - path: UIKitUITests
     dependencies:
       - target: NekularityU
@@ -140,6 +146,7 @@ targets:
         PRODUCT_NAME: NekularityUUITests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: NekularityU
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NEKULARITY_UIKIT_TESTS"
 schemes:
   Nekularity:
     build:

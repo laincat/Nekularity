@@ -76,6 +76,7 @@ final class ZZAppearanceSettingsTests: XCTestCase {
     }
 
     func testAppearanceChoiceAppliesAndSurvivesRelaunch() throws {
+        try requireBehavior(.settings)
         app = XCUIApplication()
         app.launch()
         defer { app.terminate() }

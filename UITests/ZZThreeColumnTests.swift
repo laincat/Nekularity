@@ -4,12 +4,13 @@ import UIKit
 /// P1 evidence: the board at a real 3-column width.
 final class ZZThreeColumnTests: XCTestCase {
     func testLandscapeBoardHasThreeColumns() throws {
+        try requireBehavior(.discover)
         // The board drops to one column at accessibility text sizes on purpose —
         // a three-column board at that size would be unreadable. This case is about
         // the width bands, so it says so instead of failing. The runner is an app on
         // the same simulator, so it reads the same system text-size setting.
         if UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory {
-            throw XCTSkip("three-column geometry is not what the board does at accessibility sizes")
+            throw XCTSkip("Runtime prerequisite [device text size]: three-column geometry is not what the board does at accessibility sizes")
         }
         let app = XCUIApplication()
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -33,9 +34,10 @@ final class ZZThreeColumnTests: XCTestCase {
         // This case is the phone's 3-column band. On an iPad the same board is four
         // columns by design, so the band does not exist there and asserting it would
         // report a correct screen as a failure.
-        if width >= 900 {
-            throw XCTSkip("content width is \(width): the 4-column band, not this case's 3-column band")
+        if app.windows.firstMatch.frame.width >= 900 && width >= 900 {
+            throw XCTSkip("Runtime prerequisite [device width]: landscape window and board are in the 4-column band")
         }
+        XCTAssertLessThan(width, 900, "the board exceeds the device's three-column band")
         XCTAssertGreaterThanOrEqual(width, 560, "content width is \(width), below the 3-column band")
 
         edit.tap()
