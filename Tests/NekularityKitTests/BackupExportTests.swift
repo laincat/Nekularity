@@ -182,7 +182,9 @@ final class LinkTargetTests: XCTestCase {
     }
 
     func testLooksLikeLink() {
-        for q in ["https://nhentai.net/g/691529/", "nhentai.net/g/1", "www.a.example"] {
+        for q in ["https://nhentai.net/g/691529/", "nhentai.net/g/1", "www.a.example",
+                  "owner.example/a?token=a.b.c", "127.0.0.1:18731/p?token=a.b",
+                  "https://owner.example/a with space?token=a.b", "//owner.example/p"] {
             XCTAssertTrue(LinkDetection.looksLikeLink(q), q)
         }
         // A dot alone is not an address: a version number and a keyword must stay

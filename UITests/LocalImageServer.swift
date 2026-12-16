@@ -74,6 +74,13 @@ final class LocalImageServer: @unchecked Sendable {
     /// player that asks and draws nothing look identical from the assertion alone.
     private var clipLog: [String] = []
     private let clipLock = NSLock()
+    private var privacyLog: [String] = []
+
+    func searchPrivacyEvents() -> [String] {
+        clipLock.lock()
+        defer { clipLock.unlock() }
+        return privacyLog
+    }
     /// Page requests to fail before answering, so a download can be made to fail
     /// once and then succeed on retry. Zero means answer normally.
     private var pagesToFail = 0
@@ -258,6 +265,11 @@ final class LocalImageServer: @unchecked Sendable {
                 return
             }
             reply(connection, status: "200 OK", body: data, type: "image/jpeg")
+        case _ where route.hasPrefix("/privacy-search/"):
+            clipLock.lock()
+            privacyLog.append(String(route.dropFirst("/privacy-search/".count)))
+            clipLock.unlock()
+            reply(connection, status: "200 OK", body: Data())
         case "/source.js":
             reply(connection, status: "200 OK", body: Data(Self.scriptBody.utf8),
                   type: "application/javascript")

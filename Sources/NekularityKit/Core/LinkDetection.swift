@@ -13,14 +13,31 @@ public enum LinkDetection {
     /// characters, all letters.
     public static func looksLikeLink(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(" "), !trimmed.contains("\t") else { return false }
-        if trimmed.contains("://") { return true }
-        guard let dot = trimmed.lastIndex(of: ".") else { return false }
-        var tail = String(trimmed[trimmed.index(after: dot)...])
-        if let cut = tail.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) {
-            tail = String(tail[..<cut])
+        let lower = trimmed.lowercased()
+        if trimmed.contains("://") || trimmed.hasPrefix("//") || lower.hasPrefix("https:") || lower.hasPrefix("http:") {
+            return true
         }
-        guard tail.count >= 2 else { return false }
-        return tail.allSatisfy { $0.isLetter }
+        // Check the authority before the path, query or fragment. A dot inside
+        // a query parameter says nothing about whether the input is a link.
+        let authority = trimmed.prefix { !"/?#".contains($0) }
+        guard !authority.contains(where: \.isWhitespace) else { return false }
+        let host = authority.split(separator: ":", maxSplits: 1).first ?? authority
+        guard let dot = host.lastIndex(of: ".") else { return false }
+        let suffix = host[host.index(after: dot)...]
+        if suffix.count >= 2 && suffix.allSatisfy(\.isLetter) { return true }
+        return authority.count != trimmed.count && host.split(separator: ".").count == 4
+            && host.allSatisfy { $0.isASCII && ($0.isNumber || $0 == ".") }
+    }
+}
+
+/// A nonempty, explicitly submitted search keyword. Link text has no route into
+/// the keyword search APIs or history through this value.
+public struct SearchKeyword: Hashable, Sendable {
+    public let value: String
+
+    public init?(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !LinkDetection.looksLikeLink(trimmed) else { return nil }
+        value = trimmed
     }
 }

@@ -24,7 +24,30 @@ struct SearchView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
     @State private var medium = TideSearchKind.comics
-    @State private var submitted = ""
+    @State private var submitted: SearchKeyword?
+    @State private var revision = 0
+    @State private var linkRequest: LinkRequest?
+    @State private var linkNotice: String?
+
+    private struct Selection: Equatable {
+        let medium: TideSearchKind
+        let scope: SearchModel.Scope
+        let source: String
+        let keys: [String]
+    }
+
+    private struct LinkRequest: Equatable {
+        let id = UUID()
+        let text: String
+        let selection: Selection
+    }
+
+    private struct ComicRequest: Equatable {
+        let keyword: SearchKeyword
+        let scope: SearchModel.Scope
+        let keys: [String]
+        let revision: Int
+    }
     @Environment(SearchHistoryStore.self) private var searches
     @State private var model = SearchModel()
     /// A pasted link one of the sources recognised: the comic to open.
@@ -32,18 +55,27 @@ struct SearchView: View {
 
     private var sources: [PluginRecord] { library.comicSources.filter(\.enabled) }
 
+    private var input: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var selection: Selection { Selection(medium: medium, scope: scope, source: sourceKey, keys: sources.map(\.key)) }
+    private var activeKeyword: SearchKeyword? { submitted?.value == input ? submitted : nil }
+    private var comicRequest: ComicRequest? {
+        guard medium == .comics, let keyword = activeKeyword else { return nil }
+        let keys = scope == .current ? sources.map(\.key).filter { $0 == sourceKey } : sources.map(\.key)
+        guard !keys.isEmpty else { return nil }
+        return ComicRequest(keyword: keyword, scope: scope, keys: keys, revision: revision)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        let comicRequest = comicRequest
+        let linkRequest = linkRequest
+        return VStack(spacing: 0) {
             if !sources.isEmpty && medium == .comics { scopeBar }
             if !sources.isEmpty || medium != .comics { field }
             if library.sources.contains(where: { $0.enabled && ($0.isVideo || $0.isNovel) }) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(TideSearchKind.allCases, id: \.self) { kind in
-                            Button {
-                                medium = kind
-                                start()
-                            } label: {
+                            Button { medium = kind } label: {
                                 Text(kind.rawValue).font(.subheadline.weight(.medium)).padding(.horizontal, 18)
                                     .frame(minHeight: 36).background(.tint.opacity(kind == medium ? 0.17 : 0.04), in: Capsule())
                                     .frame(minHeight: 44)
@@ -55,8 +87,13 @@ struct SearchView: View {
                 }
             }
             if medium == .comics && !sources.isEmpty { filters }
-            if medium != .comics && !submitted.isEmpty {
-                TideSearchResults(kind: medium, keyword: submitted)
+            if let linkNotice {
+                Text(linkNotice).font(.callout).foregroundStyle(.secondary)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .accessibilityIdentifier("search.linkNotice")
+            }
+            if medium != .comics, let keyword = activeKeyword {
+                TideSearchResults(kind: medium, keyword: keyword)
             } else if medium != .comics || sources.isEmpty || (!model.loading && !model.searched && model.error == nil && model.hits.isEmpty) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -91,14 +128,28 @@ struct SearchView: View {
         }
         .onChange(of: sources.map(\.key), initial: true) { _, keys in
             if !keys.contains(sourceKey) { sourceKey = keys.first ?? "" }
-            else { prepare() }
         }
-        .onChange(of: query) { if query.isEmpty { submitted = ""; model.clear() } }
-        .onChange(of: sourceKey) {
-            prepare()
-            if !query.isEmpty { start() }
+        .task(id: sourceKey) { await model.prepare(library.core, source: sourceKey) }
+        .onChange(of: query) {
+            if submitted?.value != input { submitted = nil }
+            if self.linkRequest?.text != input { self.linkRequest = nil; linkNotice = nil }
         }
-        .onChange(of: scope) { if !query.isEmpty { start() } }
+        .onChange(of: selection) {
+            if self.linkRequest?.selection != selection { self.linkRequest = nil; linkNotice = nil }
+        }
+        .task(id: comicRequest) {
+            guard !Task.isCancelled else { return }
+            if let comicRequest {
+                await model.search(library.core, sources: comicRequest.keys,
+                                   keyword: comicRequest.keyword, scope: comicRequest.scope)
+            } else { model.clear() }
+        }
+        .task(id: linkRequest) {
+            if let linkRequest { await resolve(linkRequest) }
+        }
+        .onDisappear {
+            if self.linkRequest != nil { self.linkRequest = nil; linkNotice = nil }
+        }
     }
 
     /// Keep both choices visible independently of the back button and source name.
@@ -172,12 +223,6 @@ struct SearchView: View {
                 .submitLabel(.search)
                 .onSubmit { start() }
                 .accessibilityIdentifier("search.field")
-                .onChange(of: query) { _, text in
-                    if text.isEmpty {
-                        model = SearchModel()
-                        prepare()
-                    }
-                }
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -212,7 +257,7 @@ struct SearchView: View {
                                     // Re-run so the choice reaches search.load;
                                     // an empty screen would look like a filter
                                     // that did nothing.
-                                    if model.searched { start() }
+                                    if model.searched && activeKeyword != nil { revision += 1 }
                                 } label: {
                                     Text(model.isSelected(value, group: index)
                                          ? "✓ " + groupLabel(group, slot)
@@ -244,7 +289,7 @@ struct SearchView: View {
             StatePanel(state: offline ? .offline : .error,
                        title: offline ? "这台设备现在没有网络" : "搜索失败",
                        message: offline ? "下载好的章节仍可阅读。连上网络后重试。" : error,
-                       actions: .one("重试") { Task { await search(model.keyword) } },
+                       actions: .one("重试") { revision += 1 },
                        identifier: "search.error")
         } else if model.hits.isEmpty {
             if model.loading {
@@ -275,7 +320,7 @@ struct SearchView: View {
                 } else {
                     StatePanel(state: .error, title: "没有结果",
                                message: "未能完成搜索的源:" + failedSourceNames,
-                               actions: .one("重试") { Task { await search(model.keyword) } },
+                               actions: .one("重试") { revision += 1 },
                                identifier: "search.partial")
                 }
             }
@@ -304,7 +349,7 @@ struct SearchView: View {
                 if !model.failedSources.isEmpty {
                     Text("这些源没有返回:" + failedSourceNames)
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
-                    Button("重新搜索") { Task { await search(model.keyword) } }
+                    Button("重新搜索") { revision += 1 }
                 }
                 if let error = model.error {
                     Text(error).font(.footnote).foregroundStyle(.secondary)
@@ -341,44 +386,30 @@ struct SearchView: View {
         }
     }
 
-    /// Reads the source's filter groups without searching, so the row can be
-    /// shown before the first keyword.
-    private func prepare() {
-        let key = sourceKey
-        guard !key.isEmpty else { return }
-        Task { await model.prepare(library.core, source: key) }
-    }
-
     private func start() {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
-        if medium != .comics {
-            searches.add(q)
-            submitted = q
-            return
+        self.linkRequest = nil
+        linkNotice = nil
+        if let keyword = SearchKeyword(input) {
+            submitted = keyword
+            searches.add(keyword.value)
+            revision += 1
+        } else if !input.isEmpty {
+            submitted = nil
+            linkRequest = LinkRequest(text: input, selection: selection)
+            linkNotice = "正在识别链接…"
         }
-        // A pasted address is not a keyword: the source that owns the link can
-        // name the comic, and searching for the URL finds nothing. Anything that
-        // is not a link — or that no source claims — is searched as before.
-        guard !LinkDetection.looksLikeLink(q) else {
-            Task {
-                if let target = try? await library.core.openLink(q), !target.isEmpty {
-                    opened = ComicRoute(source: target.key, comic: Comic(id: target.id, title: ""))
-                    return
-                }
-                await search(q)
-            }
-            return
-        }
-        Task { await search(q) }
     }
 
-    private func search(_ q: String) async {
-        let keys = scope == .current ? [sourceKey].filter { !$0.isEmpty } : sources.map(\.key)
-        guard !keys.isEmpty else { return }
-        searches.add(q)
-        let chosen = scope
-        await model.search(library.core, sources: keys, keyword: q, scope: chosen)
+    private func resolve(_ request: LinkRequest) async {
+        let target = try? await library.core.openLink(request.text)
+        guard !Task.isCancelled, linkRequest == request, input == request.text, selection == request.selection else { return }
+        linkRequest = nil
+        if let target, !target.isEmpty, sources.contains(where: { $0.key == target.key }) {
+            linkNotice = nil
+            opened = ComicRoute(source: target.key, comic: Comic(id: target.id, title: ""))
+        } else {
+            linkNotice = target == nil ? "暂时无法识别此链接。请检查来源后重试。" : "已启用的漫画源无法打开此链接。"
+        }
     }
 }
 
@@ -518,7 +549,9 @@ final class SearchModel {
     /// Only one source can be paged; a merged search takes one page each.
     var canPage: Bool { scope == .current && !source.isEmpty }
 
-    func search(_ core: CoreClient, sources: [String], keyword: String, scope: Scope) async {
+    func search(_ core: CoreClient, sources: [String], keyword query: SearchKeyword, scope: Scope) async {
+        guard !Task.isCancelled else { return }
+        let keyword = query.value
         let current = generation.begin()
         self.scope = scope
         self.keyword = keyword
@@ -547,6 +580,7 @@ final class SearchModel {
         var collected: [(index: Int, hits: [Hit], failed: Bool)] = []
         var start = 0
         while start < sources.count {
+            guard !Task.isCancelled, generation.isCurrent(current) else { return }
             let slice = Array(sources.enumerated())[start..<min(start + 3, sources.count)]
             let part = await withTaskGroup(of: (Int, [Hit], Bool).self) { group in
                 for (index, key) in slice {
@@ -554,6 +588,7 @@ final class SearchModel {
                         let key = key
                         do {
                             let options = try await core.searchOptions(key: key).map(\.defaultSearchValue)
+                            try Task.checkCancellation()
                             let result: ComicPage
                             // The kit decides which entry point the source
                             // declares, so a screen cannot forget the rule.
@@ -574,7 +609,7 @@ final class SearchModel {
 
         // A newer search started while these sources were answering: their
         // results are for a keyword the user has already replaced.
-        guard generation.isCurrent(current) else { return }
+        guard !Task.isCancelled, generation.isCurrent(current) else { return }
 
         // A source that returned nothing is not a failure; one that threw is.
         for item in collected.sorted(by: { $0.index < $1.index }) {

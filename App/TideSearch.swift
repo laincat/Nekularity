@@ -8,7 +8,7 @@ enum TideSearchKind: String, CaseIterable {
 /// A first-page overview. The comic tab retains source filters, cursors and pasted links.
 struct TideSearchResults: View {
     let kind: TideSearchKind
-    let keyword: String
+    let keyword: SearchKeyword
     @Environment(SourceLibrary.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var works: [TideWork] = []
@@ -18,7 +18,7 @@ struct TideSearchResults: View {
 
     private struct Request: Equatable {
         let sources: [PluginRecord]
-        let keyword: String
+        let keyword: SearchKeyword
         let kind: TideSearchKind
         let retry: Int
     }
@@ -45,7 +45,7 @@ struct TideSearchResults: View {
             }.padding(16)
             if loading { ProgressView("正在搜索…") }
             else if works.isEmpty && errors.isEmpty {
-                ContentUnavailableView(sources.isEmpty ? "没有启用的来源" : "没有找到「\(keyword)」", systemImage: "magnifyingglass")
+                ContentUnavailableView(sources.isEmpty ? "没有启用的来源" : "没有找到「\(keyword.value)」", systemImage: "magnifyingglass")
             }
             if !errors.isEmpty {
                 Text("未能完成搜索的源 · " + errors.joined(separator: "、")).font(.callout)
@@ -74,6 +74,7 @@ struct TideSearchResults: View {
 
     private func matches(_ source: PluginRecord) async throws -> [TideWork] {
         let core = library.core
+        let keyword = keyword.value
         if source.isNovel {
             return try await core.novelSearch(key: source.key, keyword: keyword).items.map {
                 .novel(NovelShelfItem(source: source.key, item: $0))
@@ -85,6 +86,7 @@ struct TideSearchResults: View {
             }
         }
         let options = try await core.searchOptions(key: source.key).map(\.defaultSearchValue)
+        try Task.checkCancellation()
         return try await core.searchPage(key: source.key, keyword: keyword, page: 1, options: options).comics.map {
             .comic(ShelfComic(source: source.key, id: $0.id, title: $0.title, author: $0.subtitle, cover: $0.cover))
         }

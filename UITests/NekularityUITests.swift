@@ -1521,6 +1521,65 @@ final class NekularityUITests: XCTestCase {
         waitForValue(control, value)
     }
 
+    func testSearchKeepsDraftsAndLinksOutOfOtherSourcesAndHistory() throws {
+        let server = try LocalImageServer()
+        try server.start()
+        addTeardownBlock { server.stop() }
+        let app = launch(environment: ["NK_SEARCH_HISTORY_FILE": "privacy-\(UUID()).json"])
+        tab(app, "搜索")
+        try chooseSource(app, "Callback Probe")
+        let field = app.textFields["search.field"].firstMatch
+        let allMedia = app.buttons["tide.search.全部"].firstMatch
+        let comics = app.buttons["tide.search.漫画"].firstMatch
+        let linkNotice = app.staticTexts["search.linkNotice"].firstMatch
+        func clear() {
+            app.buttons["search.clear"].firstMatch.tap()
+        }
+
+        type("nk-privacy-draft", into: field, in: app)
+        app.buttons["全部源"].firstMatch.tap()
+        allMedia.tap()
+        XCTAssertTrue(allMedia.isSelected)
+        XCTAssertEqual(field.value as? String, "nk-privacy-draft")
+        XCTAssertFalse(app.buttons["tide.hit.comic.callback_probe/1"].exists)
+        clear()
+
+        type("https://nk-foreign.example/comic/1?token=nk-privacy-unowned\n", into: field, in: app)
+        XCTAssertTrue(linkNotice.waitForExistence(timeout: 20))
+        let noOwner = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "无法打开此链接"), object: linkNotice)
+        XCTAssertEqual(XCTWaiter.wait(for: [noOwner], timeout: 20), .completed)
+        comics.tap()
+        XCTAssertTrue(comics.isSelected)
+        XCTAssertTrue(linkNotice.waitForNonExistence(timeout: 10))
+        clear()
+
+        type("https://nk-owned.example/not-a-comic?token=nk-privacy-unrecognised\n", into: field, in: app)
+        let unrecognised = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "无法打开此链接"), object: linkNotice)
+        XCTAssertEqual(XCTWaiter.wait(for: [unrecognised], timeout: 20), .completed)
+        clear()
+        type("https://nk-owned.example/comic/owned?token=nk-privacy-owned\n", into: field, in: app)
+        let owned = app.navigationBars["Owned Probe Comic"].firstMatch
+        XCTAssertTrue(owned.waitForExistence(timeout: 30))
+        owned.buttons.firstMatch.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        clear()
+        XCTAssertFalse(app.staticTexts["最近搜索"].exists, "Links or drafts were saved as search history")
+
+        allMedia.tap()
+        type("nk-privacy-keyword\n", into: field, in: app)
+        XCTAssertTrue(app.buttons["tide.hit.comic.callback_probe/1"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["tide.hit.novel.novel_probe/n1"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["tide.hit.video.video_probe/clip"].firstMatch.waitForExistence(timeout: 30))
+        let events = server.searchPrivacyEvents()
+        XCTAssertEqual(events.filter { $0 == "owner" }.count, 2)
+        XCTAssertEqual(Set(events), ["owner", "comic/keyword", "novel/keyword", "video/keyword"])
+        clear()
+        let recent = app.buttons["nk-privacy-keyword"].firstMatch
+        XCTAssertTrue(scrollToHittable(app, recent))
+        recent.tap()
+        XCTAssertTrue(app.buttons["tide.hit.novel.novel_probe/n1"].firstMatch.waitForExistence(timeout: 30))
+    }
+
     func testTideSearchSizeAndNovelTimeline() throws {
         let app = launch()
         func preferences() {

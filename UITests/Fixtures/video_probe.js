@@ -12,8 +12,12 @@ class VideoProbe extends VideoSource {
     version = "1.0.0"
 
     search = {
-        load: async (keyword) => ({
-            videos: keyword === "tide" ? [{id: "pair", title: "Tide Pair"}] : [
+        load: async (keyword) => {
+            if (keyword.includes("nk-privacy-")) {
+                await Network.get("http://127.0.0.1:18731/privacy-search/video/" +
+                    (keyword === "nk-privacy-keyword" ? "keyword" : "unexpected"))
+            }
+            return {videos: keyword === "tide" ? [{id: "pair", title: "Tide Pair"}] : [
                 {id: "clip", title: "Probe Clip", subtitle: "loopback"},
                 // HLS with two subtitle groups (中文 default, English alternate).
                 {id: "hls", title: "Probe HLS", subtitle: "loopback hls"},
@@ -24,7 +28,8 @@ class VideoProbe extends VideoSource {
                 {id: "hls30", title: "Probe HLS 30", subtitle: "loopback hls 30s"},
             ],
             maxPage: 1,
-        }),
+            }
+        },
     }
 
     video = {

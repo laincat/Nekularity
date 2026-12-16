@@ -26,6 +26,20 @@ import Testing
         #expect(store.queries.isEmpty)
     }
 
+    @Test func linkSubmissionsDoNotPersistTheirQueryParameters() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SearchHistoryStore(directory: dir)
+        store.add("  keyword  ")
+        for link in ["https://nk-owned.example/comic/owned?token=a.b", "nk-foreign.example/comic/1?token=c.d"] {
+            #expect(SearchKeyword(link) == nil)
+            store.add(link)
+        }
+        #expect(SearchHistoryStore(directory: dir).queries == ["keyword"])
+        let contents = try String(contentsOf: dir.appending(path: "searches.json"), encoding: .utf8)
+        #expect(!contents.contains("token"))
+    }
+
     @Test func listIsCapped() {
         let store = SearchHistoryStore(directory: directory())
         for i in 0..<(SearchHistoryStore.limit + 5) {

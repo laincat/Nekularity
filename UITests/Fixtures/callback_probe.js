@@ -40,7 +40,11 @@ class CallbackProbe extends ComicSource {
     // a site answering. The tag carries an action, which is what makes a tag a
     // control rather than a word: `comic.onClickTag` says what tapping it means.
     search = {
-        load: async () => {
+        load: async (keyword) => {
+            if (keyword.includes("nk-privacy-")) {
+                await Network.get("http://127.0.0.1:18731/privacy-search/comic/" +
+                    (keyword === "nk-privacy-keyword" ? "keyword" : "unexpected"))
+            }
             // Exercise the source realm's URL classes through the client, as real
             // sources do when parsing addresses and editing request queries.
             const address = new URL("HTTPS://Probe.Example.COM/s?q=Probe%20Comic&page=1")
@@ -72,9 +76,18 @@ class CallbackProbe extends ComicSource {
     ]
 
     comic = {
+        link: {
+            domains: ["nk-owned.example"],
+            linkToId: async (url) => {
+                if (url.includes("nk-privacy-")) {
+                    await Network.get("http://127.0.0.1:18731/privacy-search/owner")
+                }
+                return url.includes("/comic/owned") ? "owned" : ""
+            },
+        },
         loadInfo: async (id) => ({
             id: id,
-            title: "Probe Comic",
+            title: id === "owned" ? "Owned Probe Comic" : "Probe Comic",
             tags: {"Genre": ["probe", "test"]},
             chapters: {"1": "Chapter 1"},
         }),

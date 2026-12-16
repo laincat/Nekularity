@@ -198,7 +198,8 @@ final class AppModel {
                     settings: NovelAdaptSettingsStore(directory: root),
                     keys: KeychainNovelAdaptKeyStore(
                         service: profiles.keychainService(for: profiles.activeID) + ".adapt")),
-                searches: SearchHistoryStore(directory: root),
+                searches: SearchHistoryStore(directory: root,
+                                             filename: ProcessInfo.processInfo.environment["NK_SEARCH_HISTORY_FILE"] ?? "searches.json"),
                 magpie: magpie,
                 downloads: downloads,
                 media: VideoLibraryStore(directory: root.appending(path: "Media", directoryHint: .isDirectory)),

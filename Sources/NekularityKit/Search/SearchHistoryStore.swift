@@ -18,8 +18,8 @@ public final class SearchHistoryStore {
     private let url: URL
     private var inMemory = false
 
-    public init(directory: URL) {
-        self.url = directory.appendingPathComponent("searches.json")
+    public init(directory: URL, filename: String = "searches.json") {
+        self.url = directory.appendingPathComponent(filename)
         load()
     }
 
@@ -32,8 +32,7 @@ public final class SearchHistoryStore {
     /// Puts a keyword at the front. Case-insensitive repeats replace the old
     /// entry, so "One Piece" after "one piece" keeps one.
     public func add(_ query: String) {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard let trimmed = SearchKeyword(query)?.value else { return }
         queries.removeAll { $0.compare(trimmed, options: .caseInsensitive) == .orderedSame }
         queries.insert(trimmed, at: 0)
         if queries.count > Self.limit {
