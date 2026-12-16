@@ -38,6 +38,12 @@ du -sh ~/Library/Caches/Nekularity/{CAS,DerivedData}
 
 脚本默认以 Debug 编译 Nekularity 和对应的 UI 测试包，使用 iOS 模拟器目标，关闭索引和签名，不运行测试。可选 Release。`NK_CAS_PATH` 和 `NK_DERIVED_DATA` 接受绝对路径，默认共享上述 CAS，按工作树路径隔离 DerivedData。只在自己信任的代码之间复用 CAS，目录仅限本人读写。停止相关构建后可删除 `~/Library/Caches/Nekularity/CAS` 释放空间，下次编译会重建缓存。
 
+## iPhone 与 iPad 窗口验证
+
+目标为 iOS 和 iPadOS 26 及以上。iPhone 11 系列起覆盖 SE 2/3、mini、Plus、Pro Max、Air 和 Duo 等尺寸，iPad 覆盖 mini、标准、大屏和窄窗。按场景实际可用宽高和动态字号布局，设备名只用于选择验证样本。iPhone 支持竖屏和左右横屏，iPad 还支持倒置竖屏。短横屏保留系统导航。Duo 需要在折叠、展开、旋转时检查系统保留区、书架选择、阅读位置和播放连续性。
+
+运行 `swift test --filter TideLayoutTests` 检查边界。仅在独立模拟器安装测试包后运行 `python3 scripts/seed-visual-comparison.py UDID`，它会重建两个视觉夹具环境的测试数据。用 `-only-testing:NekularityUITests/NekularityUITests/testVisualComparison` 生成首页、书架、统计切换和宽屏收放的附件。`TEST_RUNNER_NK_VISUAL_ORIENTATION` 可指定 `portrait`、`landscape` 或 `current`。旧单本基线使用种子参数 `--single-book` 并设 `TEST_RUNNER_NK_VISUAL_SINGLE_BOOK=1`。完整 53 屏仍走 `scripts/legacy-capture-project.py` 和 `scripts/run-swiftui.sh`。排序回归用 `testBoardDragOrderSurvivesRelaunch`。
+
 ## macOS 构建范围
 
 本仓库没有 macOS 应用目标:`project.yml` 只生成 iOS App和 iOS 界面测试。`Package.swift` 让 NekularityKit 同时声明 macOS,目的是让单测直接在构建 App 的 Mac 上运行。`.github/workflows/kit-macos.yml` 因此在 `macos-26` 上从源码构建 Core 的 macOS slice,执行 `swift build` 与 `swift test --no-parallel`。

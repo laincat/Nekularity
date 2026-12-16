@@ -5,6 +5,7 @@ import SwiftUI
 /// identifier includes its kind, source and work ID, e.g. `rex.reading.novel.novel_probe.n1`.
 struct RexContinueReading: View {
     var featured = false
+    var readingEntry: ReadingEntry? = nil
     @Environment(ShelfStore.self) private var comics
     @Environment(NovelShelfStore.self) private var novels
     @Environment(SourceLibrary.self) private var library
@@ -16,12 +17,12 @@ struct RexContinueReading: View {
     }
 
     var body: some View {
-        let entries = recent
+        let entries = readingEntry.map { [$0] } ?? recent
         if entries.isEmpty {
             Text("还没有阅读记录").foregroundStyle(.secondary)
                 .accessibilityIdentifier("rex.reading.empty")
         } else {
-            ResumePages(entries: entries, id: \.id, paged: featured) { entry in
+            ResumePages(entries: entries, id: \.id, paged: featured && readingEntry == nil) { entry in
                 let source = entry.source(in: library)
                 let reason = source == nil ? "来源已移除" : (source?.enabled == false ? "来源已停用" : nil)
                 NavigationLink {
@@ -128,7 +129,7 @@ struct ResumeCard: View {
 
     var body: some View {
         switch style {
-        case .compact: compactCard
+        case .compact: compactCard.accessibilityLabel([sourceName, title, position, action].joined(separator: ", "))
         case .reading, .video:
             VStack(alignment: .leading, spacing: 6) {
                 DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile, videoSource: videoSource)
@@ -136,7 +137,7 @@ struct ResumeCard: View {
                     .overlay(Tide.shade)
                     .overlay(alignment: .bottomLeading) {
                         Text(title).font(.system(.title3, design: .serif).bold()).foregroundStyle(.white)
-                            .lineLimit(2).padding(12).accessibilityHidden(true)
+                            .lineLimit(typeSize.isAccessibilitySize ? 3 : 2).padding(12).accessibilityHidden(true)
                     }
                     .overlay(alignment: .bottomLeading) {
                         if let percent {
@@ -145,31 +146,10 @@ struct ResumeCard: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                Text(title).font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                Text(position).font(.caption).foregroundStyle(.secondary)
+                Text(position).font(.subheadline).foregroundStyle(.primary.opacity(0.85))
                 if actionSymbol == "exclamationmark.circle" { Text(action).font(.caption) }
             }.accessibilityLabel([sourceName, title, position, action].joined(separator: ", "))
         }
-    }
-
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(sourceName).font(.subheadline.weight(.medium))
-            Text(title).font(.system(.title2, design: style == .reading ? .serif : .default).bold())
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-            if !position.isEmpty { Text(position).font(.subheadline) }
-            if let percent {
-                ProgressView(value: Double(min(100, max(0, percent))), total: 100)
-                    .tint(style == .video ? .white : .accentColor)
-                    .accessibilityLabel("进度")
-            }
-            Label(action, systemImage: actionSymbol)
-                .font(.subheadline.bold())
-                .padding(.horizontal, 13).padding(.vertical, 7)
-                .foregroundStyle(style == .video ? Color.black : Color(uiColor: .systemBackground))
-                .background(style == .video ? Color.white : Color.primary, in: Capsule())
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var compactCard: some View {

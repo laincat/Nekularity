@@ -232,7 +232,7 @@ final class ZZNovelTests: XCTestCase {
         let row = element("rex.reading.novel.novel_probe.n1")
         XCTAssertTrue(discover.waitForExistence(timeout: 30))
         discover.tap()
-        XCTAssertTrue(app.staticTexts["discover.continueReading"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["discover.resume"].waitForExistence(timeout: 20))
         reveal(row)
         XCTAssertTrue(row.label.contains("星塔夜雨"))
         XCTAssertTrue(row.label.contains("第二章 塔顶"))

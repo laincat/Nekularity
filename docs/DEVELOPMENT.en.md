@@ -38,6 +38,12 @@ du -sh ~/Library/Caches/Nekularity/{CAS,DerivedData}
 
 The script defaults to a Debug build of Nekularity and its UI test bundle for iOS Simulator. It disables indexing and signing and skips test execution. Release is also supported. `NK_CAS_PATH` and `NK_DERIVED_DATA` accept absolute paths. The defaults share the CAS above and isolate DerivedData by worktree path. Reuse the cache only for code you trust and keep read and write access private to your account. After stopping all builds using it, delete `~/Library/Caches/Nekularity/CAS` to reclaim space. The next compilation recreates it.
 
+## Verifying iPhone and iPad windows
+
+Target iOS and iPadOS 26 or later. Cover iPhone 11 and newer sizes including SE 2/3, mini, Plus, Pro Max, Air and Duo, along with mini, standard, large and windowed iPads. Use available scene dimensions and Dynamic Type for layout. Device names only select test samples. Support portrait and both landscape orientations on iPhone, plus upside-down portrait on iPad. Keep system navigation in short landscape windows. Check system insets, shelf selection, reading position and playback continuity when folding, unfolding and rotating Duo.
+
+Run `swift test --filter TideLayoutTests` for layout boundaries. Run `python3 scripts/seed-visual-comparison.py UDID` only after installing the app on a dedicated simulator. It rebuilds test data for two fixture profiles. Use `-only-testing:NekularityUITests/NekularityUITests/testVisualComparison` for home, shelf, statistics and wide rail attachments. Set `TEST_RUNNER_NK_VISUAL_ORIENTATION` to `portrait`, `landscape` or `current`. For the legacy single-book baseline pass `--single-book` and set `TEST_RUNNER_NK_VISUAL_SINGLE_BOOK=1`. Use `scripts/legacy-capture-project.py` and `scripts/run-swiftui.sh` for the 53-screen capture. Run `testBoardDragOrderSurvivesRelaunch` for sorting.
+
 ## macOS build scope
 
 This repository has no macOS application target: `project.yml` generates the iOS app and iOS UI tests only. `Package.swift` declares NekularityKit for macOS as well, so its unit tests can run directly on the Mac that builds the app. `.github/workflows/kit-macos.yml` therefore builds Core’s macOS slice from source on `macos-26`, then runs `swift build` and `swift test --no-parallel`.

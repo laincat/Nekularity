@@ -11,7 +11,6 @@ struct DiscoverView: View {
     let magpie: MagpieAccounts
     let openLibrary: () -> Void
     let openHistory: () -> Void
-    @Environment(NovelShelfStore.self) private var novels
     @Environment(HomeLayout.self) private var layout
     @Environment(ProfileStore.self) private var profiles
     @Environment(ShelfStore.self) private var shelf
@@ -54,24 +53,9 @@ struct DiscoverView: View {
             ScrollView {
                 if !editing {
                     DiscoverFeaturedView(connect: { connecting = true }, search: { searching = true }) {
-                        let reading = layout.visible.first { $0.kind == .template(.history) }
-                        let watching = layout.visible.first { $0.kind == .template(.continueWatching) }
-                        let hasReading = reading != nil && (!novels.progress.isEmpty || shelf.history.contains { !$0.isVideo })
-                        let hasWatching = watching != nil && shelf.history.contains { $0.resumeSeconds != nil }
-                        if hasReading || hasWatching {
-                            HStack {
-                                Text("继续上次").font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
-                                Spacer()
-                                Button("全部记录", action: openHistory).frame(minHeight: 44)
-                            }
-                            .padding(.top, 6)
-                            if let reading, hasReading {
-                                resumeSection(reading, identifier: "discover.continueReading") { RexContinueReading(featured: true) }
-                            }
-                            if let watching, hasWatching {
-                                resumeSection(watching, identifier: "discover.continueWatching") { RexContinueWatching(featured: true) }
-                            }
-                        }
+                        TideResume(reading: layout.visible.contains { $0.kind == .template(.history) },
+                                   watching: layout.visible.contains { $0.kind == .template(.continueWatching) },
+                                   openHistory: openHistory)
                     }
                     .id(ObjectIdentifier(library))
                     HStack {
@@ -115,40 +99,18 @@ struct DiscoverView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             .navigationTitle("发现")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(editing ? .automatic : .hidden, for: .navigationBar)
-            .toolbar { ToolbarItem(placement: .principal) {
-                Label("Nekularity", systemImage: "water.waves").labelStyle(.titleAndIcon).font(.headline)
-                    .padding(.horizontal, 10).frame(minHeight: 36).background(.regularMaterial, in: Capsule())
-                    .accessibilityIdentifier("tide.brand")
-            } }
-            .overlay {
-                if editing {
-                    // Taps land on the editing controls, not on the cards underneath:
-                    // opening a comic while trying to resize one was the complaint.
-                    Color.clear.contentShape(Rectangle()).allowsHitTesting(false)
-                }
-            }
+            .toolbar(editing ? .visible : .hidden, for: .navigationBar)
+            .overlay(alignment: .top) { if !editing { homeControls } }
             .themedPage()
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(editing ? "完成" : "编辑") {
-                        if editing { editing = false } else { editing = true }
-                    }
-                    .accessibilityIdentifier("discover.edit")
-                }
                 if editing {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("完成") { editing = false }.accessibilityIdentifier("discover.edit")
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Button { adding = true } label: { Label("从源添加", systemImage: "plus") }
                             .accessibilityIdentifier("discover.addBlock")
                     }
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { searching = true } label: { Label("搜索", systemImage: "magnifyingglass") }
-                        .accessibilityIdentifier("discover.search")
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { browsing = true } label: { Label("浏览", systemImage: "square.grid.2x2") }
-                        .accessibilityIdentifier("discover.browse")
                 }
             }
             .navigationDestination(isPresented: $searching) { SearchView() }
@@ -193,46 +155,24 @@ struct DiscoverView: View {
             .accessibilityIdentifier("discover.openLibrary")
     }
 
-    private func startCard(hasFeatured: Bool, handle: HomeBlock?) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Image(systemName: "books.vertical.fill").font(.largeTitle).foregroundStyle(.tint)
-                    .accessibilityHidden(true)
-                Spacer()
-                if let handle { editHandle(handle) }
+    private var homeControls: some View {
+        HStack(spacing: 4) {
+            Label("Nekularity", systemImage: "water.waves").labelStyle(.titleAndIcon).font(.headline.bold())
+                .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("tide.brand")
+            Spacer(minLength: 0)
+            if let block = layout.visible.first(where: { $0.kind == .template(.history) }) {
+                editHandle(block).onTapGesture { editing = true }
             }
-            Text(hasFeatured ? "从一部作品开始" : "连接你的内容源")
-                .font(.system(.title, design: .serif).bold())
-                .accessibilityIdentifier("discover.start")
-            Text(hasFeatured ? "浏览精选作品。阅读或观看后，可以在这里继续。" : "连接漫画或小说源，浏览精选作品并保存阅读进度。")
-                .font(.subheadline).foregroundStyle(.secondary)
-            let actions = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 16))
-            actions {
-                if hasFeatured {
-                    Button { searching = true } label: { Label("搜索作品", systemImage: "magnifyingglass") }
-                        .buttonStyle(.borderedProminent)
-                } else {
-                    Button { connecting = true } label: { Label("连接内容源", systemImage: "plus") }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("discover.connectSources")
-                    libraryButton
-                }
-            }
+            Button { editing = true } label: { Label("编辑", systemImage: "pencil").frame(width: 44, height: 44) }
+                .accessibilityIdentifier("discover.edit")
+            Button { browsing = true } label: { Label("浏览", systemImage: "square.grid.2x2").frame(width: 44, height: 44) }
+                .accessibilityIdentifier("discover.browse")
+            Button { searching = true } label: { Label("搜索", systemImage: "magnifyingglass").frame(width: 44, height: 44) }
+                .accessibilityIdentifier("discover.search")
         }
-        .glassCard(padding: 20)
-    }
-
-    private func resumeSection<Rows: View>(_ block: HomeBlock, identifier: String, @ViewBuilder rows: () -> Rows) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(block.title).font(.caption.bold()).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier(identifier)
-                Spacer()
-                editHandle(block)
-            }
-            rows()
-        }
-        .padding(.vertical, 4)
+        .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.white)
+        .padding(.horizontal, 16).padding(.vertical, 4)
+        .background(LinearGradient(colors: [.black.opacity(0.65), .black.opacity(0.28)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
     }
 
     private func card(_ block: HomeBlock) -> some View {

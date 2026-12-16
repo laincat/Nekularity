@@ -311,13 +311,21 @@ final class NekularityUITests: XCTestCase {
         settings.tap()
     }
 
+    private func screenAnchor(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        switch title {
+        case "发现": app.buttons["discover.edit"].firstMatch
+        case "资源库": app.staticTexts["tide.shelf.title"].firstMatch
+        default: app.navigationBars[title].firstMatch
+        }
+    }
+
     /// The five tabs are the whole surface of the app; if one is missing its
     /// screen is unreachable and no other test means anything.
     func testTabsExist() throws {
         let app = launch()
         for title in ["发现", "我的", "资源库", "设置", "搜索"] {
             tab(app, title)
-            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 20), "\(title) did not open")
+            XCTAssertTrue(screenAnchor(app, title).waitForExistence(timeout: 20), "\(title) did not open")
         }
     }
 
@@ -871,7 +879,7 @@ final class NekularityUITests: XCTestCase {
         let resume = app.buttons["rex.reading.\(fixtureKey)"].firstMatch
         for title in ["我的", "发现"] {
             tab(app, title)
-            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 20))
+            XCTAssertTrue(screenAnchor(app, title).waitForExistence(timeout: 20))
             XCTAssertTrue(scrollToHittable(app, resume))
             for text in ["Probe Comic", "Chapter 1", "第 1 页"] {
                 XCTAssertTrue(resume.label.contains(text), "\(title) resume row omitted \(text)")
@@ -1304,8 +1312,9 @@ final class NekularityUITests: XCTestCase {
     /// Run on the simulator prepared by scripts/seed-visual-comparison.py.
     @MainActor func testVisualComparison() throws {
         let previousOrientation = XCUIDevice.shared.orientation
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
-        XCUIDevice.shared.orientation = pad ? .landscapeLeft : .portrait
+        let orientation = ProcessInfo.processInfo.environment["NK_VISUAL_ORIENTATION"]
+        let landscape = orientation.map { $0 == "landscape" } ?? (UIDevice.current.userInterfaceIdiom == .pad)
+        if orientation != "current" { XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait }
         defer { XCUIDevice.shared.orientation = previousOrientation }
         let server = try LocalImageServer()
         try server.start()
@@ -1333,7 +1342,7 @@ final class NekularityUITests: XCTestCase {
             require(app.staticTexts[name])
         }
         func capture(_ name: String, on screen: String) {
-            require(app.navigationBars[screen])
+            require(screenAnchor(app, screen))
             // Wait for navigation and asynchronous artwork to settle on the actual display.
             var previous = app.screenshot().pngRepresentation
             let deadline = Date().addingTimeInterval(12)
@@ -1359,6 +1368,9 @@ final class NekularityUITests: XCTestCase {
             format: "label == %@ OR identifier == %@", "启用漫画源或小说源后，这里会显示推荐作品。", "discover.start"
         )).firstMatch
         require(empty)
+        let coast = app.images["tide.coast"]
+        require(coast)
+        XCTAssertGreaterThan(coast.frame.width, 200)
         let fixtureKey = ["comic", "visual_archive", "1"].joined(separator: ".")
         let reading = app.buttons["rex.reading.\(fixtureKey)"].firstMatch
         XCTAssertFalse(reading.exists)
@@ -1368,7 +1380,7 @@ final class NekularityUITests: XCTestCase {
         app.terminate()
         app.launch()
         tab(app, "发现")
-        let headings = ["discover.continueReading", "discover.continueWatching", "discover.featured"].map {
+        let headings = ["discover.resume", "discover.featured"].map {
             app.staticTexts[$0].firstMatch
         }
         for heading in headings {
@@ -1376,18 +1388,27 @@ final class NekularityUITests: XCTestCase {
             XCTAssertGreaterThan(heading.frame.height, 0)
         }
         XCTAssertLessThan(headings[0].frame.maxY, headings[1].frame.minY)
-        XCTAssertLessThan(headings[1].frame.maxY, headings[2].frame.minY)
+        XCTAssertGreaterThan(headings[1].frame.minY, headings[0].frame.maxY + 44)
         XCTAssertTrue(headings[0].isHittable, "Discover must be at the top for capture")
         let watching = app.buttons["rex.continueWatching.row.visual_cinema/ridge"].firstMatch
         require(reading)
         require(watching)
+        XCTAssertEqual(reading.frame.minY, watching.frame.minY, accuracy: 3)
+        XCTAssertGreaterThan(watching.frame.minX, reading.frame.minX)
         XCTAssertTrue(reading.isEnabled && reading.label.contains("第 3 页"), reading.label)
         XCTAssertTrue(watching.label.contains("0:12") && watching.label.contains("第一集"), watching.label)
         let hero = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
                                                    "潮汐来信", "查看详情")).firstMatch
         require(hero)
-        XCTAssertEqual(app.frame.width > app.frame.height, pad)
+        if orientation != "current" { XCTAssertEqual(app.frame.width > app.frame.height, landscape) }
+        let pad = app.frame.width >= 620 && app.frame.height >= 500
         XCTAssertTrue(hero.isHittable)
+        if pad {
+            let rail = app.buttons["tide.tab.精选"]
+            require(rail)
+            XCTAssertGreaterThan(hero.frame.minX, rail.frame.maxX)
+            XCTAssertGreaterThan(headings[0].frame.minX, rail.frame.maxX)
+        }
         capture("discover", on: "发现")
         capture(pad ? "ipad-home" : "iphone-home", on: "发现")
 
@@ -1412,6 +1433,8 @@ final class NekularityUITests: XCTestCase {
             require(split)
             if split.label == "展开目录" { split.tap() }
             expectLabel(split, "收起目录")
+            XCTAssertGreaterThan(first.frame.minX, app.buttons["tide.tab.书架"].frame.maxX)
+            XCTAssertGreaterThan(stats.frame.minX, app.buttons["tide.tab.书架"].frame.maxX)
         } else { XCTAssertFalse(split.exists) }
         if stats.label == "切换圆环" { stats.tap() }
         expectLabel(stats, "切换横条")
@@ -1434,7 +1457,7 @@ final class NekularityUITests: XCTestCase {
             XCTAssertGreaterThan(secondRow.frame.minY, first.frame.minY + 44)
             XCTAssertEqual(secondRow.frame.minX, first.frame.minX, accuracy: 2)
         }
-        if !pad { checkColumns(3) }
+        if (350...440).contains(app.frame.width) { checkColumns(3) }
         if app.frame.width == 1024 { checkColumns(4) }
         if app.frame.width == 1376 { checkColumns(6) }
         let initialLeft = first.frame.minX
@@ -1443,6 +1466,7 @@ final class NekularityUITests: XCTestCase {
             expectLabel(split, "展开目录")
             capture("ipad-shelf-compact", on: "资源库")
             XCTAssertLessThan(first.frame.minX, initialLeft - 70)
+            XCTAssertGreaterThan(first.frame.minX, app.buttons["tide.tab.书架"].frame.maxX)
             if app.frame.width == 1024 { checkColumns(5) }
             if app.frame.width == 1376 { checkColumns(7) }
         }
@@ -1541,8 +1565,8 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 20))
         tab(app, "发现")
         XCTAssertTrue(app.staticTexts["discover.start"].waitForExistence(timeout: 20))
-        XCTAssertFalse(app.staticTexts["discover.continueReading"].exists)
-        XCTAssertFalse(app.staticTexts["discover.continueWatching"].exists)
+        XCTAssertFalse(app.staticTexts["discover.resume"].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'rex.reading.' OR identifier BEGINSWITH 'rex.continueWatching.row.'")).firstMatch.exists)
         let connect = app.buttons["discover.connectSources"]
         XCTAssertTrue(connect.isHittable)
         connect.tap()
@@ -1566,7 +1590,7 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(scrollToHittable(app, row))
         let mineProgress = row.label
         tab(app, "发现")
-        let watching = app.staticTexts["discover.continueWatching"]
+        let watching = app.staticTexts["discover.resume"]
         XCTAssertTrue(watching.waitForExistence(timeout: 20))
         XCTAssertTrue(scrollToHittable(app, row))
         XCTAssertEqual(row.label, mineProgress)
@@ -1597,7 +1621,7 @@ final class NekularityUITests: XCTestCase {
         XCTAssertGreaterThan(later, clock, "The restored playback clock did not advance")
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 20))
-        XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 20))
+        XCTAssertTrue(screenAnchor(app, "发现").waitForExistence(timeout: 20))
         XCTAssertTrue(watching.waitForExistence(timeout: 20))
         XCTAssertTrue(scrollToHittable(app, row))
         XCTAssertTrue(row.label.contains("Episode 1"))
@@ -2087,7 +2111,7 @@ final class NekularityUITests: XCTestCase {
             add(tree)
         }
 
-        XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 20))
+        XCTAssertTrue(screenAnchor(app, "发现").waitForExistence(timeout: 20))
         let sizeID = "home.size.template:history"
         let size = app.buttons.matching(NSPredicate(format: "identifier == %@", sizeID)).firstMatch
         XCTAssertFalse(size.exists, "arranging was already active before the long press")

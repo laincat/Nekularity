@@ -31,10 +31,10 @@ struct RexContinueWatching: View {
                 Text("没有看到一半的视频").font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("rex.continueWatching.empty")
             }
-            ResumePages(entries: entries, id: \.key, paged: featured) { entry in
+            ResumePages(entries: entries, id: \.key, paged: featured && historyEntry == nil) { entry in
                 row(entry)
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier(historyEntry == nil ? "rex.continueWatching.row.\(entry.key)" : "history.video.\(entry.key)")
+                    .accessibilityIdentifier(historyEntry == nil || featured ? "rex.continueWatching.row.\(entry.key)" : "history.video.\(entry.key)")
             }
         }
         .sheet(item: $playing) { item in

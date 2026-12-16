@@ -4,14 +4,12 @@ import SwiftUI
 struct TideCollection: View {
     @Environment(ShelfStore.self) private var shelf
     @Environment(NovelShelfStore.self) private var novels
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.tideWindow) private var window
+    @Environment(\.tideLayout) private var layout
+    @State private var contentWidth: CGFloat = 0
     @AppStorage private var watchlist: Data
 
     private var columns: [GridItem] {
-        if typeSize.isAccessibilitySize { return [GridItem(.adaptive(minimum: 260), spacing: 20, alignment: .top)] }
-        if window.width < 620 { return Array(repeating: GridItem(.flexible(), spacing: 11, alignment: .top), count: 3) }
-        return [GridItem(.adaptive(minimum: 142), spacing: 17, alignment: .top)]
+        Array(repeating: GridItem(.flexible(), spacing: layout.gap, alignment: .top), count: layout.columns(contentWidth: contentWidth))
     }
     @State private var selecting = false
     @State private var selected = Set<String>()
@@ -92,7 +90,10 @@ struct TideCollection: View {
                     }
                 }.buttonStyle(.plain)
             }
-        }.padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+        .padding(.bottom, 12)
     }
 
     private func removeSelection() {

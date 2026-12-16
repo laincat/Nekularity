@@ -14,11 +14,11 @@ final class LegacyBaselineTests: XCTestCase {
     }
 
     @MainActor func testDiscover() throws {
-        try capture("discover", bar: "发现", anchor: "discover.edit")
+        try capture("discover", anchor: "discover.edit")
     }
 
     @MainActor func testFeatured() throws {
-        try capture("discover.featured", bar: "发现", anchor: "tide.hero.detail")
+        try capture("discover.featured", anchor: "tide.hero.detail")
     }
 
     @MainActor func testHomeEditor() throws {
@@ -64,7 +64,7 @@ final class LegacyBaselineTests: XCTestCase {
     }
 
     @MainActor func testLibrary() throws {
-        try capture("library", bar: "资源库", anchor: "library.shelf")
+        try capture("library", anchor: "tide.shelf.title")
     }
 
     @MainActor func testLocal() throws {
@@ -82,11 +82,11 @@ final class LegacyBaselineTests: XCTestCase {
     }
 
     @MainActor func testContinueReading() throws {
-        try capture("rex.reading", bar: "发现", anchor: "rex.reading.comic.callback_probe.1")
+        try capture("rex.reading", anchor: "rex.reading.comic.callback_probe.1")
     }
 
     @MainActor func testContinueWatching() throws {
-        try capture("rex.watching", bar: "发现", anchor: "rex.continueWatching.row.video_probe/clip")
+        try capture("rex.watching", anchor: "rex.continueWatching.row.video_probe/clip")
     }
 
     @MainActor func testCalendar() throws {

@@ -10,6 +10,7 @@ struct RootView: View {
     @State private var section = Section.discover
 
     @State private var window = CGSize.zero
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @AppStorage("tide.railWidth") private var savedWidth = 195.0
@@ -30,24 +31,25 @@ struct RootView: View {
     }
 
     private var accent: Color {
-        if themes.active.id == "system" { return scheme == .dark ? Tide.teal : Color(red: 0.02, green: 0.39, blue: 0.38) }
+        if themes.active.id == "system" { return scheme == .dark ? Color(red: 0.38, green: 0.88, blue: 0.82) : Color(red: 0.02, green: 0.39, blue: 0.38) }
         return Color(hex: themes.active.accent) ?? .accentColor
     }
 
-    private var wide: Bool { window.width >= 620 }
-
-    private func width(_ value: CGFloat) -> CGFloat {
-        value < 132 ? 82 : min(300, max(166, value))
+    private var layout: TideLayout {
+        TideLayout(width: window.width, height: window.height, accessible: typeSize.isAccessibilitySize)
+    }
+    private var wide: Bool { layout.hasRail }
+    private var span: CGFloat {
+        section == .library ? layout.shelfRail(savedWidth + offset) : layout.homeRail
     }
 
     private var rail: some View {
-        let span: CGFloat = section == .library ? width(savedWidth + offset) : (window.width >= 1100 ? 195 : 82)
         let expanded = span > 82
         return VStack(spacing: 12) {
             HStack {
                 Image(systemName: "water.waves").font(.title2.bold())
                 if expanded { Text("Nekularity").bold().lineLimit(1).minimumScaleFactor(0.65) }
-            }.foregroundStyle(.tint).padding(.vertical, 22).accessibilityHidden(true)
+            }.foregroundStyle(.tint).padding(.vertical, window.height < 580 ? 4 : 22).accessibilityHidden(true)
             ForEach(Section.allCases, id: \.self) { item in
                 if item == .settings { Spacer(minLength: 0) }
                 Button { section = item } label: {
@@ -80,7 +82,7 @@ struct RootView: View {
                 .accessibilityLabel(expanded ? "收起目录" : "展开目录")
                 .highPriorityGesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
                     .updating($offset) { value, state, _ in state = value.translation.width }
-                    .onEnded { savedWidth = width(savedWidth + $0.translation.width) })
+                    .onEnded { savedWidth = layout.shelfRail(savedWidth + $0.translation.width) })
                 .padding(.bottom, 85)
             }
         }
@@ -95,7 +97,7 @@ struct RootView: View {
         .onGeometryChange(for: CGSize.self) { proxy in
             CGSize(width: proxy.size.width, height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
         } action: { window = $0 }
-        .environment(\.tideWindow, window)
+        .environment(\.tideLayout, layout)
         .environment(chrome)
         .listSectionSpacing(.compact)
         .environment(\.defaultMinListRowHeight, 48)
@@ -119,7 +121,8 @@ struct RootView: View {
             }
         }
         .tabViewStyle(.tabBarOnly)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
     }
 }
 

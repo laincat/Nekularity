@@ -1,11 +1,12 @@
 import SwiftUI
+import NekularityKit
 
 @MainActor @Observable final class TideChrome {
     var immersive = false
 }
 
 extension EnvironmentValues {
-    @Entry var tideWindow: CGSize = .zero
+    @Entry var tideLayout = TideLayout(width: 0, height: 0)
 }
 
 enum Tide {
@@ -20,21 +21,16 @@ enum Tide {
 }
 
 struct TideMasthead<Art: View, Content: View>: View {
-    @Environment(\.tideWindow) private var window
-    private var height: CGFloat {
-        if window.width >= 1100 { return min(640, max(410, window.width * 0.36)) }
-        if window.width >= 620 { return min(550, max(380, window.width * 0.47)) }
-        return min(550, max(410, window.height * 0.55))
-    }
+    @Environment(\.tideLayout) private var layout
     @ViewBuilder let art: () -> Art
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) { content() }
-            .padding(.horizontal, window.width >= 620 ? window.width * 0.04 : 20)
-            .padding(.bottom, window.width >= 620 ? height * 0.12 : 28)
-            .padding(.top, 90)
-            .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
+            .padding(.horizontal, layout.inset)
+            .padding(.bottom, layout.hasRail ? layout.masthead * 0.12 : layout.height < 500 ? 12 : 28)
+            .padding(.top, layout.height < 500 ? 54 : 100)
+            .frame(maxWidth: .infinity, minHeight: layout.masthead, alignment: .bottomLeading)
             .foregroundStyle(.white)
             .background {
                 GeometryReader { proxy in

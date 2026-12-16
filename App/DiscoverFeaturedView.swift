@@ -10,12 +10,14 @@ struct DiscoverFeaturedView<Resume: View>: View {
     @Environment(NovelShelfStore.self) private var novels
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.tideLayout) private var window
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var picks: [Pick] = []
     @State private var loading = true
     @State private var failure: String?
     @State private var revision = 0
     @State private var slide = 0
+    @State private var lastRequest: Request?
 
     private struct Request: Equatable {
         let sources: [PluginRecord]
@@ -43,7 +45,7 @@ struct DiscoverFeaturedView<Resume: View>: View {
                 hero(slides[slide], count: slides.count)
             } else {
                 TideMasthead {
-                    Image("TideCoast.jpg").resizable().scaledToFill()
+                    coast
                 } content: {
                     Text("Nekularity").font(.system(.largeTitle, design: .serif).bold()).accessibilityIdentifier("discover.start")
                     if sources.isEmpty {
@@ -84,19 +86,27 @@ struct DiscoverFeaturedView<Resume: View>: View {
         .task(id: Request(sources: sources, revision: revision)) { await load() }
     }
 
+    @ViewBuilder private var coast: some View {
+        if let image = UIImage(named: "TideCoast") {
+            Image(uiImage: image).resizable().scaledToFill()
+                .accessibilityLabel("海岸与灯塔").accessibilityIdentifier("tide.coast")
+        }
+    }
+
     private func hero(_ pick: Pick, count: Int) -> some View {
         let saved = pick.source.isNovel ? novels.contains(source: pick.source.key, novelID: pick.comic.id)
             : shelf.folderHolding(source: pick.source.key, id: pick.comic.id) != nil
         return TideMasthead {
             if pick.comic.cover?.isEmpty == false { artwork(pick).id(pick.id) }
-            else { Image("TideCoast.jpg").resizable().scaledToFill() }
+            else { coast }
         } content: {
             Text("今日精选   \(slide + 1) / \(count)").tracking(2).font(.caption.bold())
             Text(pick.comic.title).font(.system(.largeTitle, design: .serif).bold())
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 3).accessibilityAddTraits(.isHeader)
             Text([pick.source.name, pick.comic.subtitle].compactMap { $0 }.joined(separator: "  ·  "))
                 .font(.subheadline).lineLimit(2)
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+            let stacked = typeSize >= .xxLarge || window.width < 360
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
             layout {
                 HStack {
                     link(pick) {
@@ -109,7 +119,7 @@ struct DiscoverFeaturedView<Resume: View>: View {
                             .background(.white.opacity(0.22), in: Circle())
                     }.buttonStyle(.plain).accessibilityLabel(saved ? "移出书架" : "加入书架")
                 }
-                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                if !stacked { Spacer(minLength: 0) }
                 if count > 1 {
                     HStack(spacing: 0) {
                         ForEach(0..<count, id: \.self) { index in
@@ -157,6 +167,8 @@ struct DiscoverFeaturedView<Resume: View>: View {
 
     private func load() async {
         let enabled = sources
+        if lastRequest == Request(sources: enabled, revision: revision) && !loading { return }
+        lastRequest = Request(sources: enabled, revision: revision)
         picks = []; slide = 0; failure = nil; loading = true
         var seen = Set<[String]>()
         for source in enabled {
