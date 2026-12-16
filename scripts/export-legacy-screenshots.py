@@ -9,7 +9,7 @@ import re
 import shutil
 
 
-CATALOG = Path(__file__).resolve().parents[1] / "UIKit/ScreenCatalog.swift"
+CATALOG = Path(__file__).with_name("ScreenCatalog.swift")
 # XCTest inserts an index and UUID before the final extension. For dotted
 # screen IDs the last component becomes that extension (e.g. bangumi_0_UUID.detail).
 XCTEST_SUFFIX = re.compile(r"_\d+_[0-9a-fA-F-]{36}(?=\.[^.]+$)")

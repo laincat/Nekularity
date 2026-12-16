@@ -32,7 +32,7 @@ Use paths such as `A/Nekularity` and `B/Nekularity`. SwiftPM derives `-package-n
 ```sh
 xcodebuild -resolvePackageDependencies -project Nekularity.xcodeproj -scheme Nekularity
 scripts/xcode-cas-build.sh
-NK_SCHEME=NekularityU NK_CONFIGURATION=Debug scripts/xcode-cas-build.sh
+NK_CONFIGURATION=Release scripts/xcode-cas-build.sh
 du -sh ~/Library/Caches/Nekularity/{CAS,DerivedData}
 ```
 
@@ -40,7 +40,7 @@ The script defaults to a Debug build of Nekularity and its UI test bundle for iO
 
 ## macOS build scope
 
-This repository has no macOS application target: `project.yml` generates the iOS app, the widget extension and iOS UI tests only. `Package.swift` declares NekularityKit for macOS as well, so its unit tests can run directly on the Mac that builds the app. `.github/workflows/kit-macos.yml` therefore builds Core’s macOS slice from source on `macos-26`, then runs `swift build` and `swift test --no-parallel`.
+This repository has no macOS application target: `project.yml` generates the iOS app and iOS UI tests only. `Package.swift` declares NekularityKit for macOS as well, so its unit tests can run directly on the Mac that builds the app. `.github/workflows/kit-macos.yml` therefore builds Core’s macOS slice from source on `macos-26`, then runs `swift build` and `swift test --no-parallel`.
 
 That is a real macOS process with a real Core runtime, but it is **not a desktop app**: no window, no interface, and no substitute for device acceptance. Use Nekophage when a desktop client is the subject.
 

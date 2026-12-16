@@ -34,26 +34,9 @@ Rules:
 - When Core asks for human verification, `WebViewVerifier` opens the page in a `WKWebView`, waits until the challenge markers are gone and `cf_clearance` is set, and returns the WebView's User-Agent to Core.
 - `.venera` backups are not parsed here. Core's `mobile.Core.ReadBackup(path, tempDir, knownKeysJSON)` and `PlanBackup(path, tempDir, knownKeysJSON, selectionJSON)` already unwind the archive, its sqlite tables and the type hashes, returning JSON with `history`, `folders`, `imageFavorites`, `searchHistory`, `sources` and `settingKeys`; the client only has to land that JSON in `ShelfStore` and `SearchHistoryStore` (both already have `merge`) and install the listed `sources` through the normal path. Both clients then share one parser instead of each growing its own zip/sqlite logic.
 
-## Two shells: SwiftUI beside UIKit
+## SwiftUI client
 
-The interface is moving to UIKit, but not in one step. So the repository holds two app
-targets over one kit:
-
-```
-UIKit/                      the UIKit interface (new, NekularityU; NekularityKit only)
-│   SceneDelegate           window, AppContext, the navigation root
-│   AppContext              the kit stores, assembled once and handed down to each VC
-│   DesignTokens            DesignSystem.swift's colours, type sizes and spacing
-│   ScreenCatalog           one entry per screen in App/, which the list page draws
-App/                        the SwiftUI interface (old, still shipping)
-```
-
-Rules:
-
-- The migration is per screen: a screen leaves the SwiftUI side only after it works in UIKit and passes that screen's UITests. Both shells share `NekularityKit`, so every capability has one implementation.
-- The new interface does not import SwiftUI. Navigation is a `UINavigationController` and the stores arrive through `AppContext`; there is no second copy of the state.
-- Outside `App/` (the SwiftUI app still shipping until P5), the repository no longer holds any SwiftUI: `Widgets/` and `Live/`, the last two, were the download Live Activity and have been deleted outright, so download progress is visible only inside the app (detail page and downloads list).
-- `app-build.yml` compiles both apps, so a change that breaks either one is red.
+`Nekularity` uses `App/`, NekularityKit and AetherEngine. The bundle ID is `com.laincat.nekularity`. `NekularityUITests` exercises that app. `scripts/ScreenCatalog.swift` preserves 53 stable screenshot IDs. Only the simulator capture project injects the screenshot entry point.
 
 ## Layers of the Magpie plugin system
 

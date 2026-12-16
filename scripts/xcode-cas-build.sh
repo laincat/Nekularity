@@ -3,10 +3,10 @@
 set -eu
 
 fail() { printf 'xcode-cas-build: %s\n' "$*" >&2; exit 1; }
-[ "$#" -eq 0 ] || fail 'Usage: [NK_SCHEME=NekularityU] [NK_CONFIGURATION=Release] scripts/xcode-cas-build.sh'
+[ "$#" -eq 0 ] || fail 'Usage: [NK_SCHEME=Nekularity] [NK_CONFIGURATION=Release] scripts/xcode-cas-build.sh'
 scheme=${NK_SCHEME:-Nekularity}
 configuration=${NK_CONFIGURATION:-Debug}
-case "$scheme" in Nekularity|NekularityU) ;; *) fail 'NK_SCHEME must be Nekularity or NekularityU' ;; esac
+case "$scheme" in Nekularity) ;; *) fail 'NK_SCHEME must be Nekularity' ;; esac
 case "$configuration" in Debug|Release) ;; *) fail 'NK_CONFIGURATION must be Debug or Release' ;; esac
 [ "$(uname -s)" = Darwin ] || fail 'Requires macOS and Xcode 27 or later'
 version=$(xcodebuild -version) || fail 'Select a full Xcode 27+ installation with DEVELOPER_DIR'

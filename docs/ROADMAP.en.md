@@ -28,7 +28,7 @@ For novel-source acceptance, start with an empty library, install a script URL, 
 
 ## Removed features
 
-- **The download Live Activity (Lock Screen and Dynamic Island) is removed** (decision 2026-12-10, part of the trade that put a UIKit shell in place of SwiftUI): the `Widgets/` extension, the `ActivityAttributes` in `Live/`, the bridge in `App/` and the kit's activity state machine are deleted together, and `NSSupportsLiveActivities` went with the implementation. The reason is that ActivityKit's `ActivityConfiguration` accepts only a SwiftUI View, and nothing outside `App/` keeps SwiftUI any more — the SwiftUI shell itself still ships until P5. **Downloading itself is unchanged**: the downloads list and the detail page still show per-chapter progress and chapters still read offline; the progress simply no longer appears on the Lock Screen or in the Dynamic Island.
+- **The download Live Activity (Lock Screen and Dynamic Island) is removed** (decision 2026-12-10): the `Widgets/` extension, the `ActivityAttributes` in `Live/`, the bridge in `App/` and the kit's activity state machine are deleted together, and `NSSupportsLiveActivities` went with the implementation. The reason is that ActivityKit's `ActivityConfiguration` accepts only a SwiftUI View, and nothing outside `App/` keeps SwiftUI any more — the SwiftUI shell itself still ships until P5. **Downloading itself is unchanged**: the downloads list and the detail page still show per-chapter progress and chapters still read offline; the progress simply no longer appears on the Lock Screen or in the Dynamic Island.
 
 ## Execution and stopping rules
 

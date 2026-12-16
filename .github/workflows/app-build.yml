@@ -4,13 +4,11 @@ on:
   pull_request:
     paths:
       - 'App/**'
-      - 'UIKit/**'
-      - 'UIKitUITests/**'
       - 'Sources/**'
       - 'UITests/**'
       - 'project.yml'
       - 'scripts/fetch-core.sh'
-      - 'scripts/run-migration-ui.sh'
+      - 'scripts/run-swiftui.sh'
       - 'scripts/compare-board-drag.sh'
       - 'scripts/export-legacy-screenshots.py'
       - 'scripts/legacy-capture-project.py'
@@ -35,19 +33,15 @@ concurrency:
 
 jobs:
   build:
-    name: ${{ inputs.drag_base && 'SwiftUI board drag comparison' || (matrix.scheme == 'Nekularity' && 'SwiftUI baseline' || 'UIKit current') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        scheme: ${{ fromJSON(inputs.drag_base && '["Nekularity"]' || '["Nekularity", "NekularityU"]') }}
+    name: ${{ inputs.drag_base && 'SwiftUI board drag comparison' || 'SwiftUI regression' }}
     # AetherEngine's main branch has failed type checking on Xcode 26.6.
     runs-on: xcode-27
     timeout-minutes: 220
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       CORE_MAC_VERIFY_ARGS: --build-only
-      NK_UI_SCHEME: ${{ matrix.scheme }}
-      NK_UI_BUNDLE: ${{ matrix.scheme == 'Nekularity' && 'com.laincat.nekularity' || 'com.laincat.nekularityu' }}
+      NK_UI_SCHEME: Nekularity
+      NK_UI_BUNDLE: com.laincat.nekularity
     defaults:
       run:
         shell: bash
@@ -123,7 +117,7 @@ jobs:
 
       - name: Capture the 53 SwiftUI screens
         id: capture
-        if: matrix.scheme == 'Nekularity' && !inputs.drag_base
+        if: ${{ !inputs.drag_base }}
         timeout-minutes: 50
         run: |
           set -euo pipefail
@@ -135,7 +129,7 @@ jobs:
           xcodebuild -project Nekularity.xcodeproj -scheme "$NK_UI_SCHEME" \
             -destination 'generic/platform=iOS Simulator' -jobs 2 -quiet \
             -derivedDataPath "$NK_UI_DERIVED" COMPILER_INDEX_STORE_ENABLE=NO build-for-testing
-          bash scripts/run-migration-ui.sh "$NK_UI_SCHEME" "$NK_UI_BUNDLE" legacy-baseline
+          bash scripts/run-swiftui.sh "$NK_UI_SCHEME" "$NK_UI_BUNDLE" legacy-baseline
 
       - name: Verify and name the screenshots
         id: screenshots
@@ -173,7 +167,7 @@ jobs:
         id: shared
         if: always() && steps.simulator.outcome == 'success' && !inputs.drag_base && !cancelled()
         timeout-minutes: 120
-        run: bash scripts/run-migration-ui.sh "$NK_UI_SCHEME" "$NK_UI_BUNDLE" shared-ui
+        run: bash scripts/run-swiftui.sh "$NK_UI_SCHEME" "$NK_UI_BUNDLE" shared-ui
 
       - name: Summarize UI test results
         if: always() && steps.shared.outcome != 'skipped'
@@ -196,7 +190,7 @@ jobs:
               len(re.findall(r"\bfunc test\w+\(", source.read_text(encoding="utf-8")))
               for source in Path("UITests").glob("*.swift") if source.stem != "LegacyBaselineTests"
           ) - 1  # testVisualComparison runs with its own simulator seed.
-          expected = shared_cases + (scheme == "NekularityU")  # UIKit also runs ShellUITests.
+          expected = shared_cases
           if sum(counts.values()) < expected or counts["passed"] == 0:
               sys.exit(f"Incomplete UI results: expected at least {expected} cases and a passing case")
           PY
@@ -205,7 +199,7 @@ jobs:
         if: always() && !inputs.drag_base
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.scheme }}-UITests
+          name: Nekularity-UITests
           path: |
             ${{ runner.temp }}/app-build.log
             ${{ runner.temp }}/shared-ui/run-*.log

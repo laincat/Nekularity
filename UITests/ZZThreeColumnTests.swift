@@ -4,7 +4,6 @@ import UIKit
 /// P1 evidence: the board at a real 3-column width.
 final class ZZThreeColumnTests: XCTestCase {
     func testLandscapeBoardHasThreeColumns() throws {
-        try requireBehavior(.discover)
         // The board drops to one column at accessibility text sizes on purpose —
         // a three-column board at that size would be unreadable. This case is about
         // the width bands, so it says so instead of failing. The runner is an app on

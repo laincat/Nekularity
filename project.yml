@@ -61,46 +61,13 @@ targets:
         # The icon comes from the catalogue. Without this name the build succeeds and
         # the app has a blank icon, which is how a missing icon usually shows up.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-  # The UIKit shell. It ships *beside* the SwiftUI app, not instead of it: the
-  # migration is per screen, so both apps read the same kit while screens move
-  # over, and either one can be installed on a device at the same time. Nothing in
-  # App/ is compiled here — this target has its own screens under UIKit/.
-  NekularityU:
-    type: application
-    platform: iOS
-    sources:
-      - path: UIKit
-        excludes:
-          - Info.plist
-      # The same icon catalogue as the shipped app, so the two shells cannot end
-      # up with different icons while they sit side by side.
-      - path: App/Assets.xcassets
-      # LGPL 4(b), for the same reason as above: this app links the same Core, so
-      # the licence texts have to travel with it too.
-      - path: LICENSE
-        buildPhase: resources
-      - path: COPYING
-        buildPhase: resources
-    dependencies:
-      - package: NekularityKit
-        product: NekularityKit
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.laincat.nekularityu
-        PRODUCT_NAME: NekularityU
-        MARKETING_VERSION: "0.5.1"
-        CURRENT_PROJECT_VERSION: "36"
-        GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_FILE: UIKit/Info.plist
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   # Drives the app on a simulator, because the Windows machine cannot draw an
   # interface and "the button works" was otherwise only checked by hand.
   NekularityUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - &behaviorTests
-        path: UITests
+      - path: UITests
         # These servers run on the host. Copying both into the flat test
         # bundle would give them the same serve.py output path.
         excludes:
@@ -113,8 +80,7 @@ targets:
           # Copied below as one folder: flattened, its playlists' relative URIs
           # would point at files that no longer sit beside them.
           - Fixtures/media/hls-subs/**
-      - &hlsFixtures
-        path: UITests/Fixtures/media/hls-subs
+      - path: UITests/Fixtures/media/hls-subs
         type: folder
         buildPhase: resources
       - path: UITests/LegacyBaselineTests.swift
@@ -130,23 +96,6 @@ targets:
         PRODUCT_NAME: NekularityUITests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Nekularity
-  # Compile the same behavior cases and fixtures against the UIKit application.
-  NekularityUUITests:
-    type: bundle.ui-testing
-    platform: iOS
-    sources:
-      - *behaviorTests
-      - *hlsFixtures
-      - path: UIKitUITests
-    dependencies:
-      - target: NekularityU
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.laincat.nekularityu.uitests
-        PRODUCT_NAME: NekularityUUITests
-        GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: NekularityU
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NEKULARITY_UIKIT_TESTS"
 schemes:
   Nekularity:
     build:
@@ -156,11 +105,3 @@ schemes:
     test:
       targets:
         - NekularityUITests
-  NekularityU:
-    build:
-      targets:
-        NekularityU: all
-        NekularityUUITests: [test]
-    test:
-      targets:
-        - NekularityUUITests

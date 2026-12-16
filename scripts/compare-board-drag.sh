@@ -29,7 +29,7 @@ prepare_baseline() {
     cd "$base"
     git rev-parse HEAD > "$output/baseline/commit.txt"
     [[ $(<"$output/baseline/commit.txt") == "$(printf '%s' "$NK_DRAG_BASE" | tr A-F a-f)" ]]
-    cp "$root/UITests/"{NekularityUITests,BehaviorGate}.swift UITests/
+    cp "$root/UITests/"{NekularityUITests,BehaviorFailure}.swift UITests/
     mkdir -p Vendor
     cp -R "$root/Vendor/VeneraCatCore.xcframework" Vendor/
     cp "$root/Vendor/CoreRevision.txt" Vendor/
@@ -68,7 +68,7 @@ for pin in pins:
         sys.exit(f'{checkout} differs from Package.resolved')
     subprocess.run(['git', '-C', checkout, 'diff', '--exit-code', 'HEAD'], check=True)
 PY
-    shasum -a 256 UITests/{NekularityUITests,BehaviorGate}.swift "$seed" > "$dir/inputs.sha256"
+    shasum -a 256 UITests/{NekularityUITests,BehaviorFailure}.swift "$seed" > "$dir/inputs.sha256"
     xcodebuild -version > "$dir/environment.txt"
     sw_vers >> "$dir/environment.txt"
     printf 'Device %s\nLanguage zh-Hans\nRegion CN\n' "$device" >> "$dir/environment.txt"

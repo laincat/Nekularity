@@ -6,7 +6,7 @@ import XCTest
 final class LegacyBaselineTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
-        #if DEBUG && !NEKULARITY_UIKIT_TESTS
+        #if DEBUG
         try XCTSkipUnless(ProcessInfo.processInfo.environment["NK_LEGACY_CAPTURE"] == "1", "Set NK_LEGACY_CAPTURE=1 in the legacy screenshot runner.")
         #else
         throw XCTSkip("Legacy screenshots require the Debug SwiftUI test target.")

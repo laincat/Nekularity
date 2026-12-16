@@ -160,7 +160,6 @@ final class ZZNovelTests: XCTestCase {
     // MARK: - Cases
 
     func testNovelBrowseSearchDetailAndRead() throws {
-        try requireBehavior(.novel)
         app = XCUIApplication()
         app.launch()
         let inBar = app.tabBars.buttons["搜索"].firstMatch
@@ -217,7 +216,6 @@ final class ZZNovelTests: XCTestCase {
     }
 
     func testDiscoverResumesNovelAfterReturnAndRelaunch() throws {
-        try requireBehavior(.continueReading)
         app = XCUIApplication()
         // Keep the fixture's two long paragraphs independently scrollable on iPad as well.
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
@@ -290,7 +288,6 @@ final class ZZNovelTests: XCTestCase {
     }
 
     func testAdaptPausesResumesAndRendersToDisk() throws {
-        try requireBehavior(.novelAdapt)
         let server = try AdaptFixtureServer()
         try server.start()
         defer { server.stop() }

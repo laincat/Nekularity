@@ -155,13 +155,13 @@ def code_only(text: str) -> str:
 def missing_kit_imports(root: pathlib.Path, files: list[pathlib.Path]) -> list[tuple[str, str]]:
     """App files that name a kit type without importing the kit.
 
-    Only App/, UIKit/ and the tests are checked: the kit imports itself, and the
+    Only App/ and the tests are checked: the kit imports itself, and the
     tests use `@testable import NekularityKit`, which contains the same bytes.
     """
     problems: list[tuple[str, str]] = []
     for path in files:
         parts = path.relative_to(root).parts
-        if not parts or parts[0] not in ("App", "UIKit"):
+        if not parts or parts[0] not in ("App",):
             continue
         source = path.read_bytes()
         if KIT_IMPORT in source:
@@ -371,7 +371,7 @@ def unknown_identifiers(root: pathlib.Path, files: list[pathlib.Path]) -> list[t
     checked, so an email or a URL in a test is not mistaken for a tag.
     """
     app_text = "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*.swift")
-                         if p.relative_to(root).parts[0] in ("App", "UIKit", "Sources"))
+                         if p.relative_to(root).parts[0] in ("App", "Sources"))
     namespaces = set(re.findall(r'"([a-z][A-Za-z0-9_]*)\.', app_text))
     problems: list[tuple[str, str]] = []
     for path in files:
@@ -437,7 +437,7 @@ def missing_kit_import(root: pathlib.Path, files: list[pathlib.Path]) -> list[tu
     problems: list[tuple[str, str]] = []
     for path in files:
         parts = path.relative_to(root).parts
-        if parts[0] not in ("App", "UIKit", "Tests"):
+        if parts[0] not in ("App", "Tests"):
             continue
         text = path.read_text(encoding="utf-8")
         if re.search(r"^\s*(?:@testable\s+)?import NekularityKit\s*$", text, re.M):

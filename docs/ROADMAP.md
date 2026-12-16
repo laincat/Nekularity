@@ -28,7 +28,7 @@
 
 ## 已移除的功能
 
-- **下载 Live Activity(锁屏与灵动岛)已移除**(2026-12-10 决定,随 UIKit 壳替换 SwiftUI 的一次取舍):`Widgets/` 扩展、`Live/` 的 `ActivityAttributes`、`App/` 里的桥与 kit 的活动状态机一并删除,`NSSupportsLiveActivities` 也随实现下落。理由是 ActivityKit 的 `ActivityConfiguration` 只接受 SwiftUI View,而 app 之外不再保留 SwiftUI(`App/` 的 SwiftUI 版仍在出货,到 P5 删除)。**下载本身不变**:下载列表与详情页仍显示每章进度,可离线阅读;只是进度不再上锁屏与灵动岛。
+- **下载 Live Activity(锁屏与灵动岛)已移除**(2026-12-10 决定):`Widgets/` 扩展、`Live/` 的 `ActivityAttributes`、`App/` 里的桥与 kit 的活动状态机一并删除,`NSSupportsLiveActivities` 也随实现下落。理由是 ActivityKit 的 `ActivityConfiguration` 只接受 SwiftUI View,而 app 之外不再保留 SwiftUI(`App/` 的 SwiftUI 版仍在出货,到 P5 删除)。**下载本身不变**:下载列表与详情页仍显示每章进度,可离线阅读;只是进度不再上锁屏与灵动岛。
 
 ## 推进与停止规则
 

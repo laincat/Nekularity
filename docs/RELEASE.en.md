@@ -6,7 +6,7 @@ This page records how this repository ships a version, what is checked before sh
 
 ## Release steps
 
-1. The version and build numbers live in both app targets of `project.yml` (`Nekularity` and `NekularityU`); both change together, and the build number goes up with every public artefact.
+1. Set the version and build number in the `Nekularity` target in `project.yml`. Increment the build number for each public artifact.
 2. Push the commit to `main`, put an annotated tag `vX.Y.Z` on **that commit** (`vX.Y.Z-beta.N` for a pre-release), and push the tag.
 3. The tag starts `.github/workflows/ios-release.yml`: it builds Core, runs the Magpie loopback acceptance, checks docs and Swift syntax, runs the kit unit tests, builds the unsigned device app and verifies ATS, compiles the interface tests, packages the IPA and uploads the artefact; the last step creates the release with `gh release create --generate-notes`.
 4. `--generate-notes` writes a single compare link, so the real changelog has to replace it after the release exists: `gh release edit vX.Y.Z --notes-file ...`. Do not move the tag, rewrite history, or change how public dependencies are tracked.

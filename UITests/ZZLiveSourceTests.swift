@@ -321,19 +321,16 @@ final class ZZLiveSourceTests: XCTestCase {
     /// and the other two sources still report instead of the run ending at the
     /// first site that is blocked.
     func testGeinouNudeReadsThroughTheApp() throws {
-        try requireBehavior(.reader)
         try requireLive()
         read(sources[0])
     }
 
     func testGraviaReadsThroughTheApp() throws {
-        try requireBehavior(.reader)
         try requireLive()
         read(sources[1])
     }
 
     func testIdolAreaReadsThroughTheApp() throws {
-        try requireBehavior(.reader)
         try requireLive()
         read(sources[2])
     }

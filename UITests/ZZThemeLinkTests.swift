@@ -93,7 +93,6 @@ final class ZZThemeLinkTests: XCTestCase {
         shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }
     func testHTTPSThemeInstallSelectAndRelaunch() throws {
-        try requireBehavior(.settings)
         try requireFixture()
         let app = XCUIApplication(); app.launch(); settings(app)
         install(app, "https://127.0.0.1:18791/valid.json")
@@ -115,7 +114,6 @@ final class ZZThemeLinkTests: XCTestCase {
                       "theme is not selected after relaunch")
     }
     func testHTTPSInvalidThemeShowsErrorAndPreservesSelection() throws {
-        try requireBehavior(.settings)
         try requireFixture()
         let app = XCUIApplication(); app.launch(); settings(app)
         // Establish the baseline in this test rather than inheriting whatever a
@@ -136,7 +134,6 @@ final class ZZThemeLinkTests: XCTestCase {
                       "good theme no longer selected after invalid install")
     }
     func testHTTPThemeLinkIsRejected() throws {
-        try requireBehavior(.settings)
         try requireFixture()
         let app = XCUIApplication(); app.launch(); settings(app)
         install(app, "http://127.0.0.1:18792/http.json")
