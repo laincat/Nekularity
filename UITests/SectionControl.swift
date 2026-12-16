@@ -11,7 +11,33 @@ func waitForSectionChrome(_ app: XCUIApplication, _ title: String, visible: Bool
         if !visible, !control.exists || !control.isHittable { return true }
         Thread.sleep(forTimeInterval: 0.2)
     } while Date() < deadline
+    recordSectionChromeTimeout(app, title: title, expectingVisible: visible)
     return false
+}
+
+/// Preserve the strict query's actual match and the complete hierarchy before an
+/// assertion aborts. “Element not hittable” alone cannot tell a hidden native tab
+/// from a fallback match on a page button with a similar title.
+private func recordSectionChromeTimeout(_ app: XCUIApplication, title: String, expectingVisible: Bool) {
+    let control = navigationSectionControl(app, title)
+    let exists = control.exists
+    let matches = "rail=\(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tide.tab.'")).count) tabBars=\(app.tabBars.count)"
+    let details = """
+        NK_CHROME_TIMEOUT title=\(title) expectingVisible=\(expectingVisible)
+        strictIdentifier=\(exists ? control.identifier : "<missing>")
+        strictLabel=\(exists ? control.label : "<missing>")
+        strictFrame=\(exists ? String(describing: control.frame) : "<missing>")
+        exists=\(exists) hittable=\(exists ? String(control.isHittable) : "false")
+        \(matches)
+        \(app.debugDescription)
+        """
+    print(details)
+    XCTContext.runActivity(named: "Navigation visibility timeout: \(title)") { activity in
+        let attachment = XCTAttachment(string: details)
+        attachment.name = "chrome-timeout-\(title)-\(expectingVisible ? "visible" : "hidden")"
+        attachment.lifetime = .keepAlways
+        activity.add(attachment)
+    }
 }
 
 /// Library tiles below the shelf enter the accessibility tree only as the grid scrolls.
