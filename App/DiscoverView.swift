@@ -175,16 +175,25 @@ struct DiscoverView: View {
             if let block = layout.visible.first(where: { $0.kind == .template(.history) }) {
                 editHandle(block).onTapGesture { editing = true }
             }
-            Button { editing = true } label: { Label("编辑", systemImage: "pencil").frame(width: 44, height: 44) }
-                .accessibilityIdentifier("discover.edit")
-            Button { browsing = true } label: { Label("浏览", systemImage: "square.grid.2x2").frame(width: 44, height: 44) }
-                .accessibilityIdentifier("discover.browse")
-            Button { searching = true } label: { Label("搜索", systemImage: "magnifyingglass").frame(width: 44, height: 44) }
-                .accessibilityIdentifier("discover.search")
+            homeButton("编辑", icon: "pencil", id: "discover.edit") { editing = true }
+            homeButton("浏览", icon: "square.grid.2x2", id: "discover.browse") { browsing = true }
+            homeButton("搜索", icon: "magnifyingglass", id: "discover.search") { searching = true }
         }
         .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.white)
         .padding(.horizontal, 16).padding(.vertical, 4)
         .background(LinearGradient(colors: [.black.opacity(0.65), .black.opacity(0.28)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+    }
+
+    private func homeButton(_ title: String, icon: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .frame(width: 44, height: 44)
+                // A plain button only hits its label's content. Include the
+                // padding so the icon and its surrounding area are actionable.
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(title))
+        .accessibilityIdentifier(id)
     }
 
     private func card(_ block: HomeBlock) -> some View {

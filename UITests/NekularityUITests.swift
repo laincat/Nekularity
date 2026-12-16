@@ -538,11 +538,15 @@ final class NekularityUITests: XCTestCase {
         XCTAssertEqual(answer.label, "ran", "the source's own answer was not shown")
     }
 
-    func testSearchScopeAtAccessibilitySize() throws {
+    func testHomeToolbarHitAreasAtRegularTextSize() {
         let app = XCUIApplication()
-        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
         app.launch()
         tab(app, "发现")
+        openSearchFromHomeToolbarEdge(app)
+    }
+
+    private func openSearchFromHomeToolbarEdge(_ app: XCUIApplication) {
         let brand = app.descendants(matching: .any).matching(identifier: "tide.brand").firstMatch
         XCTAssertTrue(brand.waitForExistence(timeout: 20))
         XCTAssertEqual(brand.label, "Nekularity")
@@ -552,15 +556,40 @@ final class NekularityUITests: XCTestCase {
         XCTAssertLessThanOrEqual(brand.frame.maxX, edit.frame.minX + 1, "the brand overlaps the home controls")
         for id in ["discover.edit", "discover.browse", "discover.search"] {
             let action = app.buttons[id].firstMatch
-            XCTAssertTrue(action.exists && action.isHittable, "\(id) is not tappable at large text sizes")
-            XCTAssertGreaterThanOrEqual(action.frame.width, 44)
-            XCTAssertGreaterThanOrEqual(action.frame.height, 44)
+            XCTAssertTrue(action.exists && action.isHittable, "\(id) is not tappable")
+            XCTAssertGreaterThanOrEqual(action.frame.width, 44, "\(id) hit width")
+            XCTAssertGreaterThanOrEqual(action.frame.height, 44, "\(id) hit height")
         }
+        // Tap within the outer corners, outside the visible glyphs.
+        let corner = CGVector(dx: 0.9, dy: 0.9)
+        edit.coordinate(withNormalizedOffset: corner).tap()
+        let done = app.navigationBars.buttons["discover.edit"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertEqual(done.label, "完成")
+        done.tap()
+        let browse = app.buttons["discover.browse"].firstMatch
+        XCTAssertTrue(browse.waitForExistence(timeout: 10))
+        browse.coordinate(withNormalizedOffset: corner).tap()
+        let browseBar = app.navigationBars["浏览"].firstMatch
+        XCTAssertTrue(browseBar.waitForExistence(timeout: 10))
+        browseBar.buttons.firstMatch.tap()
+        let search = app.buttons["discover.search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.coordinate(withNormalizedOffset: corner).tap()
+        XCTAssertTrue(app.textFields["search.field"].waitForExistence(timeout: 20))
+    }
+
+    func testSearchScopeAtAccessibilitySize() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        tab(app, "发现")
+        XCTAssertTrue(app.buttons["discover.search"].waitForExistence(timeout: 20))
         let homeShot = XCTAttachment(screenshot: app.screenshot())
         homeShot.name = "home-brand-accessibility"
         homeShot.lifetime = .keepAlways
         add(homeShot)
-        try openSearch(app)
+        openSearchFromHomeToolbarEdge(app)
         let current = app.buttons["当前源"].firstMatch
         let all = app.buttons["全部源"].firstMatch
         let source = app.navigationBars.buttons["search.source"].firstMatch
