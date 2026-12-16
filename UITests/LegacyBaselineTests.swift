@@ -14,11 +14,11 @@ final class LegacyBaselineTests: XCTestCase {
     }
 
     @MainActor func testDiscover() throws {
-        try capture("discover", bar: "发现", anchor: "discover.start")
+        try capture("discover", bar: "发现", anchor: "discover.edit")
     }
 
     @MainActor func testFeatured() throws {
-        try capture("discover.featured", bar: "发现", anchor: "查看详情")
+        try capture("discover.featured", bar: "发现", anchor: "tide.hero.detail")
     }
 
     @MainActor func testHomeEditor() throws {
@@ -293,21 +293,11 @@ final class LegacyBaselineTests: XCTestCase {
         switch id {
         case "mine", "library", "settings", "airing":
             let tab = id == "mine" ? "我的" : (id == "library" ? "资源库" : "设置")
-            let inBar = app.tabBars.buttons[tab].firstMatch
-            let button = inBar.waitForExistence(timeout: 2) ? inBar : app.buttons[tab].firstMatch
+            let button = sectionControl(app, tab)
             guard button.waitForExistence(timeout: 15) else { throw Missing(tab) }
             button.tap()
         case "discover.featured":
-            // Frame the actual featured shelf inside Discover. On a tall device
-            // the hero may already be visible in the unscrolled Discover capture.
-            let heading = try visible("discover.featured", in: app)
-            let top = app.frame.height * 0.20
-            if heading.frame.minY > top {
-                let distance = min(0.48, (heading.frame.minY - top) / app.frame.height)
-                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75 - distance))
-                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
-            }
+            _ = try visible("tide.hero.detail", in: app)
         case "search":
             try visible("discover.search", in: app).tap()
             let field = try visible("search.field", in: app)

@@ -20,16 +20,8 @@ final class NekularityUITests: XCTestCase {
 
     /// The root sections, wherever this idiom puts them.
     ///
-    /// On iPhone they are a bottom tab bar. On iPad the same SwiftUI `TabView`
-    /// draws a compact bar at the top, and the sections are plain buttons that
-    /// are not inside a `TabBar` element at all — a query that only looks at
-    /// `app.tabBars` finds nothing there and reports "no 发现 section" on a
-    /// screen that is drawing it. Both are the same control to a person, so the
-    /// lookup accepts either.
     private func sectionButton(_ app: XCUIApplication, _ name: String) -> XCUIElement {
-        let inBar = app.tabBars.buttons[name].firstMatch
-        if inBar.exists { return inBar }
-        return app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
+        sectionControl(app, name)
     }
 
     private func tab(_ app: XCUIApplication, _ name: String) {

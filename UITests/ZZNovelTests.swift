@@ -67,8 +67,7 @@ final class ZZNovelTests: XCTestCase {
     }
 
     private func openNovels() throws {
-        let inBar = app.tabBars.buttons["资源库"].firstMatch
-        let tab = inBar.exists ? inBar : app.buttons.matching(NSPredicate(format: "label == %@", "资源库")).firstMatch
+        let tab = sectionControl(app, "资源库")
         XCTAssertTrue(tab.waitForExistence(timeout: 30), "no 资源库 section")
         tab.tap()
         let entry = element("library.novels")
@@ -162,8 +161,7 @@ final class ZZNovelTests: XCTestCase {
     func testNovelBrowseSearchDetailAndRead() throws {
         app = XCUIApplication()
         app.launch()
-        let inBar = app.tabBars.buttons["搜索"].firstMatch
-        let tab = inBar.exists ? inBar : app.buttons["搜索"].firstMatch
+        let tab = sectionControl(app, "搜索")
         XCTAssertTrue(tab.waitForExistence(timeout: 30))
         tab.tap()
         let novels = app.buttons["搜索小说"].firstMatch
@@ -230,8 +228,7 @@ final class ZZNovelTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(chapter.waitForExistence(timeout: 10))
 
-        let inBar = app.tabBars.buttons["发现"].firstMatch
-        let discover = inBar.exists ? inBar : app.buttons["发现"].firstMatch
+        let discover = sectionControl(app, "发现")
         let row = element("rex.reading.novel.novel_probe.n1")
         XCTAssertTrue(discover.waitForExistence(timeout: 30))
         discover.tap()

@@ -1,8 +1,7 @@
 import NekularityKit
 import SwiftUI
 
-/// System tabs own navigation material, safe areas and each section's lifetime.
-/// Search uses the system search role rather than a second custom floating bar.
+/// Keep one TabView alive across rotation and split-window resizing.
 struct RootView: View {
     /// Magpie accounts are a plain class, not an Observable one, so they are
     /// passed down rather than put in the SwiftUI environment.
@@ -10,33 +9,105 @@ struct RootView: View {
     @Environment(ThemeStore.self) private var themes
     @State private var section = Section.discover
 
-    enum Section: Hashable {
-        case discover, mine, library, settings, search
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("tide.railWidth") private var savedWidth = 195.0
+    @GestureState private var offset: CGFloat = 0
+    @State private var chrome = TideChrome()
+
+    enum Section: String, CaseIterable {
+        case discover = "精选", search = "搜索", library = "书架", mine = "足迹", settings = "设置"
+        var icon: String {
+            switch self {
+            case .discover: "house"
+            case .search: "magnifyingglass"
+            case .library: "books.vertical"
+            case .mine: "clock.arrow.circlepath"
+            case .settings: "slider.horizontal.3"
+            }
+        }
     }
 
-    private var accent: Color { Color(hex: themes.active.accent) ?? .accentColor }
+    private var accent: Color {
+        if themes.active.id == "system" { return scheme == .dark ? Tide.teal : Color(red: 0.02, green: 0.39, blue: 0.38) }
+        return Color(hex: themes.active.accent) ?? .accentColor
+    }
+
+    private var wide: Bool { sizeClass == .regular }
+
+    private func width(_ value: CGFloat) -> CGFloat {
+        value < 132 ? 82 : min(300, max(166, value))
+    }
+
+    private var rail: some View {
+        let span = section == .library ? width(savedWidth + offset) : 82
+        let expanded = span > 82
+        return VStack(spacing: 12) {
+            HStack {
+                Image(systemName: "water.waves").font(.title2.bold())
+                if expanded { Text("Nekularity").bold().lineLimit(1).minimumScaleFactor(0.65) }
+            }.foregroundStyle(.tint).padding(.vertical, 22).accessibilityHidden(true)
+            ForEach(Section.allCases, id: \.self) { item in
+                if item == .settings { Spacer(minLength: 0) }
+                Button { section = item } label: {
+                    let layout = expanded ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 5))
+                    layout {
+                        Image(systemName: item.icon).font(.title3)
+                        Text(item.rawValue).font(expanded ? .body : .caption).lineLimit(1).minimumScaleFactor(0.6)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 58, alignment: expanded ? .leading : .center)
+                    .padding(.horizontal, expanded ? 14 : 0)
+                    .foregroundStyle(section == item ? accent : Color.secondary)
+                    .background(accent.opacity(section == item ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 13))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel(item.rawValue)
+                .accessibilityIdentifier("tide.tab." + item.rawValue)
+                .accessibilityAddTraits(section == item ? .isSelected : [])
+            }
+        }
+        .padding(10).frame(width: span).frame(maxHeight: .infinity)
+        .background(themes.active.pageSurface).overlay(alignment: .trailing) { Divider() }
+        .overlay(alignment: .bottomTrailing) {
+            if section == .library {
+                Button { savedWidth = expanded ? 82 : 195 } label: {
+                    Image(systemName: "circle.grid.2x2.fill").font(.caption)
+                        .frame(width: 26, height: 56).background(.regularMaterial, in: Capsule())
+                        .frame(width: 44, height: 60).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("tide.split")
+                .accessibilityLabel(expanded ? "收起目录" : "展开目录")
+                .highPriorityGesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
+                    .updating($offset) { value, state, _ in state = value.translation.width }
+                    .onEnded { savedWidth = width(savedWidth + $0.translation.width) })
+                .padding(.bottom, 85)
+            }
+        }
+        .animation(reduceMotion || offset != 0 ? nil : .easeOut(duration: 0.19), value: savedWidth)
+    }
 
     var body: some View {
         TabView(selection: $section) {
-            Tab("发现", systemImage: "sparkles", value: Section.discover) {
-                DiscoverView(magpie: magpie, openLibrary: { section = .library })
-            }
-            Tab("我的", systemImage: "person.crop.circle", value: Section.mine) {
-                MineView()
-            }
-            Tab("资源库", systemImage: "archivebox", value: Section.library) {
-                LibraryView(magpie: magpie)
-            }
-            Tab("设置", systemImage: "gearshape", value: Section.settings) {
-                SettingsView(magpie: magpie)
-            }
-            Tab(value: Section.search, role: .search) {
-                NavigationStack { SearchView() }
-            } label: {
-                Label("搜索", systemImage: "magnifyingglass")
+            ForEach(Section.allCases, id: \.self) { item in
+                Tab(item.rawValue, systemImage: item.icon, value: item) {
+                    Group {
+                        switch item {
+                        case .discover: DiscoverView(magpie: magpie, openLibrary: { section = .library }, openHistory: { section = .mine })
+                        case .search: NavigationStack { SearchView() }
+                        case .library: LibraryView(magpie: magpie)
+                        case .mine: MineView()
+                        case .settings: SettingsView(magpie: magpie)
+                        }
+                    }.toolbar(wide ? .hidden : .automatic, for: .tabBar)
+                }
             }
         }
-        .tabViewStyle(.sidebarAdaptable)
+        .tabViewStyle(.tabBarOnly)
+        .safeAreaInset(edge: .leading, spacing: 0) {
+            if wide && !chrome.immersive { rail }
+        }
+        .environment(chrome)
         .listSectionSpacing(.compact)
         .environment(\.defaultMinListRowHeight, 48)
         .tint(accent)

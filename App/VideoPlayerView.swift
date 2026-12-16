@@ -297,6 +297,7 @@ struct VideoPlayerView: View {
                 }
             }
             .navigationTitle(title)
+            .tideImmersive()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if model.pip.isPossible {

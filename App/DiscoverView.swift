@@ -10,6 +10,7 @@ import SwiftUI
 struct DiscoverView: View {
     let magpie: MagpieAccounts
     let openLibrary: () -> Void
+    let openHistory: () -> Void
     @Environment(NovelShelfStore.self) private var novels
     @Environment(HomeLayout.self) private var layout
     @Environment(ShelfStore.self) private var shelf
@@ -51,16 +52,18 @@ struct DiscoverView: View {
         NavigationStack {
             ScrollView {
                 if !editing {
-                    VStack(alignment: .leading, spacing: 22) {
+                    DiscoverFeaturedView(connect: { connecting = true }, search: { searching = true }) {
                         let reading = layout.visible.first { $0.kind == .template(.history) }
                         let watching = layout.visible.first { $0.kind == .template(.continueWatching) }
                         let hasReading = reading != nil && (!novels.progress.isEmpty || shelf.history.contains { !$0.isVideo })
                         let hasWatching = watching != nil && shelf.history.contains { $0.resumeSeconds != nil }
-                        let hasFeatured = library.sources.contains { $0.enabled && ($0.isComic || $0.isNovel) }
-                        let resumeLayout = gridWidth >= 840 && !dynamicTypeSize.isAccessibilitySize
-                            ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
-                            : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
-                        resumeLayout {
+                        if hasReading || hasWatching {
+                            HStack {
+                                Text("继续上次").font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                Button("全部记录", action: openHistory).frame(minHeight: 44)
+                            }
+                            .padding(.top, 6)
                             if let reading, hasReading {
                                 resumeSection(reading, identifier: "discover.continueReading") { RexContinueReading(featured: true) }
                             }
@@ -68,21 +71,14 @@ struct DiscoverView: View {
                                 resumeSection(watching, identifier: "discover.continueWatching") { RexContinueWatching(featured: true) }
                             }
                         }
-                        if !hasFeatured || (!hasReading && !hasWatching && (reading != nil || watching != nil)) {
-                            startCard(hasFeatured: hasFeatured, handle: hasReading || hasWatching ? nil : (reading ?? watching))
-                        }
-                        if hasFeatured {
-                            HStack {
-                                Text("精选作品").font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
-                                    .accessibilityIdentifier("discover.featured")
-                                Spacer()
-                                libraryButton
-                            }
-                            DiscoverFeaturedView().id(ObjectIdentifier(library))
-                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
+                    .id(ObjectIdentifier(library))
+                    HStack {
+                        Text("我的书架").font(Design.sectionTitle)
+                        Spacer()
+                        libraryButton.frame(minHeight: 44)
+                    }.padding(.horizontal, 20)
+                    TideShelfPreview().padding(.horizontal, 20)
                 }
                 if editing && layout.visible.isEmpty {
                     ContentUnavailableView("首页是空的", systemImage: "square.grid.2x2",
@@ -116,6 +112,10 @@ struct DiscoverView: View {
             .coordinateSpace(name: "home.board")
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             .navigationTitle("发现")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .principal) {
+                Label("Nekularity", systemImage: "water.waves").labelStyle(.titleAndIcon).font(.headline)
+            } }
             .overlay {
                 if editing {
                     // Taps land on the editing controls, not on the cards underneath:
@@ -218,10 +218,9 @@ struct DiscoverView: View {
     }
 
     private func resumeSection<Rows: View>(_ block: HomeBlock, identifier: String, @ViewBuilder rows: () -> Rows) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Image(systemName: block.symbol).foregroundStyle(.tint).accessibilityHidden(true)
-                Text(block.title).font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
+                Text(block.title).font(.caption.bold()).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier(identifier)
                 Spacer()
                 editHandle(block)

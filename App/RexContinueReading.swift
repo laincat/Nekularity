@@ -50,13 +50,14 @@ struct DiscoverArtwork: View {
     let symbol: String
     var localFile: URL? = nil
     var videoSource: String? = nil
+    var maxPixel = 400
 
     var body: some View {
         Rectangle().fill(.tint.opacity(0.14)).overlay {
             if let cover, !cover.isEmpty {
                 if let comicSource {
                     SourceImage(key: .init(source: comicSource, url: cover, isThumbnail: true),
-                                maxPixel: 400, failureSymbol: symbol)
+                                maxPixel: maxPixel, failureSymbol: symbol)
                 } else if let videoSource {
                     SourceImage(key: .init(videoPosterSource: videoSource, url: cover),
                                 maxPixel: 400, failureSymbol: symbol)
@@ -89,12 +90,14 @@ struct ResumePages<Entry, ID: Hashable, Card: View>: View {
     @ViewBuilder let card: (Entry) -> Card
 
     var body: some View {
-        if paged && entries.count > 1 {
+        if paged {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(entries, id: id) { entry in
                         card(entry)
-                            .containerRelativeFrame(.horizontal) { width, _ in width - 24 }
+                            .containerRelativeFrame(.horizontal) { width, _ in
+                                width > 680 ? (width - 20) / 3 : min(300, width * 0.74)
+                            }
                     }
                 }
                 .scrollTargetLayout()
@@ -126,28 +129,26 @@ struct ResumeCard: View {
     var body: some View {
         switch style {
         case .compact: compactCard
-        case .reading:
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-            layout {
-                DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol)
-                    .aspectRatio(typeSize.isAccessibilitySize ? 2.4 : 0.72, contentMode: .fit)
-                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 156)
-                details.padding(16)
-            }
-            .background(.regularMaterial)
-            .background(.tint.opacity(0.1))
-            .clipShape(RoundedRectangle(cornerRadius: 20))
-        case .video:
-            details
-                .padding(18)
-                .frame(maxWidth: .infinity, minHeight: 164, alignment: .bottomLeading)
-                .foregroundStyle(.white)
-                .background {
-                    DiscoverArtwork(comicSource: nil, cover: cover, symbol: symbol, localFile: localFile, videoSource: videoSource)
-                        .overlay(LinearGradient(colors: [.black.opacity(0.90), .black.opacity(0.70), .black.opacity(0.48)], startPoint: .bottomLeading, endPoint: .topTrailing))
-                        .background(Color(white: 0.24))
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 20))
+        case .reading, .video:
+            VStack(alignment: .leading, spacing: 6) {
+                DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile, videoSource: videoSource)
+                    .aspectRatio(1.84, contentMode: .fit)
+                    .overlay(Tide.shade)
+                    .overlay(alignment: .bottomLeading) {
+                        Text(title).font(.system(.title3, design: .serif).bold()).foregroundStyle(.white)
+                            .lineLimit(2).padding(12).accessibilityHidden(true)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if let percent {
+                            ProgressView(value: Double(min(100, max(0, percent))), total: 100)
+                                .tint(style == .video ? Tide.teal : Tide.coral).accessibilityLabel("进度")
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                Text(title).font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                Text(position).font(.caption).foregroundStyle(.secondary)
+                if actionSymbol == "exclamationmark.circle" { Text(action).font(.caption) }
+            }.accessibilityLabel([sourceName, title, position, action].joined(separator: ", "))
         }
     }
 

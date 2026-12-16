@@ -98,9 +98,7 @@ final class ZZLiveSourceTests: XCTestCase {
     }
 
     private func tab(_ name: String) {
-        let inBar = app.tabBars.buttons[name].firstMatch
-        let button = inBar.exists ? inBar
-            : app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
+        let button = sectionControl(app, name)
         XCTAssertTrue(button.waitForExistence(timeout: 30), "no \(name) section")
         button.tap()
     }

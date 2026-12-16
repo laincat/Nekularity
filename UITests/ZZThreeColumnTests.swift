@@ -17,9 +17,7 @@ final class ZZThreeColumnTests: XCTestCase {
         app.launch()
         // iPhone draws the sections in a bottom tab bar, iPad in a compact top bar
         // of plain buttons outside any `TabBar` element.
-        let inBar = app.tabBars.buttons["发现"].firstMatch
-        let discover = inBar.exists ? inBar
-            : app.buttons.matching(NSPredicate(format: "label == %@", "发现")).firstMatch
+        let discover = sectionControl(app, "发现")
         XCTAssertTrue(discover.waitForExistence(timeout: 30), "no discover tab")
         discover.tap()
         let edit = app.descendants(matching: .any)

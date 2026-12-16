@@ -324,6 +324,7 @@ struct NovelReaderView: View {
         }
         .themedPage()
         .navigationTitle(reader.currentChapter?.title ?? "")
+        .tideImmersive()
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(enabled)-\(attempt)") {
             guard enabled, !opened else { return }

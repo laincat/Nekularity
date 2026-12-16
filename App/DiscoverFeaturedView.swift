@@ -1,14 +1,21 @@
 import NekularityKit
 import SwiftUI
 
-struct DiscoverFeaturedView: View {
+struct DiscoverFeaturedView<Resume: View>: View {
+    let connect: () -> Void
+    let search: () -> Void
+    @ViewBuilder let resume: () -> Resume
     @Environment(SourceLibrary.self) private var library
+    @Environment(ShelfStore.self) private var shelf
+    @Environment(NovelShelfStore.self) private var novels
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var picks: [Pick] = []
     @State private var loading = true
     @State private var failure: String?
     @State private var revision = 0
+    @State private var slide = 0
 
     private struct Request: Equatable {
         let sources: [PluginRecord]
@@ -19,6 +26,9 @@ struct DiscoverFeaturedView: View {
         let source: PluginRecord
         let comic: Comic
         var id: [String] { [source.type, source.key, comic.id] }
+        var saved: ShelfComic {
+            ShelfComic(source: source.key, id: comic.id, title: comic.title, author: comic.subtitle, cover: comic.cover)
+        }
     }
 
     private var sources: [PluginRecord] {
@@ -26,72 +36,108 @@ struct DiscoverFeaturedView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let lead = picks.first(where: { $0.comic.cover?.isEmpty == false }) ?? picks.first {
-                let remaining = picks.filter { $0.id != lead.id }
-                link(lead) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 18) {
-                            heroPoster(lead)
-                            heroTitle(lead).frame(minWidth: 144, maxWidth: .infinity, alignment: .leading)
-                        }
-                        VStack(alignment: .leading, spacing: 12) {
-                            heroPoster(lead)
-                            heroTitle(lead)
-                        }
-                    }
-                    .padding(18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .foregroundStyle(.white)
-                    .background {
-                        artwork(lead).blur(radius: 24).accessibilityHidden(true)
-                            .overlay(Color.black.opacity(0.72))
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 22))
-                }
-                if picks.count > 1 {
-                    if typeSize.isAccessibilitySize {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            ForEach(remaining) { pick in
-                                link(pick) {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        if pick.comic.cover?.isEmpty == false {
-                                            artwork(pick).aspectRatio(2.2, contentMode: .fit)
-                                                .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius))
-                                        }
-                                        Text(pick.comic.title).font(.headline)
-                                        Text(pick.source.name).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .glassCard(padding: 12)
-                                }
-                            }
-                        }
-                    } else {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(alignment: .top, spacing: 14) {
-                                ForEach(remaining) { pick in
-                                    link(pick) { shelfCover(pick) }
-                                }
-                            }
-                            .scrollTargetLayout()
-                        }
-                        .scrollTargetBehavior(.viewAligned)
-                    }
-                }
-            } else if loading {
-                ProgressView()
+        VStack(alignment: .leading, spacing: 0) {
+            let covered = picks.filter { $0.comic.cover?.isEmpty == false }
+            let slides = Array((covered.isEmpty ? picks : covered).prefix(3))
+            if slides.indices.contains(slide) {
+                hero(slides[slide], count: slides.count)
             } else {
-                Text(failure ?? (sources.isEmpty ? "启用漫画源或小说源后，这里会显示推荐作品。" : "当前源暂无推荐作品。"))
-                    .font(.callout).foregroundStyle(.secondary)
+                TideMasthead {
+                    Image("TideCoast.jpg").resizable().scaledToFill()
+                } content: {
+                    Text("Nekularity").font(.system(.largeTitle, design: .serif).bold()).accessibilityIdentifier("discover.start")
+                    if sources.isEmpty {
+                        Button(action: connect) { Label("连接内容源", systemImage: "plus") }
+                            .accessibilityIdentifier("discover.connectSources")
+                    } else if loading { ProgressView().tint(.white) }
+                    else { Button("搜索作品", action: search) }
+                }.buttonStyle(.bordered).controlSize(.large)
             }
-            if let failure, !loading {
-                if !picks.isEmpty { Text(failure).font(.caption).foregroundStyle(.secondary) }
-                Button("重新加载精选") { revision += 1 }
-                    .accessibilityIdentifier("discover.featured.retry")
-            }
+            VStack(alignment: .leading, spacing: 10) {
+                resume()
+                if !sources.isEmpty {
+                    HStack {
+                        Text("编辑精选").font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("discover.featured")
+                        Spacer()
+                        Button("全部作品", action: search).frame(minHeight: 44)
+                    }
+                    if picks.isEmpty && !loading { Text(failure ?? "当前源暂无推荐作品。").foregroundStyle(.secondary) }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(picks) { pick in
+                                link(pick) {
+                                    TidePoster(title: pick.comic.title, subtitle: pick.source.name) { artwork(pick) }
+                                        .frame(width: typeSize.isAccessibilitySize ? 220 : widthClass == .regular ? 156 : 116)
+                                }
+                            }
+                        }.scrollTargetLayout()
+                    }.scrollTargetBehavior(.viewAligned)
+                    if let failure, !loading {
+                        if !picks.isEmpty { Text(failure).font(.caption).foregroundStyle(.secondary) }
+                        Button("重新加载精选") { revision += 1 }.frame(minHeight: 44)
+                            .accessibilityIdentifier("discover.featured.retry")
+                    }
+                }
+            }.padding(.horizontal, widthClass == .regular ? 32 : 20).padding(.vertical, 12)
         }
         .task(id: Request(sources: sources, revision: revision)) { await load() }
+    }
+
+    private func hero(_ pick: Pick, count: Int) -> some View {
+        let saved = pick.source.isNovel ? novels.contains(source: pick.source.key, novelID: pick.comic.id)
+            : shelf.folderHolding(source: pick.source.key, id: pick.comic.id) != nil
+        return TideMasthead {
+            if pick.comic.cover?.isEmpty == false { artwork(pick).id(pick.id) }
+            else { Image("TideCoast.jpg").resizable().scaledToFill() }
+        } content: {
+            Text("今日精选   \(slide + 1) / \(count)").tracking(2).font(.caption.bold())
+            Text(pick.comic.title).font(.system(.largeTitle, design: .serif).bold())
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 3).accessibilityAddTraits(.isHeader)
+            Text([pick.source.name, pick.comic.subtitle].compactMap { $0 }.joined(separator: "  ·  "))
+                .font(.subheadline).lineLimit(2)
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+            layout {
+                HStack {
+                    link(pick) {
+                        Label("查看详情", systemImage: "play.fill").font(.subheadline.bold())
+                            .padding(.horizontal, 16).frame(minHeight: 46).foregroundStyle(.black).background(.white, in: Capsule())
+                    }
+                    .accessibilityLabel("\(pick.comic.title) 查看详情").accessibilityIdentifier("tide.hero.detail")
+                    Button { toggle(pick, saved: saved) } label: {
+                        Image(systemName: saved ? "checkmark" : "plus").frame(width: 46, height: 46)
+                            .background(.white.opacity(0.22), in: Circle())
+                    }.buttonStyle(.plain).accessibilityLabel(saved ? "移出书架" : "加入书架")
+                }
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                if count > 1 {
+                    HStack(spacing: 0) {
+                        ForEach(0..<count, id: \.self) { index in
+                            Button { slide = index } label: {
+                                Capsule().fill(.white.opacity(slide == index ? 1 : 0.5))
+                                    .frame(width: slide == index ? 22 : 7, height: 6)
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityLabel("第 \(index + 1) 幅")
+                                .accessibilityAddTraits(slide == index ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.19), value: slide)
+        .simultaneousGesture(DragGesture(minimumDistance: 28).onEnded { value in
+            let delta = value.translation
+            if abs(delta.width) > abs(delta.height) * 2 { slide = (slide + (delta.width < 0 ? 1 : count - 1)) % count }
+        })
+    }
+
+    private func toggle(_ pick: Pick, saved: Bool) {
+        let item = pick.saved
+        if pick.source.isNovel {
+            if saved { novels.remove(source: item.source, novelID: item.id) }
+            else { novels.add(NovelShelfItem(source: item.source, novelID: item.id, title: item.title, author: item.author, cover: item.cover)) }
+        } else if saved { shelf.remove(item) }
+        else { shelf.add(item) }
     }
 
     private func link<Label: View>(_ pick: Pick, @ViewBuilder label: () -> Label) -> some View {
@@ -104,45 +150,14 @@ struct DiscoverFeaturedView: View {
         } label: { label() }.buttonStyle(.plain)
     }
 
-    private func shelfCover(_ pick: Pick) -> some View {
-        let width: CGFloat = widthClass == .regular ? 148 : 110
-        return VStack(alignment: .leading, spacing: 6) {
-            artwork(pick).frame(width: width, height: width * 1.4)
-                .clipShape(RoundedRectangle(cornerRadius: Design.smallRadius))
-            Text(pick.comic.title).font(.system(.headline, design: .serif)).lineLimit(2)
-            Text(pick.source.name).font(.caption).foregroundStyle(.secondary)
-        }
-        .frame(width: width, alignment: .leading)
-    }
-
     private func artwork(_ pick: Pick) -> some View {
         DiscoverArtwork(comicSource: pick.source.isComic ? pick.source.key : nil, cover: pick.comic.cover,
-                        symbol: pick.source.isNovel ? "text.book.closed" : "book.closed")
-    }
-
-    private func heroPoster(_ pick: Pick) -> some View {
-        artwork(pick).frame(width: 118, height: 168)
-            .background(.thinMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
-    }
-
-    private func heroTitle(_ pick: Pick) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(pick.source.name).font(.caption.bold())
-            Text(pick.comic.title).font(.system(.title, design: .serif).bold()).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
-            if let subtitle = pick.comic.subtitle, !subtitle.isEmpty {
-                Text(subtitle).font(.subheadline).lineLimit(2)
-            }
-            Label("查看详情", systemImage: "arrow.right")
-                .font(.caption.bold()).padding(.vertical, 6).padding(.horizontal, 10)
-                .background(.white.opacity(0.16), in: Capsule())
-        }
+                        symbol: pick.source.isNovel ? "text.book.closed" : "book.closed", maxPixel: 1400)
     }
 
     private func load() async {
         let enabled = sources
-        picks = []; failure = nil; loading = true
+        picks = []; slide = 0; failure = nil; loading = true
         var seen = Set<[String]>()
         for source in enabled {
             do {
