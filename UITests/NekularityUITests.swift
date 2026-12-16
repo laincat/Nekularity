@@ -538,6 +538,39 @@ final class NekularityUITests: XCTestCase {
         XCTAssertEqual(answer.label, "ran", "the source's own answer was not shown")
     }
 
+    func testSearchScopeAtAccessibilitySize() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        try openSearch(app)
+        let current = app.buttons["当前源"].firstMatch
+        let all = app.buttons["全部源"].firstMatch
+        let source = app.navigationBars.buttons["search.source"].firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 20))
+        XCTAssertTrue(all.waitForExistence(timeout: 20))
+        let wasAll = all.isSelected
+        defer { if wasAll && !all.isSelected { all.tap() } }
+        for option in [current, all] {
+            XCTAssertTrue(option.isHittable)
+            XCTAssertGreaterThanOrEqual(option.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(option.frame.width, 100)
+        }
+        XCTAssertFalse(current.frame.intersects(all.frame))
+        all.tap()
+        XCTAssertTrue(all.isSelected)
+        XCTAssertFalse(current.isSelected)
+        XCTAssertTrue(source.waitForNonExistence(timeout: 5))
+        current.tap()
+        XCTAssertTrue(current.isSelected)
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        XCTAssertTrue(source.isHittable)
+        XCTAssertTrue(app.textFields["search.field"].isHittable)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "search-scope-accessibility"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// A tag the source has an opinion about is a control, not a word.
     ///
     /// The tag used to sit inside a `LabeledContent`, which gave it a hit area that

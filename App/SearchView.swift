@@ -34,6 +34,7 @@ struct SearchView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if !sources.isEmpty && medium == .comics { scopeBar }
             if !sources.isEmpty || medium != .comics { field }
             if library.sources.contains(where: { $0.enabled && ($0.isVideo || $0.isNovel) }) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -76,30 +77,15 @@ struct SearchView: View {
         .themedPage()
         .navigationTitle("搜索")
         .navigationDestination(item: $opened) { ComicDetailView(route: $0) }
-        // A field of our own rather than `.searchable`: on iOS 27 the
-        // modifier drew no field at all on this screen (the interface test
-        // found a navigation bar with the two pickers and no way to type),
-        // and a search tab nobody can type into is not a search tab. An
-        // explicit field is visible, hittable and has one stable identifier.
-
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !sources.isEmpty && medium == .comics {
+            if !sources.isEmpty && medium == .comics && scope == .current {
                 ToolbarItem(placement: .primaryAction) {
-                    // Segmented, not a menu: 全部源 is the promise of the 全源搜索
-                    // entry, and a promise you have to open a menu to read is
-                    // one the entry did not keep.
-                    Picker("范围", selection: scopeSelection) {
-                        ForEach(SearchModel.Scope.allCases) { Text($0.title).tag($0) }
+                    Picker("漫画源", selection: $sourceKey) {
+                        ForEach(sources) { Text($0.name).tag($0.key) }
                     }
-                    .pickerStyle(.segmented)
-                }
-                if scope == .current {
-                    ToolbarItem(placement: .primaryAction) {
-                        Picker("漫画源", selection: $sourceKey) {
-                            ForEach(sources) { Text($0.name).tag($0.key) }
-                        }
-                        .pickerStyle(.menu)
-                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("search.source")
                 }
             }
         }
@@ -113,6 +99,27 @@ struct SearchView: View {
             if !query.isEmpty { start() }
         }
         .onChange(of: scope) { if !query.isEmpty { start() } }
+    }
+
+    /// Keep both choices visible independently of the back button and source name.
+    /// At large text sizes the labels can wrap within equal-width touch targets.
+    private var scopeBar: some View {
+        HStack(spacing: 4) {
+            ForEach(SearchModel.Scope.allCases) { option in
+                Button { scopeSelection.wrappedValue = option } label: {
+                    Text(option.title).font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(.tint.opacity(scope == option ? 0.15 : 0), in: Capsule())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(scope == option ? .isSelected : [])
+            }
+        }
+        .background(themes.active.cardSurface, in: Capsule())
+        .accessibilityElement(children: .contain).accessibilityLabel("范围")
+        .frame(maxWidth: 520).padding(.horizontal, 16).padding(.top, 4)
     }
 
     private var categoryRoutes: some View {
