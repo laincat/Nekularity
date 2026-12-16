@@ -110,7 +110,7 @@ struct RootView: View {
                 Tab(item.rawValue, systemImage: item.icon, value: item) {
                     Group {
                         switch item {
-                        case .discover: DiscoverView(magpie: magpie, openLibrary: { section = .library }, openHistory: { section = .mine })
+                        case .discover: DiscoverView(magpie: magpie, openLibrary: { section = .library })
                         case .search: NavigationStack { SearchView() }
                         case .library: LibraryView(magpie: magpie)
                         case .mine: MineView()

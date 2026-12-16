@@ -14,31 +14,27 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
     @Environment(ThemeStore.self) private var themes: ThemeStore?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
-                : AnyLayout(HStackLayout(alignment: .center, spacing: 18))
-            layout {
+        VStack(alignment: .leading, spacing: 14) {
+            ZStack(alignment: .bottomLeading) {
                 if let cover, !cover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    SourceImage(key: isVideo ? .init(videoPosterSource: source, url: cover)
-                                            : .init(source: source, url: cover, isThumbnail: true), maxPixel: 480,
-                                imageLabel: "\(title)封面")
-                        .frame(width: 104, height: 148)
-                        .background(.thinMaterial)
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
-                        .shadow(color: .black.opacity(0.16), radius: 3, y: 2)
+                    Color.clear.frame(height: 238).overlay {
+                        SourceImage(key: isVideo ? .init(videoPosterSource: source, url: cover)
+                                                : .init(source: source, url: cover, isThumbnail: true), maxPixel: 1400,
+                                    imageLabel: "\(title)封面")
+                    }.clipped()
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(title).font(titleFont).textSelection(.enabled).accessibilityAddTraits(.isHeader)
-                    metadata()
-                    if !typeSize.isAccessibilitySize { action().buttonStyle(.borderedProminent) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(title).font(titleFont).textSelection(.enabled).accessibilityAddTraits(.isHeader)
+                    .foregroundStyle(.white).padding(18)
+                    .frame(maxWidth: .infinity, minHeight: 140, alignment: .bottomLeading)
+                    .background(Tide.shade)
             }
-            if typeSize.isAccessibilitySize {
+            .background(Color(red: 0.035, green: 0.19, blue: 0.24))
+            VStack(alignment: .leading, spacing: 10) {
+                metadata()
                 action().buttonStyle(.borderedProminent).controlSize(.large)
-            }
+            }.padding(.horizontal, 16).padding(.bottom, 16)
         }
-        .padding(.vertical, 8)
+        .listRowInsets(EdgeInsets())
         .listRowBackground(themes?.active.cardSurface ?? Color(.secondarySystemGroupedBackground))
     }
 }

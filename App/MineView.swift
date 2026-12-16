@@ -30,7 +30,15 @@ struct MineView: View {
                 }
                 .padding(16)
             }
-            .navigationTitle("我的")
+            .navigationTitle("足迹")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink("全部记录") {
+                        TideResume(reading: true, watching: true, openHistory: {}, timeline: true)
+                            .navigationTitle("全部记录")
+                    }.accessibilityIdentifier("mine.timeline")
+                }
+            }
             .themedPage()
             .sheet(isPresented: $showingProfiles) {
                 ProfilesView(profiles: profiles, switchTo: switchProfile)
@@ -41,7 +49,7 @@ struct MineView: View {
 
     private var activity: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("活动时间线").font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
+            Text("最近读看").font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
             weekStrip
             dayCard
             NavigationLink { CalendarView() } label: {
@@ -136,7 +144,7 @@ struct MineView: View {
                     HStack(alignment: .top, spacing: 12) {
                         VStack(spacing: 4) {
                             Image(systemName: entry.isVideo ? "play.circle.fill" : "book.circle.fill")
-                                .font(.title3).foregroundStyle(.tint)
+                                .font(.title3).foregroundStyle(entry.isVideo ? Tide.teal : Tide.coral)
                             Rectangle().fill(.quaternary).frame(width: 2).frame(maxHeight: .infinity)
                         }
                         .accessibilityHidden(true)

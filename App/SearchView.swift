@@ -23,6 +23,8 @@ struct SearchView: View {
     }
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
+    @State private var medium = TideSearchKind.comics
+    @State private var submitted = ""
     @Environment(SearchHistoryStore.self) private var searches
     @State private var model = SearchModel()
     /// A pasted link one of the sources recognised: the comic to open.
@@ -32,15 +34,33 @@ struct SearchView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !sources.isEmpty {
-                field
-                filters
+            if !sources.isEmpty || medium != .comics { field }
+            if library.sources.contains(where: { $0.enabled && ($0.isVideo || $0.isNovel) }) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(TideSearchKind.allCases, id: \.self) { kind in
+                            Button {
+                                medium = kind
+                                start()
+                            } label: {
+                                Text(kind.rawValue).font(.subheadline.weight(.medium)).padding(.horizontal, 18)
+                                    .frame(minHeight: 36).background(.tint.opacity(kind == medium ? 0.17 : 0.04), in: Capsule())
+                                    .frame(minHeight: 44)
+                            }
+                            .accessibilityAddTraits(kind == medium ? .isSelected : [])
+                            .accessibilityIdentifier("tide.search." + kind.rawValue)
+                        }
+                    }.padding(.horizontal, 16)
+                }
             }
-            if sources.isEmpty || (!model.loading && !model.searched && model.error == nil && model.hits.isEmpty) {
+            if medium == .comics && !sources.isEmpty { filters }
+            if medium != .comics && !submitted.isEmpty {
+                TideSearchResults(kind: medium, keyword: submitted)
+            } else if medium != .comics || sources.isEmpty || (!model.loading && !model.searched && model.error == nil && model.hits.isEmpty) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         categoryRoutes
-                        if sources.isEmpty {
+                        if sources.isEmpty && medium == .comics {
                             ContentUnavailableView("没有可用的漫画源", systemImage: "puzzlepiece.extension",
                                                    description: Text("先在“漫画源”里添加并启用一个源。"))
                         } else if !searches.queries.isEmpty {
@@ -63,7 +83,7 @@ struct SearchView: View {
         // explicit field is visible, hittable and has one stable identifier.
 
         .toolbar {
-            if !sources.isEmpty {
+            if !sources.isEmpty && medium == .comics {
                 ToolbarItem(placement: .primaryAction) {
                     // Segmented, not a menu: 全部源 is the promise of the 全源搜索
                     // entry, and a promise you have to open a menu to read is
@@ -87,7 +107,7 @@ struct SearchView: View {
             if !keys.contains(sourceKey) { sourceKey = keys.first ?? "" }
             else { prepare() }
         }
-        .onChange(of: query) { if query.isEmpty { model.clear() } }
+        .onChange(of: query) { if query.isEmpty { submitted = ""; model.clear() } }
         .onChange(of: sourceKey) {
             prepare()
             if !query.isEmpty { start() }
@@ -139,7 +159,7 @@ struct SearchView: View {
     @ViewBuilder private var field: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("漫画关键词", text: $query)
+            TextField(medium == .comics ? "漫画关键词" : "搜索作品名称或题材", text: $query)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -325,6 +345,11 @@ struct SearchView: View {
     private func start() {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return }
+        if medium != .comics {
+            searches.add(q)
+            submitted = q
+            return
+        }
         // A pasted address is not a keyword: the source that owns the link can
         // name the comic, and searching for the URL finds nothing. Anything that
         // is not a link — or that no source claims — is searched as before.

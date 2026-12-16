@@ -339,6 +339,8 @@ struct NovelReaderView: View {
 private struct NovelChapterScroll: View {
     let reader: NovelReaderCoordinator
     @AppStorage("novelLargeText") private var largeText = false
+    @AppStorage("novelBodySize") private var points = 18
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
     @State private var paragraph: Int?
     @State private var pendingRestoration: Int?
     @State private var userScrolled = false
@@ -373,8 +375,8 @@ private struct NovelChapterScroll: View {
                 }
                 ForEach(Array(reader.document.paragraphs.enumerated()), id: \.offset) { offset, paragraph in
                     Text(paragraph)
-                        .font(.system(largeText ? .title2 : .body, design: .serif))
-                        .lineSpacing(5)
+                        .font(.system(size: CGFloat(points + (largeText ? 4 : 0)) * scale, design: .serif))
+                        .lineSpacing(7 * scale)
                         .accessibilityIdentifier("novel.paragraph.\(offset)")
                         .id(offset)
                 }
@@ -387,7 +389,7 @@ private struct NovelChapterScroll: View {
                         .disabled(!reader.hasNextChapter)
                         .accessibilityIdentifier("novel.next")
                 }
-                .padding(.top, 8)
+                .controlSize(.large).buttonStyle(.bordered).padding(.top, 8)
             }
             .scrollTargetLayout()
             .padding(.horizontal, 20)
@@ -397,8 +399,19 @@ private struct NovelChapterScroll: View {
         }
         .toolbar {
             Menu {
+                Picker("正文字号", selection: $points) {
+                    ForEach(Array(stride(from: 16, through: 28, by: 2)), id: \.self) { Text("\($0) pt").tag($0) }
+                }
                 Toggle("放大正文", isOn: $largeText)
             } label: { Label("阅读字号", systemImage: "textformat.size") }
+        }
+        .safeAreaInset(edge: .bottom) {
+            let count = max(1, reader.document.paragraphs.count)
+            HStack {
+                Text("第 \(reader.currentChapterIndex + 1) / \(reader.chapters.count) 章").font(.caption.monospacedDigit())
+                ProgressView(value: Double(min(count, (paragraph ?? 0) + 1)), total: Double(count)).tint(Tide.coral)
+                Text("\(points + (largeText ? 4 : 0)) pt").font(.caption.monospacedDigit())
+            }.padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
         }
         .scrollPosition(id: $paragraph, anchor: .top)
         .onScrollPhaseChange { _, phase in

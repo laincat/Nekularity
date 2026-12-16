@@ -402,6 +402,7 @@ struct VideoDetailView: View {
     @State private var playing: PendingPlay?
     @State private var resumeNotice: String?
     @State private var attemptedResume = false
+    @State private var queuedEpisode: (VideoDetails.Line, VideoDetails.Line.Episode)?
 
     private var enabled: Bool {
         library.sources.contains { $0.key == route.key && $0.isVideo && $0.enabled }
@@ -539,11 +540,14 @@ struct VideoDetailView: View {
             else { playing = nil; details = nil }
         }
         .sheet(item: $playing, onDismiss: {
-            if resume != nil { dismiss() }
+            if let (line, episode) = queuedEpisode, let details {
+                queuedEpisode = nil
+                Task { await open(details: details, line: line, episode: episode, restart: true) }
+            } else if resume != nil { dismiss() }
         }) { pending in
             VideoPlayerView(title: pending.episode ?? pending.title, play: pending.play,
                             provider: pending.provider, showTitle: pending.title,
-                            startPosition: pending.start) { position, seconds in
+                            startPosition: pending.start, nextEpisode: next(after: pending)) { position, seconds in
                 let episodes = details?.lines.first { $0.id == pending.lineID }?.episodes
                 let index = episodes?.firstIndex { $0.id == pending.episodeID }
                 shelf.recordVideo(provider: pending.provider, videoID: pending.videoID, title: pending.title,
@@ -594,8 +598,16 @@ struct VideoDetailView: View {
         }
     }
 
+    private func next(after pending: PendingPlay) -> VideoPlayerView.NextEpisode? {
+        guard let line = details?.lines.first(where: { $0.id == pending.lineID }),
+              let index = line.episodes.firstIndex(where: { $0.id == pending.episodeID }),
+              line.episodes.indices.contains(index + 1) else { return nil }
+        let episode = line.episodes[index + 1]
+        return .init(title: episode.title) { queuedEpisode = (line, episode) }
+    }
+
     private func poster(for details: VideoDetails) -> String? {
-        [details.cover, listingCover, shelf.entry(source: route.key, id: details.id)?.cover]
+        [details.cover, listingCover, route.cover, shelf.entry(source: route.key, id: details.id)?.cover]
             .compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 

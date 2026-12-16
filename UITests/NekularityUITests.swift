@@ -315,6 +315,7 @@ final class NekularityUITests: XCTestCase {
         switch title {
         case "发现": app.buttons["discover.edit"].firstMatch
         case "资源库": app.staticTexts["tide.shelf.title"].firstMatch
+        case "我的": app.navigationBars["足迹"].firstMatch
         default: app.navigationBars[title].firstMatch
         }
     }
@@ -1586,7 +1587,7 @@ final class NekularityUITests: XCTestCase {
         let saved = try recordProbeVideoProgress(app, server: server, fromSearchTab: true, duration: "3:00")
         let row = app.buttons["rex.continueWatching.row.video_probe/resume"]
         tab(app, "我的")
-        XCTAssertTrue(app.navigationBars["我的"].waitForExistence(timeout: 20))
+        XCTAssertTrue(screenAnchor(app, "我的").waitForExistence(timeout: 20))
         XCTAssertTrue(scrollToHittable(app, row))
         let mineProgress = row.label
         tab(app, "发现")

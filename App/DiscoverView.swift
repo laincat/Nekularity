@@ -10,7 +10,7 @@ import SwiftUI
 struct DiscoverView: View {
     let magpie: MagpieAccounts
     let openLibrary: () -> Void
-    let openHistory: () -> Void
+    @State private var historyPresented = false
     @Environment(HomeLayout.self) private var layout
     @Environment(ProfileStore.self) private var profiles
     @Environment(ShelfStore.self) private var shelf
@@ -55,7 +55,7 @@ struct DiscoverView: View {
                     DiscoverFeaturedView(connect: { connecting = true }, search: { searching = true }) {
                         TideResume(reading: layout.visible.contains { $0.kind == .template(.history) },
                                    watching: layout.visible.contains { $0.kind == .template(.continueWatching) },
-                                   openHistory: openHistory)
+                                   openHistory: { historyPresented = true })
                     }
                     .id(ObjectIdentifier(library))
                     HStack {
@@ -114,6 +114,9 @@ struct DiscoverView: View {
                 }
             }
             .navigationDestination(isPresented: $searching) { SearchView() }
+            .navigationDestination(isPresented: $historyPresented) {
+                TideResume(reading: true, watching: true, openHistory: {}, timeline: true).navigationTitle("全部记录")
+            }
             .navigationDestination(isPresented: $browsing) { BrowseView() }
             .navigationDestination(isPresented: $connecting) { SourcesView(magpie: magpie) }
             .navigationDestination(isPresented: $watching) { VideoView(startsInSources: watchingSources) }

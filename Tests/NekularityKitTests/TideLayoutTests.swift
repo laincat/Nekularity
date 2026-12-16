@@ -3,7 +3,8 @@ import Testing
 
 @Suite struct TideLayoutTests {
     @Test func smallAndLargePhones() {
-        for (width, height) in [(375, 667), (375, 812), (390, 844), (393, 852), (414, 896), (430, 932), (440, 956)] {
+        for (width, height) in [(360, 780), (375, 667), (375, 812), (390, 844), (393, 852),
+                                (402, 874), (414, 896), (420, 912), (428, 926), (430, 932), (440, 956)] {
             let portrait = TideLayout(width: Double(width), height: Double(height))
             #expect(!portrait.hasRail)
             #expect(portrait.columns(rail: 0) == 3)

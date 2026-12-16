@@ -95,7 +95,7 @@ struct ReaderView: View {
             if !chromeHidden, !images.isEmpty {
                 HStack(spacing: 12) {
                     ProgressView(value: Double(max(1, lastPage)), total: Double(images.count))
-                        .accessibilityHidden(true)
+                        .tint(Tide.coral).accessibilityHidden(true)
                     Text("第 \(max(1, lastPage)) / \(images.count) 页")
                         .font(.footnote.monospacedDigit()).fixedSize(horizontal: true, vertical: false)
                         .accessibilityIdentifier("reader.pages")
@@ -196,7 +196,8 @@ struct ReaderView: View {
                 }
             }
         }
-        .padding(24)
+        .controlSize(.large)
+        .padding(.horizontal, 20).padding(.vertical, 10)
     }
 
     /// Opens the next chapter once the reader has scrolled to the end of this

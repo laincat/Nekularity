@@ -94,7 +94,7 @@ final class LegacyBaselineTests: XCTestCase {
     }
 
     @MainActor func testMine() throws {
-        try capture("mine", bar: "我的", anchor: "mine.calendar")
+        try capture("mine", bar: "足迹", anchor: "mine.calendar")
     }
 
     @MainActor func testBangumi() throws {

@@ -252,6 +252,12 @@ struct VideoPlayerView: View {
     var showTitle: String = ""
     /// Where to start, for a file the library already knows.
     var startPosition: Double = 0
+    struct NextEpisode {
+        let title: String
+        let select: @MainActor () -> Void
+    }
+    var nextEpisode: NextEpisode? = nil
+    @AppStorage("tide.videoRate") private var preferredRate = 1.0
     /// Called when the screen closes, with where playback got to.
     var onClose: ((Double, Double) -> Void)?
     @Environment(\.dismiss) private var dismiss
@@ -317,7 +323,10 @@ struct VideoPlayerView: View {
                         .accessibilityIdentifier("video.close")
                 }
             }
-            .task(id: attempt) { await model.start(play, from: retryStart ?? startPosition) }
+            .task(id: attempt) {
+                await model.start(play, from: retryStart ?? startPosition)
+                if !Task.isCancelled, preferredRate != 1 { model.setRate(Float(preferredRate)) }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { saveProgress() }
             }
@@ -329,6 +338,9 @@ struct VideoPlayerView: View {
                           allowedContentTypes: [.xml, .json, .plainText]) { result in
                 loadDanmaku(result)
             }
+            .tint(Color(red: 0.38, green: 0.88, blue: 0.82))
+            .background(Color.black.ignoresSafeArea())
+            .environment(\.colorScheme, .dark)
             .onDisappear {
                 // Button dismissal and the sheet's swipe gesture share one exit.
                 // Capture progress before stopping the engine resets its clock.
@@ -400,6 +412,26 @@ struct VideoPlayerView: View {
             }
             VStack(spacing: 4) {
                 if let duration = model.duration, duration > 0 {
+                    HStack(spacing: 12) {
+                        Button {
+                            let target = max(0, model.time - 15)
+                            Task { await engine.seek(to: target) }
+                        } label: { Image(systemName: "gobackward.15").frame(width: 44, height: 44) }
+                        .accessibilityLabel("后退 15 秒").accessibilityIdentifier("video.back15")
+                        Text(PlaybackProgress.clock(scrubTime ?? model.time)).font(.caption.monospacedDigit())
+                        Button {
+                            let target = min(duration, model.time + 15)
+                            Task { await engine.seek(to: target) }
+                        } label: { Image(systemName: "goforward.15").frame(width: 44, height: 44) }
+                        .accessibilityLabel("快进 15 秒").accessibilityIdentifier("video.forward15")
+                        if let nextEpisode {
+                            Button {
+                                nextEpisode.select()
+                                dismiss()
+                            } label: { Image(systemName: "forward.end.fill").frame(width: 44, height: 44) }
+                            .accessibilityLabel("下一集 · " + nextEpisode.title).accessibilityIdentifier("video.nextEpisode")
+                        }
+                    }
                     Slider(value: Binding(get: { scrubTime ?? min(duration, max(0, model.time)) },
                                           set: { scrubTime = $0 }), in: 0...duration, onEditingChanged: { editing in
                         if !editing, let target = scrubTime {
@@ -591,6 +623,7 @@ struct VideoPlayerView: View {
         Menu {
             ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2], id: \.self) { rate in
                 Button {
+                    preferredRate = Double(rate)
                     model.setRate(rate)
                 } label: {
                     if rate == model.rate {
