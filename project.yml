@@ -51,6 +51,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.laincat.nekularity
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
         PRODUCT_NAME: Nekularity
         MARKETING_VERSION: "0.5.1"
         CURRENT_PROJECT_VERSION: "36"
