@@ -39,6 +39,9 @@ struct RootView: View {
         TideLayout(width: window.width, height: window.height, accessible: typeSize.isAccessibilitySize)
     }
     private var wide: Bool { layout.hasRail }
+    private var nativeTabVisibility: Visibility {
+        wide || chrome.immersive ? .hidden : .automatic
+    }
     private var span: CGFloat {
         section == .library ? layout.shelfRail(savedWidth + offset) : layout.homeRail
     }
@@ -117,15 +120,19 @@ struct RootView: View {
                         case .settings: SettingsView(magpie: magpie)
                         }
                     }
+                    // iPad ignores the TabView-level toolbar visibility for its
+                    // top tab strip. Keep the policy on each tab's root as well;
+                    // both levels share the same rail/immersive state.
+                    .toolbar(nativeTabVisibility, for: .tabBar)
                 }
             }
         }
         // Native tab chrome and page backgrounds draw beyond the safe-area frame.
         .tabViewStyle(.tabBarOnly)
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-        // Resolve visibility at the owner of the native tab bar, not on each
-        // tab's root where an automatic policy can override a pushed reader.
-        .toolbar(wide || chrome.immersive ? .hidden : .automatic, for: .tabBar)
+        // Keep one visibility state at the shell; child toolbars resolve the same
+        // value because iPad does not honour only this outer placement.
+        .toolbar(nativeTabVisibility, for: .tabBar)
     }
 }
 

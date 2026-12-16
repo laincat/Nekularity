@@ -604,8 +604,8 @@ def undeclared_sibling_test_locals(root: pathlib.Path, files: list[pathlib.Path]
             members += re.findall(r'\b([a-z_]\w*)\s*:', parameters)
         for parameters in re.findall(r'\{\s*(?:\(([^)]*)\)|([a-z_]\w*(?:\s*,\s*[a-z_]\w*)*))\s+in\b', text):
             members += re.findall(r'\b([a-z_]\w*)\b', " ".join(parameters))
-        for loop in re.findall(r'\bfor\s+(?:case\s+)?let\s+([a-z_]\w*)\s+in\b', text):
-            members.append(loop)
+        for header in re.findall(r'\bfor\s+(?:case\s+)?(?:let\s+)?([^\n]+?)\s+in\b', text):
+            members += [name for name in re.findall(r'\b([a-z_]\w*)\b', header) if name != "let"]
         file_members = set(members + free_functions + nested_functions)
         for name, _, _, locals_in_function, body in functions:
             parameters = set(re.findall(r'\b([a-z_]\w*)\s*(?=:)', body[0] if body else ""))

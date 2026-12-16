@@ -1627,6 +1627,60 @@ final class NekularityUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(playedSeconds(app)), saved - 2)
     }
 
+    func testResponsiveNavigationHasOneOwner() throws {
+        let previousOrientation = XCUIDevice.shared.orientation
+        defer { XCUIDevice.shared.orientation = previousOrientation }
+        let app = XCUIApplication()
+        app.launch()
+        let labels = ["精选", "搜索", "书架", "足迹", "设置"]
+        func railButton(_ label: String) -> XCUIElement { app.buttons["tide.tab." + label].firstMatch }
+        func visibleNativeNavigation() -> Int {
+            let screen = app.windows.firstMatch.frame
+            let controls = app.radioButtons.allElementsBoundByIndex + app.tabBars.allElementsBoundByIndex
+            return controls.filter { $0.exists && $0.frame.intersects(screen) && $0.isHittable }.count
+        }
+        func wait(_ condition: @escaping () -> Bool, timeout: TimeInterval = 12) -> Bool {
+            let deadline = Date().addingTimeInterval(timeout)
+            repeat {
+                if condition() { return true }
+                Thread.sleep(forTimeInterval: 0.25)
+            } while Date() < deadline
+            return condition()
+        }
+        for (orientation, name) in [(UIDeviceOrientation.landscapeLeft, "landscape"), (.portrait, "portrait")] {
+            XCUIDevice.shared.orientation = orientation
+            XCTAssertTrue(wait({
+                let frame = app.windows.firstMatch.frame
+                return orientation.isLandscape ? frame.width > frame.height + 10 : frame.height > frame.width + 10
+            }), "window did not rotate to \(name)")
+            let frame = app.windows.firstMatch.frame
+            let wide = frame.width >= 620 && frame.height >= 500
+            if wide {
+                XCTAssertTrue(wait({
+                    railButton("书架").exists && railButton("设置").isHittable
+                        && visibleNativeNavigation() == 0
+                }), "wide window must show only the rail: visible native navigation=\(visibleNativeNavigation())")
+                for label in labels {
+                    let button = railButton(label)
+                    XCTAssertTrue(button.exists && button.isHittable, "rail action \(label) is unavailable")
+                }
+                railButton("书架").tap()
+                XCTAssertTrue(app.staticTexts["tide.shelf.title"].waitForExistence(timeout: 15))
+                XCTAssertEqual(visibleNativeNavigation(), 0, "native navigation returned on the shelf")
+                railButton("精选").tap()
+                XCTAssertTrue(app.buttons["discover.edit"].waitForExistence(timeout: 15))
+            } else {
+                XCTAssertTrue(wait({
+                    !railButton("书架").exists && app.tabBars.buttons["精选"].exists
+                }), "compact window must use native tabs without the rail")
+            }
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "single-navigation-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+
     /// Run on the simulator prepared by scripts/seed-visual-comparison.py.
     @MainActor func testVisualComparison() throws {
         let previousOrientation = XCUIDevice.shared.orientation
