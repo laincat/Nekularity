@@ -126,7 +126,7 @@ struct RootView: View {
         .overlay(alignment: .topLeading) {
             if ProcessInfo.processInfo.environment["NK_TIDE_WINDOW_DIAGNOSTIC"] == "1" {
                 let controls = TideWindowProbe.hasSystemWindowControls
-                Text("controls=\(controls ? "true" : "false") safeTop=\(String(format: "%.1f", sceneSafeTop)) clearance=\(String(format: "%.1f", windowChromeClearance)) window=\(Int(window.width.rounded()))x\(Int(window.height.rounded()))")
+                Text("controls=\(controls ? "true" : "false") safeTop=\(String(format: "%.1f", sceneSafeTop)) clearance=\(String(format: "%.1f", windowChromeClearance)) window=\(Int(window.width.rounded()))x\(Int(window.height.rounded())) \(TideWindowProbe.diagnostic)")
                     .font(.caption2).foregroundStyle(.clear).frame(width: 1, height: 1)
                     .accessibilityIdentifier("tide.window.diagnostic")
             }

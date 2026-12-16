@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import UIKit
 import NekularityKit
@@ -12,6 +13,21 @@ import NekularityKit
             .filter { $0.activationState == .foregroundActive }
         let scene = scenes.first { scene in scene.windows.contains { $0.isKeyWindow } } ?? scenes.first
         return scene?.windowingBehaviors != nil
+    }
+
+    /// Explicitly requested by the simulator test runner, never shown to users.
+    static var diagnostic: String {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+        let scene = scenes.first { scene in scene.windows.contains { $0.isKeyWindow } } ?? scenes.first
+        let window = scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first
+        let screen = scene?.screen.bounds ?? .zero
+        let frame = window?.frame ?? .zero
+        let safeTop = window?.safeAreaInsets.top ?? 0
+        let behaviors = scene?.windowingBehaviors != nil
+        return String(format: "behaviors=%@ screen=%.1fx%.1f windowFrame=%.1f,%.1f,%.1f,%.1f windowSafeTop=%.1f",
+                      behaviors ? "non-nil" : "nil", screen.width, screen.height,
+                      frame.minX, frame.minY, frame.width, frame.height, safeTop)
     }
 }
 
