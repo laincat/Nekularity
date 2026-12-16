@@ -12,6 +12,7 @@ on:
       - 'scripts/compare-board-drag.sh'
       - 'scripts/export-legacy-screenshots.py'
       - 'scripts/legacy-capture-project.py'
+      - 'scripts/check-capture-project.py'
       - 'scripts/LegacyBaselineRoot.swift'
       - 'scripts/ScreenCatalog.swift'
       - 'scripts/seed-visual-comparison.py'
@@ -125,8 +126,9 @@ jobs:
           set -euo pipefail
           python3 scripts/legacy-capture-project.py
           cp build/capture/project.yml capture.yml
-          trap 'rm -f capture.yml; xcodegen generate' EXIT
+          trap 'rm -rf Capture; rm -f capture.yml; xcodegen generate' EXIT
           xcodegen generate --spec capture.yml
+          python3 scripts/check-capture-project.py Nekularity.xcodeproj/project.pbxproj
           export NK_UI_DERIVED="$RUNNER_TEMP/capture-derived"
           xcodebuild -project Nekularity.xcodeproj -scheme "$NK_UI_SCHEME" \
             -destination 'generic/platform=iOS Simulator' -jobs 2 -quiet \
