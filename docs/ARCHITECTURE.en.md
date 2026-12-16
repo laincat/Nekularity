@@ -13,7 +13,7 @@ The first phase builds one path: **install a comic source → search → open a 
 ## Layers
 
 ```
-App/                        SwiftUI screens (depend only on NekularityKit)
+App/                        SwiftUI screens and platform bridges (NekularityKit, AetherEngine)
 │   NekularityApp           start-up, dependency wiring
 │   PromptCenter            source-driven toasts, dialogs, input, choices, loading, verification
 │   SourcesView / SearchView / ComicDetailView / ReaderView

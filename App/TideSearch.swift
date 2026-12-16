@@ -40,6 +40,7 @@ struct TideSearchResults: View {
             LazyVGrid(columns: ComicCard.columns(for: typeSize), spacing: 20) {
                 ForEach(works) { work in
                     NavigationLink { work.destination } label: { work.poster }.buttonStyle(.plain)
+                        .accessibilityIdentifier("tide.hit." + work.id)
                 }
             }.padding(16)
             if loading { ProgressView("正在搜索…") }

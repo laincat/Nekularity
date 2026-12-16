@@ -13,7 +13,7 @@ iOS/iPadOS 26 及以上的原生客户端,界面用 SwiftUI。业务逻辑都在
 ## 分层
 
 ```
-App/                        SwiftUI 界面(只依赖 NekularityKit)
+App/                        SwiftUI 界面与平台桥接（NekularityKit、AetherEngine）
 │   NekularityApp           启动、依赖装配
 │   PromptCenter            源发起的提示、对话框、输入、选择、加载、人机验证
 │   SourcesView / SearchView / ComicDetailView / ReaderView

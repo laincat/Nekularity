@@ -411,6 +411,7 @@ private struct NovelChapterScroll: View {
                 Text("第 \(reader.currentChapterIndex + 1) / \(reader.chapters.count) 章").font(.caption.monospacedDigit())
                 ProgressView(value: Double(min(count, (paragraph ?? 0) + 1)), total: Double(count)).tint(Tide.coral)
                 Text("\(points + (largeText ? 4 : 0)) pt").font(.caption.monospacedDigit())
+                    .accessibilityIdentifier("novel.effectiveSize")
             }.padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
         }
         .scrollPosition(id: $paragraph, anchor: .top)

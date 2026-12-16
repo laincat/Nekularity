@@ -98,8 +98,13 @@ struct SettingsView: View {
                     NavigationLink {
                         Form {
                             Section("小说") {
-                                Stepper("正文字号 · \(novelBodySize) pt", value: $novelBodySize, in: 16...28, step: 2)
-                                    .accessibilityIdentifier("settings.bodySize")
+                                Picker("正文字号", selection: $novelBodySize) {
+                                    ForEach(Array(stride(from: 16, through: 28, by: 2)), id: \.self) { size in
+                                        Text("\(size) pt").tag(size)
+                                    }
+                                }
+                                .pickerStyle(.menu).accessibilityValue("\(novelBodySize) pt")
+                                .accessibilityIdentifier("settings.bodySize")
                                 Button { novelLargeText.toggle() } label: {
                                     LabeledContent("放大正文", value: novelLargeText ? "开启" : "关闭")
                                         .contentShape(Rectangle())
@@ -131,7 +136,8 @@ struct SettingsView: View {
                         ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { rate in
                             Text(String(format: "%g×", rate)).tag(rate)
                         }
-                    }.accessibilityIdentifier("settings.playbackRate")
+                    }.pickerStyle(.menu).accessibilityValue(String(format: "%g×", playbackRate))
+                        .accessibilityIdentifier("settings.playbackRate")
                 }
 
                 Section("来源与服务") {

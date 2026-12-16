@@ -27,6 +27,9 @@ case "$variant" in
         export TEST_RUNNER_NK_LEGACY_CAPTURE=1
         selection=(-only-testing:"$tests/LegacyBaselineTests")
         ;;
+    tide-visual)
+        selection=(-only-testing:"$tests/NekularityUITests/testVisualComparison")
+        ;;
     shared-ui)
         selection=(-skip-testing:"$tests/LegacyBaselineTests"
                    -skip-testing:"$tests/NekularityUITests/testVisualComparison")
@@ -38,13 +41,20 @@ case "$variant" in
 esac
 
 xcrun simctl bootstatus "$NK_UI_DEVICE" -b
-# Avoid data created by the screenshot routes or by the other app.
+# Start each suite with an independent app container.
 xcrun simctl uninstall "$NK_UI_DEVICE" "$bundle" 2>/dev/null || true
 xcrun simctl install "$NK_UI_DEVICE" "$app"
-sh scripts/check-seed.sh UITests/Fixtures/seed/plugins.json
+for key in callback_probe video_probe novel_probe; do
+    sh scripts/check-seed.sh UITests/Fixtures/seed/plugins.json "UITests/Fixtures/$key.js" "$key"
+done
 sh scripts/seed-simulator.sh UITests/Fixtures/seed/plugins.json "$bundle" "$NK_UI_DEVICE"
 
-if [[ "$variant" == legacy-baseline ]]; then
+if [[ "$variant" == tide-visual ]]; then
+    args=()
+    if [[ ${TEST_RUNNER_NK_VISUAL_SINGLE_BOOK:-0} == 1 ]]; then args+=(--single-book); fi
+    python3 scripts/seed-visual-comparison.py "$NK_UI_DEVICE" "$bundle" ${args[@]+"${args[@]}"}
+    xcrun simctl status_bar "$NK_UI_DEVICE" override --time '9:41' --batteryState discharging --batteryLevel 100
+elif [[ "$variant" == legacy-baseline ]]; then
     xcrun simctl status_bar "$NK_UI_DEVICE" override --time '9:41' --batteryState discharging --batteryLevel 100
 else
     python3 UITests/Fixtures/standard-ai/serve.py --port 18796 --log "$output/ai.jsonl" >"$output/ai-server.log" 2>&1 &

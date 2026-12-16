@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "UITests/Fixtures/seed"
@@ -38,7 +39,8 @@ def seed(support, single_book=False):
                                  plugin("video-js", "visual_cinema", "远景放映室", "visual_video.js")])
     origin = "http://127.0.0.1:18731/visual-cover-"
     comic = dict(source="visual_archive", id="1", title="潮汐来信", cover=origin + "1.jpg")
-    timestamp = int(os.environ.get("VISUAL_HISTORY_EPOCH", "1796119200"))
+    # Mine opens on the current local day. A fixed epoch drops its timeline rows.
+    timestamp = int(os.environ.get("VISUAL_HISTORY_EPOCH", time.time()))
     history = [dict(comic, chapter="海岸线", chapterID="1", chapterIndex=0,
                     page=3, percent=38, time=timestamp),
                dict(source="visual_cinema", id="ridge", title="山脊以北", cover=origin + "4.jpg",

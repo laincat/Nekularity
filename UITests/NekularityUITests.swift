@@ -1310,6 +1310,161 @@ final class NekularityUITests: XCTestCase {
         return seconds
     }
 
+    private func waitForValue(_ control: XCUIElement, _ value: String, line: UInt = #line) {
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: control)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed, "Expected \(value) on \(control)", line: line)
+    }
+
+    private func chooseTideSetting(_ app: XCUIApplication, _ id: String, _ value: String) {
+        let control = app.buttons[id].firstMatch
+        XCTAssertTrue(scrollToHittable(app, control))
+        control.tap()
+        let option = app.buttons[value].firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 8))
+        option.tap()
+        waitForValue(control, value)
+    }
+
+    func testTideSearchSizeAndNovelTimeline() throws {
+        let app = launch()
+        func preferences() {
+            tab(app, "设置")
+            let reading = app.buttons["settings.reading"].firstMatch
+            XCTAssertTrue(scrollToHittable(app, reading))
+            reading.tap()
+            XCTAssertTrue(app.buttons["settings.bodySize"].waitForExistence(timeout: 10))
+        }
+        preferences()
+        let size = app.buttons["settings.bodySize"].firstMatch
+        let initial = try XCTUnwrap(size.value as? String)
+        let enlarged = app.buttons["settings.novelLargeText"].firstMatch.value as? String == "开启"
+        let points = initial == "24 pt" ? 16 : 24
+        let choice = "\(points) pt"
+        defer {
+            app.terminate(); app.launch(); preferences()
+            chooseTideSetting(app, "settings.bodySize", initial)
+        }
+        chooseTideSetting(app, "settings.bodySize", choice)
+        app.terminate(); app.launch(); preferences()
+        waitForValue(size, choice)
+        tab(app, "搜索")
+        let all = app.buttons["tide.search.全部"]
+        XCTAssertTrue(all.waitForExistence(timeout: 20))
+        all.tap()
+        type("tide\n", into: app.textFields["search.field"], in: app)
+        let novel = app.buttons["tide.hit.novel.novel_probe/n1"]
+        let video = app.buttons["tide.hit.video.video_probe/pair"]
+        XCTAssertTrue(novel.waitForExistence(timeout: 30))
+        XCTAssertTrue(video.waitForExistence(timeout: 30))
+        XCTAssertTrue(novel.label.contains("搜索:tide"))
+        app.buttons["tide.search.小说"].tap()
+        XCTAssertTrue(video.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(scrollToHittable(app, novel))
+        novel.tap()
+        let chapter = app.buttons["novel.chapter.ch2"].firstMatch
+        XCTAssertTrue(scrollToHittable(app, chapter))
+        chapter.tap()
+        let font = app.staticTexts["novel.effectiveSize"]
+        XCTAssertTrue(font.waitForExistence(timeout: 20))
+        XCTAssertEqual(font.label, "\(points + (enlarged ? 4 : 0)) pt")
+        XCTAssertTrue(app.staticTexts["novel.paragraph.0"].label.contains("塔顶有风"))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(chapter.waitForExistence(timeout: 15))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(novel.waitForExistence(timeout: 15))
+        XCTAssertEqual(app.textFields["search.field"].value as? String, "tide")
+        app.buttons["tide.search.漫画"].tap()
+        XCTAssertTrue(novel.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(firstElement(app, containing: "Probe Comic").waitForExistence(timeout: 30))
+        app.terminate(); app.launch()
+        tab(app, "我的")
+        app.buttons["mine.timeline"].tap()
+        let row = app.buttons["rex.reading.novel.novel_probe.n1"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        XCTAssertTrue(row.label.contains("第二章"))
+        row.tap()
+        XCTAssertTrue(font.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["novel.paragraph.0"].label.contains("塔顶有风"))
+    }
+
+    func testTideVideoJumpNextAndResume() throws {
+        let server = try LocalImageServer(resumePlaylist: "resume/discover.m3u8")
+        try server.start()
+        defer { server.stop() }
+        let app = launch(diagnostic: true, environment: ["NK_SHELF_FILE": "tide-\(UUID()).json"])
+        tab(app, "设置")
+        let setting = app.buttons["settings.playbackRate"].firstMatch
+        XCTAssertTrue(scrollToHittable(app, setting))
+        let initial = try XCTUnwrap(setting.value as? String)
+        let rate = initial == "1.25×" ? "1.5×" : "1.25×"
+        defer {
+            app.terminate(); app.launch(); tab(app, "设置")
+            chooseTideSetting(app, "settings.playbackRate", initial)
+        }
+        chooseTideSetting(app, "settings.playbackRate", rate)
+        app.terminate(); app.launch(); tab(app, "设置")
+        XCTAssertTrue(scrollToHittable(app, setting))
+        waitForValue(setting, rate)
+        tab(app, "搜索")
+        let filter = app.buttons["tide.search.视频"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 20))
+        filter.tap()
+        type("tide\n", into: app.textFields["search.field"], in: app)
+        let hit = app.buttons["tide.hit.video.video_probe/pair"]
+        XCTAssertTrue(hit.waitForExistence(timeout: 20))
+        hit.tap()
+        let first = app.buttons["video.episode.line1.ep1"].firstMatch
+        XCTAssertTrue(scrollToHittable(app, first))
+        first.tap()
+        XCTAssertTrue(showClock(app), server.clipSummary())
+        waitForValue(app.buttons["video.speed"], rate)
+        func pause() {
+            let toggle = app.buttons["video.playPause"]
+            if toggle.label == "暂停" { toggle.tap() }
+            let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "播放"), object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 10), .completed)
+        }
+        func checkClock(_ expected: Int) throws {
+            let deadline = Date().addingTimeInterval(12)
+            while Date() < deadline {
+                if let time = playedSeconds(app), abs(time - expected) <= 2 { return }
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            let actual = try XCTUnwrap(playedSeconds(app))
+            XCTAssertLessThanOrEqual(abs(actual - expected), 2)
+        }
+        pause()
+        let start = try XCTUnwrap(playedSeconds(app))
+        app.buttons["video.forward15"].tap()
+        try checkClock(start + 15)
+        app.buttons["video.back15"].tap()
+        try checkClock(start)
+        app.buttons["video.nextEpisode"].tap()
+        XCTAssertTrue(app.navigationBars["Tide Two"].waitForExistence(timeout: 30))
+        XCTAssertTrue(showClock(app))
+        XCTAssertEqual(try XCTUnwrap(requestedStart(app)), 0, accuracy: 0.1)
+        XCTAssertFalse(app.buttons["video.nextEpisode"].exists)
+        pause()
+        let nextStart = try XCTUnwrap(playedSeconds(app))
+        app.buttons["video.forward15"].tap()
+        try checkClock(nextStart + 15)
+        let saved = try XCTUnwrap(playedSeconds(app))
+        app.buttons["video.close"].tap()
+        XCTAssertTrue(app.buttons["video.close"].waitForNonExistence(timeout: 15))
+        let resumed = app.buttons.matching(NSPredicate(format: "label CONTAINS '继续播放' AND label CONTAINS 'Tide Two'")).firstMatch
+        XCTAssertTrue(resumed.waitForExistence(timeout: 15))
+        app.terminate(); app.launch(); tab(app, "我的")
+        app.buttons["mine.timeline"].tap()
+        let row = app.buttons["history.video.video_probe/pair"]
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        XCTAssertTrue(row.label.contains("Tide Two"))
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Tide Two"].waitForExistence(timeout: 30))
+        XCTAssertTrue(showClock(app))
+        XCTAssertEqual(try XCTUnwrap(requestedStart(app)), Double(saved), accuracy: 2)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(playedSeconds(app)), saved - 2)
+    }
+
     /// Run on the simulator prepared by scripts/seed-visual-comparison.py.
     @MainActor func testVisualComparison() throws {
         let previousOrientation = XCUIDevice.shared.orientation
@@ -1482,6 +1637,23 @@ final class NekularityUITests: XCTestCase {
             expectLabel(split, "收起目录")
         }
         app.buttons["tide.select"].tap()
+        let pick = app.buttons["tide.pick.comic.visual_archive/1"]
+        require(pick)
+        pick.tap()
+        XCTAssertTrue(pick.isSelected)
+        if orientation != "current" {
+            let before = XCUIDevice.shared.orientation
+            XCUIDevice.shared.orientation = landscape ? .portrait : .landscapeLeft
+            require(pick)
+            XCTAssertTrue(pick.isSelected, "Rotation discarded shelf selection")
+            XCUIDevice.shared.orientation = before
+        }
+        tab(app, "设置")
+        tab(app, "资源库")
+        require(pick)
+        XCTAssertTrue(pick.isSelected, "Switching tabs discarded shelf selection")
+        pick.tap()
+        XCTAssertFalse(app.buttons["tide.remove"].isEnabled)
         app.buttons["tide.all"].tap()
         app.buttons["tide.remove"].tap()
         require(app.buttons["tide.undo"])
@@ -1490,6 +1662,11 @@ final class NekularityUITests: XCTestCase {
         app.buttons["tide.undo"].tap()
         require(first)
         XCTAssertTrue((stats.value as? String)?.contains(readingValue) == true)
+        if !singleBook {
+            let second = app.buttons["tide.work.comic.visual_archive/2"]
+            require(second)
+            XCTAssertGreaterThan(second.frame.minX, first.frame.minX, "Undo changed the shelf order")
+        }
         XCTAssertTrue(scrollToExist(app, element(app, "library.shelf")))
         tab(app, "设置")
         require(element(app, "settings.profiles"))

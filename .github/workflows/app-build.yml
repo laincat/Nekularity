@@ -13,6 +13,8 @@ on:
       - 'scripts/export-legacy-screenshots.py'
       - 'scripts/legacy-capture-project.py'
       - 'scripts/LegacyBaselineRoot.swift'
+      - 'scripts/ScreenCatalog.swift'
+      - 'scripts/seed-visual-comparison.py'
       - 'scripts/check-seed.sh'
       - 'scripts/seed-simulator.sh'
       - 'scripts/theme-fixture.sh'

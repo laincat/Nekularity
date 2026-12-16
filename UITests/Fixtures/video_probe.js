@@ -12,8 +12,8 @@ class VideoProbe extends VideoSource {
     version = "1.0.0"
 
     search = {
-        load: async () => ({
-            videos: [
+        load: async (keyword) => ({
+            videos: keyword === "tide" ? [{id: "pair", title: "Tide Pair"}] : [
                 {id: "clip", title: "Probe Clip", subtitle: "loopback"},
                 // HLS with two subtitle groups (中文 default, English alternate).
                 {id: "hls", title: "Probe HLS", subtitle: "loopback hls"},
@@ -30,11 +30,13 @@ class VideoProbe extends VideoSource {
     video = {
         loadInfo: async (id) => ({
             id: id,
-            title: id === "hls" ? "Probe HLS" : id === "resume" ? "Probe Resume"
+            title: id === "pair" ? "Tide Pair" : id === "hls" ? "Probe HLS" : id === "resume" ? "Probe Resume"
                 : id === "hls30" ? "Probe HLS 30" : "Probe Clip",
             description: "a clip served by the test runner",
             lines: [
-                {id: "line1", name: "Line 1", episodes: [{id: "ep1", title: "Episode 1"}]},
+                {id: "line1", name: "Line 1", episodes: id === "pair"
+                    ? [{id: "ep1", title: "Tide One"}, {id: "ep2", title: "Tide Two"}]
+                    : [{id: "ep1", title: "Episode 1"}]},
             ],
         }),
         // The episode id alone does not say which video it belongs to, so the
@@ -43,7 +45,7 @@ class VideoProbe extends VideoSource {
             url: "http://127.0.0.1:18731/hls/resume/master30.m3u8",
             format: "hls",
             headers: {Referer: "http://127.0.0.1:18731/"},
-        } : videoId === "resume" ? {
+        } : videoId === "resume" || videoId === "pair" ? {
             url: "http://127.0.0.1:18731/hls/resume/master.m3u8",
             format: "hls",
             headers: {Referer: "http://127.0.0.1:18731/"},

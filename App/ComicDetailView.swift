@@ -10,7 +10,6 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
     var isVideo = false
     @ViewBuilder let metadata: () -> Metadata
     @ViewBuilder let action: () -> Action
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(ThemeStore.self) private var themes: ThemeStore?
 
     var body: some View {
@@ -60,6 +59,7 @@ struct ComicDetailView: View {
     @State private var tagCategory: TagCategoryRequest?
     @State private var tagNotice: String?
     @State private var downloadNote: String?
+    @State private var removedFrom: (folder: String, index: Int)?
 
     /// Both notices go through one alert; see the note at the modifier.
     private var note: String? { tagNotice ?? downloadNote }
@@ -209,6 +209,29 @@ struct ComicDetailView: View {
     }
 
     /// The source's own favorites, drawn only when the source keeps them.
+    private func localFavorite(_ detail: ComicDetails) -> some View {
+        let comic = ShelfComic(source: route.source, id: route.comic.id,
+                               title: detail.title.isEmpty ? route.comic.title : detail.title,
+                               author: detail.subtitle, cover: detail.cover ?? route.comic.cover)
+        let folder = shelf.folderHolding(source: comic.source, id: comic.id)
+        return Button {
+            if let folder {
+                let index = shelf.folder(named: folder)?.items.firstIndex { $0.key == comic.key } ?? 0
+                shelf.remove(comic, from: folder)
+                removedFrom = (folder, index)
+            } else if let removedFrom {
+                shelf.add(comic, to: removedFrom.folder, at: removedFrom.index)
+                self.removedFrom = nil
+            } else {
+                shelf.add(comic)
+            }
+            if let error = shelf.lastError { downloadNote = error }
+        } label: {
+            Label(folder != nil ? "移出书架" : removedFrom == nil ? "加入书架" : "撤销移除",
+                  systemImage: folder == nil ? "plus.circle" : "checkmark.circle.fill")
+        }.accessibilityIdentifier("detail.localFavorite")
+    }
+
     @ViewBuilder private var sourceFavoriteRow: some View {
         if sourceFavorites.support.supported {
             VStack(alignment: .leading, spacing: 6) {
@@ -306,6 +329,7 @@ struct ComicDetailView: View {
                 if let desc = d.description, !desc.isEmpty {
                     Text(desc).font(.callout).textSelection(.enabled)
                 }
+                localFavorite(d)
                 commentRow
                 sourceFavoriteRow
                 ForEach(Array(d.tags.enumerated()), id: \.offset) { _, tag in
