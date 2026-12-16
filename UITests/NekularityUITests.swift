@@ -805,7 +805,8 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
         chapter.tap()
 
-        XCTAssertTrue(app.images["第 1 页"].waitForExistence(timeout: 40), "the fixture page did not decode")
+        let page = app.images["第 1 页"]
+        XCTAssertTrue(page.waitForExistence(timeout: 40), "the fixture page did not decode")
         let keep = app.buttons["收藏本页"].firstMatch
         guard keep.waitForExistence(timeout: 40) else {
             let tree = XCTAttachment(string: app.debugDescription)
