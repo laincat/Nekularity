@@ -200,6 +200,7 @@ struct SourceImage: View {
     var failureSymbol = "photo"
     var imageLabel: String? = nil
     var allowNetwork = true
+    var resumeArtwork = false
     @Environment(\.imageLoader) private var loader
     @Environment(\.displayScale) private var scale
     @State private var image: CGImage?
@@ -210,6 +211,8 @@ struct SourceImage: View {
             if let image {
                 if let imageLabel {
                     Image(image, scale: 1, label: Text(imageLabel)).resizable().aspectRatio(contentMode: contentMode)
+                } else if resumeArtwork {
+                    ResumeArtwork(image: Image(decorative: image, scale: 1))
                 } else {
                     Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: contentMode)
                 }

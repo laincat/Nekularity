@@ -42,6 +42,26 @@ struct RexContinueReading: View {
     }
 }
 
+/// Draw the aspect-fill crop inside the proposed bounds. An oversized image
+/// subview can enlarge its parent button's AX frame even when pixels are clipped.
+struct ResumeArtwork: View {
+    let image: Image
+
+    var body: some View {
+        Canvas { context, size in
+            let resolved = context.resolve(image)
+            let source = resolved.size
+            guard source.width > 0, source.height > 0 else { return }
+            let scale = max(size.width / source.width, size.height / source.height)
+            let width = source.width * scale
+            let height = source.height * scale
+            context.draw(resolved, in: CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2,
+                                              width: width, height: height))
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 /// Source-aware artwork shared by progress rows and the featured shelf.
 struct DiscoverArtwork: View {
     /// Comic covers use the plugin’s thumbnail request and cookie partition.
@@ -53,6 +73,7 @@ struct DiscoverArtwork: View {
     var videoSource: String? = nil
     var maxPixel = 400
     var heroWindow: TideLayout? = nil
+    var resumeArtwork = false
 
     @ViewBuilder private func positioned<Art: View>(@ViewBuilder art: () -> Art) -> some View {
         if let heroWindow { TideHeroCrop(window: heroWindow) { art() } }
@@ -65,21 +86,23 @@ struct DiscoverArtwork: View {
                 if let comicSource {
                     positioned {
                         SourceImage(key: .init(source: comicSource, url: cover, isThumbnail: true),
-                                    maxPixel: maxPixel, failureSymbol: symbol)
+                                    maxPixel: maxPixel, failureSymbol: symbol, resumeArtwork: resumeArtwork)
                     }
                 } else if let videoSource {
                     SourceImage(key: .init(videoPosterSource: videoSource, url: cover),
-                                maxPixel: 400, failureSymbol: symbol)
+                                maxPixel: 400, failureSymbol: symbol, resumeArtwork: resumeArtwork)
                 } else {
                     AsyncImage(url: URL(string: cover)) { phase in
-                        if let image = phase.image { positioned { image.resizable().scaledToFill() } }
-                        else { fallback }
+                        if let image = phase.image {
+                            if resumeArtwork { ResumeArtwork(image: image) }
+                            else { positioned { image.resizable().scaledToFill() } }
+                        } else { fallback }
                     }
                 }
             } else if let localFile {
                 fallback
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay { LibraryFilePoster(url: localFile) }
+                    .overlay { LibraryFilePoster(url: localFile, resumeArtwork: resumeArtwork) }
             } else {
                 fallback
             }
@@ -142,6 +165,7 @@ struct ResumeCard: View {
         // The enclosing Button or NavigationLink owns the action. Give it one
         // label element regardless of the number of text and progress children.
         content
+            .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel([sourceName, title, position, action].filter { !$0.isEmpty }.joined(separator: ", "))
             .accessibilityValue(percent.map { "\(min(100, max(0, $0)))%" } ?? "")
@@ -152,7 +176,8 @@ struct ResumeCard: View {
         case .compact: compactCard
         case .reading, .video:
             VStack(alignment: .leading, spacing: 6) {
-                DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile, videoSource: videoSource)
+                DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile,
+                                videoSource: videoSource, resumeArtwork: true)
                     .aspectRatio(1.84, contentMode: .fit)
                     .overlay(Tide.shade)
                     .overlay(alignment: .bottomLeading) {
@@ -189,7 +214,8 @@ struct ResumeCard: View {
 
     private var compactCard: some View {
         HStack(alignment: .top, spacing: 12) {
-            DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile, videoSource: videoSource)
+            DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile,
+                            videoSource: videoSource, resumeArtwork: true)
                 .frame(width: 68, height: 96)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 5) {

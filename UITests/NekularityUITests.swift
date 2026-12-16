@@ -1943,8 +1943,24 @@ final class NekularityUITests: XCTestCase {
         let watching = app.buttons["rex.continueWatching.row.visual_cinema/ridge"].firstMatch
         require(reading)
         require(watching)
-        XCTAssertEqual(reading.frame.minY, watching.frame.minY, accuracy: 3)
-        XCTAssertGreaterThan(watching.frame.minX, reading.frame.minX)
+        func checkResumeFrames() {
+            let upper = headings[0].frame.maxY
+            let lower = headings[1].frame.minY
+            let left = reading.frame
+            let right = watching.frame
+            print("NK_RESUME_FRAMES upper=\(upper) lower=\(lower) reading=\(left) watching=\(right)")
+            XCTAssertEqual(left.minY, right.minY, accuracy: 3)
+            XCTAssertGreaterThan(right.minX, left.minX)
+            XCTAssertLessThanOrEqual(left.maxX, right.minX, "Resume controls overlap horizontally")
+            // Test each button against its neighbours, independently of the
+            // other cover's aspect ratio and the user's caption text size.
+            for frame in [left, right] {
+                XCTAssertGreaterThanOrEqual(frame.minY, upper, "Resume action covers its section heading")
+                XCTAssertLessThanOrEqual(frame.maxY, lower, "Resume action reaches into featured picks")
+                XCTAssertGreaterThanOrEqual(frame.height, 44)
+            }
+        }
+        checkResumeFrames()
         XCTAssertTrue(reading.isEnabled && reading.label.contains("第 3 页"), reading.label)
         XCTAssertTrue(watching.label.contains("0:12") && watching.label.contains("第一集"), watching.label)
         // Artwork, caption and badge share a single spoken label per work.
@@ -1982,6 +1998,8 @@ final class NekularityUITests: XCTestCase {
         }
         capture("discover", on: "发现")
         capture(pad ? "ipad-home" : "iphone-home", on: "发现")
+        // Repeat after both asynchronous images have settled in the screenshot.
+        checkResumeFrames()
         app.buttons["第 2 幅"].tap()
         XCTAssertTrue(app.buttons["第 2 幅"].isSelected)
         XCTAssertTrue(summary.waitForNonExistence(timeout: 5))
@@ -2124,6 +2142,30 @@ final class NekularityUITests: XCTestCase {
         require(reading)
         XCTAssertTrue(reading.label.contains("第 3 页"), reading.label)
         XCTAssertTrue(watching.label.contains("0:12"), watching.label)
+        checkResumeFrames()
+        // A horizontal drag on the actual artwork must still reach the strip.
+        if watching.frame.maxX > app.frame.maxX {
+            let initialX = watching.frame.minX
+            reading.swipeLeft()
+            XCTAssertLessThan(watching.frame.minX, initialX)
+            checkResumeFrames()
+        }
+        // The heading's action sits inside the old oversized portrait hit box
+        // on phones. It must open history without activating the video.
+        let history = app.buttons["全部记录"].firstMatch
+        XCTAssertTrue(history.isHittable)
+        history.tap()
+        let timelineBar = app.navigationBars["全部记录"].firstMatch
+        require(timelineBar)
+        XCTAssertFalse(app.buttons["video.close"].exists)
+        timelineBar.buttons.firstMatch.tap()
+        require(watching)
+        XCTAssertTrue(watching.isHittable)
+        watching.tap()
+        require(app.buttons["video.close"])
+        XCTAssertTrue(showClock(app), server.clipSummary())
+        app.buttons["video.close"].tap()
+        XCTAssertTrue(app.buttons["video.close"].waitForNonExistence(timeout: 15))
     }
 
     func testDiscoverSectionOrderAndEmptyProfile() throws {

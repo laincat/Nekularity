@@ -218,11 +218,15 @@ struct LibraryView: View {
 
 struct LibraryFilePoster: View {
     let url: URL
+    var resumeArtwork = false
     @State private var image: UIImage?
 
     var body: some View {
         Group {
-            if let image { Image(uiImage: image).resizable().scaledToFill() }
+            if let image {
+                if resumeArtwork { ResumeArtwork(image: Image(uiImage: image)) }
+                else { Image(uiImage: image).resizable().scaledToFill() }
+            }
         }
         .task(id: url) {
             image = nil
