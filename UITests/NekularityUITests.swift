@@ -2158,7 +2158,9 @@ final class NekularityUITests: XCTestCase {
         tab(app, "搜索")
         require(app.textFields["search.field"])
         let recent = app.buttons["山海"].firstMatch
-        require(recent)
+        // On short landscape windows the category routes fill the viewport;
+        // recent searches remain reachable at the bottom of their scroll view.
+        XCTAssertTrue(scrollToHittable(app, recent), "recent search is not reachable in this window")
         capture("search", on: "搜索")
         recent.tap()
         let result = app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "潮汐来信")).firstMatch
