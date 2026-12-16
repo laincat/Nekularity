@@ -112,15 +112,14 @@ struct ComicDetailView: View {
         .toolbar {
             if let details {
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button {
-                            Task { await downloadAll(details) }
-                        } label: {
-                            Label("下载全部章节", systemImage: "arrow.down.circle")
-                        }
+                    // A single explicit action keeps its identity and label when
+                    // a compact tablet window expands onto the Duo inner screen.
+                    Button {
+                        Task { await downloadAll(details) }
                     } label: {
-                        Image(systemName: "arrow.down.circle")
+                        Label("下载全部章节", systemImage: "arrow.down.circle")
                     }
+                    .accessibilityLabel("下载全部章节")
                     .accessibilityIdentifier("detail.download")
                 }
             }
