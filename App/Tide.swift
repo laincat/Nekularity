@@ -50,6 +50,8 @@ import NekularityKit
 
 extension EnvironmentValues {
     @Entry var tideLayout = TideLayout(width: 0, height: 0)
+    /// Applied by each tab's own navigation root, never around a NavigationStack.
+    @Entry var tideTabVisibility: Visibility = .automatic
 }
 
 enum Tide {

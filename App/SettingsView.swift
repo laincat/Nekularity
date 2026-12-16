@@ -22,6 +22,7 @@ extension Color {
 struct SettingsView: View {
     let magpie: MagpieAccounts
     @Environment(ThemeStore.self) private var themes
+    @Environment(\.tideTabVisibility) private var tabVisibility
     @Environment(DownloadStore.self) private var downloads
     @Environment(VideoLibraryStore.self) private var media
     @Environment(ProfileStore.self) private var profiles
@@ -284,6 +285,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
+            .toolbar(tabVisibility, for: .tabBar)
             .themedPage()
             .sheet(isPresented: $showingProfiles) {
                 ProfilesView(profiles: profiles, switchTo: switchProfile)

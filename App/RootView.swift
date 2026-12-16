@@ -157,6 +157,7 @@ struct RootView: View {
             }
         }
         .environment(\.tideLayout, layout)
+        .environment(\.tideTabVisibility, nativeTabVisibility)
         .environment(chrome)
         .listSectionSpacing(.compact)
         .environment(\.defaultMinListRowHeight, 48)
@@ -170,25 +171,23 @@ struct RootView: View {
                     Group {
                         switch item {
                         case .discover: DiscoverView(magpie: magpie, openLibrary: { section = .library })
-                        case .search: NavigationStack { SearchView() }
+                        case .search:
+                            NavigationStack {
+                                SearchView().toolbar(nativeTabVisibility, for: .tabBar)
+                            }
                         case .library: LibraryView(magpie: magpie)
                         case .mine: MineView()
                         case .settings: SettingsView(magpie: magpie)
                         }
                     }
-                    // iPad ignores the TabView-level toolbar visibility for its
-                    // top tab strip. Keep the policy on each tab's root as well;
-                    // both levels share the same rail/immersive state.
-                    .toolbar(nativeTabVisibility, for: .tabBar)
                 }
             }
         }
         // Native tab chrome and page backgrounds draw beyond the safe-area frame.
+        // Visibility belongs to each NavigationStack root, not this container:
+        // changing it around a pushed screen drops that screen's bar items on Duo.
         .tabViewStyle(.tabBarOnly)
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-        // Keep one visibility state at the shell; child toolbars resolve the same
-        // value because iPad does not honour only this outer placement.
-        .toolbar(nativeTabVisibility, for: .tabBar)
     }
 }
 

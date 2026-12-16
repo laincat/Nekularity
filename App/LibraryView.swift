@@ -8,6 +8,7 @@ struct LibraryView: View {
     @Environment(SourceLibrary.self) private var library
     @Environment(ProfileStore.self) private var profiles
     @Environment(\.tideLayout) private var layout
+    @Environment(\.tideTabVisibility) private var tabVisibility
     @Environment(MediaServerStore.self) private var servers
     @Environment(LocalComicStore.self) private var local
     @Environment(VideoLibraryStore.self) private var media
@@ -130,6 +131,7 @@ struct LibraryView: View {
             .navigationTitle("我的书架")
             .toolbar(.hidden, for: .navigationBar)
             .themedPage()
+            .toolbar(tabVisibility, for: .tabBar)
             .navigationDestination(isPresented: $allSearch) { SearchView(startsInAllSources: true) }
             .navigationDestination(isPresented: $watching) { VideoView() }
         }

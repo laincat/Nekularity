@@ -1793,6 +1793,42 @@ final class NekularityUITests: XCTestCase {
         }
     }
 
+    func testDetailToolbarSurvivesWindowResizeAndReturns() throws {
+        let app = launch()
+        let original = restorableOrientation(app.windows.firstMatch.frame)
+        defer { XCUIDevice.shared.orientation = original }
+        try openBrowse(app)
+        try chooseSource(app, "Callback Probe")
+        let section = app.buttons["Probe Shelf"].firstMatch
+        XCTAssertTrue(section.waitForExistence(timeout: 30))
+        XCTAssertTrue(scrollToHittable(app, section, horizontal: true))
+        section.tap()
+        let card = app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 60))
+        card.tap()
+        let detail = app.navigationBars["Probe Comic"].firstMatch
+        let download = app.descendants(matching: .any).matching(identifier: "detail.download").firstMatch
+        XCTAssertTrue(detail.waitForExistence(timeout: 30))
+        XCTAssertTrue(download.waitForExistence(timeout: 15))
+        XCTAssertTrue(download.isHittable)
+        let back = detail.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.exists && back.isHittable)
+
+        rotateWindow(app, to: original.isLandscape ? .portrait : .landscapeLeft)
+        XCTAssertTrue(detail.waitForExistence(timeout: 15), "detail navigation was rebuilt or hidden after resize")
+        XCTAssertTrue(download.waitForExistence(timeout: 15), "download toolbar item disappeared after resize")
+        XCTAssertTrue(download.isHittable)
+        let returned = detail.buttons.element(boundBy: 0)
+        XCTAssertTrue(returned.exists && returned.isHittable, "back item is missing after resize")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "detail-toolbar-after-resize"
+        shot.lifetime = .keepAlways
+        add(shot)
+        returned.tap()
+        XCTAssertTrue(detail.waitForNonExistence(timeout: 15), "resized detail could not return")
+        XCTAssertTrue(app.navigationBars["浏览"].waitForExistence(timeout: 15), "return did not reach the browse screen")
+    }
+
     @MainActor func testTopChromeClearsWindowControls() throws {
         let app = XCUIApplication()
         app.launchEnvironment["NK_TIDE_WINDOW_DIAGNOSTIC"] = "1"

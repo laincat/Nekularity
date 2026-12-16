@@ -22,6 +22,7 @@ struct DiscoverView: View {
     @Environment(LocalComicStore.self) private var local
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.tideLayout) private var window
+    @Environment(\.tideTabVisibility) private var tabVisibility
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -103,6 +104,7 @@ struct DiscoverView: View {
             .toolbar(editing ? .visible : .hidden, for: .navigationBar)
             .overlay(alignment: .top) { if !editing { homeControls } }
             .themedPage()
+            .toolbar(tabVisibility, for: .tabBar)
             .toolbar {
                 if editing {
                     ToolbarItem(placement: .primaryAction) {

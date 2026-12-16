@@ -4,6 +4,7 @@ import SwiftUI
 /// The active profile's reading and viewing activity, arranged by day.
 struct MineView: View {
     @Environment(ShelfStore.self) private var shelf
+    @Environment(\.tideTabVisibility) private var tabVisibility
     @Environment(DownloadStore.self) private var downloads
     @Environment(ProfileStore.self) private var profiles
     @Environment(\.switchProfile) private var switchProfile
@@ -31,6 +32,7 @@ struct MineView: View {
                 .padding(16)
             }
             .navigationTitle("足迹")
+            .toolbar(tabVisibility, for: .tabBar)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink("全部记录") {
