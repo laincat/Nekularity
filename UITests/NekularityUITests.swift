@@ -823,21 +823,49 @@ final class NekularityUITests: XCTestCase {
         return device.isPortrait ? device : .portrait
     }
 
+    @discardableResult
     private func rotateWindow(_ app: XCUIApplication, to orientation: UIDeviceOrientation,
-                              line: UInt = #line) {
+                              measure: (() -> CGRect)? = nil, ready: ((CGRect) -> Bool)? = nil,
+                              line: UInt = #line) -> CGRect {
         XCUIDevice.shared.orientation = orientation
-        let deadline = Date().addingTimeInterval(10)
-        var prior: CGSize?
+        let deadline = Date().addingTimeInterval(ready == nil ? 10 : 12)
+        var prior = CGRect.zero
+        var stableSince = Date()
         repeat {
-            let size = app.windows.firstMatch.frame.size
-            let matches = orientation.isLandscape ? size.width > size.height : size.height > size.width
-            if matches && size.width > 0 && size.height > 0 {
-                if prior == size { return }
-                prior = size
-            } else { prior = nil }
+            let frame = measure?() ?? app.windows.firstMatch.frame
+            let matches = orientation.isLandscape ? frame.width > frame.height : frame.height > frame.width
+            if frame != prior {
+                if measure != nil {
+                    print("NK_NAV_SAMPLE requested=\(orientation.rawValue) actual=\(XCUIDevice.shared.orientation.rawValue) app=\(app.frame) content=\(frame)")
+                }
+                stableSince = Date()
+                prior = frame
+            } else if matches && !frame.isEmpty && !frame.isInfinite && !frame.isNull {
+                if let ready {
+                    // A transient window can already have the requested aspect ratio.
+                    // Re-evaluate the expected layout if its frame changes during the wait.
+                    if Date().timeIntervalSince(stableSince) >= 0.75, ready(frame), measure?() == frame {
+                        return frame
+                    }
+                } else { return frame }
+            }
             Thread.sleep(forTimeInterval: 0.2)
         } while Date() < deadline
-        XCTFail("Window did not settle at \(orientation.rawValue): \(app.windows.firstMatch.frame)", line: line)
+        let message = "Window did not settle: requested=\(orientation.rawValue) actual=\(XCUIDevice.shared.orientation.rawValue) app=\(app.frame) content=\(prior)"
+        navigationEvidence(app, name: "rotation-timeout", message: message)
+        XCTFail(message, line: line)
+        return .zero
+    }
+
+    private func navigationEvidence(_ app: XCUIApplication, name: String, message: String) {
+        let tree = XCTAttachment(string: "\(message)\n\(app.debugDescription)")
+        tree.name = "\(name)-hierarchy"
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "\(name)-screen"
+        for attachment in [tree, image] {
+            attachment.lifetime = .deleteOnSuccess
+            add(attachment)
+        }
     }
 
     /// A loaded detail has a persistent toolbar action even when the chapter
@@ -1693,51 +1721,68 @@ final class NekularityUITests: XCTestCase {
     func testResponsiveNavigationHasOneOwner() throws {
         let app = XCUIApplication()
         app.launch()
-        let previousOrientation = restorableOrientation(app.windows.firstMatch.frame)
+        let home = app.windows.containing(.button, identifier: "discover.edit").firstMatch
+        guard home.waitForExistence(timeout: 20) else {
+            navigationEvidence(app, name: "navigation-launch", message: "No foreground home window")
+            throw BehaviorFailure("Missing window containing discover.edit")
+        }
+        let previousOrientation = restorableOrientation(home.frame)
         defer { XCUIDevice.shared.orientation = previousOrientation }
         let labels = ["精选", "搜索", "书架", "足迹", "设置"]
         func railButton(_ label: String) -> XCUIElement { app.buttons["tide.tab." + label].firstMatch }
         func visibleNativeNavigation() -> Int {
-            let screen = app.windows.firstMatch.frame
+            let screen = app.frame
             let controls = app.radioButtons.allElementsBoundByIndex + app.tabBars.allElementsBoundByIndex
             return controls.filter { $0.exists && $0.frame.intersects(screen) && $0.isHittable }.count
         }
-        func wait(_ condition: @escaping () -> Bool, timeout: TimeInterval = 12) -> Bool {
-            let deadline = Date().addingTimeInterval(timeout)
-            repeat {
-                if condition() { return true }
-                Thread.sleep(forTimeInterval: 0.25)
-            } while Date() < deadline
-            return condition()
+        func expectsRail(_ frame: CGRect) -> Bool { frame.width >= 620 && frame.height >= 500 }
+        func measureHome() -> CGRect {
+            guard app.state == .runningForeground, home.exists else { return .zero }
+            let frame = home.frame.intersection(app.frame)
+            guard !frame.isNull, abs(frame.width - frame.height) > 10 else { return .zero }
+            return frame
+        }
+        func navigationReady(_ frame: CGRect) -> Bool {
+            if expectsRail(frame) {
+                let settings = railButton("设置")
+                return railButton("书架").exists && settings.exists && settings.isHittable
+                    && visibleNativeNavigation() == 0
+            }
+            let featured = app.tabBars.buttons["精选"].firstMatch
+            return !railButton("书架").exists && featured.exists && featured.isHittable
         }
         for (orientation, name) in [(UIDeviceOrientation.landscapeLeft, "landscape"), (.portrait, "portrait")] {
-            XCUIDevice.shared.orientation = orientation
-            XCTAssertTrue(wait({
-                let frame = app.windows.firstMatch.frame
-                return orientation.isLandscape ? frame.width > frame.height + 10 : frame.height > frame.width + 10
-            }), "window did not rotate to \(name)")
-            let frame = app.windows.firstMatch.frame
-            let wide = frame.width >= 620 && frame.height >= 500
+            let before = measureHome()
+            let frame = rotateWindow(app, to: orientation, measure: measureHome, ready: navigationReady)
+            let wide = expectsRail(frame)
+            let info = "NK_NAV requested=\(name) actual=\(XCUIDevice.shared.orientation.rawValue) before=\(before) app=\(app.frame) content=\(frame) wide=\(wide)"
+            print(info)
+            navigationEvidence(app, name: "navigation-home-\(name)", message: info)
+            XCTAssertTrue(navigationReady(frame), info)
             if wide {
-                XCTAssertTrue(wait({
-                    railButton("书架").exists && railButton("设置").isHittable
-                        && visibleNativeNavigation() == 0
-                }), "wide window must show only the rail: visible native navigation=\(visibleNativeNavigation())")
+                XCTAssertEqual(visibleNativeNavigation(), 0, "wide window must show only the rail")
                 for label in labels {
                     let button = railButton(label)
                     XCTAssertTrue(button.exists && button.isHittable, "rail action \(label) is unavailable")
                 }
                 railButton("书架").tap()
-                XCTAssertTrue(app.staticTexts["tide.shelf.title"].waitForExistence(timeout: 15))
+                let shelfReady = app.staticTexts["tide.shelf.title"].waitForExistence(timeout: 15)
+                navigationEvidence(app, name: "navigation-shelf-\(name)", message: info)
+                XCTAssertTrue(shelfReady)
                 XCTAssertEqual(visibleNativeNavigation(), 0, "native navigation returned on the shelf")
                 let shelfMark = visibleBrand(app)
                 XCTAssertLessThan(shelfMark.frame.maxX, app.staticTexts["tide.shelf.title"].frame.minX)
                 railButton("精选").tap()
-                XCTAssertTrue(app.buttons["discover.edit"].waitForExistence(timeout: 15))
+                let returned = app.buttons["discover.edit"].waitForExistence(timeout: 15)
+                navigationEvidence(app, name: "navigation-return-\(name)", message: info)
+                XCTAssertTrue(returned)
+                XCTAssertEqual(visibleNativeNavigation(), 0, "native navigation returned on home")
             } else {
-                XCTAssertTrue(wait({
-                    !railButton("书架").exists && app.tabBars.buttons["精选"].exists
-                }), "compact window must use native tabs without the rail")
+                for label in labels {
+                    XCTAssertFalse(railButton(label).exists, "compact window must not expose rail action \(label)")
+                    let native = app.tabBars.buttons[label].firstMatch
+                    XCTAssertTrue(native.exists && native.isHittable, "compact window needs native tab \(label)")
+                }
             }
             let homeMark = visibleBrand(app)
             XCTAssertLessThan(homeMark.frame.maxX, app.buttons["discover.edit"].firstMatch.frame.minX)
