@@ -58,8 +58,10 @@ struct RootView: View {
     }
 
     private var rail: some View {
+        let visible = wide && !chrome.immersive
         let expanded = span > 82
         return VStack(spacing: 12) {
+            if visible {
             ViewThatFits(in: .horizontal) {
                 if expanded {
                     HStack {
@@ -92,11 +94,14 @@ struct RootView: View {
                 .accessibilityIdentifier("tide.tab." + item.rawValue)
                 .accessibilityAddTraits(section == item ? .isSelected : [])
             }
+            } else {
+                Color.clear.accessibilityHidden(true)
+            }
         }
         .padding(10).frame(width: span).frame(maxHeight: .infinity)
         .background(themes.active.pageSurface).overlay(alignment: .trailing) { Divider() }
         .overlay(alignment: .bottomTrailing) {
-            if section == .library {
+            if visible && section == .library {
                 Button { savedWidth = expanded ? 82 : 195 } label: {
                     Image(systemName: "circle.grid.2x2.fill").font(.caption)
                         .frame(width: 26, height: 56).background(.regularMaterial, in: Capsule())
@@ -114,9 +119,9 @@ struct RootView: View {
     }
 
     var body: some View {
-        // Always mount the same rail view and its children. Swapping the slot's
-        // view type drops detail's UIKit bar items when a Duo expands. Hide the
-        // resident subtree semantically instead of removing its structural view.
+        // Always mount the same rail view in the first slot. Swapping the slot
+        // drops detail's UIKit bar items when a Duo expands; its internal
+        // controls are conditionally omitted so compact AX has no rail buttons.
         let showsRail = wide && !chrome.immersive
         HStack(spacing: 0) {
             rail
