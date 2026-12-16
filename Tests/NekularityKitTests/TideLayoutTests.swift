@@ -33,6 +33,15 @@ import Testing
         #expect(TideLayout(width: 1100, height: 810).homeRail == 195)
     }
 
+    @Test func desktopWindowControlsReserveTopClearance() {
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 0, hostedOnMac: true) == 32)
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 24, hostedOnMac: true) == 8)
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 47, hostedOnMac: true) == 0)
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 24, hostedOnMac: false) == 0)
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 0, hostedOnMac: false) == 0)
+        #expect(TideLayout.windowChromeClearance(topSafeArea: 59, hostedOnMac: false) == 0)
+    }
+
     @Test func foldAndRotateAcrossSystemInsets() {
         let folded = TideLayout(width: 466 - 84, height: 678)
         #expect(!folded.hasRail)

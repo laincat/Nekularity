@@ -1681,6 +1681,38 @@ final class NekularityUITests: XCTestCase {
         }
     }
 
+    func testTopChromeClearsDesktopWindowControls() throws {
+        let app = launch()
+        let brand = app.descendants(matching: .any).matching(identifier: "tide.brand").firstMatch
+        XCTAssertTrue(brand.waitForExistence(timeout: 20))
+        let edit = app.buttons["discover.edit"].firstMatch
+        let browse = app.buttons["discover.browse"].firstMatch
+        let search = app.buttons["discover.search"].firstMatch
+        XCTAssertTrue(edit.exists && browse.exists && search.exists)
+        if ProcessInfo.processInfo.isiOSAppOnMac {
+            // macOS traffic lights sit outside UIKit's top safe area.
+            for control in [brand, edit, browse, search] {
+                XCTAssertGreaterThanOrEqual(control.frame.minY, 32, "window controls overlap \(control.identifier)")
+                XCTAssertTrue(control.frame.intersects(app.frame))
+            }
+            XCTAssertTrue(edit.isHittable && browse.isHittable && search.isHittable)
+            let homeShot = XCTAttachment(screenshot: app.screenshot())
+            homeShot.name = "desktop-window-controls-home"
+            homeShot.lifetime = .keepAlways
+            add(homeShot)
+            tab(app, "资源库")
+            let shelfTitle = app.staticTexts["tide.shelf.title"].firstMatch
+            XCTAssertTrue(shelfTitle.waitForExistence(timeout: 15))
+            XCTAssertGreaterThanOrEqual(shelfTitle.frame.minY, 32, "window controls overlap the shelf title")
+            let shelfShot = XCTAttachment(screenshot: app.screenshot())
+            shelfShot.name = "desktop-window-controls-shelf"
+            shelfShot.lifetime = .keepAlways
+            add(shelfShot)
+        } else {
+            XCTAssertTrue(edit.isHittable && browse.isHittable && search.isHittable)
+        }
+    }
+
     /// Run on the simulator prepared by scripts/seed-visual-comparison.py.
     @MainActor func testVisualComparison() throws {
         let previousOrientation = XCUIDevice.shared.orientation

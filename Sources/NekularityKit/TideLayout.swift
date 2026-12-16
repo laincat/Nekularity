@@ -4,6 +4,13 @@ public struct TideLayout: Sendable, Equatable {
     public let height: Double
     public let accessible: Bool
 
+    /// Desktop-hosted iPad windows have traffic-light controls outside the UIKit
+    /// safe area. Reserve their titlebar clearance without changing phone layouts.
+    public static func windowChromeClearance(topSafeArea: Double, hostedOnMac: Bool) -> Double {
+        guard hostedOnMac else { return 0 }
+        return max(0, 32 - max(0, topSafeArea))
+    }
+
     public init(width: Double, height: Double, accessible: Bool = false) {
         self.width = max(0, width)
         self.height = max(0, height)

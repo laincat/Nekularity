@@ -1,6 +1,11 @@
 import NekularityKit
 import SwiftUI
 
+private struct TideWindowMetrics: Equatable {
+    let size: CGSize
+    let safeTop: CGFloat
+}
+
 /// Keep one TabView alive across rotation and split-window resizing.
 struct RootView: View {
     /// Magpie accounts are a plain class, not an Observable one, so they are
@@ -10,6 +15,7 @@ struct RootView: View {
     @State private var section = Section.discover
 
     @State private var window = CGSize.zero
+    @State private var sceneSafeTop = 0.0
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
@@ -39,6 +45,11 @@ struct RootView: View {
         TideLayout(width: window.width, height: window.height, accessible: typeSize.isAccessibilitySize)
     }
     private var wide: Bool { layout.hasRail }
+    private var windowChromeClearance: CGFloat {
+        CGFloat(TideLayout.windowChromeClearance(
+            topSafeArea: sceneSafeTop,
+            hostedOnMac: ProcessInfo.processInfo.isiOSAppOnMac))
+    }
     private var nativeTabVisibility: Visibility {
         wide || chrome.immersive ? .hidden : .automatic
     }
@@ -97,9 +108,20 @@ struct RootView: View {
             if wide && !chrome.immersive { rail }
             tabs
         }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            CGSize(width: proxy.size.width, height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
-        } action: { window = $0 }
+        .onGeometryChange(for: TideWindowMetrics.self) { proxy in
+            TideWindowMetrics(size: CGSize(width: proxy.size.width,
+                                           height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom),
+                              safeTop: proxy.safeAreaInsets.top)
+        } action: { metrics in
+            window = metrics.size
+            sceneSafeTop = Double(metrics.safeTop)
+        }
+        .padding(.top, windowChromeClearance)
+        .background {
+            if windowChromeClearance > 0 {
+                themes.active.pageSurface.ignoresSafeArea(edges: .top)
+            }
+        }
         .environment(\.tideLayout, layout)
         .environment(chrome)
         .listSectionSpacing(.compact)
