@@ -249,7 +249,8 @@ final class LocalImageServer: @unchecked Sendable {
         }
 
         switch route {
-        case "/visual-cover-1.jpg", "/visual-cover-2.jpg", "/visual-cover-3.jpg", "/visual-cover-4.jpg":
+        case "/visual-cover-1.jpg", "/visual-cover-2.jpg", "/visual-cover-3.jpg", "/visual-cover-4.jpg",
+             "/visual-cover-5.jpg", "/visual-cover-6.jpg", "/visual-cover-7.jpg", "/visual-cover-8.jpg", "/visual-coast.jpg":
             let name = String(route.dropFirst().dropLast(4))
             guard let url = Bundle(for: Self.self).url(forResource: name, withExtension: "jpg"),
                   let data = try? Data(contentsOf: url) else {

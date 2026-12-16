@@ -60,10 +60,20 @@ struct RootView: View {
     private var rail: some View {
         let expanded = span > 82
         return VStack(spacing: 12) {
-            HStack {
+            ViewThatFits(in: .horizontal) {
+                if expanded {
+                    HStack {
+                        Image(systemName: "water.waves").font(.title2.bold())
+                        Text("Nekularity").bold()
+                    }.fixedSize()
+                }
                 Image(systemName: "water.waves").font(.title2.bold())
-                if expanded { Text("Nekularity").bold().lineLimit(1).minimumScaleFactor(0.65) }
-            }.foregroundStyle(.tint).padding(.vertical, window.height < 580 ? 4 : 22).accessibilityHidden(true)
+            }
+            .foregroundStyle(.tint)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Nekularity")
+            .accessibilityIdentifier("tide.rail.brand")
+            .padding(.vertical, window.height < 580 ? 4 : 22)
             ForEach(Section.allCases, id: \.self) { item in
                 if item == .settings { Spacer(minLength: 0) }
                 Button { section = item } label: {
@@ -116,6 +126,18 @@ struct RootView: View {
         .background {
             if windowChromeClearance > 0 {
                 themes.active.pageSurface.ignoresSafeArea(edges: .top)
+            }
+        }
+        .overlay {
+            // Only paint the existing status region. The clock and app name
+            // can straddle the sidebar and artwork, even in portrait.
+            if section == .discover && !chrome.immersive {
+                GeometryReader { proxy in
+                    let top = proxy.safeAreaInsets.top
+                    Color(uiColor: .systemBackground)
+                        .frame(height: top).offset(y: -top)
+                }
+                .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .overlay(alignment: .topLeading) {

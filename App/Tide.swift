@@ -71,7 +71,7 @@ struct TideMasthead<Art: View, Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) { content() }
             .padding(.horizontal, layout.inset)
-            .padding(.bottom, layout.hasRail ? layout.masthead * 0.12 : layout.height < 500 ? 12 : 28)
+            .padding(.bottom, layout.heroBottomInset)
             .padding(.top, layout.height < 500 ? 54 : 100)
             .frame(maxWidth: .infinity, minHeight: layout.masthead, alignment: .bottomLeading)
             .foregroundStyle(.white)
@@ -80,7 +80,15 @@ struct TideMasthead<Art: View, Content: View>: View {
                     ZStack {
                         Color(red: 0.04, green: 0.22, blue: 0.28)
                         art().frame(width: proxy.size.width, height: proxy.size.height).clipped()
-                        Tide.shade
+                        if layout.hasRail {
+                            let ink = Color(red: 0.02, green: 0.115, blue: 0.17)
+                            LinearGradient(colors: [ink.opacity(0.85), .clear], startPoint: .leading,
+                                           endPoint: UnitPoint(x: 0.73, y: 0.5))
+                            LinearGradient(colors: [ink.opacity(0.5), .clear], startPoint: .bottom,
+                                           endPoint: UnitPoint(x: 0.5, y: 0.45))
+                        } else {
+                            Tide.shade
+                        }
                     }
                 }
             }

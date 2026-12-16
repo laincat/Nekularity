@@ -48,8 +48,8 @@ def seed(support, single_book=False):
                     seconds=12, duration=30, percent=40, time=timestamp - 60)]
     history[0].update(pageCount=8, unitCount=2)
     items = [comic] + [dict(source="visual_archive", id=str(i), title=title,
-                            cover=f"{origin}{(i - 1) % 4 + 1}.jpg")
-                       for i, title in enumerate(["青岚山志", "绯色远行", "夜航手记", "雪国车站", "落日航线", "山野有声", "月海潜行"], 2)]
+                            cover=f"{origin}{i}.jpg")
+                       for i, title in enumerate(["星际列车", "朱雀街", "群山以北", "雪国车站", "落日航线", "山野有声", "月海潜行"], 2)]
     if single_book:
         items = [comic]
         history[0].pop("pageCount")

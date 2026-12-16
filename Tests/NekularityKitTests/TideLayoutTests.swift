@@ -17,6 +17,18 @@ import Testing
         #expect(TideLayout(width: 375, height: 667, accessible: true).columns(rail: 0) == 1)
     }
 
+    @Test func mastheadTypographyFollowsAvailableWindow() {
+        let m5 = TideLayout(width: 1376, height: 1032)
+        #expect(abs(m5.heroTitleSize - 78.432) < 0.001)
+        #expect(abs(m5.heroBottomInset - 69.3504) < 0.001)
+        let portrait = TideLayout(width: 1032, height: 1376)
+        #expect(abs(portrait.heroTitleSize - 68.112) < 0.001)
+        #expect(portrait.heroBottomInset == portrait.masthead * 0.12)
+        #expect(TideLayout(width: 375, height: 600).heroTitleSize == 46.875)
+        #expect(TideLayout(width: 621, height: 531).heroTitleSize == 621 * 0.066)
+        #expect(TideLayout(width: 852, height: 393).heroTitleSize == 34)
+    }
+
     @Test func tabletAndSplitWindows() {
         for (width, height, home, open, closed) in [(1024, 768, 82, 4, 5), (1376, 1032, 195, 6, 7)] {
             let layout = TideLayout(width: Double(width), height: Double(height))

@@ -21,6 +21,7 @@ struct DiscoverView: View {
     @Environment(MetadataStore.self) private var metadata
     @Environment(LocalComicStore.self) private var local
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.tideLayout) private var window
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -160,20 +161,21 @@ struct DiscoverView: View {
 
     private var homeControls: some View {
         HStack(spacing: 4) {
-            // Never squeeze the word into a shortened brand. The wave alone
-            // remains visible and the full name stays available to VoiceOver.
-            ViewThatFits(in: .horizontal) {
-                Label("Nekularity", systemImage: "water.waves")
-                    .labelStyle(.titleAndIcon).font(.headline.bold()).fixedSize()
-                Label("Nekularity", systemImage: "water.waves")
-                    .labelStyle(.iconOnly).font(.headline.bold()).frame(minWidth: 32, minHeight: 44)
+            if !window.hasRail {
+                ViewThatFits(in: .horizontal) {
+                    Label("Nekularity", systemImage: "water.waves")
+                        .labelStyle(.titleAndIcon).font(.headline.bold()).fixedSize()
+                    Label("Nekularity", systemImage: "water.waves")
+                        .labelStyle(.iconOnly).font(.headline.bold()).frame(minWidth: 32, minHeight: 44)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Nekularity")
+                .accessibilityIdentifier("tide.brand")
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Nekularity")
-            .accessibilityIdentifier("tide.brand")
             Spacer(minLength: 0)
             if let block = layout.visible.first(where: { $0.kind == .template(.history) }) {
                 editHandle(block).onTapGesture { editing = true }
+                    .background(controlBackdrop, in: Circle())
             }
             homeButton("编辑", icon: "pencil", id: "discover.edit") { editing = true }
             homeButton("浏览", icon: "square.grid.2x2", id: "discover.browse") { browsing = true }
@@ -181,13 +183,22 @@ struct DiscoverView: View {
         }
         .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.white)
         .padding(.horizontal, 16).padding(.vertical, 4)
-        .background(LinearGradient(colors: [.black.opacity(0.65), .black.opacity(0.28)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+        .background {
+            if !window.hasRail {
+                LinearGradient(colors: [.black.opacity(0.65), .black.opacity(0.28)], startPoint: .top, endPoint: .bottom)
+            }
+        }
+    }
+
+    private var controlBackdrop: Color {
+        window.hasRail ? .black.opacity(reduceTransparency ? 1 : 0.55) : .clear
     }
 
     private func homeButton(_ title: String, icon: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
                 .frame(width: 44, height: 44)
+                .background(controlBackdrop, in: Circle())
                 // A plain button only hits its label's content. Include the
                 // padding so the icon and its surrounding area are actionable.
                 .contentShape(Rectangle())

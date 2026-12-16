@@ -546,11 +546,28 @@ final class NekularityUITests: XCTestCase {
         openSearchFromHomeToolbarEdge(app)
     }
 
-    private func openSearchFromHomeToolbarEdge(_ app: XCUIApplication) {
-        let brand = app.descendants(matching: .any).matching(identifier: "tide.brand").firstMatch
+    private func visibleBrand(_ app: XCUIApplication) -> XCUIElement {
+        let rail = app.buttons["tide.tab.精选"].firstMatch
+        let wide = rail.exists && rail.isHittable
+        let brand = app.descendants(matching: .any).matching(identifier: wide ? "tide.rail.brand" : "tide.brand").firstMatch
+        let duplicate = app.descendants(matching: .any).matching(identifier: wide ? "tide.brand" : "tide.rail.brand").firstMatch
         XCTAssertTrue(brand.waitForExistence(timeout: 20))
+        XCTAssertFalse(duplicate.exists, "Duplicate brand in the hero and rail")
         XCTAssertEqual(brand.label, "Nekularity")
+        XCTAssertGreaterThan(brand.frame.width, 10)
+        XCTAssertGreaterThan(brand.frame.height, 10)
         XCTAssertTrue(brand.frame.intersects(app.frame))
+        XCTAssertTrue(brand.isHittable, "Visible brand is occluded")
+        if wide {
+            XCTAssertLessThan(brand.frame.maxY, rail.frame.minY)
+            XCTAssertTrue((rail.frame.minX...rail.frame.maxX).contains(brand.frame.midX))
+        }
+        return brand
+    }
+
+    private func openSearchFromHomeToolbarEdge(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["discover.edit"].waitForExistence(timeout: 20))
+        let brand = visibleBrand(app)
         let edit = app.buttons["discover.edit"].firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 10))
         XCTAssertLessThanOrEqual(brand.frame.maxX, edit.frame.minX + 1, "the brand overlaps the home controls")
@@ -1667,6 +1684,8 @@ final class NekularityUITests: XCTestCase {
                 railButton("书架").tap()
                 XCTAssertTrue(app.staticTexts["tide.shelf.title"].waitForExistence(timeout: 15))
                 XCTAssertEqual(visibleNativeNavigation(), 0, "native navigation returned on the shelf")
+                let shelfMark = visibleBrand(app)
+                XCTAssertLessThan(shelfMark.frame.maxX, app.staticTexts["tide.shelf.title"].frame.minX)
                 railButton("精选").tap()
                 XCTAssertTrue(app.buttons["discover.edit"].waitForExistence(timeout: 15))
             } else {
@@ -1674,6 +1693,8 @@ final class NekularityUITests: XCTestCase {
                     !railButton("书架").exists && app.tabBars.buttons["精选"].exists
                 }), "compact window must use native tabs without the rail")
             }
+            let homeMark = visibleBrand(app)
+            XCTAssertLessThan(homeMark.frame.maxX, app.buttons["discover.edit"].firstMatch.frame.minX)
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = "single-navigation-\(name)"
             shot.lifetime = .keepAlways
@@ -1685,8 +1706,8 @@ final class NekularityUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["NK_TIDE_WINDOW_DIAGNOSTIC"] = "1"
         app.launch()
-        let brand = app.descendants(matching: .any).matching(identifier: "tide.brand").firstMatch
-        XCTAssertTrue(brand.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["discover.edit"].waitForExistence(timeout: 20))
+        let brand = visibleBrand(app)
         let diagnostic = app.descendants(matching: .any).matching(identifier: "tide.window.diagnostic").firstMatch
         XCTAssertTrue(diagnostic.waitForExistence(timeout: 10), "window layout diagnostic missing")
         let info = diagnostic.label
@@ -1711,6 +1732,7 @@ final class NekularityUITests: XCTestCase {
         // window bounds, not from the app's diagnostic or compensation value.
         let expectsWindowControls = ProcessInfo.processInfo.isiOSAppOnMac || !sameScreen
         func localTop(_ control: XCUIElement) -> CGFloat { control.frame.minY - appFrame.minY }
+        let trafficLights = CGRect(x: appFrame.minX + 20, y: appFrame.minY + 21, width: 42, height: 22)
         if expectsWindowControls {
             XCTAssertFalse(info.contains("clearance=0.0 "), "windowed frame received no top clearance: \(info)")
             // Traffic lights sit outside UIKit's top safe area. XCUI reports
@@ -1718,6 +1740,7 @@ final class NekularityUITests: XCTestCase {
             for control in [brand, edit, browse, search] {
                 XCTAssertGreaterThanOrEqual(localTop(control), 32, "window controls overlap \(control.identifier): localY=\(localTop(control)), frame=\(appFrame), \(info)")
                 XCTAssertTrue(control.frame.intersects(appFrame))
+                XCTAssertFalse(control.frame.intersects(trafficLights), "Window controls cover \(control.identifier)")
             }
             let homeShot = XCTAttachment(screenshot: app.screenshot())
             homeShot.name = "window-controls-home"
@@ -1727,6 +1750,12 @@ final class NekularityUITests: XCTestCase {
             let shelfTitle = app.staticTexts["tide.shelf.title"].firstMatch
             XCTAssertTrue(shelfTitle.waitForExistence(timeout: 15))
             XCTAssertGreaterThanOrEqual(localTop(shelfTitle), 32, "window controls overlap the shelf title: localY=\(localTop(shelfTitle)), frame=\(appFrame), \(info)")
+            XCTAssertFalse(shelfTitle.frame.intersects(trafficLights))
+            XCTAssertTrue(shelfTitle.isHittable)
+            if app.buttons["tide.tab.书架"].firstMatch.exists {
+                let shelfBrand = visibleBrand(app)
+                XCTAssertFalse(shelfBrand.frame.intersects(trafficLights))
+            }
             let shelfShot = XCTAttachment(screenshot: app.screenshot())
             shelfShot.name = "window-controls-shelf"
             shelfShot.lifetime = .keepAlways
@@ -1746,7 +1775,10 @@ final class NekularityUITests: XCTestCase {
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
-        for index in 1...4 {
+        let bannerURL = try XCTUnwrap(URL(string: "http://127.0.0.1:18731/visual-coast.jpg"))
+        let banner = try XCTUnwrap(UIImage(data: try Data(contentsOf: bannerURL)))
+        XCTAssertEqual(banner.size, CGSize(width: 1600, height: 900))
+        for index in 1...8 {
             let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18731/visual-cover-\(index).jpg"))
             let image = try XCTUnwrap(UIImage(data: try Data(contentsOf: url)))
             XCTAssertEqual(image.size, CGSize(width: 480, height: 680))
@@ -1830,14 +1862,35 @@ final class NekularityUITests: XCTestCase {
         if orientation != "current" { XCTAssertEqual(app.frame.width > app.frame.height, landscape) }
         let pad = app.frame.width >= 620 && app.frame.height >= 500
         XCTAssertTrue(hero.isHittable)
+        _ = visibleBrand(app)
+        let headline = app.staticTexts["tide.hero.title"].firstMatch
+        require(headline)
+        XCTAssertEqual(headline.label, "潮汐来信")
+        XCTAssertTrue(headline.isHittable)
+        let summary = app.staticTexts["tide.hero.summary"].firstMatch
         if pad {
+            require(summary)
+            XCTAssertTrue(summary.label.contains("未寄出的信"))
+            XCTAssertTrue(summary.isHittable)
+            XCTAssertLessThan(headline.frame.maxY, summary.frame.minY)
+            XCTAssertLessThan(summary.frame.maxY, hero.frame.minY)
+            if app.frame.width >= 1100 { XCTAssertGreaterThan(headline.frame.height, 55) }
             let rail = app.buttons["tide.tab.精选"]
             require(rail)
             XCTAssertGreaterThan(hero.frame.minX, rail.frame.maxX)
             XCTAssertGreaterThan(headings[0].frame.minX, rail.frame.maxX)
+        } else {
+            XCTAssertFalse(summary.exists)
         }
         capture("discover", on: "发现")
         capture(pad ? "ipad-home" : "iphone-home", on: "发现")
+        app.buttons["第 2 幅"].tap()
+        XCTAssertTrue(app.buttons["第 2 幅"].isSelected)
+        XCTAssertTrue(summary.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(headline.label, "星际列车")
+        app.buttons["第 1 幅"].tap()
+        XCTAssertEqual(headline.label, "潮汐来信")
+        if pad { require(summary) }
 
         tab(app, "我的")
         require(app.staticTexts["山海书房"])

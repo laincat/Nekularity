@@ -12,6 +12,7 @@ struct DiscoverFeaturedView<Resume: View>: View {
     @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.tideLayout) private var window
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .largeTitle) private var titleScale: CGFloat = 1
     @State private var picks: [Pick] = []
     @State private var loading = true
     @State private var failure: String?
@@ -47,7 +48,8 @@ struct DiscoverFeaturedView<Resume: View>: View {
                 TideMasthead {
                     coast
                 } content: {
-                    Text("Nekularity").font(.system(.largeTitle, design: .serif).bold()).accessibilityIdentifier("discover.start")
+                    Text(sources.isEmpty ? "连接你的内容源" : loading ? "正在加载精选" : "浏览作品")
+                        .font(.system(.largeTitle, design: .serif).bold()).accessibilityIdentifier("discover.start")
                     if sources.isEmpty {
                         Button(action: connect) { Label("连接内容源", systemImage: "plus") }
                             .accessibilityIdentifier("discover.connectSources")
@@ -81,7 +83,7 @@ struct DiscoverFeaturedView<Resume: View>: View {
                             .accessibilityIdentifier("discover.featured.retry")
                     }
                 }
-            }.padding(.horizontal, widthClass == .regular ? 32 : 20).padding(.vertical, 12)
+            }.padding(.horizontal, window.inset).padding(.vertical, 12)
         }
         .task(id: Request(sources: sources, revision: revision)) { await load() }
     }
@@ -108,10 +110,15 @@ struct DiscoverFeaturedView<Resume: View>: View {
             else { coast }
         } content: {
             Text("今日精选   \(slide + 1) / \(count)").tracking(2).font(.caption.bold())
-            Text(pick.comic.title).font(.system(.largeTitle, design: .serif).bold())
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 3).accessibilityAddTraits(.isHeader)
+            heroTitle(pick.comic.title)
             Text([pick.source.name, pick.comic.subtitle].compactMap { $0 }.joined(separator: "  ·  "))
-                .font(.subheadline).lineLimit(2)
+                .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+            if window.hasRail, let summary = pick.comic.description?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !summary.isEmpty {
+                Text(summary).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    .frame(maxWidth: 540, alignment: .leading)
+                    .accessibilityIdentifier("tide.hero.summary")
+            }
             let stacked = typeSize >= .xxLarge || window.width < 360
             let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
             layout {
@@ -146,6 +153,19 @@ struct DiscoverFeaturedView<Resume: View>: View {
             let delta = value.translation
             if abs(delta.width) > abs(delta.height) * 2 { slide = (slide + (delta.width < 0 ? 1 : count - 1)) % count }
         })
+    }
+
+    private func heroTitle(_ title: String) -> some View {
+        let size = CGFloat(window.heroTitleSize) * titleScale
+        return Text(title)
+            .font(.system(size: size, weight: .black, design: .serif))
+            .tracking(size * 0.04)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+            .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.7)
+            .fixedSize(horizontal: false, vertical: true)
+            .shadow(color: .black.opacity(0.32), radius: 7, y: 2)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("tide.hero.title")
     }
 
     private func toggle(_ pick: Pick, saved: Bool) {

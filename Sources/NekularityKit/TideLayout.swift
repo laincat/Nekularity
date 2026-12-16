@@ -50,6 +50,18 @@ public struct TideLayout: Sendable, Equatable {
         let minimum: Double = accessible ? 254 : (hasRail || contentWidth >= 460 ? 142 : 94)
         return max(1, Int((contentWidth + gap) / (minimum + gap)))
     }
+    /// Base size before Dynamic Type. Short landscape windows need room for actions.
+    public var heroTitleSize: Double {
+        if height < 500 { return 34 }
+        if !hasRail { return min(60, max(43, width * 0.125)) }
+        return min(96, width * (width >= 1100 ? 0.057 : 0.066))
+    }
+
+    public var heroBottomInset: Double {
+        if !hasRail { return height < 500 ? 12 : 28 }
+        return masthead * (width >= 1100 ? 0.14 : 0.12)
+    }
+
     public var masthead: Double {
         if height < 500 { return max(190, height * 0.66) }
         if width >= 1100 { return min(height * 0.69, 640, max(410, width * 0.36)) }
