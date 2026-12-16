@@ -114,14 +114,17 @@ struct RootView: View {
     }
 
     var body: some View {
-        // Keep the first structural slot alive without keeping the rail's
-        // controls in the accessibility or hit-testing trees when compact.
+        // Always mount the same rail view and its children. Swapping the slot's
+        // view type drops detail's UIKit bar items when a Duo expands. Hide the
+        // resident subtree semantically instead of removing its structural view.
         let showsRail = wide && !chrome.immersive
         HStack(spacing: 0) {
-            Group {
-                if showsRail { rail.frame(width: span) }
-                else { Color.clear.frame(width: 0).accessibilityHidden(true).allowsHitTesting(false) }
-            }
+            rail
+                .frame(width: showsRail ? span : 0)
+                .clipped()
+                .allowsHitTesting(showsRail)
+                .accessibilityElement(children: showsRail ? .contain : .ignore)
+                .accessibilityHidden(!showsRail)
             tabs
         }
         .padding(.top, windowChromeClearance)
