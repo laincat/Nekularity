@@ -59,6 +59,10 @@ public enum LinkDetection {
             let port = host[host.index(after: colon)...]
             let name = host[..<colon]
             guard !name.contains(":"), !port.isEmpty, validPort(port) else { return false }
+            let asciiName = name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+            let versionLike = !hasPath && port.count <= 2 && asciiName && name.first?.isLetter == true
+                && name.contains(where: \.isNumber)
+            guard !versionLike else { return false }
             host = String(name)
             hasPort = true
         }
@@ -80,8 +84,9 @@ public enum LinkDetection {
             && ((host.split(separator: ".").last?.allSatisfy(\.isLetter) ?? false)
                 || (host.split(separator: ".").last?.hasPrefix("xn--") == true
                     && (host.split(separator: ".").last?.count ?? 0) > 4))
-        let singleHost = (hasPort || hasPath) && !host.contains(".") && host.first?.isLetter == true
-            && host.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+        let asciiLabel = host.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        let singleHost = (hasPort || hasPath) && !host.contains(".") && asciiLabel
+            && host.contains(where: \.isLetter) && host.first != "-" && host.last != "-"
         guard local || ipv4 || bracketHost || domain || singleHost else { return false }
         // A bare dotted name can be a book title (Dr.STONE). It only becomes a
         // link when syntax makes it an address, never by guessing a possible host.
