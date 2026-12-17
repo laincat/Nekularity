@@ -22,6 +22,7 @@ public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
     private let partition: String
     private let core: CoreClient
     private let jars: CookieJars
+    private let generation: Int
     private var continuation: CheckedContinuation<Int, Error>?
     private var finished = false
     /// Bumped on every navigation so an older poll cannot report a newer page.
@@ -34,6 +35,7 @@ public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
         self.partition = partition
         self.core = core
         self.jars = jars
+        generation = jars.generation(partition)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         webView = WKWebView(frame: .zero, configuration: config)
@@ -185,7 +187,7 @@ public final class WebviewLoginSession: NSObject, WKNavigationDelegate {
         guard !mine.isEmpty else {
             throw CoreError("the login page set no cookies to keep")
         }
-        jars.importCookies(partition: partition, mine)
+        guard jars.importCookies(partition: partition, mine, generation: generation) else { throw CancellationError() }
         return mine.count
     }
 }

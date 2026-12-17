@@ -21,9 +21,12 @@ public final class VerificationSession: NSObject, WKNavigationDelegate {
     private var continuation: CheckedContinuation<VerificationOutcome?, Never>?
     private var finished = false
 
+    private let generation: Int
+
     public init(challenge: Challenge, cookies: CookieJars, userAgent: String?) {
         self.challenge = challenge
         self.cookies = cookies
+        generation = cookies.generation(challenge.partition)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         webView = WKWebView(frame: .zero, configuration: config)
@@ -92,7 +95,7 @@ public final class VerificationSession: NSObject, WKNavigationDelegate {
                                    requiredQueryParams: challenge.requiredQueryParams ?? [],
                                    sameHost: challenge.sameHost ?? false)
         else { return false }
-        cookies.importCookies(partition: challenge.partition, relevant)
+        guard cookies.importCookies(partition: challenge.partition, relevant, generation: generation) else { return false }
         let ua = webView.customUserAgent?.isEmpty == false ? webView.customUserAgent
             : (try? await webView.evaluateJavaScript("navigator.userAgent") as? String)
         // A rule that names parameters means the clearance is in the URL: the

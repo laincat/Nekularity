@@ -329,24 +329,36 @@ public final class SourceLibrary {
     public func remove(_ key: String) async throws {
         try await withMutation {
             let previousRecordsJSON = try await core.recordsJSON()
-            let removed = (try? await core.plugins())?.first(where: { $0.key == key })
-            try await core.remove(key: key)
+            let removed = try await core.plugins().first(where: { $0.key == key })
+            let partition = removed?.isVideo == true ? CookiePartition.video(key) : CookiePartition.comic(key)
+            do { try core.host.cookies.beginRemoval(partition) }
+            catch {
+                if let removed { availability(removed, enabled: removed.enabled) }
+                throw CoreError("旧会话未能完成清理，请重试删除来源。")
+            }
+            core.host.transport.sourceAvailability(false, partition: partition)
+            do { try await core.remove(key: key) }
+            catch {
+                try core.host.cookies.finishRemoval(partition, commit: false)
+                if let removed { availability(removed, enabled: removed.enabled) }
+                throw error
+            }
             do {
                 try await persistRecords()
             } catch {
                 if let single = Self.recordJSON(for: key, in: previousRecordsJSON) {
                     _ = try? await core.restore(recordsJSON: single)
                 }
+                try core.host.cookies.finishRemoval(partition, commit: false)
                 await refresh()
                 throw error
             }
             refreshID = UUID()
-            if let record = removed ?? sources.first(where: { $0.key == key }) {
-                availability(record, enabled: false, clear: true)
-            } else { core.host.transport.sourceAvailability(false, partition: CookiePartition.comic(key), clear: true) }
             sources.removeAll { $0.key == key }
+            let cleanup = Result { try core.host.cookies.finishRemoval(partition, commit: true) }
             try core.host.store.removeSource(key: key)
             await refresh()
+            if case .failure = cleanup { throw CoreError("来源已移除，旧会话已隔离，清理文件将在下次保存时重试。") }
         }
     }
 

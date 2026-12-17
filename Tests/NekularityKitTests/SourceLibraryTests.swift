@@ -37,6 +37,31 @@ struct SourceLibraryTests {
 
     /// Removing a source leaves the list empty rather than a record Core no longer
     /// knows: the app renders this list directly.
+    @Test func removalWithFailedCookieWriteRejectsLateBrowserAndColdSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appending(path: "cookies.json")
+        let url = try #require(URL(string: "https://fixture.invalid/"))
+        let partition = CookiePartition.comic("mini")
+        let initial = CookieJars(file: file)
+        initial.store(partition: partition, url: url, setCookieHeaders: ["sid=synthetic; Max-Age=3600; Path=/"])
+        let jars = CookieJars(file: file, writer: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
+        #expect(jars.header(partition: partition, url: url) != nil)
+        let host = CoreHost(store: try SourceStore(root: root), cookies: jars,
+                            transport: URLSessionTransport(cookies: jars, defaultUserAgent: "fixture"))
+        let core = try CoreClient(config: CoreConfig(appVersion: "1.0", locale: "zh_CN", defaultUserAgent: "fixture"), host: host)
+        let lib = SourceLibrary(core: core, cookieJars: jars)
+        _ = try await lib.install(script: script, origin: "test")
+        let token = jars.generation(partition)
+        await #expect(throws: CoreError.self) { try await lib.remove("mini") }
+        #expect(CookieJars(file: file).header(partition: partition, url: url) == nil)
+        _ = try await lib.install(script: script, origin: "test")
+        let late = try #require(HTTPCookie(properties: [.domain: "fixture.invalid", .path: "/", .name: "sid", .value: "late"]))
+        #expect(!jars.importCookies(partition: partition, [late], generation: token))
+        #expect(jars.header(partition: partition, url: url) == nil)
+    }
+
     @Test func removingASourceEmptiesTheList() async throws {
         let lib = try library(URL(filePath: NSTemporaryDirectory()).appending(path: UUID().uuidString))
         _ = try await lib.install(script: script, origin: "test")

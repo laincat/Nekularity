@@ -84,15 +84,61 @@ public final class CookieJars: @unchecked Sendable {
     private let file: URL?
     private let now: @Sendable () -> Date
     private var persistCount = 0
+    private var pendingRemoval: Set<String> = []
+    private var unsafeReceipt = false
+    private let writeCookies: @Sendable (Data, URL) throws -> Void
 
     var diskWriteCount: Int { lock.withLock { persistCount } }
 
-    public init(file: URL?, now: @escaping @Sendable () -> Date = Date.init) {
+    public convenience init(file: URL?, now: @escaping @Sendable () -> Date = Date.init) {
+        self.init(file: file, now: now, writer: { try $0.write(to: $1, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) })
+    }
+
+    init(file: URL?, now: @escaping @Sendable () -> Date = Date.init,
+         writer: @escaping @Sendable (Data, URL) throws -> Void) {
+        self.writeCookies = writer
         self.file = file
         self.now = now
         if let file, let data = try? Data(contentsOf: file),
            let saved = try? JSONDecoder().decode([String: [Stored]].self, from: data) {
             jars = saved
+        }
+        if let file {
+            let marker = file.appendingPathExtension("revoked")
+            if FileManager.default.fileExists(atPath: marker.path) {
+                do {
+                    pendingRemoval = try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: marker))
+                    for partition in pendingRemoval { jars[partition] = nil }
+                } catch { unsafeReceipt = true; jars = [:] }
+            }
+        }
+    }
+
+    func beginRemoval(_ partition: String) throws {
+        try lock.withLock {
+            guard !unsafeReceipt else { throw CocoaError(.fileReadCorruptFile) }
+            if let file {
+                var pending = pendingRemoval
+                pending.insert(partition)
+                try JSONEncoder().encode(pending).write(to: file.appendingPathExtension("revoked"), options: .atomic)
+                pendingRemoval = pending
+            }
+            generations[partition, default: 0] += 1
+            suspended.insert(partition)
+        }
+    }
+
+    func finishRemoval(_ partition: String, commit: Bool) throws {
+        try lock.withLock {
+            if commit {
+                jars[partition] = nil
+                try persistChecked()
+            } else if let file, pendingRemoval.contains(partition) {
+                var remaining = pendingRemoval
+                remaining.remove(partition)
+                try JSONEncoder().encode(remaining).write(to: file.appendingPathExtension("revoked"), options: .atomic)
+                pendingRemoval = remaining
+            }
         }
     }
 
@@ -233,8 +279,12 @@ public final class CookieJars: @unchecked Sendable {
 
     /// Copies cookies from a WebView after a challenge (cf_clearance).
     public func importCookies(partition: String, _ cookies: [HTTPCookie]) {
-        guard !cookies.isEmpty else { return }
+        _ = importCookies(partition: partition, cookies, generation: generation(partition))
+    }
+
+    func importCookies(partition: String, _ cookies: [HTTPCookie], generation: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        guard !suspended.contains(partition), generation == (generations[partition] ?? 0) else { return false }
         let before = jars[partition] ?? []
         let beforePersistent = persistentCookies(in: before)
         var jar = before
@@ -247,11 +297,10 @@ public final class CookieJars: @unchecked Sendable {
             let expired = s.expiresAt.map { $0 <= currentTime } ?? false
             upsert(s, expired: expired, into: &jar)
         }
-        guard jar != before else { return }
+        guard jar != before else { return true }
         jars[partition] = jar.isEmpty ? nil : jar
-        if persistentCookies(in: jar) != beforePersistent {
-            persist()
-        }
+        if persistentCookies(in: jar) != beforePersistent { persist() }
+        return true
     }
 
     // MARK: Internals; callers hold the lock.
@@ -296,7 +345,7 @@ public final class CookieJars: @unchecked Sendable {
     }
 
     private func matching(_ partition: String, _ url: URL, ignoreSecure: Bool = false) -> [Stored] {
-        guard let host = url.host()?.lowercased() else { return [] }
+        guard !suspended.contains(partition), let host = url.host()?.lowercased() else { return [] }
         let path = url.path().isEmpty ? "/" : url.path()
         let secure = url.scheme?.lowercased() == "https"
         let t = now()
@@ -312,12 +361,20 @@ public final class CookieJars: @unchecked Sendable {
         .sorted { $0.path.count > $1.path.count }
     }
 
-    private func persist() {
+    private func persist() { try? persistChecked() }
+
+    private func persistChecked() throws {
         guard let file else { return }
-        let persistent = jars.mapValues { $0.filter { $0.expiresAt != nil } }.filter { !$0.value.isEmpty }
-        if let data = try? JSONEncoder().encode(persistent) {
-            try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            persistCount += 1
+        guard !unsafeReceipt else { throw CocoaError(.fileReadCorruptFile) }
+        let persistent = jars.filter { !pendingRemoval.contains($0.key) || !suspended.contains($0.key) }
+            .mapValues { $0.filter { $0.expiresAt != nil } }.filter { !$0.value.isEmpty }
+        try writeCookies(JSONEncoder().encode(persistent), file)
+        persistCount += 1
+        let completed = pendingRemoval.filter { jars[$0] == nil || !suspended.contains($0) }
+        if !completed.isEmpty {
+            let remaining = pendingRemoval.subtracting(completed)
+            try JSONEncoder().encode(remaining).write(to: file.appendingPathExtension("revoked"), options: .atomic)
+            pendingRemoval = remaining
         }
     }
 
