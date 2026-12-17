@@ -214,7 +214,6 @@ public final class CookieJars: @unchecked Sendable {
         guard !cookies.isEmpty, let host = url.host()?.lowercased(), !host.isEmpty else { return }
         lock.lock(); defer { lock.unlock() }
         guard ownsFile(), !suspended.contains(partition), generation == nil || generation == (generations[partition] ?? 0) else { return }
-        if removals.prepared.contains(partition) || removals.committed.contains(partition), !clearMarkerForNewSession(partition) { return }
         let before = jars[partition] ?? []
         let beforePersistent = persistentCookies(in: before)
         var jar = before
