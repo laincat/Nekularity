@@ -157,6 +157,7 @@ public final class DownloadStore {
     /// loader; without it a failure from a previous launch is shown but cannot be
     /// retried.
     public var fallbackFetch: Fetch?
+    @ObservationIgnored public var onActivity: (@MainActor (String, Int, Int, TideDownloadStatus) -> Void)?
 
     private var queue: [(request: Request, fetch: Fetch, generation: Int)] = []
     /// Bumped whenever an attempt must stop counting: a removed chapter's write
@@ -249,7 +250,11 @@ public final class DownloadStore {
         guard !retired else { return }
         retired = true
         clearRevision += 1
-        for id in active.keys { generation[id, default: 0] += 1 }
+        for id in active.keys {
+            generation[id, default: 0] += 1
+            onActivity?(id, 0, 1, .cancelled)
+        }
+        onActivity = nil
         queue.removeAll()
         active.removeAll()
         progress.removeAll()
@@ -311,6 +316,7 @@ public final class DownloadStore {
         // still downloading has none yet, and returning early here would let its
         // write put the chapter back after the user deleted it.
         generation[id, default: 0] += 1
+        onActivity?(id, 0, 1, .cancelled)
         progress[id] = nil
         active[id] = nil
         failures[id] = nil
@@ -354,6 +360,7 @@ public final class DownloadStore {
         var pending = Set(queue.map { $0.request.id })
         pending.formUnion(active.keys)
         for id in pending {
+            onActivity?(id, 0, 1, .cancelled)
             generation[id, default: 0] += 1
             progress[id] = nil
             active[id] = nil
@@ -368,6 +375,7 @@ public final class DownloadStore {
             let (request, fetch, attempt) = queue.removeFirst()
             active["\(request.sourceKey)|\(request.comicID)|\(request.chapterID)"] = request
             running += 1
+            onActivity?(request.id, 0, request.pages.count, .running)
             Task {
                 await write(request, fetch: fetch, attempt: attempt)
                 running -= 1
@@ -405,6 +413,7 @@ public final class DownloadStore {
                 files.append("\(relative)/\(number).img")
                 saved.append(page)
                 progress[id] = Progress(done: number + 1, total: request.pages.count, failure: nil)
+                if number + 1 < request.pages.count { onActivity?(id, number + 1, request.pages.count, .running) }
             }
             if generation[id] != attempt { throw AttemptReplaced() }
             let chapter = Chapter(sourceKey: request.sourceKey, comicID: request.comicID,
@@ -413,6 +422,7 @@ public final class DownloadStore {
                                   positionUpdatedAt: request.positionUpdatedAt, revision: revision)
             guard isComplete(chapter) else { throw CocoaError(.fileReadCorruptFile) }
             try publish(chapter, replacing: chapters[id])
+            onActivity?(id, saved.count, saved.count, .complete)
             failures[id] = nil
             saveFailures()
             progress[id] = Progress(done: saved.count, total: request.pages.count, failure: nil)
@@ -420,6 +430,7 @@ public final class DownloadStore {
         } catch {
             try? FileManager.default.removeItem(at: folder)
             guard !retired, generation[id] == attempt else { return }
+            onActivity?(id, saved.count, request.pages.count, error is CancellationError ? .cancelled : .failed)
             // Keep the attempt so the screen can name it and offer a retry; a
             // failure the user cannot see is a chapter that silently never
             // arrives.

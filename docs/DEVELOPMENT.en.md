@@ -2,6 +2,12 @@
 
 English | [简体中文](DEVELOPMENT.md)
 
+## Home Screen, Lock Screen and Dynamic Island
+
+Regenerate the Xcode project. Provision `com.laincat.nekularity` and `com.laincat.nekularity.widgets` separately under the same team with access to `TIDE_GROUP` (default `group.com.laincat.nekularity`). When re-signing for sideloading, replace both bundle IDs and the group together. The extension ID must start with the app ID followed by a dot. Build with `TIDE_ENTITLEMENTS= TIDE_GROUP=` to omit group entitlements on both targets and offer a shortcut to open the app. Release packaging checks `PlugIns/TideWidgets.appex`. Unsigned packages do not establish device authorization.
+
+Add the reading, watching and shelf widgets in small, medium and large sizes. Check inline, circular and rectangular Lock Screen families. Snapshots contain only percentages, a count, a timestamp and a random token. They expire after 24 hours. The Lock Screen omits titles. Taps resolve the latest records in the active profile. Switching profiles invalidates old links. The system schedules refreshes. Verify a real multi-page download on the Lock Screen and Dynamic Island, including completion, failure, cancellation, switching profiles and cold launch. Downloads still run with Live Activities disabled. No extra background execution time is requested.
+
 ## Layout
 
 | Directory | Contents |

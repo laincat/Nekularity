@@ -47,6 +47,8 @@ public struct TideSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+public enum TideDownloadStatus: String, Codable, Sendable { case running, complete, failed, cancelled }
+
 #if os(iOS)
 import ActivityKit
 public struct TideDownloadAttributes: ActivityAttributes {
@@ -54,7 +56,7 @@ public struct TideDownloadAttributes: ActivityAttributes {
         public let done: Int
         public let total: Int
         public let status: Status
-        public enum Status: String, Codable, Sendable { case running, complete, failed, cancelled }
+        public typealias Status = TideDownloadStatus
         public init(done: Int, total: Int, status: Status) {
             self.total = max(1, total)
             self.done = min(max(0, done), self.total)

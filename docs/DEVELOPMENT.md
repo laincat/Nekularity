@@ -2,6 +2,12 @@
 
 [English](DEVELOPMENT.en.md) | 简体中文
 
+## 桌面、锁屏与灵动岛
+
+重新生成 Xcode 工程。主程序 `com.laincat.nekularity` 和扩展 `com.laincat.nekularity.widgets` 需同一团队的独立签名描述文件，均授权 `TIDE_GROUP`（默认 `group.com.laincat.nekularity`）。侧载重签时同时替换两个 Bundle ID 和共享组，保持扩展 ID 以主程序 ID 加点开头。无组授权时构建可传 `TIDE_ENTITLEMENTS= TIDE_GROUP=`，两个目标都不申请组权限，小组件提供打开 App 的入口。发布包检查 `PlugIns/TideWidgets.appex`，未签名包不能证明设备已授权。
+
+在桌面添加继续阅读、继续观看或书架进度，检查小、中、大尺寸以及锁屏行内、圆形和矩形。共享文件仅含百分比、数量、生成时间和随机标记，24 小时过期。锁屏不显示作品名。点按由当前环境查找最新记录，旧环境入口失效。系统决定刷新频率。使用真实多页下载核对锁屏实时活动与灵动岛，检查完成、失败、取消、切换环境和重启清理。系统禁用实时活动时下载照常运行，未申请额外后台执行时间。
+
 ## 目录
 
 | 目录 | 内容 |

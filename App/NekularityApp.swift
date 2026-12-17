@@ -24,6 +24,7 @@ struct NekularityApp: App {
                     }
                 case .ready(let env):
                     RootView(magpie: env.magpie)
+                        .modifier(TideWidgetHost(env: env, bridge: app.widgets, token: app.widgetToken, incoming: $app.incoming))
                         .environment(env.library)
                         .environment(env.prompts)
                         .environment(env.shelf)
@@ -45,6 +46,9 @@ struct NekularityApp: App {
                         .environment(\.novelAdapt, env.novelAdapt)
                         .sourcePrompts(env.prompts)
                 }
+            }
+            .onOpenURL { url in
+                if TideShortcut.parse(url) != nil { app.incoming = url }
             }
             .environment(app.themes)
             .preferredColorScheme(app.themes.appearance.colorScheme)
@@ -134,6 +138,9 @@ final class AppModel {
     var state: State = .starting
     private var started = false
     var switchError: String?
+    let widgets = TideWidgetBridge()
+    var widgetToken = UUID()
+    var incoming: URL?
     /// Kept so a switch can rebuild the graph; the environment hands it to the
     /// views, but the app model is what opens another one.
     @ObservationIgnored private var profileStore: ProfileStore?
@@ -145,8 +152,11 @@ final class AppModel {
         do {
             let profiles = ProfileStore(support: Self.support)
             profileStore = profiles
-            state = .ready(try await build(profiles, root: profiles.activeDirectory,
-                                           service: profiles.keychainService(for: profiles.activeID)))
+            widgets.clear()
+            let ready = try await build(profiles, root: profiles.activeDirectory,
+                                        service: profiles.keychainService(for: profiles.activeID))
+            widgetToken = widgets.attach(ready)
+            state = .ready(ready)
         } catch {
             started = false
             state = .failed(error.localizedDescription)
@@ -274,6 +284,8 @@ final class AppModel {
                 try await self.build(profiles, root: root, service: service)
             })
             env.downloads.retire()
+            widgets.clear()
+            widgetToken = widgets.attach(ready)
             state = .ready(ready)
         } catch {
             state = .ready(env)

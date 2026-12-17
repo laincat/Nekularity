@@ -217,6 +217,29 @@ struct DownloadWritePathTests {
         #expect(cold.firstPageData(of: saved) == Data("new".utf8))
     }
 
+    @Test func activityEndsOnlyAfterManifestCommitAndTracksFailureAndCancellation() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        var events: [TideDownloadStatus] = []
+        var pages: [Int] = []
+        store.onActivity = { _, done, _, status in events.append(status); pages.append(done) }
+        let job = request(["one", "two"])
+        store.manifestWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        store.download(job) { Data($0.url.utf8) }
+        try #require(await waitFor { store.running == 0 })
+        #expect(events == [.running, .running, .failed])
+        store.manifestWriter = nil
+        events.removeAll(); pages.removeAll()
+        store.retry(id)
+        try #require(await waitFor { store.running == 0 })
+        #expect(events == [.running, .running, .complete] && pages == [0, 1, 2])
+        store.download(request(["other"], chapterID: "ch2")) { _ in Data([1]) }
+        store.retire()
+        try #require(await waitFor { store.running == 0 })
+        #expect(events.last == .cancelled)
+    }
+
     @Test func pagesAreWrittenAndIndexed() async throws {
         let dir = try root()
         defer { try? FileManager.default.removeItem(at: dir) }

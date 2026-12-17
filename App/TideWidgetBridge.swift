@@ -1,0 +1,154 @@
+import ActivityKit
+import NekularityKit
+import SwiftUI
+import WidgetKit
+
+@MainActor final class TideWidgetBridge {
+    private typealias Live = Activity<TideDownloadAttributes>
+    private typealias State = TideDownloadAttributes.ContentState
+    private var sessions: [String: Live] = [:]
+    private var last: [String: State] = [:]
+    private var current: UUID?
+    private var previous: TideSnapshot?
+
+    init() {
+        for activity in Live.activities { Task { await activity.end(nil, dismissalPolicy: .immediate) } }
+    }
+
+    func attach(_ env: AppModel.Environment) -> UUID {
+        let defaults = UserDefaults.standard
+        let id = env.profiles.activeID
+        let existing = defaults.string(forKey: "tide.widget.profile") == id
+            ? defaults.string(forKey: "tide.widget.token").flatMap(UUID.init(uuidString:)) : nil
+        let token = existing ?? UUID()
+        defaults.set(id, forKey: "tide.widget.profile")
+        defaults.set(token.uuidString, forKey: "tide.widget.token")
+        current = token
+        env.downloads.onActivity = { [weak self] id, done, total, status in
+            self?.receive(id, token: token, state: State(done: done, total: total, status: status))
+        }
+        return token
+    }
+
+    func clear() {
+        current = nil
+        previous = nil
+        for session in sessions.values { Task { await session.end(nil, dismissalPolicy: .immediate) } }
+        sessions.removeAll(); last.removeAll()
+        if let file = TideSnapshot.location { try? FileManager.default.removeItem(at: file) }
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    func publish(_ value: TideSnapshot) {
+        guard current == value.token, let file = TideSnapshot.location else { return }
+        if let previous, previous.reading == value.reading, previous.watching == value.watching,
+           previous.count == value.count, previous.shelf == value.shelf,
+           value.created.timeIntervalSince(previous.created) < 3600 { return }
+        do {
+            try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtection])
+            previous = value
+        } catch { try? FileManager.default.removeItem(at: file); previous = nil }
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    private func receive(_ id: String, token: UUID, state: State) {
+        guard current == token else { return }
+        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(120))
+        if state.status != .running {
+            last[id] = nil
+            if let session = sessions.removeValue(forKey: id) {
+                Task { await session.end(content, dismissalPolicy: .immediate) }
+            }
+        } else if let session = sessions[id] {
+            guard last[id] != state else { return }
+            last[id] = state
+            Task { await session.update(content) }
+        } else if ActivityAuthorizationInfo().areActivitiesEnabled {
+            sessions[id] = try? Live.request(attributes: TideDownloadAttributes(token: token), content: content, pushType: nil)
+            last[id] = state
+        }
+    }
+}
+
+struct TideWidgetHost: ViewModifier {
+    let env: AppModel.Environment
+    let bridge: TideWidgetBridge
+    let token: UUID
+    @Binding var incoming: URL?
+    @State private var action: TideShortcut?
+    @Environment(\.scenePhase) private var phase
+    @AppStorage private var watchlist: Data
+
+    init(env: AppModel.Environment, bridge: TideWidgetBridge, token: UUID, incoming: Binding<URL?>) {
+        self.env = env; self.bridge = bridge; self.token = token; _incoming = incoming
+        _watchlist = AppStorage(wrappedValue: Data(), "videoWatchlist." + env.profiles.activeID)
+    }
+
+    private var reading: ReadingEntry? {
+        let novels = env.novelShelf.progress.map(ReadingEntry.novel)
+        let comics = env.shelf.history.filter { !$0.isVideo }.map(ReadingEntry.comic)
+        return (novels + comics).filter { $0.source(in: env.library)?.enabled == true }.max { $0.time < $1.time }
+    }
+    private var watching: ShelfHistory? { env.shelf.history.first { $0.isVideo && $0.resumeSeconds != nil } }
+
+    private func snapshot() -> TideSnapshot {
+        let videos = (try? JSONDecoder().decode([VideoRoute].self, from: watchlist)) ?? []
+        let works = TideWork.all(env.shelf, env.novelShelf, videos)
+        let fractions = works.map { work -> Double in
+            switch work {
+            case .comic(let item):
+                guard let saved = env.shelf.entry(source: item.source, id: item.id), !saved.isVideo else { return 0 }
+                return saved.workFraction
+            case .novel(let item):
+                let saved = env.novelShelf.readingProgress(source: item.source, novelID: item.novelID)
+                return ShelfProgress.fraction(index: saved?.chapterIndex ?? 0, count: item.totalChapters, within: saved?.progress ?? 0)
+            case .video(let item):
+                guard let saved = env.shelf.entry(source: item.key, id: item.id), saved.isVideo else { return 0 }
+                return saved.workFraction
+            }
+        }
+        return TideSnapshot(token: token, reading: reading?.percent, watching: watching?.videoPercent,
+                            shelf: ShelfProgress.average(fractions), count: works.count)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: env.shelf.history, initial: true) { bridge.publish(snapshot()) }
+            .onChange(of: env.shelf.folders) { bridge.publish(snapshot()) }
+            .onChange(of: env.novelShelf.progress) { bridge.publish(snapshot()) }
+            .onChange(of: env.novelShelf.items) { bridge.publish(snapshot()) }
+            .onChange(of: env.library.sources) { bridge.publish(snapshot()) }
+            .onChange(of: watchlist) { bridge.publish(snapshot()) }
+            .onChange(of: phase) { bridge.publish(snapshot()) }
+            .onChange(of: incoming, initial: true) {
+                guard let url = incoming else { return }
+                incoming = nil
+                guard let route = TideShortcut.parse(url), route.token == token else { return }
+                action = route.action
+            }
+            .sheet(item: $action) { route in
+                NavigationStack {
+                    destination(route).toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("关闭") { action = nil } }
+                    }
+                }
+            }
+    }
+
+    @ViewBuilder private func destination(_ route: TideShortcut) -> some View {
+        switch route {
+        case .downloads: DownloadsView()
+        case .shelf: ScrollView { TideCollection(profile: env.profiles.activeID).padding() }
+        case .read:
+            if let reading { ReadingDestination(entry: reading) }
+            else { SearchView() }
+        case .watch:
+            if let entry = watching {
+                if entry.serverID == nil, env.library.sources.contains(where: { $0.isVideo && $0.enabled && $0.key == entry.source }) {
+                    VideoDetailView(route: VideoRoute(key: entry.source, id: entry.id, title: entry.title), resume: entry)
+                } else { RexContinueWatching(historyEntry: entry).padding() }
+            } else { VideoView() }
+        case .home: EmptyView()
+        }
+    }
+}
