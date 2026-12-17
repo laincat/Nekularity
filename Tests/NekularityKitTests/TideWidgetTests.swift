@@ -18,6 +18,22 @@ import Testing
         }
     }
 
+    @Test func lostContainerAccessCannotBypassAnOutstandingGrant() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let marker = dir.appending(path: "marker")
+        try TideSnapshotStore.revokeForSwitch(storage: nil, marker: marker)
+        let storage = TideSnapshotStore(file: dir.appending(path: "snapshot"))
+        let value = TideSnapshot(token: UUID(), reading: 20, watching: nil, shelf: 10, count: 1)
+        try storage.publish(value, marker: marker)
+        #expect(throws: CocoaError.self) { try TideSnapshotStore.revokeForSwitch(storage: nil, marker: marker) }
+        #expect(TideSnapshot.load(at: storage.file) == value)
+        try TideSnapshotStore.revokeForSwitch(storage: nil, marker: marker, now: value.created.addingTimeInterval(86401))
+        try TideSnapshotStore.revokeForSwitch(storage: storage, marker: marker)
+        #expect(TideSnapshot.load(at: storage.file) == nil)
+        try TideSnapshotStore.revokeForSwitch(storage: nil, marker: marker)
+    }
+
     @Test func staleSnapshotCannotSurviveRevocationOrFailedWrite() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

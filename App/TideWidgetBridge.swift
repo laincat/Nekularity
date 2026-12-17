@@ -12,6 +12,7 @@ import WidgetKit
     private var previous: TideSnapshot?
     private var storage: TideSnapshotStore?
     private var suspended = false
+    private let marker = URL.applicationSupportDirectory.appending(path: "Nekularity/widget-expiry.json")
 
     init() {
         storage = TideSnapshot.location.map { TideSnapshotStore(file: $0) }
@@ -35,8 +36,9 @@ import WidgetKit
     }
 
     func revokeBeforeSwitch() throws {
-        if storage == nil, let file = TideSnapshot.location { storage = TideSnapshotStore(file: file) }
-        try storage?.revoke()
+        storage = TideSnapshot.location.map { TideSnapshotStore(file: $0) }
+        do { try TideSnapshotStore.revokeForSwitch(storage: storage, marker: marker) }
+        catch { throw CoreError("暂时无法清除旧环境的小组件进度，请恢复共享权限或待快照过期后重试。") }
         suspended = true
         WidgetCenter.shared.reloadAllTimelines()
     }
@@ -51,7 +53,7 @@ import WidgetKit
         previous = nil
         for session in sessions.values { Task { await session.end(nil, dismissalPolicy: .immediate) } }
         sessions.removeAll(); last.removeAll()
-        try? storage?.revoke()
+        try? TideSnapshotStore.revokeForSwitch(storage: storage, marker: marker)
         WidgetCenter.shared.reloadAllTimelines()
     }
 
@@ -61,7 +63,7 @@ import WidgetKit
            previous.count == value.count, previous.shelf == value.shelf,
            value.created.timeIntervalSince(previous.created) < 3600 { return }
         do {
-            try storage.publish(value)
+            try storage.publish(value, marker: marker)
             previous = value
         } catch { previous = nil }
         WidgetCenter.shared.reloadAllTimelines()

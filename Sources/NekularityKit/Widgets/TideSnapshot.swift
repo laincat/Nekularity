@@ -64,6 +64,22 @@ public struct TideSnapshotStore {
     var erase: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
     public init(file: URL) { self.file = file }
     static func grant(for file: URL) -> URL { file.appendingPathExtension("grant") }
+    /// The app keeps this marker outside the group. If group access disappears
+    /// after publishing, a switch must wait for revocation or snapshot expiry.
+    public static func revokeForSwitch(storage: Self?, marker: URL, now: Date = Date()) throws {
+        if let storage {
+            try storage.revoke()
+            try? FileManager.default.removeItem(at: marker)
+        } else if FileManager.default.fileExists(atPath: marker.path) {
+            let expiry = try JSONDecoder().decode(Date.self, from: Data(contentsOf: marker))
+            guard expiry <= now else { throw CocoaError(.fileWriteNoPermission) }
+        }
+    }
+    public func publish(_ value: TideSnapshot, marker: URL) throws {
+        try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(value.created.addingTimeInterval(86400)).write(to: marker, options: .atomic)
+        try publish(value)
+    }
     public func revoke() throws {
         try writer(Data(), Self.grant(for: file))
         try? erase(file)
