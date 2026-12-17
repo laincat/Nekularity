@@ -95,18 +95,6 @@ struct ComicDetailView: View {
         }
         .themedPage()
         .navigationTitle(route.comic.title.isEmpty ? details?.title ?? "作品详情" : route.comic.title)
-        .onChange(of: details?.chapters.map(\.id)) {
-            // Renew a downloaded chapter's catalog even when it is already complete.
-            guard let details else { return }
-            for chapter in details.chapters {
-                guard let existing = downloads.chapter(sourceKey: route.source, comicID: route.comic.id,
-                                                      chapterID: chapter.id), downloads.isComplete(existing),
-                      let index = details.chapters.firstIndex(where: { $0.id == chapter.id }),
-                      let position = DownloadStore.ChapterPosition(index: index, total: details.chapters.count) else { continue }
-                downloads.updateCatalogPosition(sourceKey: route.source, comicID: route.comic.id,
-                                               chapterID: chapter.id, position: position)
-            }
-        }
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $tagSearch) { request in
             SourceSearchSheet(source: route.source, keyword: request.keyword)
@@ -173,11 +161,23 @@ struct ComicDetailView: View {
         .accessibilityIdentifier("detail.loading")
     }
 
+    @State private var catalogTime = 0
+    @State private var catalogRequest = UUID()
+
     private func load() async {
+        let request = UUID()
+        catalogRequest = request
         error = nil
         let started = Date()
         do {
-            details = try await library.core.details(key: route.source, comicID: route.comic.id)
+            let loaded = try await library.core.details(key: route.source, comicID: route.comic.id)
+            guard request == catalogRequest, !Task.isCancelled else { return }
+            catalogTime = Int(Date().timeIntervalSince1970)
+            details = loaded
+            do {
+                try downloads.refreshCatalog(source: route.source, book: route.comic.id,
+                                             ids: loaded.chapters.map(\.id), confirmedAt: catalogTime)
+            } catch { downloadNote = "章节位置保存失败，请重试。" }
             if let details {
                 SourceProbe.log("step=detail source=\(route.source) comic=\(route.comic.id)"
                                 + " chapters=\(details.chapters.count) tags=\(details.tags.count)"
@@ -428,7 +428,7 @@ struct ComicDetailView: View {
             if downloads.isComplete(existing) {
                 if let position {
                     let changed = downloads.updateCatalogPosition(sourceKey: route.source, comicID: route.comic.id,
-                                                                 chapterID: chapter.id, position: position)
+                                                                 chapterID: chapter.id, position: position, updatedAt: catalogTime)
                     if !changed, existing.position != position { downloadNote = "已下载，章节位置未能更新" }
                     else { downloadNote = changed ? "已下载，已更新章节位置" : "已下载，无需重复下载" }
                 } else {
@@ -438,9 +438,10 @@ struct ComicDetailView: View {
             }
         }
         do {
-            let request = DownloadStore.Request(sourceKey: route.source, comicID: route.comic.id,
+            var request = DownloadStore.Request(sourceKey: route.source, comicID: route.comic.id,
                                                 comicTitle: comicInfo.title, chapterID: chapter.id,
                                                 chapterTitle: chapter.title, pages: [], position: position)
+            request.positionUpdatedAt = catalogTime
             let queued = try await downloads.enqueue(request, pages: {
                 try await library.core.chapterImages(key: route.source, comicID: route.comic.id, chapterID: chapter.id)
             }, fetch: { try await images.raw($0) })
@@ -462,7 +463,7 @@ struct ComicDetailView: View {
                                       comicTitle: details.title.isEmpty ? route.comic.title : details.title,
                                       author: details.subtitle ?? route.comic.subtitle,
                                       cover: details.cover ?? route.comic.cover,
-                                      chapters: details.chapters, index: index))
+                                      chapters: details.chapters, index: index, catalogTime: catalogTime))
     }
 
     private func chapterRow(_ chapter: ComicDetails.Chapter, current: Bool) -> some View {
@@ -525,6 +526,7 @@ struct ReaderRoute: Hashable {
     /// The archive carries its own pages and optional catalog position.
     /// `chapters` and `index` describe online navigation only.
     var archive: DownloadStore.Chapter? = nil
+    var catalogTime = Int(Date().timeIntervalSince1970)
 
     var isOffline: Bool { archive != nil }
 

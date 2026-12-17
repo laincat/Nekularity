@@ -50,7 +50,7 @@ final class ImageIntegrityStub: URLProtocol, @unchecked Sendable {
 @MainActor
 @Suite("Image integrity", .serialized)
 struct ImageIntegrityTests {
-    private func png(width: Int = 8, height: Int = 8) -> Data {
+    func png(width: Int = 8, height: Int = 8) -> Data {
         let space = CGColorSpaceCreateDeviceRGB()
         let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                 bytesPerRow: 0, space: space,
@@ -261,6 +261,26 @@ struct ImageIntegrityTests {
         downloads.retry(request.id)
         #expect(await waitForDownload(downloads, request.id, failure: false))
         #expect(downloads.bytes(for: page) == good)
+    }
+
+    @Test func catalogIsCommittedOnceAndOlderConfirmationsCannotReorderIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = DownloadStore(root: root)
+        let bytes = png()
+        for id in ["a", "b"] {
+            let job = DownloadStore.Request(sourceKey: "s", comicID: "book", comicTitle: "Title", chapterID: id, chapterTitle: id, pages: [id])
+            store.download(job) { _ in bytes }
+            try #require(await waitForDownload(store, job.id, failure: false))
+        }
+        var calls = 0
+        store.manifestWriter = { data, file in calls += 1; try data.write(to: file, options: .atomic) }
+        try store.refreshCatalog(source: "s", book: "book", ids: ["b", "a"], confirmedAt: 200)
+        try store.refreshCatalog(source: "s", book: "book", ids: ["a", "b"], confirmedAt: 100)
+        #expect(calls == 1)
+        let cold = DownloadStore(root: root)
+        #expect(cold.chapters["s|book|a"]?.position?.index == 1)
+        #expect(cold.chapters["s|book|b"]?.position?.index == 0)
     }
 
     @Test func shortListAndCorruptPNGDoNotDestroySevenReadablePages() async throws {

@@ -179,7 +179,7 @@ public final class DownloadStore {
         if !unreadableManifest {
             sweepPartials()
             let stale = failures.keys.filter { id in
-                guard let chapter = chapters[id], chapter.digests != nil else { return false }
+                guard let chapter = chapters[id] else { return false }
                 return isComplete(chapter)
             }
             if !stale.isEmpty { for id in stale { failures[id] = nil }; saveFailures() }
@@ -252,6 +252,7 @@ public final class DownloadStore {
     private var clearRevision = 0
     private var listRequests: [String: UUID] = [:]
     @ObservationIgnored private var verified: [String: Date] = [:]
+    @ObservationIgnored private var corrupt: [String: Date] = [:]
     private var unreadableManifest = false
 
     /// Permanently disconnect this profile's writers before another store can
@@ -489,13 +490,40 @@ public final class DownloadStore {
             let url = root.appending(path: file)
             guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
                   info.isRegularFile == true, (info.fileSize ?? 0) > 0 else { return false }
-            if let hashes = chapter.digests, verified[file] == nil || verified[file] != info.contentModificationDate {
-                guard hashes.indices.contains(offset), let bytes = try? Data(contentsOf: url, options: .mappedIfSafe),
-                      Data(SHA256.hash(data: bytes)) == hashes[offset] else { return false }
-                verified[file] = info.contentModificationDate
+            if let stamp = info.contentModificationDate {
+                if verified[file] == stamp { continue }
+                if corrupt[file] == stamp { return false }
             }
+            guard let bytes = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
+            let valid: Bool
+            if let hashes = chapter.digests {
+                valid = hashes.indices.contains(offset) && Data(SHA256.hash(data: bytes)) == hashes[offset]
+            } else {
+                valid = ImageLoader.isImage(bytes)
+            }
+            guard valid else { corrupt[file] = info.contentModificationDate; return false }
+            verified[file] = info.contentModificationDate
+            corrupt[file] = nil
         }
         return true
+    }
+
+    /// Apply one confirmed catalog in a single manifest transaction. Never
+    /// assign a position when duplicate chapter IDs make it ambiguous.
+    public func refreshCatalog(source: String, book: String, ids: [String], confirmedAt: Int) throws {
+        let positions = Dictionary(grouping: ids.indices, by: { ids[$0] })
+        var candidate = chapters
+        for (id, chapter) in chapters where chapter.sourceKey == source && chapter.comicID == book {
+            guard let indices = positions[chapter.chapterID], indices.count == 1,
+                  let position = ChapterPosition(index: indices[0], total: ids.count),
+                  confirmedAt >= (chapter.positionUpdatedAt ?? 0),
+                  chapter.position != position || chapter.positionUpdatedAt != confirmedAt else { continue }
+            candidate[id]?.position = position
+            candidate[id]?.positionUpdatedAt = confirmedAt
+        }
+        guard candidate != chapters else { return }
+        try writeManifest(candidate)
+        chapters = candidate
     }
 
     /// Persist a catalog position for an already downloaded chapter. The
@@ -603,16 +631,20 @@ public final class DownloadStore {
 
     @ObservationIgnored var manifestWriter: ((Data, URL) throws -> Void)?
 
-    private func publish(_ next: Chapter?, replacing old: Chapter?) throws {
+    private func writeManifest(_ candidate: [String: Chapter]) throws {
         guard !retired else { throw CancellationError() }
         guard !unreadableManifest else { throw CocoaError(.fileReadCorruptFile) }
-        guard let id = next?.id ?? old?.id else { return }
-        var candidate = chapters
-        candidate[id] = next
         let data = try JSONEncoder().encode(candidate.values.sorted { $0.id < $1.id })
         let manifest = root.appending(path: "manifest.json")
         if let manifestWriter { try manifestWriter(data, manifest) }
         else { try data.write(to: manifest, options: .atomic) }
+    }
+
+    private func publish(_ next: Chapter?, replacing old: Chapter?) throws {
+        guard let id = next?.id ?? old?.id else { return }
+        var candidate = chapters
+        candidate[id] = next
+        try writeManifest(candidate)
         if let old {
             for page in old.pages {
                 index[Self.indexKey(source: old.sourceKey, comicID: old.comicID, chapterID: old.chapterID, url: page)] = nil

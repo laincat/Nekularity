@@ -7,6 +7,10 @@ import Testing
 struct DownloadArchiveIsolationTests {
     private let page = "https://fixture.invalid/shared-page.jpg"
 
+    private func fixture(_ comic: String) -> Data {
+        ImageIntegrityTests().png(width: comic == "comic-a" ? 8 : 11)
+    }
+
     private func archive() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appending(path: "download-isolation-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -18,7 +22,7 @@ struct DownloadArchiveIsolationTests {
             let relative = "\(chapter.folder)/0.img"
             let folder = root.appending(path: chapter.folder, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(comic.utf8).write(to: root.appending(path: relative))
+            try fixture(comic).write(to: root.appending(path: relative))
             chapter.files = [relative]
             chapters.append(chapter)
         }
@@ -34,8 +38,8 @@ struct DownloadArchiveIsolationTests {
         let root = try archive()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = DownloadStore(root: root)
-        #expect(store.bytes(for: key("comic-a")) == Data("comic-a".utf8))
-        #expect(store.bytes(for: key("comic-b")) == Data("comic-b".utf8))
+        #expect(store.bytes(for: key("comic-a")) == fixture("comic-a"))
+        #expect(store.bytes(for: key("comic-b")) == fixture("comic-b"))
         #expect(store.bytes(for: key("missing")) == nil)
         #expect(store.bytes(for: key("comic-a", source: "another-source")) == nil)
         #expect(store.bytes(for: key("comic-a", chapter: "another-chapter")) == nil)
@@ -49,13 +53,13 @@ struct DownloadArchiveIsolationTests {
         let store = DownloadStore(root: root)
         store.remove(sourceKey: "probe", comicID: "comic-a", chapterID: "chapter-1")
         #expect(store.bytes(for: key("comic-a")) == nil)
-        #expect(store.bytes(for: key("comic-b")) == Data("comic-b".utf8))
+        #expect(store.bytes(for: key("comic-b")) == fixture("comic-b"))
         #expect(!store.isDownloaded(sourceKey: "probe", comicID: "comic-a", chapterID: "chapter-1"))
         #expect(store.isDownloaded(sourceKey: "probe", comicID: "comic-b", chapterID: "chapter-1"))
 
         let reopened = DownloadStore(root: root)
         #expect(reopened.bytes(for: key("comic-a")) == nil)
-        #expect(reopened.bytes(for: key("comic-b")) == Data("comic-b".utf8))
+        #expect(reopened.bytes(for: key("comic-b")) == fixture("comic-b"))
         #expect(reopened.chapters.count == 1)
     }
 }

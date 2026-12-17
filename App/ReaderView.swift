@@ -333,7 +333,7 @@ struct ReaderView: View {
                     chapter: route.title, chapterID: route.chapterID, chapterIndex: route.index,
                     page: page, percent: Int((100 * Double(page) / Double(pages.count)).rounded()),
                     unitCount: max(1, route.chapters.count), pageCount: pages.count,
-                    catalogUpdatedAt: Int(Date().timeIntervalSince1970)))
+                    catalogUpdatedAt: route.catalogTime))
             }
         } catch {
             if !Task.isCancelled, route == requested, (error as? CoreError)?.isCancelled != true {
