@@ -14,7 +14,7 @@ set -eu
 cd "$(dirname "$0")/.."
 seed=${1:-}
 fixture=${2:-UITests/Fixtures/callback_probe.js}
-key=callback_probe
+key=${3:-callback_probe}
 
 if [ -z "$seed" ] || [ ! -f "$seed" ]; then
 	printf 'check-seed: pass the seed json (built by nekophage cmd/seedgen)\n' >&2

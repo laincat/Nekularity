@@ -106,7 +106,7 @@ struct Pill: ButtonStyle {
 
 extension Theme {
     var onAccent: Color { accentTextIsDark ? .black : .white }
-    var pageSurface: Color { background.flatMap { Color(hex: $0) } ?? Color(.systemGroupedBackground) }
+    var pageSurface: Color { background.flatMap { Color(hex: $0) } ?? Tide.paper }
     var cardSurface: Color { surface.flatMap { Color(hex: $0) } ?? Color(.secondarySystemGroupedBackground) }
 }
 

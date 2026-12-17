@@ -98,9 +98,7 @@ final class ZZLiveSourceTests: XCTestCase {
     }
 
     private func tab(_ name: String) {
-        let inBar = app.tabBars.buttons[name].firstMatch
-        let button = inBar.exists ? inBar
-            : app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
+        let button = sectionControl(app, name)
         XCTAssertTrue(button.waitForExistence(timeout: 30), "no \(name) section")
         button.tap()
     }
@@ -321,19 +319,16 @@ final class ZZLiveSourceTests: XCTestCase {
     /// and the other two sources still report instead of the run ending at the
     /// first site that is blocked.
     func testGeinouNudeReadsThroughTheApp() throws {
-        try requireBehavior(.reader)
         try requireLive()
         read(sources[0])
     }
 
     func testGraviaReadsThroughTheApp() throws {
-        try requireBehavior(.reader)
         try requireLive()
         read(sources[1])
     }
 
     func testIdolAreaReadsThroughTheApp() throws {
-        try requireBehavior(.reader)
         try requireLive()
         read(sources[2])
     }

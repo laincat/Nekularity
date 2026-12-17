@@ -74,9 +74,7 @@ final class ZZVideoSourceTests: XCTestCase {
     }
 
     private func tab(_ name: String) {
-        let inBar = app.tabBars.buttons[name].firstMatch
-        let button = inBar.exists ? inBar
-            : app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
+        let button = sectionControl(app, name)
         XCTAssertTrue(button.waitForExistence(timeout: 30), "no \(name) section")
         button.tap()
     }
@@ -185,7 +183,6 @@ final class ZZVideoSourceTests: XCTestCase {
     // MARK: - The case
 
     func testInstallsAVideoSourceAndPlaysAnEpisode() throws {
-        try requireBehavior(.player)
         let env = ProcessInfo.processInfo.environment
         guard env["NK_VIDEO_LIVE"] == "1" || env["TEST_RUNNER_NK_VIDEO_LIVE"] == "1" else {
             throw XCTSkip("Runtime prerequisite [live video]: run the ios-video-playback job, or pass NK_VIDEO_LIVE=1")
@@ -218,7 +215,7 @@ final class ZZVideoSourceTests: XCTestCase {
         app.launch()
 
         install(server)
-        search()
+        try search()
         checkLines()
         playSecondEpisode()
     }
@@ -308,16 +305,15 @@ final class ZZVideoSourceTests: XCTestCase {
         capture("video-install")
     }
 
-    private func search() {
+    private func search() throws {
         // Reach the video screen from 资源库, the way a person does.
         tab("资源库")
-        let video = element("library.video")
-        guard video.waitForExistence(timeout: 20) else {
+        do {
+            try libraryAction(app, "library.video").tap()
+        } catch {
             capture("video-search")
-            XCTFail("资源库 has no video entry")
-            return
+            throw error
         }
-        video.tap()
 
         // The video tab opens on 本机; the provider search, and with it the source
         // picker, is the other segment.

@@ -16,17 +16,56 @@ public actor ImageLoader {
         public var chapterID: String?
         /// Covers use onThumbnailLoad, pages onImageLoad.
         public var isThumbnail: Bool
-        private var isVideoPoster = false
+        private enum Artwork: String, Sendable { case comic, novel, video, server }
+        private var artwork: Artwork = .comic
+        var cachePartition: String { artwork.rawValue + ":" + partition }
+        public var serverID: String? { artwork == .server ? source : nil }
+
+        public init(novelSource source: String, url: String) {
+            self.init(source: source, url: url, isThumbnail: true)
+            artwork = .novel
+        }
+
+        public init(serverID: String, url: String) {
+            self.init(source: serverID, url: url, isThumbnail: true)
+            artwork = .server
+        }
+
+        public func permitsNetwork(in sources: [PluginRecord]) -> Bool {
+            sources.contains { record in
+                guard record.enabled, record.key == source else { return false }
+                switch artwork {
+                case .comic: return record.isComic
+                case .novel: return record.isNovel
+                case .video: return record.isVideo
+                case .server: return false
+                }
+            }
+        }
 
         public init(videoPosterSource source: String, url: String) {
             self.init(source: source, url: url, isThumbnail: true)
-            isVideoPoster = true
+            artwork = .video
         }
 
-        var partition: String { isVideoPoster ? CookiePartition.video(source) : CookiePartition.comic(source) }
+        var partition: String {
+            switch artwork {
+            case .comic: CookiePartition.comic(source)
+            case .novel: CookiePartition.novel(source)
+            case .video: CookiePartition.video(source)
+            case .server: "server:" + source
+            }
+        }
 
         func request(core: CoreClient) async throws -> ImageRequest {
-            if isVideoPoster { return ImageRequest(url: url) }
+            if isThumbnail {
+                let address = url.hasPrefix("//") ? "https:" + url : url
+                guard let parsed = URL(string: address), let scheme = parsed.scheme?.lowercased(),
+                      ["http", "https"].contains(scheme), parsed.host?.isEmpty == false else {
+                    throw CoreError("封面地址必须使用 HTTP 或 HTTPS")
+                }
+            }
+            if artwork != .comic { return ImageRequest(url: url) }
             if isThumbnail { return try await core.thumbnailRequest(key: source, url: url) }
             return try await core.imageRequest(key: source, url: url, comicID: comicID ?? "", chapterID: chapterID)
         }
@@ -62,6 +101,7 @@ public actor ImageLoader {
         var key: Key
         var limit: Limit
         var allowNetwork: Bool
+        var generation: Int = 0
     }
 
     /// One download shared by every caller that asked for the same image.
@@ -128,13 +168,17 @@ public actor ImageLoader {
     }
 
     private func image(_ key: Key, limit: Limit, allowNetwork: Bool = true) async throws -> CGImageBox {
-        let ck = CacheKey(key: key, limit: limit, allowNetwork: allowNetwork)
-        let name = "\(key.partition)|\(key.isThumbnail)|\(key.comicID ?? "")|\(key.chapterID ?? "")|\(key.url)|\(limit)" as NSString
+        let jars = core.host.cookies
+        let generation = jars.generation(key.partition)
+        let ck = CacheKey(key: key, limit: limit, allowNetwork: allowNetwork, generation: generation)
+        let name = "\(generation)|\(key.cachePartition)|\(key.isThumbnail)|\(key.comicID ?? "")|\(key.chapterID ?? "")|\(key.url)|\(limit)" as NSString
         if let hit = cache.object(forKey: name) { return hit }
         if let running = inFlight[ck] {
             running.waiters += 1
             return try await withTaskCancellationHandler {
-                try await running.task.value
+                let box = try await running.task.value
+                guard jars.generation(key.partition) == generation else { throw CancellationError() }
+                return box
             } onCancel: {
                 Task { await self.giveUp(ck) }
             }
@@ -149,7 +193,11 @@ public actor ImageLoader {
         let task = Task<CGImageBox, Error> {
             let saved = await offline?(key)
             guard allowNetwork || saved != nil else { throw CoreError("image is not available offline") }
-            var req = try await key.request(core: core)
+            guard jars.generation(key.partition) == generation else { throw CancellationError() }
+            if saved == nil && !jars.accepts(key.partition, generation: generation) { throw CancellationError() }
+            var req: ImageRequest
+            if saved != nil && !jars.accepts(key.partition, generation: generation) { req = ImageRequest(url: key.url) }
+            else { req = try await key.request(core: core) }
             let partition = key.partition
             let base = core.host.transport.scheme(partition: partition)
             // A source may name several mirrors and a body transform, and both
@@ -166,7 +214,7 @@ public actor ImageLoader {
                         // would decrypt/rewrite a readable PNG a second time.
                         body = saved
                     } else {
-                        body = try await Self.fetch(req, id: id, partition: partition, base: base, core: core)
+                        body = try await Self.fetch(req, id: id, partition: partition, base: base, core: core, generation: generation)
                         if req.has("onLoadFailed"), Self.looksLikeHTML(body) {
                             throw CoreError("image response is an HTML page")
                         }
@@ -190,7 +238,7 @@ public actor ImageLoader {
                     return CGImageBox(image)
                 } catch {
                     lastError = error
-                    guard allowNetwork, req.has("onLoadFailed"),
+                    guard jars.accepts(partition, generation: generation), allowNetwork, req.has("onLoadFailed"),
                           let next = try? await core.imageFallback(key: key.source, handle: req.handle) else { throw error }
                     req = next
                 }
@@ -203,6 +251,7 @@ public actor ImageLoader {
         return try await withTaskCancellationHandler {
             do {
                 let box = try await task.value
+                guard jars.generation(key.partition) == generation else { throw CancellationError() }
                 cache.setObject(box, forKey: name, cost: box.image.bytesPerRow * box.image.height)
                 clear(ck, shared)
                 return box
@@ -234,13 +283,15 @@ public actor ImageLoader {
     /// callback again. A mirror that fails, or a body that cannot decode, is
     /// still followed to the next one.
     public func raw(_ key: Key) async throws -> Data {
+        let generation = core.host.cookies.generation(key.partition)
+        guard core.host.cookies.accepts(key.partition, generation: generation) else { throw CancellationError() }
         var req = try await key.request(core: core)
         let partition = key.partition
         let base = core.host.transport.scheme(partition: partition)
         var lastError: Error = CoreError("not an image")
         for _ in 0..<4 {
             do {
-                var body = try await Self.fetch(req, id: 0, partition: partition, base: base, core: core)
+                var body = try await Self.fetch(req, id: 0, partition: partition, base: base, core: core, generation: generation)
                 if req.has("onLoadFailed"), Self.looksLikeHTML(body) {
                     throw CoreError("image response is an HTML page")
                 }
@@ -252,6 +303,7 @@ public actor ImageLoader {
                 // the reader cannot open. Validate with a tiny thumbnail, not a
                 // full-resolution bitmap; the bytes themselves stay untouched.
                 guard Self.isImage(body) else { throw CoreError("not an image") }
+                guard core.host.cookies.accepts(partition, generation: generation) else { throw CancellationError() }
                 return body
             } catch {
                 lastError = error
@@ -264,7 +316,7 @@ public actor ImageLoader {
     }
 
     /// One hop: the request as the source described it.
-    private static func fetch(_ req: ImageRequest, id: Int64, partition: String, base: String, core: CoreClient) async throws -> Data {
+    private static func fetch(_ req: ImageRequest, id: Int64, partition: String, base: String, core: CoreClient, generation: Int) async throws -> Data {
         // A source may hand back an image address without its scheme, such as
         // "//images.example.com/1.jpg". RFC 3986 says such an address inherits
         // the scheme of the page, so the scheme this source last used is the one
@@ -284,7 +336,7 @@ public actor ImageLoader {
         }
         let resp = try await core.host.transport.send(.init(
             id: id, method: req.method, url: url, headers: headers, body: req.body.map { Data($0.utf8) },
-            useCookies: true, partition: partition))
+            useCookies: true, partition: partition, generation: generation))
         guard (200..<300).contains(resp.status) else { throw CoreError("image HTTP \(resp.status)") }
         return resp.body
     }
@@ -292,7 +344,7 @@ public actor ImageLoader {
     /// Whether the body can produce a picture. A thumbnail decode is enough to
     /// reject HTML, empty bodies and corrupt bytes without allocating the full
     /// page; valid bytes are returned unchanged by `raw`.
-    static func isImage(_ data: Data) -> Bool {
+    nonisolated static func isImage(_ data: Data) -> Bool {
         decode(data, limit: .longerSide(64)) != nil
     }
 
@@ -349,7 +401,7 @@ public actor ImageLoader {
     }
 
     /// Decodes and downsamples without decoding the full-size bitmap first.
-    static func decode(_ data: Data, limit: Limit) -> CGImage? {
+    nonisolated static func decode(_ data: Data, limit: Limit) -> CGImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let maxPixel: Int
         switch limit {

@@ -60,6 +60,46 @@ private final class StubAdaptClient: NovelAdaptClient, @unchecked Sendable {
 @MainActor
 @Suite("Novel adapt store & coordinator")
 struct NovelAdaptStoreAndCoordinatorTests {
+    private actor HeldAdapt: NovelAdaptClient {
+        let gate = AsyncStream<Void>.makeStream()
+        var waiting = false
+        func isWaiting() -> Bool { waiting }
+        func enter() async -> AdaptChapterResponse {
+            waiting = true
+            for await _ in gate.stream { break }
+            return AdaptChapterResponse(completed: false, project: AdaptProject(id: "project", title: "Late", styleRef: nil))
+        }
+        func adaptChapter(_ request: AdaptChapterRequest) async throws -> AdaptChapterResponse { await enter() }
+        func renderPanel(_ request: RenderPanelRequest) async throws -> RenderPanelResponse { throw CancellationError() }
+        func renderStoryboard(_ request: RenderStoryboardRequest) async throws -> RenderStoryboardResponse { throw CancellationError() }
+    }
+
+    @Test func retiredWorkbenchCannotRecreateWorkspaceOrSaveLateResults() async {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = NovelAdaptStore(directory: dir)
+        let client = HeldAdapt()
+        let coordinator = NovelAdaptCoordinator(projectID: "project", client: client, store: store)
+        coordinator.ensureProject(title: "Title", novelSourceKey: "source", novelID: "1")
+        let chapter = NovelChapter(id: "one", title: "One")
+        let config = AdaptTextConfig(protocol: .chat, baseURL: "https://fixture.invalid/v1", apiKey: "synthetic", model: "fixture")
+        let task = Task { try? await coordinator.adaptChapter(chapter, content: NovelChapterContent(html: "<p>Synthetic</p>"), textConfig: config) }
+        for _ in 0..<200 { if await client.isWaiting() { break }; try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(await client.isWaiting())
+        store.retire()
+        await client.gate.continuation.finish()
+        _ = await task.value
+        let baseline = NovelAdaptStore(directory: dir)
+        #expect(baseline.workspace(id: "project")?.project.title == "Title")
+        store.upsertProject(AdaptProject(id: "project", title: "Old", styleRef: nil))
+        store.saveCheckpoint(AdaptCheckpoint(chapterID: "one", totalChunks: 1, completedChunks: 0), projectID: "project")
+        store.removeWorkspace(id: "project")
+        store.flush()
+        let cold = NovelAdaptStore(directory: dir)
+        #expect(cold.workspaces == baseline.workspaces)
+        #expect(cold.lastError == nil)
+    }
+
     private nonisolated static let pngBytesA = Data([
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
         0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,

@@ -31,10 +31,10 @@ struct RexContinueWatching: View {
                 Text("没有看到一半的视频").font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("rex.continueWatching.empty")
             }
-            ResumePages(entries: entries, id: \.key, paged: featured) { entry in
+            ResumePages(entries: entries, id: \.key, paged: featured && historyEntry == nil) { entry in
                 row(entry)
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier(historyEntry == nil ? "rex.continueWatching.row.\(entry.key)" : "history.video.\(entry.key)")
+                    .accessibilityIdentifier(historyEntry == nil || featured ? "rex.continueWatching.row.\(entry.key)" : "history.video.\(entry.key)")
             }
         }
         .sheet(item: $playing) { item in
@@ -86,9 +86,11 @@ struct RexContinueWatching: View {
         return ResumeCard(style: featured ? .video : .compact, title: entry.title, sourceName: provider?.name ?? entry.source,
                           comicSource: nil, cover: entry.cover, symbol: "film",
                           position: [entry.chapter, clock].compactMap { $0 }.joined(separator: " · "),
-                          percent: entry.videoPercent, action: unavailable ? "来源不可用" : "继续播放",
+                          percent: entry.videoPercent, badge: entry.seconds == nil ? nil : clock,
+                          action: unavailable ? "来源不可用" : "继续播放",
                           actionSymbol: unavailable ? "exclamationmark.circle" : "play.fill", localFile: file,
-                          videoSource: entry.serverID == nil && !isLocal ? provider?.key : nil)
+                          videoSource: entry.serverID == nil && !isLocal ? provider?.key : nil,
+                          mediaServerID: entry.serverID)
     }
 
     private func openLocal(_ entry: ShelfHistory) {

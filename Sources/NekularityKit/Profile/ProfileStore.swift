@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -13,6 +14,7 @@ public struct Profile: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var name: String
     public var created: Date
+    var legacyCredentialBinding: UUID?
 
     public init(id: String = UUID().uuidString, name: String, created: Date = Date()) {
         self.id = id
@@ -26,6 +28,33 @@ public struct Profile: Codable, Sendable, Hashable, Identifiable {
 /// Everything an environment owns lives under `Profiles/<id>`: `sources.json`,
 /// `cookies.json`, `shelf.json`, `searches.json`, `Magpie/`, `Downloads/`,
 /// `Media/`. Themes are app-wide on purpose — a look is not an account.
+struct ProfileCredentialMigration: Codable {
+    let identity: UUID
+    let previousLedger: Data?
+    let previousOwnership: Data?
+    let nextLedger: Data
+    let nextOwnership: Data
+    let digest: Data
+
+    static func make(identity: UUID = UUID(), previousLedger: Data?, previousOwnership: Data?, nextLedger: Data, nextOwnership: Data) -> Self {
+        var content = Data()
+        for part in [previousLedger ?? Data(), previousOwnership ?? Data(), nextLedger, nextOwnership] + [
+            Data(identity.uuidString.utf8), Data((previousLedger == nil ? "0" : "1").utf8), Data((previousOwnership == nil ? "0" : "1").utf8)
+        ] {
+            var length = UInt64(part.count).bigEndian
+            withUnsafeBytes(of: &length) { content.append(contentsOf: $0) }
+            content.append(part)
+        }
+        return Self(identity: identity, previousLedger: previousLedger, previousOwnership: previousOwnership,
+                    nextLedger: nextLedger, nextOwnership: nextOwnership, digest: Data(SHA256.hash(data: content)))
+    }
+
+    func isValid() -> Bool {
+        Self.make(identity: identity, previousLedger: previousLedger, previousOwnership: previousOwnership,
+                  nextLedger: nextLedger, nextOwnership: nextOwnership).digest == digest
+    }
+}
+
 @MainActor
 @Observable
 public final class ProfileStore {
@@ -35,6 +64,55 @@ public final class ProfileStore {
     private let support: URL
     private let defaults: UserDefaults
     private let manifest: URL
+    private var ownershipURL: URL { support.appending(path: "credential-ownership.json") }
+    private struct Ownership: Codable {
+        var signInNotice: Bool?
+        var owner: String?
+        var binding: UUID?
+        var replacements: [String: UUID] = [:]
+        var revoked: Set<String>?
+    }
+    private struct Deletion: Codable {
+        let id: String
+        let stage: UUID
+        let previous: Ownership
+        let originalManifest: Data?
+        let candidateManifest: Data?
+    }
+    private var journal: URL { support.appending(path: "profile-deletion.json") }
+    private func isolated(_ id: String) -> String {
+        let digest = SHA256.hash(data: Data((support.path + "\0" + id).utf8))
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+    private var invalidList = false
+    private var unresolvedDeletion: String?
+    public private(set) var recoveryRequired = false
+    public private(set) var listProtected = false
+    @ObservationIgnored var beforeDeletionStep: ((String) throws -> Void)?
+    private var ownership = Ownership()
+    private struct Ledger: Codable {
+        var confirmed: Set<String> = []
+        var currentScopes: [String: UUID]?
+        var committedDeletion: UUID?
+        var pendingDigest: Data?
+        var committedDigest: Data?
+        var revoked: Set<String> = []
+    }
+    private var ledger = Ledger()
+    private var ledgerURL: URL { support.appending(path: "credential-revocations.json") }
+    private func saveLedger(_ value: Ledger) throws {
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try JSONEncoder().encode(value).write(to: ledgerURL, options: .atomic)
+        ledger = value
+    }
+    private func confirmNewID(_ id: String) throws {
+        guard ownershipReadable else { return }
+        var next = ledger
+        next.confirmed.insert(id)
+        try saveLedger(next)
+    }
+    private var ownershipReadable = true
+    public private(set) var mayNeedSignIn = false
 
     /// Files that used to live directly under the support directory, before
     /// there were environments. They belong to the first one.
@@ -48,18 +126,119 @@ public final class ProfileStore {
         self.support = support
         self.defaults = defaults
         manifest = support.appending(path: "profiles.json")
+        do { try recoverCredentialMigration() } catch { invalidList = true; ownershipReadable = false }
+        if FileManager.default.fileExists(atPath: ledgerURL.path) {
+            do { ledger = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: ledgerURL)) }
+            catch { ownershipReadable = false }
+        }
+        do { try recoverDeletion() } catch {
+            listProtected = true
+            if let data = try? Data(contentsOf: journal) {
+                struct Target: Decodable { let id: String }
+                unresolvedDeletion = (try? JSONDecoder().decode(Target.self, from: data))?.id
+            }
+            if ledger.confirmed.isEmpty && ledger.currentScopes == nil { ownershipReadable = false }
+        }
+        let knownInstallation = FileManager.default.fileExists(atPath: ownershipURL.path)
+        if knownInstallation {
+            do { ownership = try JSONDecoder().decode(Ownership.self, from: Data(contentsOf: ownershipURL)) }
+            catch { ownershipReadable = false }
+        }
+        let existingManifest = FileManager.default.fileExists(atPath: manifest.path)
+        let existingProfiles = FileManager.default.fileExists(atPath: support.appending(path: "Profiles").path)
         load()
-        migrateLegacyIfNeeded()
+        let stagedDirectories = ((try? FileManager.default.contentsOfDirectory(at: support, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+            .contains { $0.lastPathComponent.hasPrefix("retired-") && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        if stagedDirectories { listProtected = true }
+        if !listProtected && !invalidList { migrateLegacyIfNeeded() }
+        let counts = Dictionary(grouping: profiles, by: { $0.id.lowercased() }).mapValues { $0.count }
+        let safe = profiles.filter { item in
+            guard Self.validID(item.id), counts[item.id.lowercased()] == 1, !ledger.revoked.contains(item.id),
+                  stagedDirectories || item.id.lowercased() != unresolvedDeletion?.lowercased() else { return false }
+            // An unreadable journal cannot identify the staged environment.
+            // Open only intact directories so startup cannot recreate it.
+            return !stagedDirectories || ((try? directory(for: item.id).resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true)
+        }
+        if knownInstallation && !mappingIsValid { ownershipReadable = false }
+        if invalidList || safe.count != profiles.count || listProtected {
+            listProtected = true
+            mayNeedSignIn = true
+            recoveryRequired = safe.isEmpty
+            profiles = safe.isEmpty ? [Profile(id: "recovery", name: "环境清单需要恢复")] : safe
+            if !profiles.contains(where: { $0.id == activeID }) { activeID = profiles[0].id }
+            if !knownInstallation { ownershipReadable = false }
+            if !recoveryRequired { refreshWatchlist() }
+            return
+        }
+        if knownInstallation && ownershipReadable && ledger.currentScopes == nil
+            && ownership.replacements.values.isEmpty == false {
+            do { try migrateLegacyReplacements() }
+            catch { ownershipReadable = false }
+        }
+        if !knownInstallation && ownershipReadable {
+            mayNeedSignIn = existingManifest || existingProfiles || !profiles.isEmpty
+            ownership.signInNotice = mayNeedSignIn
+            // Missing receipts cannot distinguish a pre-upgrade list from a
+            // restored list containing a deleted account. Allocate fresh scopes.
+            // Scopes are allocated below and bound to a ledger generation.
+            do { try persist(ownership) } catch { ownershipReadable = false }
+        }
+        if ownershipReadable {
+            var next = ownership
+            var evidence = ledger
+            var scopes = ledger.currentScopes ?? [:]
+            for item in profiles {
+                let id = item.id
+                if let scope = next.replacements[id], scopes[id] == scope,
+                   !evidence.revoked.contains(scope.uuidString) { continue }
+                if scopes[id] == nil, next.replacements[id] == nil, !ledger.revoked.contains(id),
+                   ledger.confirmed.contains(id) || ownsLegacy(item) { continue }
+                if next.owner == id { next.owner = nil; next.binding = nil }
+                if let prior = scopes[id] { evidence.revoked.insert(prior.uuidString) }
+                let fresh = UUID()
+                scopes[id] = fresh
+                evidence.confirmed.remove(id)
+                next.replacements[id] = fresh
+            }
+            if next.replacements != ownership.replacements {
+                evidence.currentScopes = scopes
+                do {
+                    try saveLedger(evidence)
+                    try persist(next)
+                } catch { ownershipReadable = false }
+            }
+        }
+        if profiles.contains(where: { ownership.replacements[$0.id] != nil || ownership.revoked?.contains($0.id) == true }) { mayNeedSignIn = true }
+        if ownership.signInNotice == true || !ownershipReadable || (ownership.owner != nil && !profiles.contains(where: { ownsLegacy($0) })) {
+            mayNeedSignIn = true
+        }
         if profiles.isEmpty {
             let first = Profile(name: "默认环境")
             profiles = [first]
             activeID = first.id
+            do { try confirmNewID(first.id) } catch { ownershipReadable = false; mayNeedSignIn = true }
             save()
         }
         if !profiles.contains(where: { $0.id == activeID }) {
             activeID = profiles[0].id
             save()
         }
+        refreshWatchlist()
+    }
+
+    @ObservationIgnored var watchlistWriter: ((Data, URL) throws -> Void)?
+    private func refreshWatchlist() {
+        let file = activeDirectory.appending(path: "video-watchlist.json")
+        if let data = try? Data(contentsOf: file) { defaults.set(data, forKey: "videoWatchlist." + activeID) }
+    }
+
+    public func commitWatchlist(_ data: Data, profile: String) throws {
+        guard !switching, profile == activeID, !invalidList else { throw CoreError("环境已切换，待看列表未更改。") }
+        let file = activeDirectory.appending(path: "video-watchlist.json")
+        try FileManager.default.createDirectory(at: activeDirectory, withIntermediateDirectories: true)
+        if let watchlistWriter { try watchlistWriter(data, file) }
+        else { try data.write(to: file, options: .atomic) }
+        defaults.set(data, forKey: "videoWatchlist." + profile)
     }
 
     public var active: Profile {
@@ -75,25 +254,205 @@ public final class ProfileStore {
 
     /// The Keychain service for an environment's AI sign-ins.
     ///
-    /// The first environment keeps the original service name so an existing
-    /// sign-in survives this change; the others get their own, because a token
-    /// that two environments shared would sign one account into the other.
+    /// A legacy service requires matching migration receipts in both files.
     public func keychainService(for id: String) -> String {
-        let base = "com.laincat.nekularity.magpie"
-        return id == profiles.first?.id ? base : base + "." + id
+        credentialNamespace(for: id, base: "com.laincat.nekularity.magpie")
+    }
+
+    private var mappingIsValid: Bool { mappingIsValid(for: profiles, ownership: ownership, ledger: ledger) }
+
+    private func mappingIsValid(for list: [Profile], ownership ownershipValue: Ownership, ledger ledgerValue: Ledger) -> Bool {
+        if ownershipValue.owner.map({ !ledgerValue.confirmed.contains($0) || ledgerValue.revoked.contains($0) }) == true { return false }
+        let replacements = ownershipValue.replacements.values.map { $0.uuidString.lowercased() }
+        let reserved = Set((list.map(\.id) + Array(ownershipValue.replacements.keys) + Array(ownershipValue.revoked ?? [])).map { $0.lowercased() })
+        return Set(replacements).count == replacements.count && reserved.isDisjoint(with: replacements)
+            && (ownershipValue.owner == nil) == (ownershipValue.binding == nil)
+            && ownershipValue.owner.map({ ownershipValue.replacements[$0] != nil }) != true
+    }
+
+    private func ownsLegacy(_ profile: Profile) -> Bool {
+        ownershipReadable && ownership.owner == profile.id && ledger.confirmed.contains(profile.id)
+            && !ledger.revoked.contains(profile.id) && ownership.owner == profile.id && ownership.binding != nil
+            && ownership.binding == profile.legacyCredentialBinding
+    }
+
+    func credentialNamespace(for id: String, base: String) -> String {
+        guard ownershipReadable, Self.validID(id), profiles.contains(where: { $0.id == id }) else {
+            return base + ".isolated.untagged." + isolated(id)
+        }
+        if let replacement = ledger.currentScopes?[id] {
+            guard ownership.replacements[id] == replacement, !ledger.revoked.contains(replacement.uuidString) else {
+                return base + ".isolated.untagged." + isolated(id)
+            }
+            return base + ".isolated." + replacement.uuidString
+        }
+        if profiles.contains(where: { $0.id == id && ownsLegacy($0) }) { return base }
+        guard ledger.confirmed.contains(id), !ledger.revoked.contains(id), ownership.revoked?.contains(id) != true else {
+            return base + ".isolated.untagged." + isolated(id)
+        }
+        return base + "." + id
+    }
+
+    private static func validID(_ id: String) -> Bool {
+        !id.isEmpty && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+
+    private func recoverDeletion() throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: journal.path) else { return }
+        let bytes = try Data(contentsOf: journal)
+        let digest = Data(SHA256.hash(data: bytes))
+        let transaction = try JSONDecoder().decode(Deletion.self, from: bytes)
+        guard Self.validID(transaction.id) else { throw CocoaError(.fileReadCorruptFile) }
+        guard ownershipReadable, let original = transaction.originalManifest, let candidate = transaction.candidateManifest else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let current = try Data(contentsOf: manifest)
+        let staged = support.appending(path: "retired-" + transaction.stage.uuidString)
+        if ledger.pendingDigest == digest, current == original || current == candidate {
+            if current != original { try original.write(to: manifest, options: .atomic) }
+            if fm.fileExists(atPath: staged.path) { try fm.moveItem(at: staged, to: directory(for: transaction.id)) }
+            try persist(transaction.previous)
+            var restored = ledger
+            restored.pendingDigest = nil
+            try saveLedger(restored)
+        } else if ledger.committedDeletion == transaction.stage, ledger.committedDigest == digest,
+                  ledger.revoked.contains(transaction.id), current == candidate {
+            defaults.removeObject(forKey: "videoWatchlist." + transaction.id)
+            if fm.fileExists(atPath: staged.path) { try fm.removeItem(at: staged) }
+        } else { throw CocoaError(.fileReadCorruptFile) }
+        try fm.removeItem(at: journal)
+    }
+
+    private func writeRaw(_ data: Data?, to url: URL) throws {
+        if let data {
+            try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } else if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func readSnapshot(_ url: URL) throws -> Data? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try Data(contentsOf: url)
+    }
+
+    private func recoveryIsProtected() -> Bool {
+        // Fail closed: every read/decode/directory problem leaves journal and files untouched.
+        do {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: support.appending(path: "profile-deletion.json").path) { return true }
+            let dirs = try fm.contentsOfDirectory(at: support, includingPropertiesForKeys: [.isDirectoryKey])
+            for url in dirs {
+                let values = try url.resourceValues(forKeys: [.isDirectoryKey])
+                guard let isDirectory = values.isDirectory else { return true }
+                if url.lastPathComponent.hasPrefix("retired-") && isDirectory { return true }
+            }
+            guard fm.fileExists(atPath: manifest.path) else { return true }
+            let bytes = try Data(contentsOf: manifest)
+            guard let list = try? JSONDecoder().decode([Profile].self, from: bytes) else { return true }
+            let counts = Dictionary(grouping: list, by: { $0.id.lowercased() }).mapValues { $0.count }
+            if list.contains(where: { !Self.validID($0.id) || counts[$0.id.lowercased()] != 1 }) { return true }
+            let storedLedger: Ledger
+            if fm.fileExists(atPath: ledgerURL.path) {
+                let data = try Data(contentsOf: ledgerURL)
+                guard let decoded = try? JSONDecoder().decode(Ledger.self, from: data) else { return true }
+                storedLedger = decoded
+            } else { storedLedger = Ledger() }
+            // Match the init protection filter, which compares revoked IDs exactly.
+            if list.contains(where: { storedLedger.revoked.contains($0.id) }) { return true }
+            let storedOwnership: Ownership
+            if fm.fileExists(atPath: ownershipURL.path) {
+                let data = try Data(contentsOf: ownershipURL)
+                guard let decoded = try? JSONDecoder().decode(Ownership.self, from: data) else { return true }
+                storedOwnership = decoded
+            } else { storedOwnership = Ownership() }
+            return !mappingIsValid(for: list, ownership: storedOwnership, ledger: storedLedger)
+        } catch { return true }
+    }
+
+    private func recoverCredentialMigration() throws {
+        let journal = support.appending(path: "credential-migration.json")
+        guard FileManager.default.fileExists(atPath: journal.path) else { return }
+        if recoveryIsProtected() { throw CocoaError(.fileReadCorruptFile) }
+        let transaction = try JSONDecoder().decode(ProfileCredentialMigration.self, from: Data(contentsOf: journal))
+        guard transaction.isValid() else { throw CocoaError(.fileReadCorruptFile) }
+        let ledger = try readSnapshot(ledgerURL)
+        let ownership = try readSnapshot(ownershipURL)
+        let isPrevious = ledger == transaction.previousLedger && ownership == transaction.previousOwnership
+        let isNext = ledger == transaction.nextLedger && ownership == transaction.nextOwnership
+        if !isPrevious && !isNext {
+            let mixedPreviousLedger = ledger == transaction.previousLedger && ownership == transaction.nextOwnership
+            let mixedNextLedger = ledger == transaction.nextLedger && ownership == transaction.previousOwnership
+            guard mixedPreviousLedger || mixedNextLedger else { throw CocoaError(.fileReadCorruptFile) }
+            try writeRaw(transaction.previousLedger, to: ledgerURL)
+            try writeRaw(transaction.previousOwnership, to: ownershipURL)
+        }
+        try FileManager.default.removeItem(at: journal)
+    }
+
+    private func migrateLegacyReplacements() throws {
+        var scopes: [String: UUID] = [:]
+        var evidence = ledger
+        var next = ownership
+        for item in profiles {
+            guard let prior = ownership.replacements[item.id] else { continue }
+            guard ledger.confirmed.contains(item.id), !ledger.revoked.contains(item.id),
+                  !ledger.revoked.contains(prior.uuidString), prior.uuidString.lowercased() != item.id.lowercased() else {
+                ownershipReadable = false
+                return
+            }
+            let fresh = UUID()
+            evidence.revoked.insert(prior.uuidString)
+            evidence.confirmed.remove(item.id)
+            scopes[item.id] = fresh
+            next.replacements[item.id] = fresh
+        }
+        evidence.currentScopes = scopes
+        let previousLedger = try readSnapshot(ledgerURL)
+        let previousOwnership = try readSnapshot(ownershipURL)
+        let nextLedger = try JSONEncoder().encode(evidence)
+        let nextOwnership = try JSONEncoder().encode(next)
+        let journal = support.appending(path: "credential-migration.json")
+        let transaction = ProfileCredentialMigration.make(previousLedger: previousLedger, previousOwnership: previousOwnership,
+                                                          nextLedger: nextLedger, nextOwnership: nextOwnership)
+        do {
+            try JSONEncoder().encode(transaction).write(to: journal, options: .atomic)
+            try writeRaw(nextLedger, to: ledgerURL)
+            try writeRaw(nextOwnership, to: ownershipURL)
+            try FileManager.default.removeItem(at: journal)
+            ledger = evidence
+            ownership = next
+        } catch {
+            do { try recoverCredentialMigration() }
+            catch { /* The journal preserves both old versions for the next launch. */ }
+            ownershipReadable = false
+        }
+    }
+
+    private func persist(_ value: Ownership) throws {
+        guard ownershipReadable else { throw CoreError("登录归属记录损坏，无法安全删除环境。") }
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try JSONEncoder().encode(value).write(to: ownershipURL, options: .atomic)
+        ownership = value
     }
 
     @discardableResult
     public func create(name: String) throws -> Profile {
+        guard !invalidList, !listProtected else { throw CoreError("环境清单需要修复") }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let profile = Profile(name: trimmed.isEmpty ? "新环境" : trimmed)
         try FileManager.default.createDirectory(at: directory(for: profile.id), withIntermediateDirectories: true)
-        profiles.append(profile)
-        save()
+        try confirmNewID(profile.id)
+        let candidate = profiles + [profile]
+        try JSONEncoder().encode(candidate).write(to: manifest, options: .atomic)
+        profiles = candidate
         return profile
     }
 
     public func rename(_ id: String, to name: String) {
+        guard !invalidList, !listProtected else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let index = profiles.firstIndex(where: { $0.id == id }) else { return }
         profiles[index].name = trimmed
@@ -102,24 +461,86 @@ public final class ProfileStore {
 
     /// Deletes an environment and everything it owned.
     ///
-    /// The last one cannot be removed: an app with no environment has nowhere to
-    /// put a source. Deleting the open one switches to another first, so the
-    /// caller never holds a directory that is being removed.
+    /// Only the app can switch environments and rebuild every live store.
     public func remove(_ id: String) throws {
-        guard profiles.count > 1, let index = profiles.firstIndex(where: { $0.id == id }) else { return }
-        if activeID == id {
-            let survivor = profiles[index == 0 ? 1 : 0]
-            activate(survivor.id)
+        guard profiles.count > 1, profiles.contains(where: { $0.id == id }) else { return }
+        guard activeID != id else { throw CoreError("请先切换到其他环境再删除当前环境。") }
+        guard !switching, ownershipReadable, !invalidList, !listProtected, !FileManager.default.fileExists(atPath: journal.path) else {
+            throw CoreError("登录归属记录或环境清单需要修复，未删除环境。")
         }
-        try? FileManager.default.removeItem(at: directory(for: id))
-        profiles.removeAll { $0.id == id }
-        if !profiles.contains(where: { $0.id == activeID }) { activeID = profiles[0].id }
-        save()
+        var next = ownership
+        if next.owner == id { next.owner = nil; next.binding = nil }
+        var revoked = next.revoked ?? []
+        revoked.insert(id)
+        if let prior = next.replacements[id] { revoked.insert(prior.uuidString) }
+        next.revoked = revoked
+        next.replacements[id] = UUID()
+        let remaining = profiles.filter { $0.id != id }
+        let candidate = try JSONEncoder().encode(remaining)
+        let transaction = Deletion(id: id, stage: UUID(), previous: ownership,
+                                   originalManifest: try Data(contentsOf: manifest), candidateManifest: candidate)
+        let bytes = try JSONEncoder().encode(transaction)
+        var pending = ledger
+        pending.pendingDigest = Data(SHA256.hash(data: bytes))
+        try saveLedger(pending)
+        try bytes.write(to: journal, options: .atomic)
+        do {
+            let directory = directory(for: id)
+            try beforeDeletionStep?("directory")
+            if FileManager.default.fileExists(atPath: directory.path) {
+                try FileManager.default.moveItem(at: directory, to: support.appending(path: "retired-" + transaction.stage.uuidString))
+            }
+            try beforeDeletionStep?("ownership")
+            try persist(next)
+            try beforeDeletionStep?("manifest")
+            try candidate.write(to: manifest, options: .atomic)
+            var decision = ledger
+            decision.committedDigest = decision.pendingDigest
+            decision.pendingDigest = nil
+            decision.committedDeletion = transaction.stage
+            decision.confirmed.remove(id)
+            decision.revoked.insert(id)
+            if let scope = decision.currentScopes?.removeValue(forKey: id) { decision.revoked.insert(scope.uuidString) }
+            try beforeDeletionStep?("ledger")
+            try saveLedger(decision)
+        } catch {
+            ownership = transaction.previous
+            do { try recoverDeletion() } catch { invalidList = true }
+            throw error
+        }
+        profiles = remaining
+        defaults.removeObject(forKey: "videoWatchlist." + id)
+        do { try recoverDeletion() } catch { mayNeedSignIn = true } // Commit is durable. Retry only cleanup at launch.
+    }
+
+    private var switching = false
+
+    public func prepareSwitch<Value>(to id: String, flush: @MainActor () throws -> Void,
+                                     build: @MainActor (URL, String) async throws -> Value) async throws -> Value {
+        guard !switching, !invalidList, !recoveryRequired, activeID != id, profiles.contains(where: { $0.id == id }) else {
+            throw CoreError("无法切换环境，请稍后重试。")
+        }
+        switching = true
+        defer { switching = false }
+        let original = activeID
+        let service = keychainService(for: id)
+        try flush()
+        let ready = try await build(directory(for: id), service)
+        try Task.checkCancellation()
+        guard activeID == original, profiles.contains(where: { $0.id == id }),
+              keychainService(for: id) == service else { throw CancellationError() }
+        try flush()
+        if !listProtected { try JSONEncoder().encode(profiles).write(to: manifest, options: .atomic) }
+        defaults.set(id, forKey: "activeProfile")
+        activeID = id
+        refreshWatchlist()
+        return ready
     }
 
     public func activate(_ id: String) {
-        guard profiles.contains(where: { $0.id == id }) else { return }
+        guard !switching, profiles.contains(where: { $0.id == id }) else { return }
         activeID = id
+        refreshWatchlist()
         save()
     }
 
@@ -127,12 +548,16 @@ public final class ProfileStore {
 
     private func load() {
         guard let data = try? Data(contentsOf: manifest),
-              let saved = try? JSONDecoder().decode([Profile].self, from: data) else { return }
+              let saved = try? JSONDecoder().decode([Profile].self, from: data) else {
+            if FileManager.default.fileExists(atPath: manifest.path) { invalidList = true }
+            return
+        }
         profiles = saved
         activeID = defaults.string(forKey: "activeProfile") ?? saved.first?.id ?? ""
     }
 
     private func save() {
+        guard !invalidList, !listProtected else { return }
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(profiles) {
             try? data.write(to: manifest, options: .atomic)
@@ -162,6 +587,8 @@ public final class ProfileStore {
             FileManager.default.fileExists(atPath: support.appending(path: $0).path)
         }
         guard !present.isEmpty else { return }
+        // Legacy files prove that there is local data to move. They do not
+        // identify the owner of credentials left on this device.
         let first = Profile(name: "默认环境")
         let root = directory(for: first.id)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

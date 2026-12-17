@@ -21,6 +21,10 @@ class NovelProbe extends NovelSource {
     }
 
     async search(keyword, page) {
+        if (keyword.includes("nk-privacy-")) {
+            await Network.get("http://127.0.0.1:18731/privacy-search/novel/" +
+                (keyword === "nk-privacy-keyword" ? "keyword" : "unexpected"))
+        }
         return {
             items: [{id: "n1", title: "搜索:" + keyword, author: "探针作者"}],
             maxPage: 1

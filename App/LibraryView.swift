@@ -6,6 +6,9 @@ import QuickLookThumbnailing
 struct LibraryView: View {
     let magpie: MagpieAccounts
     @Environment(SourceLibrary.self) private var library
+    @Environment(ProfileStore.self) private var profiles
+    @Environment(\.tideLayout) private var layout
+    @Environment(\.tideTabVisibility) private var tabVisibility
     @Environment(MediaServerStore.self) private var servers
     @Environment(LocalComicStore.self) private var local
     @Environment(VideoLibraryStore.self) private var media
@@ -29,6 +32,9 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    TideCollection(profile: profiles.activeID).id(profiles.activeID)
+                    Divider()
+                    Text("资源库").font(Design.sectionTitle).accessibilityAddTraits(.isHeader)
                     Button { allSearch = true } label: {
                         CollectionRow(title: "全源搜索", detail: "\(comics.filter(\.enabled).count) 个漫画源", symbol: "magnifyingglass")
                         .glassCard(radius: Design.smallRadius)
@@ -119,10 +125,13 @@ struct LibraryView: View {
                         }
                     }
                 }
-                .padding(16)
+                .padding(.vertical, 16)
+                .padding(.horizontal, layout.inset)
             }
-            .navigationTitle("资源库")
+            .navigationTitle("我的书架")
+            .toolbar(.hidden, for: .navigationBar)
             .themedPage()
+            .toolbar(tabVisibility, for: .tabBar)
             .navigationDestination(isPresented: $allSearch) { SearchView(startsInAllSources: true) }
             .navigationDestination(isPresented: $watching) { VideoView() }
         }
@@ -138,7 +147,7 @@ struct LibraryView: View {
     private enum Poster {
         case source(ImageLoader.Key)
         case file(URL)
-        case remote(String)
+        case remote(String, String)
 
         static func cover(source: String, url: String?) -> Poster? {
             guard let url, !url.isEmpty else { return nil }
@@ -154,7 +163,7 @@ struct LibraryView: View {
     private var videoPoster: Poster? {
         for entry in shelf.history where entry.isVideo {
             guard let cover = entry.cover, !cover.isEmpty else { continue }
-            if entry.serverID != nil { return .remote(cover) }
+            if let serverID = entry.serverID { return .remote(serverID, cover) }
             if videos.contains(where: { $0.key == entry.source && $0.enabled }) {
                 return .source(.init(videoPosterSource: entry.source, url: cover))
             }
@@ -167,7 +176,10 @@ struct LibraryView: View {
     }
 
     private var novelPoster: Poster? {
-        novels.items.lazy.compactMap { Poster.cover(source: $0.source, url: $0.cover) }.first
+        novels.items.lazy.compactMap { item -> Poster? in
+            guard let cover = item.cover, !cover.isEmpty else { return nil }
+            return .source(.init(novelSource: item.source, url: cover))
+        }.first
     }
 
     private var localPoster: Poster? {
@@ -187,9 +199,10 @@ struct LibraryView: View {
                 .overlay {
                     Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
                     switch poster {
-                    case .source(let key): SourceImage(key: key, maxPixel: 480)
+                    case .source(let key): SourceImage(key: key, maxPixel: 480, allowNetwork: key.isThumbnail)
                     case .file(let url): LibraryFilePoster(url: url)
-                    case .remote(let cover): DiscoverArtwork(comicSource: nil, cover: cover, symbol: symbol)
+                    case .remote(let serverID, let cover):
+                        DiscoverArtwork(comicSource: nil, cover: cover, symbol: symbol, mediaServerID: serverID)
                     case nil: EmptyView()
                     }
                 }
@@ -211,11 +224,15 @@ struct LibraryView: View {
 
 struct LibraryFilePoster: View {
     let url: URL
+    var resumeArtwork = false
     @State private var image: UIImage?
 
     var body: some View {
         Group {
-            if let image { Image(uiImage: image).resizable().scaledToFill() }
+            if let image {
+                if resumeArtwork { ResumeArtwork(image: Image(uiImage: image)) }
+                else { Image(uiImage: image).resizable().scaledToFill() }
+            }
         }
         .task(id: url) {
             image = nil

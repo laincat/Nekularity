@@ -42,6 +42,12 @@ public enum PlaybackProgress {
         return position > startGrace && fraction < endGrace
     }
 
+    /// Relative skips need a finite, known duration; without one no seek is issued.
+    public static func seekTarget(current: Double, delta: Double, duration: Double?) -> Double? {
+        guard let duration, duration.isFinite, duration > 0, current.isFinite else { return nil }
+        return min(duration, max(0, current + delta))
+    }
+
     /// `1:05` under an hour, `1:02:03` over it.
     public static func clock(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }

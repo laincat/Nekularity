@@ -25,6 +25,7 @@ struct ReaderView: View {
     /// The page to return to once the chapter's images arrive.
     @State private var verticalPage: Int?
     @State private var userScrolled = false
+    @State private var displayOnly = false
 
     init(route: ReaderRoute) { _route = State(initialValue: route) }
 
@@ -60,7 +61,7 @@ struct ReaderView: View {
         .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(chromeHidden ? .hidden : .visible, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
+        .tideImmersive()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -95,7 +96,7 @@ struct ReaderView: View {
             if !chromeHidden, !images.isEmpty {
                 HStack(spacing: 12) {
                     ProgressView(value: Double(max(1, lastPage)), total: Double(images.count))
-                        .accessibilityHidden(true)
+                        .tint(Tide.coral).accessibilityHidden(true)
                     Text("第 \(max(1, lastPage)) / \(images.count) 页")
                         .font(.footnote.monospacedDigit()).fixedSize(horizontal: true, vertical: false)
                         .accessibilityIdentifier("reader.pages")
@@ -120,6 +121,7 @@ struct ReaderView: View {
             if !images.isEmpty { withAnimation(reduceMotion ? nil : .default) { chromeHidden.toggle() } }
         }
         .onChange(of: layout) {
+            userScrolled = false
             pagedNumber = max(1, lastPage)
             verticalPage = max(0, lastPage - 1)
         }
@@ -131,29 +133,43 @@ struct ReaderView: View {
     /// One page under the last: the long strip the app started with.
     @ViewBuilder
     private func vertical(_ geo: GeometryProxy) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(images.enumerated()), id: \.offset) { i, url in
-                    ReaderPage(key: .init(source: route.source, url: url, comicID: route.comicID,
-                                          chapterID: route.chapterID, isThumbnail: false),
-                               width: geo.size.width, number: i + 1)
-                        .id(i)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(images.enumerated()), id: \.offset) { i, url in
+                        ReaderPage(key: .init(source: route.source, url: url, comicID: route.comicID,
+                                              chapterID: route.chapterID, isThumbnail: false),
+                                   width: geo.size.width, number: i + 1)
+                            .id(i)
+                    }
+                    chapterFooter
+                    if autoNext {
+                        Color.clear.frame(height: 1).onAppear(perform: nextChapterIfPossible)
+                    }
                 }
-                chapterFooter
-                if autoNext {
-                    Color.clear.frame(height: 1).onAppear(perform: nextChapterIfPossible)
-                }
+                .scrollTargetLayout()
             }
-            .scrollTargetLayout()
+            .scrollPosition(id: $verticalPage, anchor: .top)
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting { userScrolled = true }
+            }
+            .onChange(of: verticalPage) { _, page in
+                if userScrolled, let page { recordPage(page + 1) }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .onAppear { restorePosition(proxy) }
+            .onScrollGeometryChange(for: CGSize.self) { $0.contentSize } action: { _, _ in
+                // Decoding replaces estimated heights. The binding can already
+                // point at the first visible row, so use the saved page here.
+                restorePosition(proxy)
+            }
         }
-        .scrollPosition(id: $verticalPage, anchor: .top)
-        .onScrollPhaseChange { _, phase in
-            if phase == .interacting { userScrolled = true }
-        }
-        .onChange(of: verticalPage) { _, page in
-            if userScrolled, let page { recordPage(page + 1) }
-        }
-        .frame(width: geo.size.width, height: geo.size.height)
+        .id(route)
+    }
+
+    private func restorePosition(_ proxy: ScrollViewProxy) {
+        guard !userScrolled, lastPage > 1, images.indices.contains(lastPage - 1) else { return }
+        proxy.scrollTo(lastPage - 1, anchor: .top)
     }
 
     /// One page at a time, swipe to turn. Right-to-left reverses the order so
@@ -166,7 +182,7 @@ struct ReaderView: View {
                 VStack(spacing: 0) {
                     ReaderPage(key: .init(source: route.source, url: images[i], comicID: route.comicID,
                                           chapterID: route.chapterID, isThumbnail: false),
-                               width: geo.size.width, number: i + 1)
+                               width: geo.size.width, number: i + 1, pageHeight: geo.size.height)
                         .frame(maxHeight: .infinity, alignment: .center)
                     chapterFooter
                 }
@@ -180,7 +196,8 @@ struct ReaderView: View {
         }
     }
 
-    private var chapterFooter: some View {
+    @ViewBuilder private var chapterFooter: some View {
+        if route.archive == nil {
         HStack {
             if ReaderNavigation.canGoPrevious(index: route.index) {
                 Button { route.index -= 1 } label: { Label("上一章", systemImage: "chevron.left") }
@@ -196,7 +213,9 @@ struct ReaderView: View {
                 }
             }
         }
-        .padding(24)
+        .controlSize(.large)
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        }
     }
 
     /// Opens the next chapter once the reader has scrolled to the end of this
@@ -212,17 +231,23 @@ struct ReaderView: View {
 
     /// Writes a page number to the shelf, for the paged reader.
     private func recordPage(_ number: Int) {
-        guard !images.isEmpty else { return }
+        guard !images.isEmpty, number != lastPage else { return }
         lastPage = min(max(1, number), images.count)
+        if let archive = route.archive {
+            shelf.recordDownloadedPage(archive, page: lastPage, opened: false)
+            return
+        }
         let percent = min(100, max(0, Int((Double(lastPage) / Double(images.count) * 100).rounded())))
         let comic = ShelfComic(source: route.source, id: route.comicID,
                                title: route.comicTitle.isEmpty ? route.title : route.comicTitle,
                                author: route.author, cover: route.cover)
-        if !shelf.updateProgress(source: route.source, id: route.comicID,
+        if displayOnly || !shelf.updateProgress(source: route.source, id: route.comicID,
                                  chapter: route.title, chapterIndex: route.index,
                                  page: lastPage, percent: percent) {
+            displayOnly = false
             shelf.record(ShelfHistory(comic: comic, chapter: route.title, chapterID: route.chapterID,
-                                     chapterIndex: route.index, page: lastPage, percent: percent))
+                                     chapterIndex: route.index, page: lastPage, percent: percent,
+                                     unitCount: max(1, route.chapters.count), pageCount: images.count))
         }
     }
 
@@ -232,9 +257,22 @@ struct ReaderView: View {
         guard images.indices.contains(number - 1) else { return }
         // A single-chapter comic has no chapter id; the shelf stores "" for
         // it, the same way an empty chapter name is stored.
+        var catalogIndex = route.index
+        if let archive = route.archive {
+            if let saved = shelf.entry(source: route.source, id: route.comicID),
+               saved.chapterID == archive.chapterID, saved.chapterPositionUnknown != true,
+               saved.chapterIndex >= 0, saved.chapterIndex < (saved.unitCount ?? 0) {
+                catalogIndex = saved.chapterIndex
+            } else if let position = archive.position, position.index >= 0, position.index < position.total {
+                catalogIndex = position.index
+            } else {
+                keptNote = "请先联网更新章节目录"
+                return
+            }
+        }
         let page = KeptPage(source: route.source, comicID: route.comicID,
                             comicTitle: route.comicTitle.isEmpty ? route.title : route.comicTitle,
-                            chapterID: route.chapterID ?? "", chapterIndex: route.index,
+                            chapterID: route.chapterID ?? "", chapterIndex: catalogIndex,
                             chapterName: route.title, page: number, url: images[number - 1])
         let added = shelf.keepPage(page)
         keptNote = added ? "已收藏" : "已经收藏过"
@@ -259,8 +297,8 @@ struct ReaderView: View {
             // the manifest, and asking the source for it would turn "offline"
             // into "failed" the moment there is no network.
             let pages: [String]
-            if let offline = route.offlinePages, !offline.isEmpty {
-                pages = offline
+            if let archive = route.archive {
+                pages = archive.pages
             } else {
                 pages = try await library.core.chapterImages(key: route.source, comicID: route.comicID, chapterID: route.chapterID)
             }
@@ -269,19 +307,34 @@ struct ReaderView: View {
                             + " chapter=\(route.chapterID ?? "null") pages=\(pages.count)"
                             + " ms=\(SourceProbe.since(started))")
             let saved = shelf.entry(source: route.source, id: route.comicID)
-            let wanted = saved?.resumeChapter(in: route.chapters) == route.index ? saved?.page : nil
-            let page = min(max(1, wanted ?? 1), pages.count)
+            let start: ShelfStore.ReadingStart
+            if let archive = route.archive {
+                start = .init(wanted: shelf.downloadedPage(for: archive), count: pages.count)
+            } else {
+                let matching = saved?.resumeChapter(in: route.chapters) == route.index ? saved : nil
+                start = shelf.readingStart(source: route.source, comicID: route.comicID,
+                                           chapterID: route.chapterID, matching: matching, count: pages.count)
+            }
+            displayOnly = start.truncated
+            let page = start.displayed
             images = pages
             verticalPage = page - 1
             pagedNumber = page
             lastPage = page
-            // Opening a chapter is what the shelf remembers.
-            shelf.record(ShelfHistory(
-                comic: ShelfComic(source: route.source, id: route.comicID,
-                                  title: route.comicTitle.isEmpty ? route.title : route.comicTitle,
-                                  author: route.author, cover: route.cover),
-                chapter: route.title, chapterID: route.chapterID, chapterIndex: route.index,
-                page: page, percent: Int((100 * Double(page) / Double(pages.count)).rounded())))
+            guard !displayOnly else { return }
+            if let archive = route.archive {
+                shelf.recordDownloadedPage(archive, page: page, opened: true)
+            } else {
+                // Opening a chapter is what the shelf remembers.
+                shelf.record(ShelfHistory(
+                    comic: ShelfComic(source: route.source, id: route.comicID,
+                                      title: route.comicTitle.isEmpty ? route.title : route.comicTitle,
+                                      author: route.author, cover: route.cover),
+                    chapter: route.title, chapterID: route.chapterID, chapterIndex: route.index,
+                    page: page, percent: Int((100 * Double(page) / Double(pages.count)).rounded()),
+                    unitCount: max(1, route.chapters.count), pageCount: pages.count,
+                    catalogUpdatedAt: route.catalogTime))
+            }
         } catch {
             if !Task.isCancelled, route == requested, (error as? CoreError)?.isCancelled != true {
                 SourceProbe.failed("chapter", source: route.source, error: error)
@@ -314,6 +367,7 @@ private struct ReaderPage: View {
     let key: ImageLoader.Key
     let width: CGFloat
     let number: Int
+    var pageHeight: CGFloat? = nil
     @Environment(\.imageLoader) private var loader
     @Environment(\.displayScale) private var scale
     @State private var image: CGImage?
@@ -321,10 +375,10 @@ private struct ReaderPage: View {
     @State private var attempt = 0
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if let image {
                 Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
-                    .frame(width: width)
+                    .frame(width: width, height: pageHeight ?? (width * CGFloat(image.height) / CGFloat(max(1, image.width))))
                     .accessibilityLabel("第 \(number) 页")
                     .accessibilityIdentifier("reader.page.\(number)")
             } else {

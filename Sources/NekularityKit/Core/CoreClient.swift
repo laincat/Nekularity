@@ -685,8 +685,7 @@ public final class CoreClient: @unchecked Sendable {
     }
 
     /// Asks every installed source that claims the address's host whether it is
-    /// one of its own comics. An empty target means none did, and the caller
-    /// should search for the text as a keyword instead.
+    /// one of its own comics. An empty target means none recognised the link.
     ///
     /// Pasting a link is what a reader does when an address arrives in a chat,
     /// and searching for the URL itself finds nothing.

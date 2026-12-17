@@ -13,6 +13,7 @@ struct VideoRoute: Codable, Hashable, Identifiable {
     let key: String
     let id: String
     let title: String
+    var cover: String? = nil
 }
 
 @MainActor
@@ -65,11 +66,15 @@ final class VideoSearchModel {
 }
 
 private struct VideoWatchlist: View {
+    @Environment(ProfileStore.self) private var profiles
+    @State private var error: String?
+    private let profile: String
     @AppStorage private var data: Data
     let route: VideoRoute?
     let sources: [PluginRecord]
 
     init(profile: String, route: VideoRoute? = nil, sources: [PluginRecord]) {
+        self.profile = profile
         _data = AppStorage(wrappedValue: Data(), "videoWatchlist.\(profile)")
         self.route = route
         self.sources = sources
@@ -77,6 +82,7 @@ private struct VideoWatchlist: View {
 
     var body: some View {
         let items = (try? JSONDecoder().decode([VideoRoute].self, from: data)) ?? []
+        if let error { Text(error).foregroundStyle(Design.danger) }
         if let route {
             let contains = items.contains { $0.key == route.key && $0.id == route.id }
             Button {
@@ -107,7 +113,10 @@ private struct VideoWatchlist: View {
     }
 
     private func save(_ updated: [VideoRoute]) {
-        if let encoded = try? JSONEncoder().encode(updated) { data = encoded }
+        do {
+            try profiles.commitWatchlist(JSONEncoder().encode(updated), profile: profile)
+            error = nil
+        } catch { self.error = "待看列表未能保存，请重试。" }
     }
 }
 
@@ -401,6 +410,7 @@ struct VideoDetailView: View {
     @State private var playing: PendingPlay?
     @State private var resumeNotice: String?
     @State private var attemptedResume = false
+    @State private var queuedEpisode: (VideoDetails.Line, VideoDetails.Line.Episode)?
 
     private var enabled: Bool {
         library.sources.contains { $0.key == route.key && $0.isVideo && $0.enabled }
@@ -456,7 +466,9 @@ struct VideoDetailView: View {
                         }
                         Text(details.description.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无简介")
                             .font(.callout).foregroundStyle(.secondary)
-                        VideoWatchlist(profile: profiles.activeID, route: route, sources: library.sources)
+                        VideoWatchlist(profile: profiles.activeID,
+                                       route: VideoRoute(key: route.key, id: route.id, title: route.title, cover: poster(for: details)),
+                                       sources: library.sources)
                         if saved?.resumeSeconds != nil, let line = savedLine, let episode = savedEpisode {
                             Button("从头播放") {
                                 lineID = line.id
@@ -536,15 +548,21 @@ struct VideoDetailView: View {
             else { playing = nil; details = nil }
         }
         .sheet(item: $playing, onDismiss: {
-            if resume != nil { dismiss() }
+            if let (line, episode) = queuedEpisode, let details {
+                queuedEpisode = nil
+                Task { await open(details: details, line: line, episode: episode, restart: true) }
+            } else if resume != nil { dismiss() }
         }) { pending in
             VideoPlayerView(title: pending.episode ?? pending.title, play: pending.play,
                             provider: pending.provider, showTitle: pending.title,
-                            startPosition: pending.start) { position, seconds in
+                            startPosition: pending.start, nextEpisode: next(after: pending)) { position, seconds in
+                let episodes = details?.lines.first { $0.id == pending.lineID }?.episodes
+                let index = episodes?.firstIndex { $0.id == pending.episodeID }
                 shelf.recordVideo(provider: pending.provider, videoID: pending.videoID, title: pending.title,
                                   cover: pending.cover, episode: pending.episode,
                                   lineID: pending.lineID, episodeID: pending.episodeID,
-                                  seconds: position, duration: seconds)
+                                  seconds: position, duration: seconds,
+                                  episodeIndex: index ?? 0, episodeCount: index == nil ? nil : episodes?.count)
             }
         }
     }
@@ -588,8 +606,16 @@ struct VideoDetailView: View {
         }
     }
 
+    private func next(after pending: PendingPlay) -> VideoPlayerView.NextEpisode? {
+        guard let line = details?.lines.first(where: { $0.id == pending.lineID }),
+              let index = line.episodes.firstIndex(where: { $0.id == pending.episodeID }),
+              line.episodes.indices.contains(index + 1) else { return nil }
+        let episode = line.episodes[index + 1]
+        return .init(title: episode.title) { queuedEpisode = (line, episode) }
+    }
+
     private func poster(for details: VideoDetails) -> String? {
-        [details.cover, listingCover, shelf.entry(source: route.key, id: details.id)?.cover]
+        [details.cover, listingCover, route.cover, shelf.entry(source: route.key, id: details.id)?.cover]
             .compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 

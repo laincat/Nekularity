@@ -69,7 +69,7 @@ struct DownloadsView: View {
                         Section {
                             LabeledContent("设备空间", value: Self.size(downloads.totalBytes))
                                 .font(.footnote)
-                            Label("这些章节不需要网络，飞行模式下也能打开。", systemImage: "wifi.slash")
+                            Label("完整下载的章节可离线打开。", systemImage: "wifi.slash")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -78,6 +78,9 @@ struct DownloadsView: View {
             }
         }
         .themedPage()
+        .safeAreaInset(edge: .top) {
+            if let failure = downloads.failure { Text(failure).font(.callout).foregroundStyle(.red).padding(8) }
+        }
         .navigationTitle("下载")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -119,7 +122,9 @@ struct DownloadsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(chapter.chapterTitle).font(.system(.headline, design: .serif))
                 HStack(spacing: 6) {
-                    if let progress {
+                    if downloads.active[id] == nil && !downloads.displayComplete(chapter) {
+                        Text("缺少页图，请在详情页重新下载").foregroundStyle(.orange)
+                    } else if let progress, progress.done < progress.total || progress.failure != nil {
                         if let failure = progress.failure {
                             Text(failure).foregroundStyle(Color(.systemRed))
                         } else {
@@ -136,6 +141,7 @@ struct DownloadsView: View {
             }
             Spacer(minLength: 0)
         }
+        .task(id: chapter.id) { await downloads.verifyArchive(chapter) }
         .swipeActions {
             Button("删除", role: .destructive) {
                 downloads.remove(sourceKey: chapter.sourceKey, comicID: chapter.comicID,
@@ -193,10 +199,8 @@ private struct DownloadThumb: View {
 
 /// A downloaded chapter opened on its own.
 ///
-/// The route carries one chapter, so the reader's "next chapter" has nothing to
-/// go to — which is honest: the others are not on this device. It also carries
-/// the archived page list, so opening it never asks the source for pages it
-/// already has.
+/// The archive supplies the current chapter and its pages, without an online
+/// navigation catalog. Its original chapter position is recorded separately.
 private struct ReaderRouteView: View {
     let chapter: DownloadStore.Chapter
 
@@ -204,10 +208,6 @@ private struct ReaderRouteView: View {
         ReaderView(route: ReaderRoute(source: chapter.sourceKey,
                                      comicID: chapter.comicID,
                                      comicTitle: chapter.comicTitle,
-                                     chapters: [ComicDetails.Chapter(id: chapter.chapterID,
-                                                                     title: chapter.chapterTitle,
-                                                                     group: nil)],
-                                     index: 0,
-                                     offlinePages: chapter.pages))
+                                     chapters: [], index: 0, archive: chapter))
     }
 }

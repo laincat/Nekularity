@@ -67,8 +67,7 @@ final class ZZNovelTests: XCTestCase {
     }
 
     private func openNovels() throws {
-        let inBar = app.tabBars.buttons["资源库"].firstMatch
-        let tab = inBar.exists ? inBar : app.buttons.matching(NSPredicate(format: "label == %@", "资源库")).firstMatch
+        let tab = sectionControl(app, "资源库")
         XCTAssertTrue(tab.waitForExistence(timeout: 30), "no 资源库 section")
         tab.tap()
         let entry = element("library.novels")
@@ -160,11 +159,9 @@ final class ZZNovelTests: XCTestCase {
     // MARK: - Cases
 
     func testNovelBrowseSearchDetailAndRead() throws {
-        try requireBehavior(.novel)
         app = XCUIApplication()
         app.launch()
-        let inBar = app.tabBars.buttons["搜索"].firstMatch
-        let tab = inBar.exists ? inBar : app.buttons["搜索"].firstMatch
+        let tab = sectionControl(app, "搜索")
         XCTAssertTrue(tab.waitForExistence(timeout: 30))
         tab.tap()
         let novels = app.buttons["搜索小说"].firstMatch
@@ -217,7 +214,6 @@ final class ZZNovelTests: XCTestCase {
     }
 
     func testDiscoverResumesNovelAfterReturnAndRelaunch() throws {
-        try requireBehavior(.continueReading)
         app = XCUIApplication()
         // Keep the fixture's two long paragraphs independently scrollable on iPad as well.
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
@@ -229,21 +225,32 @@ final class ZZNovelTests: XCTestCase {
         let body = app.staticTexts["novel.paragraph.0"]
         XCTAssertTrue(body.waitForExistence(timeout: 30))
         XCTAssertEqual(body.label, "第二章正文:塔顶有风。")
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "novel reading did not hide root navigation")
         app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: true), "leaving the novel did not restore navigation")
         XCTAssertTrue(chapter.waitForExistence(timeout: 10))
 
-        let inBar = app.tabBars.buttons["发现"].firstMatch
-        let discover = inBar.exists ? inBar : app.buttons["发现"].firstMatch
+        let discover = sectionControl(app, "发现")
         let row = element("rex.reading.novel.novel_probe.n1")
         XCTAssertTrue(discover.waitForExistence(timeout: 30))
         discover.tap()
-        XCTAssertTrue(app.staticTexts["discover.continueReading"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["discover.resume"].waitForExistence(timeout: 20))
         reveal(row)
         XCTAssertTrue(row.label.contains("星塔夜雨"))
         XCTAssertTrue(row.label.contains("第二章 塔顶"))
         row.tap()
         XCTAssertTrue(body.waitForExistence(timeout: 30))
         XCTAssertEqual(body.label, "第二章正文:塔顶有风。")
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "resumed novel reading did not hide root navigation")
+        capture("novel-resumed-01-reading")
+        let hiddenUntil = Date().addingTimeInterval(2)
+        repeat {
+            let tabs = app.tabBars.firstMatch
+            XCTAssertFalse(tabs.exists && tabs.isHittable, "native tab bar returned while resumed novel was open")
+            XCTAssertTrue(body.label.contains("塔顶有风"))
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < hiddenUntil
+        capture("novel-resumed-02-still-reading")
 
         let previous = element("novel.previous")
         reveal(previous)
@@ -264,8 +271,12 @@ final class ZZNovelTests: XCTestCase {
         XCTAssertTrue(showsSecond())
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10))
-        XCTAssertTrue(row.label.contains("第一章 夜雨"))
-        XCTAssertTrue(row.label.contains("第 2 段"))
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: true), "leaving resumed novel did not restore navigation")
+        XCTAssertTrue(navigationSectionControl(app, "发现").isSelected)
+        let savedLabel = row.label
+        for text in ["星塔夜雨", "第一章 夜雨", "第 2 段", "继续阅读"] {
+            XCTAssertEqual(savedLabel.components(separatedBy: text).count - 1, 1, savedLabel)
+        }
 
         app.terminate()
         app.launch()
@@ -273,6 +284,7 @@ final class ZZNovelTests: XCTestCase {
         discover.tap()
         reveal(row)
         XCTAssertTrue(row.label.contains("第 2 段"))
+        XCTAssertEqual(row.label, savedLabel)
         let homePosition = row.frame.midY
         capture("resume-01-home-with-progress")
         row.tap()
@@ -280,20 +292,22 @@ final class ZZNovelTests: XCTestCase {
         while Date() < deadline && !showsSecond() { Thread.sleep(forTimeInterval: 0.2) }
         XCTAssertTrue(showsSecond(), "the reader reopened above the saved paragraph")
         XCTAssertTrue(second.label.hasPrefix("塔灯摇曳。"))
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "relaunched novel reading exposed navigation")
         capture("resume-02-saved-paragraph")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertTrue(row.isHittable)
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: true))
+        XCTAssertTrue(navigationSectionControl(app, "发现").isSelected)
         XCTAssertTrue(row.label.contains("第 2 段"))
         XCTAssertEqual(row.frame.midY, homePosition, accuracy: 12, "return moved the continuation row")
         capture("resume-03-return-to-home")
     }
 
     func testAdaptPausesResumesAndRendersToDisk() throws {
-        try requireBehavior(.novelAdapt)
         let server = try AdaptFixtureServer()
         try server.start()
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
 
         app = XCUIApplication()
         app.launch()

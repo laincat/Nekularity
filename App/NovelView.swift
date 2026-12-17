@@ -113,7 +113,7 @@ struct NovelView: View {
                         NovelDetailView(sourceKey: catalog.sourceKey, novelID: item.id, title: item.title)
                     } label: {
                         HStack(spacing: 14) {
-                            DiscoverArtwork(comicSource: nil, cover: item.cover, symbol: "text.book.closed")
+                            DiscoverArtwork(comicSource: nil, cover: item.cover, symbol: "text.book.closed", novelSource: catalog.sourceKey)
                                 .frame(width: 48, height: 68)
                                 .clipShape(RoundedRectangle(cornerRadius: 5))
                             VStack(alignment: .leading, spacing: 5) {
@@ -236,7 +236,7 @@ struct NovelDetailView: View {
                 Section {
                     MediaDetailHeader(source: sourceKey, cover: detail.cover,
                                       title: detail.title.isEmpty ? title : detail.title,
-                                      titleFont: .system(.largeTitle, design: .serif, weight: .semibold)) {
+                                      titleFont: .system(.largeTitle, design: .serif, weight: .semibold), isNovel: true) {
                         if let author = detail.author, !author.isEmpty { Text("作者：\(author)") }
                         if let status = detail.status, !status.isEmpty {
                             Text("状态：\(status)").font(.caption).foregroundStyle(.secondary)
@@ -324,6 +324,7 @@ struct NovelReaderView: View {
         }
         .themedPage()
         .navigationTitle(reader.currentChapter?.title ?? "")
+        .tideImmersive()
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(enabled)-\(attempt)") {
             guard enabled, !opened else { return }
@@ -338,6 +339,8 @@ struct NovelReaderView: View {
 private struct NovelChapterScroll: View {
     let reader: NovelReaderCoordinator
     @AppStorage("novelLargeText") private var largeText = false
+    @AppStorage("novelBodySize") private var points = 18
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
     @State private var paragraph: Int?
     @State private var pendingRestoration: Int?
     @State private var userScrolled = false
@@ -372,8 +375,8 @@ private struct NovelChapterScroll: View {
                 }
                 ForEach(Array(reader.document.paragraphs.enumerated()), id: \.offset) { offset, paragraph in
                     Text(paragraph)
-                        .font(.system(largeText ? .title2 : .body, design: .serif))
-                        .lineSpacing(5)
+                        .font(.system(size: CGFloat(points + (largeText ? 4 : 0)) * scale, design: .serif))
+                        .lineSpacing(7 * scale)
                         .accessibilityIdentifier("novel.paragraph.\(offset)")
                         .id(offset)
                 }
@@ -386,7 +389,7 @@ private struct NovelChapterScroll: View {
                         .disabled(!reader.hasNextChapter)
                         .accessibilityIdentifier("novel.next")
                 }
-                .padding(.top, 8)
+                .controlSize(.large).buttonStyle(.bordered).padding(.top, 8)
             }
             .scrollTargetLayout()
             .padding(.horizontal, 20)
@@ -396,8 +399,20 @@ private struct NovelChapterScroll: View {
         }
         .toolbar {
             Menu {
+                Picker("正文字号", selection: $points) {
+                    ForEach(Array(stride(from: 16, through: 28, by: 2)), id: \.self) { Text("\($0) pt").tag($0) }
+                }
                 Toggle("放大正文", isOn: $largeText)
             } label: { Label("阅读字号", systemImage: "textformat.size") }
+        }
+        .safeAreaInset(edge: .bottom) {
+            let count = max(1, reader.document.paragraphs.count)
+            HStack {
+                Text("第 \(reader.currentChapterIndex + 1) / \(reader.chapters.count) 章").font(.caption.monospacedDigit())
+                ProgressView(value: Double(min(count, (paragraph ?? 0) + 1)), total: Double(count)).tint(Tide.coral)
+                Text("\(points + (largeText ? 4 : 0)) pt").font(.caption.monospacedDigit())
+                    .accessibilityIdentifier("novel.effectiveSize")
+            }.padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
         }
         .scrollPosition(id: $paragraph, anchor: .top)
         .onScrollPhaseChange { _, phase in

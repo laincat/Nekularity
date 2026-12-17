@@ -5,6 +5,7 @@ import SwiftUI
 /// identifier includes its kind, source and work ID, e.g. `rex.reading.novel.novel_probe.n1`.
 struct RexContinueReading: View {
     var featured = false
+    var readingEntry: ReadingEntry? = nil
     @Environment(ShelfStore.self) private var comics
     @Environment(NovelShelfStore.self) private var novels
     @Environment(SourceLibrary.self) private var library
@@ -16,13 +17,14 @@ struct RexContinueReading: View {
     }
 
     var body: some View {
-        let entries = recent
+        let entries = readingEntry.map { [$0] } ?? recent
         if entries.isEmpty {
             Text("还没有阅读记录").foregroundStyle(.secondary)
                 .accessibilityIdentifier("rex.reading.empty")
         } else {
-            ResumePages(entries: entries, id: \.id, paged: featured) { entry in
+            ResumePages(entries: entries, id: \.id, paged: featured && readingEntry == nil) { entry in
                 let source = entry.source(in: library)
+                let novelSource = source?.isNovel == true ? entry.sourceKey : nil
                 let reason = source == nil ? "来源已移除" : (source?.enabled == false ? "来源已停用" : nil)
                 NavigationLink {
                     ReadingDestination(entry: entry)
@@ -30,14 +32,35 @@ struct RexContinueReading: View {
                     ResumeCard(style: featured ? .reading : .compact, title: entry.title, sourceName: source?.name ?? entry.sourceKey,
                                comicSource: source?.isComic == true ? entry.sourceKey : nil,
                                cover: reason == nil ? entry.cover : nil, symbol: entry.symbol,
-                               position: entry.position, percent: entry.percent,
-                               action: reason ?? "继续阅读", actionSymbol: reason == nil ? "book.fill" : "exclamationmark.circle")
+                               position: entry.position, percent: entry.percent, badge: entry.badge,
+                               action: reason ?? "继续阅读", actionSymbol: reason == nil ? "book.fill" : "exclamationmark.circle",
+                               novelSource: novelSource)
                 }
                 .buttonStyle(.plain)
                 .disabled(reason != nil)
                 .accessibilityIdentifier("rex.reading.\(entry.id)")
             }
         }
+    }
+}
+
+/// Draw the aspect-fill crop inside the proposed bounds. An oversized image
+/// subview can enlarge its parent button's AX frame even when pixels are clipped.
+struct ResumeArtwork: View {
+    let image: Image
+
+    var body: some View {
+        Canvas { context, size in
+            let resolved = context.resolve(image)
+            let source = resolved.size
+            guard source.width > 0, source.height > 0 else { return }
+            let scale = max(size.width / source.width, size.height / source.height)
+            let width = source.width * scale
+            let height = source.height * scale
+            context.draw(resolved, in: CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2,
+                                              width: width, height: height))
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -50,26 +73,41 @@ struct DiscoverArtwork: View {
     let symbol: String
     var localFile: URL? = nil
     var videoSource: String? = nil
+    var novelSource: String? = nil
+    var mediaServerID: String? = nil
+    var maxPixel = 400
+    var heroWindow: TideLayout? = nil
+    var resumeArtwork = false
+
+    @ViewBuilder private func positioned<Art: View>(@ViewBuilder art: () -> Art) -> some View {
+        if let heroWindow { TideHeroCrop(window: heroWindow) { art() } }
+        else { art() }
+    }
 
     var body: some View {
         Rectangle().fill(.tint.opacity(0.14)).overlay {
             if let cover, !cover.isEmpty {
                 if let comicSource {
-                    SourceImage(key: .init(source: comicSource, url: cover, isThumbnail: true),
-                                maxPixel: 400, failureSymbol: symbol)
+                    positioned {
+                        SourceImage(key: .init(source: comicSource, url: cover, isThumbnail: true),
+                                    maxPixel: maxPixel, failureSymbol: symbol, resumeArtwork: resumeArtwork)
+                    }
                 } else if let videoSource {
                     SourceImage(key: .init(videoPosterSource: videoSource, url: cover),
-                                maxPixel: 400, failureSymbol: symbol)
+                                maxPixel: 400, failureSymbol: symbol, resumeArtwork: resumeArtwork)
+                } else if let novelSource {
+                    SourceImage(key: .init(novelSource: novelSource, url: cover), maxPixel: maxPixel,
+                                failureSymbol: symbol, resumeArtwork: resumeArtwork)
+                } else if let mediaServerID {
+                    SourceImage(key: .init(serverID: mediaServerID, url: cover), maxPixel: maxPixel,
+                                failureSymbol: symbol, resumeArtwork: resumeArtwork)
                 } else {
-                    AsyncImage(url: URL(string: cover)) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill() }
-                        else { fallback }
-                    }
+                    fallback
                 }
             } else if let localFile {
                 fallback
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay { LibraryFilePoster(url: localFile) }
+                    .overlay { LibraryFilePoster(url: localFile, resumeArtwork: resumeArtwork) }
             } else {
                 fallback
             }
@@ -89,12 +127,14 @@ struct ResumePages<Entry, ID: Hashable, Card: View>: View {
     @ViewBuilder let card: (Entry) -> Card
 
     var body: some View {
-        if paged && entries.count > 1 {
+        if paged {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(entries, id: id) { entry in
                         card(entry)
-                            .containerRelativeFrame(.horizontal) { width, _ in width - 24 }
+                            .containerRelativeFrame(.horizontal) { width, _ in
+                                width > 680 ? (width - 20) / 3 : min(300, width * 0.74)
+                            }
                     }
                 }
                 .scrollTargetLayout()
@@ -118,62 +158,73 @@ struct ResumeCard: View {
     let symbol: String
     let position: String
     let percent: Int?
+    let badge: String?
+    @Environment(\.tideLayout) private var window
+    @ScaledMetric(relativeTo: .title3) private var cardScale: CGFloat = 1
     let action: String
     let actionSymbol: String
     var localFile: URL? = nil
     var videoSource: String? = nil
+    var novelSource: String? = nil
+    var mediaServerID: String? = nil
 
     var body: some View {
-        switch style {
-        case .compact: compactCard
-        case .reading:
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-            layout {
-                DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol)
-                    .aspectRatio(typeSize.isAccessibilitySize ? 2.4 : 0.72, contentMode: .fit)
-                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 156)
-                details.padding(16)
-            }
-            .background(.regularMaterial)
-            .background(.tint.opacity(0.1))
-            .clipShape(RoundedRectangle(cornerRadius: 20))
-        case .video:
-            details
-                .padding(18)
-                .frame(maxWidth: .infinity, minHeight: 164, alignment: .bottomLeading)
-                .foregroundStyle(.white)
-                .background {
-                    DiscoverArtwork(comicSource: nil, cover: cover, symbol: symbol, localFile: localFile, videoSource: videoSource)
-                        .overlay(LinearGradient(colors: [.black.opacity(0.90), .black.opacity(0.70), .black.opacity(0.48)], startPoint: .bottomLeading, endPoint: .topTrailing))
-                        .background(Color(white: 0.24))
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 20))
-        }
+        // The enclosing Button or NavigationLink owns the action. Give it one
+        // label element regardless of the number of text and progress children.
+        content
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([sourceName, title, position, action].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityValue(percent.map { "\(min(100, max(0, $0)))%" } ?? "")
     }
 
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(sourceName).font(.subheadline.weight(.medium))
-            Text(title).font(.system(.title2, design: style == .reading ? .serif : .default).bold())
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-            if !position.isEmpty { Text(position).font(.subheadline) }
-            if let percent {
-                ProgressView(value: Double(min(100, max(0, percent))), total: 100)
-                    .tint(style == .video ? .white : .accentColor)
-                    .accessibilityLabel("进度")
+    @ViewBuilder private var content: some View {
+        switch style {
+        case .compact: compactCard
+        case .reading, .video:
+            VStack(alignment: .leading, spacing: 6) {
+                DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile,
+                                videoSource: videoSource, novelSource: novelSource, mediaServerID: mediaServerID,
+                                resumeArtwork: true)
+                    .aspectRatio(1.84, contentMode: .fit)
+                    .overlay(Tide.shade)
+                    .overlay(alignment: .bottomLeading) {
+                        if !typeSize.isAccessibilitySize {
+                            let size = min(34, max(21, window.width * (window.hasRail ? 0.023 : 0.06)))
+                            Text(title).font(Tide.displayFont(for: title, size: CGFloat(size) * cardScale))
+                                .foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.75)
+                                .padding(.leading, window.hasRail ? 24 : 16).padding(.trailing, 12)
+                                .padding(.bottom, badge == nil ? 16 : 36)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if let badge {
+                            Text(badge).font(.caption2.bold().monospacedDigit()).foregroundStyle(.white)
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 6))
+                                .padding(10).accessibilityHidden(true)
+                        }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if let percent {
+                            ProgressView(value: Double(min(100, max(0, percent))), total: 100)
+                                .tint(style == .video ? Tide.teal : Tide.coral).accessibilityLabel("进度")
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                Text(title).font(.subheadline.bold()).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                Text(position).font(.footnote).foregroundStyle(.primary.opacity(0.8))
+                if actionSymbol == "exclamationmark.circle" { Text(action).font(.caption) }
             }
-            Label(action, systemImage: actionSymbol)
-                .font(.subheadline.bold())
-                .padding(.horizontal, 13).padding(.vertical, 7)
-                .foregroundStyle(style == .video ? Color.black : Color(uiColor: .systemBackground))
-                .background(style == .video ? Color.white : Color.primary, in: Capsule())
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var compactCard: some View {
         HStack(alignment: .top, spacing: 12) {
-            DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile, videoSource: videoSource)
+            DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile,
+                            videoSource: videoSource, novelSource: novelSource, mediaServerID: mediaServerID,
+                            resumeArtwork: true)
                 .frame(width: 68, height: 96)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 5) {
@@ -224,6 +275,13 @@ enum ReadingEntry: Identifiable {
     }
     var percent: Int? {
         switch self { case .novel(let n): n.percent; case .comic(let c): c.percent }
+    }
+    var badge: String? {
+        if case .comic(let entry) = self, let page = entry.page, page > 0 {
+            if let total = entry.pageCount, total >= page { return "\(page) / \(total)" }
+            return "第 \(page) 页"
+        }
+        return percent.map { "\(min(100, max(0, $0)))%" }
     }
     var position: String {
         switch self {

@@ -292,6 +292,142 @@ import Testing
         #expect(reopened.entry(source: "copy_manga", id: "1")?.percent == 75)
     }
 
+    @Test func everySelectionRestoresOriginalOrder() throws {
+        var checked = 0
+        for size in 1...12 {
+            let store = ShelfStore()
+            let original = (0..<size).map { comic(String($0)) }
+            for item in original { store.add(item) }
+            for mask in 0..<(1 << size) {
+                let selected = original.indices.filter { mask & (1 << $0) != 0 }.map { original[$0] }
+                let receipt = try store.removeFromAllFolders(selected)
+                try store.restoreFavorites(receipt)
+                guard store.folders.first?.items == original else {
+                    Issue.record("Undo order mismatch at size \(size), mask \(mask)")
+                    return
+                }
+                checked += 1
+            }
+        }
+        #expect(checked == 8190)
+    }
+
+    @Test func newerUndoFailureBlocksOlderMetadataUntilRetry() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shelf = ShelfStore(directory: dir)
+        let old = ShelfComic(source: "s", id: "x", title: "Old")
+        let fresh = ShelfComic(source: "s", id: "x", title: "Fresh")
+        shelf.add(old)
+        let earlier = try shelf.removeFromAllFolders([old])
+        shelf.add(fresh)
+        let later = try shelf.removeFromAllFolders([fresh])
+        for turn in 0..<3 {
+            var order = ShelfUndo.RetryOrder()
+            shelf.fileWriter = nil
+            if turn < 2 { shelf.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) } }
+            let error = order.attempt(.comics) { try shelf.restoreFavorites(later) }
+            var reachedOlder = false
+            _ = order.attempt(.comics) { reachedOlder = true; try shelf.restoreFavorites(earlier) }
+            var reachedVideo = false
+            _ = order.attempt(.videos) { reachedVideo = true }
+            #expect(reachedVideo && reachedOlder == (turn == 2))
+            #expect((error == nil) == (turn == 2))
+            #expect(ShelfStore(directory: dir).folders.first?.items == (turn == 2 ? [fresh] : []))
+        }
+    }
+
+    @Test func identicalDirtyNovelSelectionNeedsAConfirmedWrite() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let novels = NovelShelfStore(directory: dir)
+        let novel = NovelShelfItem(source: "s", novelID: "n", title: "New N")
+        novels.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        novels.add(novel)
+        #expect(novels.hasPendingWrites)
+        #expect(throws: CocoaError.self) { try novels.replaceSelection(with: [novel]) }
+        #expect(novels.hasPendingWrites && NovelShelfStore(directory: dir).items.isEmpty)
+        novels.fileWriter = nil
+        try novels.replaceSelection(with: [novel])
+        #expect(!novels.hasPendingWrites && NovelShelfStore(directory: dir).items == [novel])
+    }
+
+    @Test func novelSelectionFailureAndRetryPreserveNewerFrontAddition() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let novels = NovelShelfStore(directory: dir)
+        let original = ["X", "Y", "Z"].map { NovelShelfItem(source: "s", novelID: $0, title: $0) }
+        try novels.replaceSelection(with: original)
+        novels.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(throws: CocoaError.self) { try novels.replaceSelection(with: [original[2]]) }
+        #expect(novels.items == original && NovelShelfStore(directory: dir).items == original)
+        novels.fileWriter = nil
+        let newer = NovelShelfItem(source: "s", novelID: "X", title: "New X")
+        try novels.replaceSelection(with: [newer, original[2]])
+        let restored = ShelfUndo.restore(original: original.map(\.key), removed: Array(original.prefix(2)),
+                                         current: novels.items, additionsAtFront: true, key: { $0.key })
+        #expect(restored == [newer, original[1], original[2]])
+        novels.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(throws: CocoaError.self) { try novels.replaceSelection(with: restored) }
+        #expect(novels.items == [newer, original[2]])
+        novels.fileWriter = nil
+        try novels.replaceSelection(with: restored)
+        #expect(NovelShelfStore(directory: dir).items == restored)
+    }
+
+    @Test func moveUsesExactSourceFolderAndKeepsBothCopiesOnConflict() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ShelfStore(directory: dir)
+        let a = ShelfComic(source: "s", id: "1", title: "A", author: "author A")
+        let b = ShelfComic(source: "s", id: "1", title: "B", author: "author B")
+        store.add(a, to: "A")
+        store.add(b, to: "B")
+        store.createFolder("C")
+        let before = store.folders
+        let writes = store.diskWriteCount
+        #expect(!store.move(b, from: "B", to: "A"))
+        #expect(store.folders == before && store.diskWriteCount == writes)
+        #expect(store.lastError != nil && !store.hasPendingWrites)
+        var attempts = 0
+        store.fileWriter = { _, _ in attempts += 1; throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(!store.move(b, from: "B", to: "C"))
+        #expect(attempts == 1 && store.folders == before)
+        #expect(ShelfStore(directory: dir).folders == before)
+        store.fileWriter = nil
+        #expect(store.move(a, from: "B", to: "C"))
+        #expect(store.diskWriteCount == writes + 1)
+        let cold = ShelfStore(directory: dir)
+        #expect(cold.folder(named: "A")?.items == [a])
+        #expect(cold.folder(named: "B")?.items.isEmpty == true)
+        #expect(cold.folder(named: "C")?.items == [b])
+    }
+
+    @Test func moveCommitsOnceAndTailUndoKeepsOrder() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ShelfStore(directory: dir)
+        let original = [comic("X"), comic("Y"), comic("Z")]
+        store.performBatch { for item in original { store.add(item, to: "A") } }
+        #expect(store.diskWriteCount == 1)
+        let tail = try store.removeFromAllFolders(Array(original.dropFirst()))
+        try store.restoreFavorites(tail)
+        #expect(store.folder(named: "A")?.items == original)
+        let other = ShelfStore(directory: dir.appending(path: "other"))
+        other.createFolder("A")
+        #expect(throws: CoreError.self) { try other.restoreFavorites(tail) }
+        var calls = 0
+        store.fileWriter = { _, _ in calls += 1; throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(!store.move(original[1], to: "B"))
+        #expect(calls == 1 && store.folder(named: "A")?.items == original)
+        #expect(ShelfStore(directory: dir).folders == store.folders)
+        store.fileWriter = nil
+        let before = store.diskWriteCount
+        #expect(store.move(original[1], to: "B"))
+        #expect(store.diskWriteCount == before + 1)
+        #expect(ShelfStore(directory: dir).folder(named: "B")?.items == [original[1]])
+    }
+
     @Test func performBatchWritesOnceAndPreservesNewerEntries() {
         let dir = directory()
         let store = ShelfStore(directory: dir)
@@ -311,6 +447,67 @@ import Testing
         #expect(reopened.entry(source: "copy_manga", id: "keep")?.chapter == "本地新进度")
         #expect(reopened.counts.history == 26)
         #expect(reopened.counts.favourites == 25)
+    }
+
+    @Test func multiFolderRemovalAndUndoKeepImportedMetadataAndOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "favorites-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // Old desktop/backup format: the same identity can have distinct copies.
+        let data = Data(#"""
+        {"history":[],"folders":[
+          {"name":"A","items":[{"source":"probe","id":"other","title":"Before"},
+             {"source":"probe","id":"x","title":"A copy","author":"Author A","cover":"a.jpg"}]},
+          {"name":"B","items":[{"source":"probe","id":"x","title":"B copy","author":"Author B","cover":"b.jpg"},
+             {"source":"other","id":"x","title":"Other source"}]}
+        ]}
+        """#.utf8)
+        try data.write(to: root.appending(path: "shelf.json"))
+        let store = ShelfStore(directory: root)
+        let original = store.folders
+        let comic = ShelfComic(source: "probe", id: "x", title: "Live metadata")
+        let removed = try store.removeFromAllFolders([comic, comic])
+        #expect(removed.map(\.folder) == ["A", "B"])
+        #expect(store.diskWriteCount == 1)
+        #expect(store.folder(named: "A")?.items.map(\.title) == ["Before"])
+        #expect(store.folder(named: "B")?.items.map(\.title) == ["Other source"])
+        #expect(ShelfStore(directory: root).folders == store.folders)
+        #expect(try store.removeFromAllFolders([comic]).isEmpty)
+        #expect(store.diskWriteCount == 1)
+
+        try store.restoreFavorites(removed)
+        #expect(store.diskWriteCount == 2)
+        #expect(store.folders == original)
+        #expect(ShelfStore(directory: root).folders == original)
+        try store.restoreFavorites(removed)
+        #expect(store.diskWriteCount == 2)
+        store.remove(comic, from: "B")
+        #expect(store.folder(named: "A")?.items == original[0].items)
+        #expect(store.folder(named: "B")?.items.map(\.title) == ["Other source"])
+    }
+
+    @Test func failedMultiFolderWritesKeepTheOriginalDataAndAllowRetry() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "favorites-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ShelfStore(directory: root)
+        let comic = ShelfComic(source: "probe", id: "x", title: "Saved")
+        store.add(comic, to: "A")
+        store.add(comic, to: "B")
+        let original = store.folders
+        store.fileWriter = { _, _ in throw CocoaError(.fileWriteUnknown) }
+        #expect(throws: CocoaError.self) { try store.removeFromAllFolders([comic]) }
+        #expect(store.folders == original)
+        #expect(ShelfStore(directory: root).folders == original)
+        store.fileWriter = nil
+        let removed = try store.removeFromAllFolders([comic])
+        let withoutComic = store.folders
+        store.fileWriter = { _, _ in throw CocoaError(.fileWriteUnknown) }
+        #expect(throws: CocoaError.self) { try store.restoreFavorites(removed) }
+        #expect(store.folders == withoutComic)
+        #expect(ShelfStore(directory: root).folders == withoutComic)
+        store.fileWriter = nil
+        try store.restoreFavorites(removed)
+        #expect(ShelfStore(directory: root).folders == original)
     }
 
     @Test func failedWriteKeepsDirtyStateAndRetriesOnNextFlush() throws {
@@ -427,5 +624,33 @@ struct VideoResumeTests {
         // so it is not offered as a position.
         shelf.recordVideo(provider: "p", videoID: "d", title: "丁", seconds: 120, duration: 0)
         #expect(shelf.playbackStart(provider: "p", videoID: "d") == nil)
+    }
+
+    @Test func undoKeepsNewerMetadataAndOriginalRelativeOrder() throws {
+        let shelf = try store()
+        let x = ShelfComic(source: "s", id: "1", title: "X")
+        let y = ShelfComic(source: "s", id: "2", title: "Y")
+        let z = ShelfComic(source: "s", id: "3", title: "Z")
+        shelf.add(x); shelf.add(y); shelf.add(z)
+        let removed = try shelf.removeFromAllFolders([x, y])
+        let newer = ShelfComic(source: "s", id: "1", title: "X new")
+        #expect(shelf.add(newer))
+        try shelf.restoreFavorites(removed)
+        #expect(shelf.folders[0].items.map(\.title) == ["Y", "Z", "X new"])
+        shelf.deleteFolder(ShelfStore.defaultFolder)
+        #expect(throws: CoreError.self) { try shelf.restoreFavorites(removed) }
+        #expect(shelf.folders.isEmpty, "Undo must not recreate a deleted folder")
+    }
+
+    @Test func failedFirstAddRollsBackSoRetryAddsInsteadOfRemoving() throws {
+        let shelf = try store()
+        let comic = ShelfComic(source: "s", id: "1", title: "X")
+        shelf.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(!shelf.add(comic))
+        #expect(shelf.folders.isEmpty && shelf.lastError != nil)
+        shelf.fileWriter = nil
+        #expect(shelf.add(comic))
+        #expect(!shelf.add(comic))
+        #expect(shelf.folders[0].items == [comic])
     }
 }

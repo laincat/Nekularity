@@ -22,6 +22,7 @@ extension Color {
 struct SettingsView: View {
     let magpie: MagpieAccounts
     @Environment(ThemeStore.self) private var themes
+    @Environment(\.tideTabVisibility) private var tabVisibility
     @Environment(DownloadStore.self) private var downloads
     @Environment(VideoLibraryStore.self) private var media
     @Environment(ProfileStore.self) private var profiles
@@ -43,6 +44,8 @@ struct SettingsView: View {
     @AppStorage("readerRightToLeft") private var readerRightToLeft = false
     @AppStorage("readerAutoNext") private var readerAutoNext = false
     @AppStorage("novelLargeText") private var novelLargeText = false
+    @AppStorage("novelBodySize") private var novelBodySize = 18
+    @AppStorage("tide.videoRate") private var playbackRate = 1.0
 
     private var readingSummary: String {
         novelLargeText ? "大字 · \(readerLayout.title)" : readerLayout.title
@@ -96,6 +99,13 @@ struct SettingsView: View {
                     NavigationLink {
                         Form {
                             Section("小说") {
+                                Picker("正文字号", selection: $novelBodySize) {
+                                    ForEach(Array(stride(from: 16, through: 28, by: 2)), id: \.self) { size in
+                                        Text("\(size) pt").tag(size)
+                                    }
+                                }
+                                .pickerStyle(.menu).accessibilityValue("\(novelBodySize) pt")
+                                .accessibilityIdentifier("settings.bodySize")
                                 Button { novelLargeText.toggle() } label: {
                                     LabeledContent("放大正文", value: novelLargeText ? "开启" : "关闭")
                                         .contentShape(Rectangle())
@@ -123,6 +133,12 @@ struct SettingsView: View {
                     .accessibilityLabel("阅读偏好")
                     .accessibilityValue(readingSummary)
                     .accessibilityIdentifier("settings.reading")
+                    Picker("播放速度", selection: $playbackRate) {
+                        ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { rate in
+                            Text(String(format: "%g×", rate)).tag(rate)
+                        }
+                    }.pickerStyle(.menu).accessibilityValue(String(format: "%g×", playbackRate))
+                        .accessibilityIdentifier("settings.playbackRate")
                 }
 
                 Section("来源与服务") {
@@ -269,6 +285,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
+            .toolbar(tabVisibility, for: .tabBar)
             .themedPage()
             .sheet(isPresented: $showingProfiles) {
                 ProfilesView(profiles: profiles, switchTo: switchProfile)

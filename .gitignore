@@ -1,6 +1,7 @@
 .build/
 .swiftpm/
 build/
+/Capture/
 DerivedData/
 *.xcodeproj/
 *.xcworkspace/

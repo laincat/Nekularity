@@ -20,16 +20,8 @@ final class NekularityUITests: XCTestCase {
 
     /// The root sections, wherever this idiom puts them.
     ///
-    /// On iPhone they are a bottom tab bar. On iPad the same SwiftUI `TabView`
-    /// draws a compact bar at the top, and the sections are plain buttons that
-    /// are not inside a `TabBar` element at all — a query that only looks at
-    /// `app.tabBars` finds nothing there and reports "no 发现 section" on a
-    /// screen that is drawing it. Both are the same control to a person, so the
-    /// lookup accepts either.
     private func sectionButton(_ app: XCUIApplication, _ name: String) -> XCUIElement {
-        let inBar = app.tabBars.buttons[name].firstMatch
-        if inBar.exists { return inBar }
-        return app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
+        sectionControl(app, name)
     }
 
     private func tab(_ app: XCUIApplication, _ name: String) {
@@ -68,9 +60,7 @@ final class NekularityUITests: XCTestCase {
 
     private func openVideo(_ app: XCUIApplication) throws {
         tab(app, "资源库")
-        let link = element(app, "library.video")
-        guard link.waitForExistence(timeout: 20) else { throw BehaviorFailure("资源库 has no video entry") }
-        link.tap()
+        try libraryAction(app, "library.video").tap()
     }
 
     /// `diagnostic` turns on the player's hidden one-line report of who owns
@@ -119,11 +109,10 @@ final class NekularityUITests: XCTestCase {
             let match = query.matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
             if match.exists { return match }
         }
-        let tagged = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
-        if tagged.exists { return tagged }
+        // An offscreen lazy row can be absent now and acquire its identifier
+        // after scrolling. Keep that branch of the live query for later snapshots.
         return app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", identifier)).firstMatch
+            .matching(NSPredicate(format: "identifier == %@ OR label == %@", identifier, identifier)).firstMatch
     }
 
     /// A button inside the dialog that is on screen, not anywhere in the app.
@@ -319,19 +308,26 @@ final class NekularityUITests: XCTestCase {
         settings.tap()
     }
 
+    private func screenAnchor(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        switch title {
+        case "发现": app.buttons["discover.edit"].firstMatch
+        case "资源库": app.staticTexts["tide.shelf.title"].firstMatch
+        case "我的": app.navigationBars["足迹"].firstMatch
+        default: app.navigationBars[title].firstMatch
+        }
+    }
+
     /// The five tabs are the whole surface of the app; if one is missing its
     /// screen is unreachable and no other test means anything.
     func testTabsExist() throws {
-        try requireBehavior(.discover, .mine, .library, .settings, .search)
         let app = launch()
         for title in ["发现", "我的", "资源库", "设置", "搜索"] {
             tab(app, title)
-            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 20), "\(title) did not open")
+            XCTAssertTrue(screenAnchor(app, title).waitForExistence(timeout: 20), "\(title) did not open")
         }
     }
 
     func testReadingPreferenceSummarySurvivesRelaunch() throws {
-        try requireBehavior(.settings)
         let app = launch()
         let row = app.buttons["settings.reading"].firstMatch
         let toggle = app.buttons["settings.novelLargeText"].firstMatch
@@ -387,7 +383,6 @@ final class NekularityUITests: XCTestCase {
     }
 
     func testSwitchingTabsPreservesDiscoveryEditing() throws {
-        try requireBehavior(.discover)
         let app = launch()
         tab(app, "发现")
         let edit = element(app, "discover.edit")
@@ -402,7 +397,6 @@ final class NekularityUITests: XCTestCase {
     }
 
     func testLibraryModuleLinksOpenTheirPages() throws {
-        try requireBehavior(.library)
         let app = launch()
         tab(app, "资源库")
         // A direct button query: at accessibility sizes the tree is large enough that
@@ -426,34 +420,26 @@ final class NekularityUITests: XCTestCase {
 
     /// Seeded sources appear, which is the precondition for every other check.
     func testSeededSourcesAppear() throws {
-        try requireBehavior(.sources)
         let app = launch()
         try openSources(app)
-        // The seed the repository ships carries the two sources the other cases
-        // press. It used to carry `nhentai` and `Komiic`, which are not in this
-        // repository and whose absence turned this case into a skip on every
-        // machine that did not have them - a skip that said nothing about the
-        // client.
+        // Only the two comic fixtures belong on this screen. Other tests can
+        // independently install a Batch source.
         // The sources list is filled by Core, and on a cold launch that can take
         // longer than the 25 s the other cases wait: this one runs first and saw
         // an empty list while the next case found the same row in a second.
         guard element(app, "source.callback_probe").waitForExistence(timeout: 60) else {
             throw BehaviorFailure("no sources seeded: run scripts/seed-simulator.sh first")
         }
-        // The video source is a video source: it is not in this list at all, so
-        // asking for it here would fail on a perfectly good seed. What the case
-        // is about is that a seeded source reaches the list, which the row above
-        // proves; the count guards against a seed that only half landed.
-        XCTAssertEqual(app.descendants(matching: .any)
-                        .matching(NSPredicate(format: "identifier BEGINSWITH 'source.'"))
-                        .allElementsBoundByIndex.count, 1,
-                       "the seed put more or fewer sources in the list than it declares")
+        XCTAssertTrue(element(app, "source.privacy_probe").waitForExistence(timeout: 30))
+        for key in ["callback_probe", "privacy_probe", "novel_probe", "video_probe"] {
+            let rows = app.descendants(matching: .any).matching(identifier: "source." + key)
+            XCTAssertEqual(rows.count, ["callback_probe", "privacy_probe"].contains(key) ? 1 : 0, key)
+        }
     }
 
     /// A source that logs in on its own page must offer that, not a sentence
     /// saying the client cannot.
     func testSourceOffersInPageLogin() throws {
-        try requireBehavior(.login)
         let app = launch()
         // The repository's own source declares the browser login real sources
         // declare, so this runs without `nhentai` and without a site. The URL it
@@ -483,7 +469,6 @@ final class NekularityUITests: XCTestCase {
     /// that reports what it did, with nobody's network in the way, is what makes a
     /// failure here a failure of the client.
     func testCallbackSettingRuns() throws {
-        try requireBehavior(.sourceSettings)
         let app = launch()
         try openSettings(app, source: "callback_probe")
 
@@ -547,6 +532,103 @@ final class NekularityUITests: XCTestCase {
         XCTAssertEqual(answer.label, "ran", "the source's own answer was not shown")
     }
 
+    func testHomeToolbarHitAreasAtRegularTextSize() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+        app.launch()
+        tab(app, "发现")
+        openSearchFromHomeToolbarEdge(app)
+    }
+
+    private func visibleBrand(_ app: XCUIApplication) -> XCUIElement {
+        let rail = app.buttons["tide.tab.精选"].firstMatch
+        let wide = rail.exists && rail.isHittable
+        let brand = app.descendants(matching: .any).matching(identifier: wide ? "tide.rail.brand" : "tide.brand").firstMatch
+        let duplicate = app.descendants(matching: .any).matching(identifier: wide ? "tide.brand" : "tide.rail.brand").firstMatch
+        XCTAssertTrue(brand.waitForExistence(timeout: 20))
+        XCTAssertFalse(duplicate.exists, "Duplicate brand in the hero and rail")
+        XCTAssertEqual(brand.label, "Nekularity")
+        XCTAssertGreaterThan(brand.frame.width, 10)
+        XCTAssertGreaterThan(brand.frame.height, 10)
+        XCTAssertTrue(brand.frame.intersects(app.frame))
+        XCTAssertTrue(brand.isHittable, "Visible brand is occluded")
+        if wide {
+            XCTAssertLessThan(brand.frame.maxY, rail.frame.minY)
+            XCTAssertTrue((rail.frame.minX...rail.frame.maxX).contains(brand.frame.midX))
+        }
+        return brand
+    }
+
+    private func openSearchFromHomeToolbarEdge(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["discover.edit"].waitForExistence(timeout: 20))
+        let brand = visibleBrand(app)
+        let edit = app.buttons["discover.edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(brand.frame.maxX, edit.frame.minX + 1, "the brand overlaps the home controls")
+        for id in ["discover.edit", "discover.browse", "discover.search"] {
+            let action = app.buttons[id].firstMatch
+            XCTAssertTrue(action.exists && action.isHittable, "\(id) is not tappable")
+            XCTAssertGreaterThanOrEqual(action.frame.width, 44, "\(id) hit width")
+            XCTAssertGreaterThanOrEqual(action.frame.height, 44, "\(id) hit height")
+        }
+        // Tap within the outer corners, outside the visible glyphs.
+        let corner = CGVector(dx: 0.9, dy: 0.9)
+        edit.coordinate(withNormalizedOffset: corner).tap()
+        let done = app.navigationBars.buttons["discover.edit"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertEqual(done.label, "完成")
+        done.tap()
+        let browse = app.buttons["discover.browse"].firstMatch
+        XCTAssertTrue(browse.waitForExistence(timeout: 10))
+        browse.coordinate(withNormalizedOffset: corner).tap()
+        let browseBar = app.navigationBars["浏览"].firstMatch
+        XCTAssertTrue(browseBar.waitForExistence(timeout: 10))
+        browseBar.buttons.firstMatch.tap()
+        let search = app.buttons["discover.search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.coordinate(withNormalizedOffset: corner).tap()
+        XCTAssertTrue(app.textFields["search.field"].waitForExistence(timeout: 20))
+    }
+
+    func testSearchScopeAtAccessibilitySize() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        tab(app, "发现")
+        XCTAssertTrue(app.buttons["discover.search"].waitForExistence(timeout: 20))
+        let homeShot = XCTAttachment(screenshot: app.screenshot())
+        homeShot.name = "home-brand-accessibility"
+        homeShot.lifetime = .keepAlways
+        add(homeShot)
+        openSearchFromHomeToolbarEdge(app)
+        let current = app.buttons["当前源"].firstMatch
+        let all = app.buttons["全部源"].firstMatch
+        let source = app.navigationBars.buttons["search.source"].firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 20))
+        XCTAssertTrue(all.waitForExistence(timeout: 20))
+        let wasAll = all.isSelected
+        defer { if wasAll && !all.isSelected { all.tap() } }
+        for option in [current, all] {
+            XCTAssertTrue(option.isHittable)
+            XCTAssertGreaterThanOrEqual(option.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(option.frame.width, 100)
+        }
+        XCTAssertFalse(current.frame.intersects(all.frame))
+        all.tap()
+        XCTAssertTrue(all.isSelected)
+        XCTAssertFalse(current.isSelected)
+        XCTAssertTrue(source.waitForNonExistence(timeout: 5))
+        current.tap()
+        XCTAssertTrue(current.isSelected)
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        XCTAssertTrue(source.isHittable)
+        XCTAssertTrue(app.textFields["search.field"].isHittable)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "search-scope-accessibility"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// A tag the source has an opinion about is a control, not a word.
     ///
     /// The tag used to sit inside a `LabeledContent`, which gave it a hit area that
@@ -554,7 +636,6 @@ final class NekularityUITests: XCTestCase {
     /// source's own `comic.onClickTag` could never run. This uses the repository's
     /// own source, so the answer depends on the client and not on a site.
     func testTagTapOpensTheSourcesRule() throws {
-        try requireBehavior(.sourceSearch)
         let app = launch()
         try openSearch(app)
 
@@ -602,7 +683,6 @@ final class NekularityUITests: XCTestCase {
     /// Searching from the search tab reaches a comic's detail page with tags,
     /// which is the path the reading flow depends on.
     func testSearchReachesDetailWithTags() throws {
-        try requireBehavior(.detail)
         let app = launch()
         try openSearch(app)
         // The repository's own source: no network, and a comic with tags. Inheriting
@@ -673,7 +753,6 @@ final class NekularityUITests: XCTestCase {
     /// ever opened the screen, so this case uses the repository's own source, which
     /// now answers `loadComments`.
     func testCommentsShowTheSourcesThread() throws {
-        try requireBehavior(.comments)
         let app = launch()
         try openSearch(app)
         try chooseSource(app, "Callback Probe")
@@ -728,6 +807,87 @@ final class NekularityUITests: XCTestCase {
         add(shot)
     }
 
+    /// Keep the direction when known. XCTest may report unknown or face-up
+    /// even though the foreground window already has a usable orientation.
+    private func restorableOrientation(_ frame: CGRect) -> UIDeviceOrientation {
+        let device = XCUIDevice.shared.orientation
+        if frame.width > frame.height {
+            return device.isLandscape ? device : .landscapeLeft
+        }
+        return device.isPortrait ? device : .portrait
+    }
+
+    @discardableResult
+    private func rotateWindow(_ app: XCUIApplication, to orientation: UIDeviceOrientation,
+                              measure: (() -> CGRect)? = nil, ready: ((CGRect) -> Bool)? = nil,
+                              line: UInt = #line) -> CGRect {
+        XCUIDevice.shared.orientation = orientation
+        let deadline = Date().addingTimeInterval(ready == nil ? 10 : 12)
+        var prior = CGRect.zero
+        var stableSince = Date()
+        repeat {
+            let frame = measure?() ?? app.windows.firstMatch.frame
+            let matches = orientation.isLandscape ? frame.width > frame.height : frame.height > frame.width
+            if frame != prior {
+                if measure != nil {
+                    print("NK_NAV_SAMPLE requested=\(orientation.rawValue) actual=\(XCUIDevice.shared.orientation.rawValue) app=\(app.frame) content=\(frame)")
+                }
+                stableSince = Date()
+                prior = frame
+            } else if matches && !frame.isEmpty && !frame.isInfinite && !frame.isNull {
+                if let ready {
+                    // A transient window can already have the requested aspect ratio.
+                    // Re-evaluate the expected layout if its frame changes during the wait.
+                    if Date().timeIntervalSince(stableSince) >= 0.75, ready(frame), measure?() == frame {
+                        return frame
+                    }
+                } else { return frame }
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < deadline
+        let message = "Window did not settle: requested=\(orientation.rawValue) actual=\(XCUIDevice.shared.orientation.rawValue) app=\(app.frame) content=\(prior)"
+        navigationEvidence(app, name: "rotation-timeout", message: message)
+        XCTFail(message, line: line)
+        return .zero
+    }
+
+    private func navigationEvidence(_ app: XCUIApplication, name: String, message: String) {
+        let tree = XCTAttachment(string: "\(message)\n\(app.debugDescription)")
+        tree.name = "\(name)-hierarchy"
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "\(name)-screen"
+        for attachment in [tree, image] {
+            attachment.lifetime = .deleteOnSuccess
+            add(attachment)
+        }
+    }
+
+    /// A loaded detail has a persistent toolbar action even when the chapter
+    /// link is still below the viewport in the lazy list.
+    private func probeChapter(_ app: XCUIApplication, line: UInt = #line) throws -> XCUIElement {
+        let detail = app.navigationBars["Probe Comic"].firstMatch
+        let download = app.descendants(matching: .any).matching(identifier: "detail.download").firstMatch
+        let deadline = Date().addingTimeInterval(20)
+        func remaining() -> TimeInterval { max(0, deadline.timeIntervalSinceNow) }
+        guard detail.waitForExistence(timeout: remaining()), download.waitForExistence(timeout: remaining()),
+              waitForSectionChrome(app, "发现", visible: true, timeout: min(12, remaining())) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "reader-detail-tree-\(line)"
+            tree.lifetime = .keepAlways
+            add(tree)
+            throw BehaviorFailure("Probe Comic detail or root navigation missing at line \(line)")
+        }
+        let chapter = app.descendants(matching: .any).matching(identifier: "detail.chapter.0").firstMatch
+        guard scrollToHittable(app, chapter) else {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "reader-chapter-tree-\(line)"
+            tree.lifetime = .keepAlways
+            add(tree)
+            throw BehaviorFailure("Probe Comic chapter 0 never became tappable at line \(line)")
+        }
+        return chapter
+    }
+
     /// The reader draws the pages a chapter hands back.
     ///
     /// Reading was the one stretch of the main path with no iOS evidence: it needs
@@ -735,7 +895,6 @@ final class NekularityUITests: XCTestCase {
     /// the simulator's loopback, so a server in the runner serves one page and the
     /// chapter points at it — a real decode, no network.
     func testReaderDrawsTheChaptersPage() throws {
-        try requireBehavior(.reader)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -752,22 +911,10 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 60), "the fixture browse section has no comic")
         card.tap()
 
-        // The chapter list is part of the detail page. A row in a list may surface
-        // as a button, a cell or just its text depending on the SwiftUI version, so
-        // all three are tried before giving up.
-        let chapter = firstElement(app, containing: "Chapter 1")
-        guard scrollToExist(app, chapter) else {
-            let tree = XCTAttachment(string: app.debugDescription)
-            tree.name = "reader-chapter-tree"
-            tree.lifetime = .keepAlways
-            add(tree)
-            XCTFail("the detail page listed no chapter")
-            return
-        }
-        XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
-        chapter.tap()
+        try probeChapter(app).tap()
 
-        XCTAssertTrue(app.images["第 1 页"].waitForExistence(timeout: 40), "the fixture page did not decode")
+        let page = app.images["第 1 页"]
+        XCTAssertTrue(page.waitForExistence(timeout: 40), "the fixture page did not decode")
         let keep = app.buttons["收藏本页"].firstMatch
         guard keep.waitForExistence(timeout: 40) else {
             let tree = XCTAttachment(string: app.debugDescription)
@@ -790,16 +937,38 @@ final class NekularityUITests: XCTestCase {
         }
         XCTAssertFalse(empty, "the reader says the chapter has no pages")
         XCTAssertTrue(keep.isEnabled, "the decoded page could not be kept")
-        XCTAssertFalse(sectionButton(app, "发现").isHittable, "the root section bar is still covering the reader")
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "the root section bar is still covering the reader")
 
+        let initialFrame = app.windows.firstMatch.frame
+        let originalOrientation = restorableOrientation(initialFrame)
+        defer { XCUIDevice.shared.orientation = originalOrientation }
+        rotateWindow(app, to: originalOrientation.isLandscape ? .portrait : .landscapeLeft)
+        XCTAssertTrue(page.exists, "rotation lost the decoded image")
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "rotation exposed root tabs in the reader")
+        rotateWindow(app, to: originalOrientation)
+        let restored = app.windows.firstMatch.frame
+        XCTAssertEqual(restored.width, initialFrame.width, accuracy: 1)
+        XCTAssertEqual(restored.height, initialFrame.height, accuracy: 1)
+        XCTAssertTrue(page.exists, "restoring orientation lost the decoded image")
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "restoring orientation exposed root tabs")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "reader-page"
         shot.lifetime = .keepAlways
         add(shot)
 
         // Going back to the detail page and forward again must not lose the pages.
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(chapter.waitForExistence(timeout: 20), "the detail page did not come back")
+        let readerBar = app.navigationBars["Chapter 1"].firstMatch
+        XCTAssertTrue(readerBar.waitForExistence(timeout: 10))
+        readerBar.buttons.firstMatch.tap()
+        let reopened = try probeChapter(app)
+        XCTAssertFalse(page.exists, "first return did not leave the reader")
+        reopened.tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 40), "reopening the chapter did not draw its page")
+        XCTAssertTrue(waitForSectionChrome(app, "发现", visible: false), "the reopened reader did not hide the root tabs")
+        XCTAssertTrue(readerBar.waitForExistence(timeout: 10))
+        readerBar.buttons.firstMatch.tap()
+        _ = try probeChapter(app)
+        XCTAssertFalse(page.exists, "second return did not leave the reader")
     }
 
     /// A source that declares a category page gets one, with its parts, its
@@ -809,7 +978,6 @@ final class NekularityUITests: XCTestCase {
     /// `categoryComics` carries the options and the loader, so a client that reads
     /// only the first shows choosers that never load anything.
     func testCategoryPageListsItsPartsAndComics() throws {
-        try requireBehavior(.category)
         let app = launch()
         try openBrowse(app)
         try chooseSource(app, "Callback Probe")
@@ -864,7 +1032,6 @@ final class NekularityUITests: XCTestCase {
     /// path that had no iOS evidence: the pages arrive from the runner's own server
     /// (see LocalImageServer) and the shelf has to remember the visit afterwards.
     func testReadingPutsTheComicOnTheShelf() throws {
-        try requireBehavior(.shelf)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -879,9 +1046,7 @@ final class NekularityUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 60))
         card.tap()
-        let chapter = firstElement(app, containing: "Chapter 1")
-        XCTAssertTrue(scrollToHittable(app, chapter))
-        chapter.tap()
+        try probeChapter(app).tap()
         let page = app.images["第 1 页"]
         XCTAssertTrue(page.waitForExistence(timeout: 40), "the fixture page did not decode")
         // Moving the reader is what makes it write progress rather than merely open.
@@ -892,10 +1057,11 @@ final class NekularityUITests: XCTestCase {
         let resume = app.buttons["rex.reading.\(fixtureKey)"].firstMatch
         for title in ["我的", "发现"] {
             tab(app, title)
-            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 20))
+            XCTAssertTrue(screenAnchor(app, title).waitForExistence(timeout: 20))
             XCTAssertTrue(scrollToHittable(app, resume))
-            for text in ["Probe Comic", "Chapter 1", "第 1 页"] {
-                XCTAssertTrue(resume.label.contains(text), "\(title) resume row omitted \(text)")
+            for text in ["Probe Comic", "Chapter 1", "第 1 页", "继续阅读"] {
+                XCTAssertEqual(resume.label.components(separatedBy: text).count - 1, 1,
+                               "\(title) should announce \(text) once: \(resume.label)")
             }
         }
         resume.tap()
@@ -937,7 +1103,6 @@ final class NekularityUITests: XCTestCase {
     /// which is the kind of thing a client gets wrong silently: the screen opens
     /// and shows its empty state.
     func testSourceFavoritesShowWhatTheSourceKeeps() throws {
-        try requireBehavior(.sourceFavorites)
         let app = launch()
         try openSources(app)
 
@@ -982,7 +1147,6 @@ final class NekularityUITests: XCTestCase {
     /// store can be correct and the app can still fail to write it, or to read it
     /// back on the next launch.
     func testSearchHistorySurvivesRelaunch() throws {
-        try requireBehavior(.search)
         let app = launch()
         try openSearch(app)
         try chooseSource(app, "Callback Probe")
@@ -1027,7 +1191,6 @@ final class NekularityUITests: XCTestCase {
     /// the comics. The source now declares two, so the chips are part of what is
     /// being checked, along with the switch between them.
     func testBrowseLoadsSections() throws {
-        try requireBehavior(.browse)
         let app = launch()
         try openBrowse(app)
         let current = app.navigationBars.buttons.matching(NSPredicate(format: "label BEGINSWITH '漫画源' AND label CONTAINS 'Callback Probe'")).firstMatch
@@ -1094,15 +1257,15 @@ final class NekularityUITests: XCTestCase {
     /// a search screen that silently searches one source is not what the entry
     /// promised.
     func testLibraryHubReachesItsEntries() throws {
-        try requireBehavior(.library)
         let app = launch()
         tab(app, "资源库")
 
         for id in ["library.searchAll", "library.shelf", "library.video", "library.downloads"] {
-            XCTAssertTrue(element(app, id).waitForExistence(timeout: 20), "资源库 has no \(id)")
+            let action = try libraryAction(app, id)
+            XCTAssertTrue(action.exists && action.isHittable, "资源库 has no tappable \(id)")
         }
 
-        element(app, "library.searchAll").tap()
+        try libraryAction(app, "library.searchAll", returningUp: true).tap()
         // A client with no sources has nothing to search: the screen says so
         // instead of drawing a field. That is the empty case, not a broken
         // entry. The seeded CI run requires the fixture to be present.
@@ -1127,7 +1290,6 @@ final class NekularityUITests: XCTestCase {
     /// duration only exists once frames are being produced, which is why the
     /// assertion waits for it rather than for the player screen opening.
     func testVideoPlaysTheSourcesClip() throws {
-        try requireBehavior(.player)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -1188,6 +1350,8 @@ final class NekularityUITests: XCTestCase {
         let duration = element(app, "video.duration")
         XCTAssertTrue(duration.waitForExistence(timeout: 90),
                       "no duration: \(server.clipSummary())")
+        XCTAssertTrue(waitForSectionChrome(app, "资源库", visible: false), "the root navigation stayed exposed behind the player")
+        XCTAssertTrue(seekControlPresent(app), "seek, transport and options should be present with the player")
 
         // A duration exists as soon as decoding starts, even if the picture then
         // stalls on its first frame. The element's value is the engine's own
@@ -1234,11 +1398,20 @@ final class NekularityUITests: XCTestCase {
             if let actual = seconds(duration.value as? String ?? ""),
                abs(Double(actual) - expected) <= 2 {
                 print("NK_VIDEO_SEEK start=\(start) target=\(expected) actual=\(actual)")
+                player.tap()
+                XCTAssertTrue(player.waitForNonExistence(timeout: 15))
+                XCTAssertTrue(waitForSectionChrome(app, "资源库", visible: true), "closing the player did not restore navigation")
                 return
             }
             Thread.sleep(forTimeInterval: 0.2)
         }
         XCTFail("Scrub from \(start)s to \(expected)s left the player clock at \(String(describing: duration.value))")
+    }
+
+    private func seekControlPresent(_ app: XCUIApplication) -> Bool {
+        app.sliders["video.seek"].exists && app.buttons["video.playPause"].exists
+            && app.buttons["video.back15"].exists && app.buttons["video.forward15"].exists
+            && app.buttons["video.speed"].exists && app.buttons["video.danmaku"].exists
     }
 
     /// Opens one of the loopback probe videos and its only episode.
@@ -1327,18 +1500,594 @@ final class NekularityUITests: XCTestCase {
         return seconds
     }
 
-    /// Run on the simulator prepared by scripts/seed-visual-comparison.py.
-    func testVisualComparison() throws {
-        try requireBehavior(.discover, .mine, .library, .settings, .search, .detail)
+    private func waitForValue(_ control: XCUIElement, _ value: String, line: UInt = #line) {
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: control)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed, "Expected \(value) on \(control)", line: line)
+    }
+
+    private func chooseTideSetting(_ app: XCUIApplication, _ id: String, _ value: String) {
+        let control = app.buttons[id].firstMatch
+        XCTAssertTrue(scrollToHittable(app, control))
+        control.tap()
+        let option = app.buttons[value].firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 8))
+        option.tap()
+        waitForValue(control, value)
+    }
+
+    func testSearchKeepsDraftsAndLinksOutOfOtherSourcesAndHistory() throws {
         let server = try LocalImageServer()
         try server.start()
-        defer { server.stop() }
-        for index in 1...4 {
+        addTeardownBlock { server.releasePrivacyRequest(); server.stop() }
+        let app = launch(environment: ["NK_SEARCH_HISTORY_FILE": "privacy-\(UUID()).json",
+                                       "NK_SEARCH_TEST_MARKER": "nk-privacy-delay", "NK_SEARCH_TEST_PORT": "18731"])
+        tab(app, "搜索")
+        try chooseSource(app, "Callback Probe")
+        let field = app.textFields["search.field"].firstMatch
+        let allMedia = app.buttons["tide.search.全部"].firstMatch
+        let comics = app.buttons["tide.search.漫画"].firstMatch
+        let linkNotice = app.staticTexts["search.linkNotice"].firstMatch
+        let callbackHit = app.buttons["tide.hit.comic.callback_probe/1"].firstMatch
+        func clear() { app.buttons["search.clear"].firstMatch.tap() }
+        func counts() -> [String: Int] {
+            Dictionary(grouping: server.searchPrivacyEvents(), by: { $0 }).mapValues(\.count)
+        }
+        func eventCount(_ name: String) -> Int { counts()[name] ?? 0 }
+        func waitFor(_ condition: @escaping () -> Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(8)
+            repeat {
+                if condition() { return true }
+                Thread.sleep(forTimeInterval: 0.1)
+            } while Date() < deadline
+            return condition()
+        }
+        func notice(_ text: String) {
+            XCTAssertTrue(linkNotice.waitForExistence(timeout: 20))
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", text), object: linkNotice)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed)
+        }
+
+        type("nk-privacy-draft", into: field, in: app)
+        app.buttons["全部源"].firstMatch.tap()
+        allMedia.tap()
+        XCTAssertTrue(allMedia.isSelected)
+        XCTAssertEqual(field.value as? String, "nk-privacy-draft")
+        XCTAssertFalse(callbackHit.exists)
+        XCTAssertTrue(server.searchPrivacyEvents().isEmpty, "Draft was sent before submission")
+        clear()
+
+        type("https://nk-foreign.example/comic/1?token=nk-privacy-unowned\n", into: field, in: app)
+        notice("无法打开此链接")
+        XCTAssertTrue(server.searchPrivacyEvents().isEmpty, "An unowned link became a keyword search")
+        comics.tap()
+        XCTAssertTrue(comics.isSelected)
+        XCTAssertTrue(linkNotice.waitForNonExistence(timeout: 10))
+        clear()
+
+        type("https://nk-owned.example/not-a-comic?token=nk-privacy-unrecognised\n", into: field, in: app)
+        notice("无法打开此链接")
+        clear()
+        type("https://nk-owned.example/throw?tag=nk-privacy-parse-error\n", into: field, in: app)
+        notice("无法打开此链接")
+        XCTAssertTrue(waitFor { eventCount("owner") == 2 }, "Parser failure did not stay on the owner lookup")
+        clear()
+        type("https://nk-owned.example/comic/owned?token=nk-privacy-owned\n", into: field, in: app)
+        let owned = app.navigationBars["Owned Probe Comic"].firstMatch
+        XCTAssertTrue(owned.waitForExistence(timeout: 30))
+        owned.buttons.firstMatch.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        clear()
+        XCTAssertFalse(app.staticTexts["最近搜索"].exists, "Links or drafts were saved as search history")
+        XCTAssertEqual(counts(), ["owner": 3])
+
+        allMedia.tap()
+        for address in ["nas:8080/p?tag=nk-privacy-synthetic", "reader@nas:8080/p?tag=nk-privacy-synthetic",
+                        "nk-owned。example/p?tag=nk-privacy-synthetic", "nk-owned.example/a b?tag=nk-privacy-synthetic", "nk-owned.example/p?q=a b&tag=nk-privacy-synthetic",
+                        "reader@nk-owned.example/p?tag=nk-privacy-synthetic", "nk.xn--fiqs8s/p?tag=nk-privacy-synthetic"] {
+            type(address + "\n", into: field, in: app)
+            notice("无法打开此链接")
+            clear()
+            XCTAssertTrue(linkNotice.waitForNonExistence(timeout: 10))
+            XCTAssertFalse(app.staticTexts["最近搜索"].exists)
+        }
+        XCTAssertEqual(counts(), ["owner": 4])
+        type("nk-privacy-keyword\n", into: field, in: app)
+        XCTAssertTrue(callbackHit.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["tide.hit.novel.novel_probe/n1"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["tide.hit.video.video_probe/clip"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(waitFor { eventCount("second/keyword") == 1 })
+        XCTAssertEqual(counts(), ["owner": 4, "comic/keyword": 1, "novel/keyword": 1,
+                                  "video/keyword": 1, "second/keyword": 1])
+        clear()
+        let recent = app.buttons["nk-privacy-keyword"].firstMatch
+        XCTAssertTrue(scrollToHittable(app, recent))
+        recent.tap()
+        XCTAssertTrue(callbackHit.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["tide.hit.novel.novel_probe/n1"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["tide.hit.video.video_probe/clip"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(waitFor { eventCount("second/keyword") == 2 })
+        XCTAssertTrue(callbackHit.exists)
+        XCTAssertEqual(counts(), ["owner": 4, "comic/keyword": 2, "novel/keyword": 2,
+                                  "video/keyword": 2, "second/keyword": 2])
+        clear()
+
+        comics.tap()
+        let current = app.buttons["当前源"].firstMatch
+        XCTAssertTrue(waitFor { current.exists && current.isHittable })
+        current.tap()
+        try chooseSource(app, "Callback Probe")
+        let single = app.buttons["search.hit.callback_probe/1"].firstMatch
+        type("nk-privacy-keyword\n", into: field, in: app)
+        XCTAssertTrue(single.waitForExistence(timeout: 20))
+        XCTAssertEqual(eventCount("comic/keyword"), 3)
+        clear()
+        XCTAssertTrue(single.waitForNonExistence(timeout: 10))
+        func release(_ event: String, _ count: Int) {
+            server.releasePrivacyRequest()
+            XCTAssertTrue(waitFor { eventCount(event + "/released") == count })
+            let client = event == "owner/delay" ? "client/owner" : "client/comic"
+            let expected = event == "comic/delay" && count >= 2 ? count + 1 : count
+            XCTAssertTrue(waitFor { eventCount(client) == expected }, "Client did not settle after \(event)")
+        }
+        for phase in 1...3 {
+            type("https://nk-owned.example/held/comic/owned?tag=nk-privacy-delay-\(phase)\n", into: field, in: app)
+            XCTAssertTrue(waitFor { eventCount("owner/delay") == phase })
+            if phase == 1 { clear(); type("nk-privacy-draft-after", into: field, in: app) }
+            if phase == 2 { try chooseSource(app, "Privacy Probe") }
+            if phase == 3 { tab(app, "我的") }
+            release("owner/delay", phase)
+            if phase == 3 { tab(app, "搜索") }
+            XCTAssertTrue(field.waitForExistence(timeout: 15))
+            XCTAssertTrue(linkNotice.waitForNonExistence(timeout: 10))
+            XCTAssertFalse(owned.exists || single.exists)
+            if app.buttons["search.clear"].firstMatch.exists { clear() }
+            if phase == 2 { try chooseSource(app, "Callback Probe") }
+        }
+        type("nk-privacy-delay\n", into: field, in: app)
+        XCTAssertTrue(waitFor { eventCount("comic/delay") == 1 })
+        clear()
+        type("nk-privacy-draft-after", into: field, in: app)
+        release("comic/delay", 1)
+        XCTAssertFalse(single.exists, "A cancelled delayed response populated the screen")
+        XCTAssertEqual(eventCount("comic/delay"), 1)
+        XCTAssertEqual(eventCount("owner"), 4)
+        clear()
+
+        type("nk-privacy-delay\n", into: field, in: app)
+        XCTAssertTrue(waitFor { eventCount("comic/delay") == 2 })
+        try chooseSource(app, "Privacy Probe")
+        release("comic/delay", 2)
+        XCTAssertTrue(waitFor { eventCount("second/delay") == 1 })
+        XCTAssertTrue(element(app, "search.empty").waitForExistence(timeout: 15))
+        XCTAssertFalse(single.exists, "Old source response leaked after switching source")
+        XCTAssertEqual(eventCount("comic/delay"), 2)
+        XCTAssertEqual(eventCount("second/delay"), 1)
+        XCTAssertEqual(eventCount("owner"), 4)
+
+        try chooseSource(app, "Callback Probe")
+        XCTAssertTrue(waitFor { eventCount("comic/delay") == 3 })
+        tab(app, "我的")
+        release("comic/delay", 3)
+        tab(app, "搜索")
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertFalse(single.exists, "Response arrived after leaving the search tab")
+        if app.buttons["search.clear"].firstMatch.exists { clear() }
+        try chooseSource(app, "Callback Probe")
+        type("nk-privacy-delay\n", into: field, in: app)
+        XCTAssertTrue(waitFor { eventCount("comic/delay") == 4 })
+        release("comic/delay", 4)
+        XCTAssertTrue(single.waitForExistence(timeout: 20))
+        clear()
+        type("https://nk-owned.example/held/comic/owned?tag=nk-privacy-delay-positive\n", into: field, in: app)
+        XCTAssertTrue(waitFor { eventCount("owner/delay") == 4 })
+        release("owner/delay", 4)
+        XCTAssertTrue(owned.waitForExistence(timeout: 20))
+        app.terminate()
+        app.launch()
+        tab(app, "搜索")
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertEqual(counts(), ["owner": 4, "comic/keyword": 3, "novel/keyword": 2, "video/keyword": 2,
+                                  "second/keyword": 2, "owner/delay": 4, "owner/delay/released": 4,
+                                  "comic/delay": 4, "comic/delay/released": 4, "second/delay": 1,
+                                  "client/owner": 4, "client/comic": 5])
+        XCTAssertTrue(scrollToHittable(app, recent))
+        XCTAssertFalse(app.buttons["nk-privacy-draft-after"].exists, "Draft entered history")
+        for button in app.buttons.allElementsBoundByIndex {
+            let label = button.label
+            XCTAssertFalse(label.contains("token") || label.contains("[::1]") || label.contains("nk-owned") || label.contains("nk-privacy-synthetic"), "Link entered history: \(label)")
+        }
+    }
+
+    func testTideSearchSizeAndNovelTimeline() throws {
+        let app = launch()
+        func preferences() {
+            tab(app, "设置")
+            let reading = app.buttons["settings.reading"].firstMatch
+            XCTAssertTrue(scrollToHittable(app, reading))
+            reading.tap()
+            XCTAssertTrue(app.buttons["settings.bodySize"].waitForExistence(timeout: 10))
+        }
+        preferences()
+        let size = app.buttons["settings.bodySize"].firstMatch
+        let initial = try XCTUnwrap(size.value as? String)
+        let enlarged = app.buttons["settings.novelLargeText"].firstMatch.value as? String == "开启"
+        let points = initial == "24 pt" ? 16 : 24
+        let choice = "\(points) pt"
+        defer {
+            app.terminate(); app.launch(); preferences()
+            chooseTideSetting(app, "settings.bodySize", initial)
+        }
+        chooseTideSetting(app, "settings.bodySize", choice)
+        app.terminate(); app.launch(); preferences()
+        waitForValue(size, choice)
+        tab(app, "搜索")
+        let all = app.buttons["tide.search.全部"]
+        XCTAssertTrue(all.waitForExistence(timeout: 20))
+        all.tap()
+        type("tide\n", into: app.textFields["search.field"], in: app)
+        let novel = app.buttons["tide.hit.novel.novel_probe/n1"]
+        let video = app.buttons["tide.hit.video.video_probe/pair"]
+        XCTAssertTrue(novel.waitForExistence(timeout: 30))
+        XCTAssertTrue(video.waitForExistence(timeout: 30))
+        XCTAssertTrue(novel.label.contains("搜索:tide"))
+        app.buttons["tide.search.小说"].tap()
+        XCTAssertTrue(video.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(scrollToHittable(app, novel))
+        novel.tap()
+        let chapter = app.buttons["novel.chapter.ch2"].firstMatch
+        let font = app.staticTexts["novel.effectiveSize"]
+        let paragraph = app.staticTexts["novel.paragraph.0"]
+        for _ in 0..<2 {
+            XCTAssertTrue(scrollToHittable(app, chapter))
+            chapter.tap()
+            XCTAssertTrue(font.waitForExistence(timeout: 20))
+            XCTAssertEqual(font.label, "\(points + (enlarged ? 4 : 0)) pt")
+            XCTAssertTrue(paragraph.waitForExistence(timeout: 15))
+            XCTAssertTrue(paragraph.label.contains("塔顶有风"))
+            XCTAssertTrue(waitForSectionChrome(app, "搜索", visible: false), "search reader left root navigation exposed")
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(chapter.waitForExistence(timeout: 15))
+            XCTAssertTrue(waitForSectionChrome(app, "搜索", visible: true), "search reader did not restore navigation")
+            XCTAssertTrue(navigationSectionControl(app, "搜索").isSelected)
+        }
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(novel.waitForExistence(timeout: 15))
+        XCTAssertEqual(app.textFields["search.field"].value as? String, "tide")
+        app.buttons["tide.search.漫画"].tap()
+        XCTAssertTrue(novel.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(firstElement(app, containing: "Probe Comic").waitForExistence(timeout: 30))
+        app.terminate(); app.launch()
+        tab(app, "我的")
+        app.buttons["mine.timeline"].tap()
+        let timeline = app.navigationBars["全部记录"].firstMatch
+        let row = app.buttons["rex.reading.novel.novel_probe.n1"].firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 15))
+        XCTAssertTrue(scrollToHittable(app, row))
+        XCTAssertTrue(row.label.contains("第二章"))
+        XCTAssertTrue(navigationSectionControl(app, "我的").isSelected)
+
+        func captureTimelineResume(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let historyTab = navigationSectionControl(app, "我的")
+        let searchTab = navigationSectionControl(app, "搜索")
+        row.tap()
+        XCTAssertTrue(font.waitForExistence(timeout: 15))
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 15))
+        XCTAssertTrue(paragraph.label.contains("塔顶有风"))
+        XCTAssertTrue(waitForSectionChrome(app, "我的", visible: false), "timeline reader did not hide navigation")
+        captureTimelineResume("timeline-resume-01-open")
+        // Check continuously after the push settles, so a late navigation
+        // lifecycle callback cannot reveal tabs between the two screenshots.
+        let observationEnd = Date().addingTimeInterval(2)
+        repeat {
+            XCTAssertFalse(historyTab.exists && historyTab.isHittable, "History tab reappeared while reading")
+            XCTAssertFalse(searchTab.exists && searchTab.isHittable, "Search tab reappeared while reading")
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < observationEnd
+        XCTAssertTrue(paragraph.label.contains("塔顶有风"))
+        captureTimelineResume("timeline-resume-02-still-reading")
+
+        app.navigationBars["第二章 塔顶"].buttons.firstMatch.tap()
+        XCTAssertTrue(timeline.waitForExistence(timeout: 15), "reader back did not return to the timeline")
+        XCTAssertTrue(font.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(waitForSectionChrome(app, "我的", visible: true), "timeline reader did not restore navigation")
+        XCTAssertTrue(navigationSectionControl(app, "我的").isSelected, "reader back changed the selected tab")
+        XCTAssertTrue(row.isHittable)
+        XCTAssertTrue(row.label.contains("第二章"))
+        captureTimelineResume("timeline-resume-03-back")
+
+        tab(app, "搜索")
+        XCTAssertTrue(app.textFields["search.field"].waitForExistence(timeout: 15))
+        XCTAssertTrue(navigationSectionControl(app, "搜索").isSelected)
+        tab(app, "我的")
+        XCTAssertTrue(timeline.waitForExistence(timeout: 15), "switching tabs discarded the timeline")
+        XCTAssertTrue(navigationSectionControl(app, "我的").isSelected)
+        XCTAssertTrue(row.isHittable)
+        row.tap()
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 15))
+        XCTAssertTrue(paragraph.label.contains("塔顶有风"))
+        XCTAssertTrue(waitForSectionChrome(app, "我的", visible: false), "switching tabs broke timeline immersion")
+        app.navigationBars["第二章 塔顶"].buttons.firstMatch.tap()
+        XCTAssertTrue(timeline.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitForSectionChrome(app, "我的", visible: true))
+        XCTAssertTrue(navigationSectionControl(app, "我的").isSelected)
+    }
+
+    func testTideVideoJumpNextAndResume() throws {
+        let server = try LocalImageServer(resumePlaylist: "resume/discover.m3u8")
+        try server.start()
+        addTeardownBlock { server.stop() }
+        let app = launch(diagnostic: true, environment: ["NK_SHELF_FILE": "tide-\(UUID()).json"])
+        tab(app, "设置")
+        let setting = app.buttons["settings.playbackRate"].firstMatch
+        XCTAssertTrue(scrollToHittable(app, setting))
+        let initial = try XCTUnwrap(setting.value as? String)
+        let rate = initial == "1.25×" ? "1.5×" : "1.25×"
+        defer {
+            app.terminate(); app.launch(); tab(app, "设置")
+            chooseTideSetting(app, "settings.playbackRate", initial)
+        }
+        chooseTideSetting(app, "settings.playbackRate", rate)
+        app.terminate(); app.launch(); tab(app, "设置")
+        XCTAssertTrue(scrollToHittable(app, setting))
+        waitForValue(setting, rate)
+        tab(app, "搜索")
+        let filter = app.buttons["tide.search.视频"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 20))
+        filter.tap()
+        type("tide\n", into: app.textFields["search.field"], in: app)
+        let hit = app.buttons["tide.hit.video.video_probe/pair"]
+        XCTAssertTrue(hit.waitForExistence(timeout: 20))
+        hit.tap()
+        let first = app.buttons["video.episode.line1.ep1"].firstMatch
+        XCTAssertTrue(scrollToHittable(app, first))
+        first.tap()
+        XCTAssertTrue(showClock(app), server.clipSummary())
+        waitForValue(app.buttons["video.speed"], rate)
+        func pause() {
+            let toggle = app.buttons["video.playPause"]
+            if toggle.label == "暂停" { toggle.tap() }
+            let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "播放"), object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 10), .completed)
+        }
+        func checkClock(_ expected: Int) throws {
+            let deadline = Date().addingTimeInterval(12)
+            while Date() < deadline {
+                if let time = playedSeconds(app), abs(time - expected) <= 2 { return }
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            let actual = try XCTUnwrap(playedSeconds(app))
+            XCTAssertLessThanOrEqual(abs(actual - expected), 2)
+        }
+        pause()
+        let start = try XCTUnwrap(playedSeconds(app))
+        app.buttons["video.forward15"].tap()
+        try checkClock(start + 15)
+        app.buttons["video.back15"].tap()
+        try checkClock(start)
+        app.buttons["video.nextEpisode"].tap()
+        XCTAssertTrue(app.navigationBars["Tide Two"].waitForExistence(timeout: 30))
+        XCTAssertTrue(showClock(app))
+        XCTAssertEqual(try XCTUnwrap(requestedStart(app)), 0, accuracy: 0.1)
+        XCTAssertFalse(app.buttons["video.nextEpisode"].exists)
+        pause()
+        let nextStart = try XCTUnwrap(playedSeconds(app))
+        app.buttons["video.forward15"].tap()
+        try checkClock(nextStart + 15)
+        let saved = try XCTUnwrap(playedSeconds(app))
+        app.buttons["video.close"].tap()
+        XCTAssertTrue(app.buttons["video.close"].waitForNonExistence(timeout: 15))
+        let resumed = app.buttons.matching(NSPredicate(format: "label CONTAINS '继续播放' AND label CONTAINS 'Tide Two'")).firstMatch
+        XCTAssertTrue(resumed.waitForExistence(timeout: 15))
+        app.terminate(); app.launch(); tab(app, "我的")
+        app.buttons["mine.timeline"].tap()
+        let row = app.buttons["history.video.video_probe/pair"]
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        XCTAssertTrue(row.label.contains("Tide Two"))
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Tide Two"].waitForExistence(timeout: 30))
+        XCTAssertTrue(showClock(app))
+        XCTAssertEqual(try XCTUnwrap(requestedStart(app)), Double(saved), accuracy: 2)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(playedSeconds(app)), saved - 2)
+    }
+
+    func testResponsiveNavigationHasOneOwner() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let home = app.windows.containing(.button, identifier: "discover.edit").firstMatch
+        guard home.waitForExistence(timeout: 20) else {
+            navigationEvidence(app, name: "navigation-launch", message: "No foreground home window")
+            throw BehaviorFailure("Missing window containing discover.edit")
+        }
+        let previousOrientation = restorableOrientation(home.frame)
+        defer { XCUIDevice.shared.orientation = previousOrientation }
+        let labels = ["精选", "搜索", "书架", "足迹", "设置"]
+        func railButton(_ label: String) -> XCUIElement { app.buttons["tide.tab." + label].firstMatch }
+        func visibleNativeNavigation() -> Int {
+            let screen = app.frame
+            let controls = app.radioButtons.allElementsBoundByIndex + app.tabBars.allElementsBoundByIndex
+            return controls.filter { $0.exists && $0.frame.intersects(screen) && $0.isHittable }.count
+        }
+        func expectsRail(_ frame: CGRect) -> Bool { frame.width >= 620 && frame.height >= 500 }
+        func measureHome() -> CGRect {
+            guard app.state == .runningForeground, home.exists else { return .zero }
+            let frame = home.frame.intersection(app.frame)
+            guard !frame.isNull, abs(frame.width - frame.height) > 10 else { return .zero }
+            return frame
+        }
+        func navigationReady(_ frame: CGRect) -> Bool {
+            if expectsRail(frame) {
+                let settings = railButton("设置")
+                return railButton("书架").exists && settings.exists && settings.isHittable
+                    && visibleNativeNavigation() == 0
+            }
+            let featured = app.tabBars.buttons["精选"].firstMatch
+            return !railButton("书架").exists && featured.exists && featured.isHittable
+        }
+        for (orientation, name) in [(UIDeviceOrientation.landscapeLeft, "landscape"), (.portrait, "portrait")] {
+            let before = measureHome()
+            let frame = rotateWindow(app, to: orientation, measure: measureHome, ready: navigationReady)
+            let wide = expectsRail(frame)
+            let info = "NK_NAV requested=\(name) actual=\(XCUIDevice.shared.orientation.rawValue) before=\(before) app=\(app.frame) content=\(frame) wide=\(wide)"
+            print(info)
+            navigationEvidence(app, name: "navigation-home-\(name)", message: info)
+            XCTAssertTrue(navigationReady(frame), info)
+            if wide {
+                XCTAssertEqual(visibleNativeNavigation(), 0, "wide window must show only the rail")
+                for label in labels {
+                    let button = railButton(label)
+                    XCTAssertTrue(button.exists && button.isHittable, "rail action \(label) is unavailable")
+                }
+                railButton("书架").tap()
+                let shelfReady = app.staticTexts["tide.shelf.title"].waitForExistence(timeout: 15)
+                navigationEvidence(app, name: "navigation-shelf-\(name)", message: info)
+                XCTAssertTrue(shelfReady)
+                XCTAssertEqual(visibleNativeNavigation(), 0, "native navigation returned on the shelf")
+                let shelfMark = visibleBrand(app)
+                XCTAssertLessThan(shelfMark.frame.maxX, app.staticTexts["tide.shelf.title"].frame.minX)
+                railButton("精选").tap()
+                let returned = app.buttons["discover.edit"].waitForExistence(timeout: 15)
+                navigationEvidence(app, name: "navigation-return-\(name)", message: info)
+                XCTAssertTrue(returned)
+                XCTAssertEqual(visibleNativeNavigation(), 0, "native navigation returned on home")
+            } else {
+                for label in labels {
+                    XCTAssertFalse(railButton(label).exists, "compact window must not expose rail action \(label)")
+                    let native = app.tabBars.buttons[label].firstMatch
+                    XCTAssertTrue(native.exists && native.isHittable, "compact window needs native tab \(label)")
+                }
+            }
+            let homeMark = visibleBrand(app)
+            XCTAssertLessThan(homeMark.frame.maxX, app.buttons["discover.edit"].firstMatch.frame.minX)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "single-navigation-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+
+    func testDetailToolbarSurvivesWindowResizeAndReturns() throws {
+        let app = launch()
+        let original = restorableOrientation(app.windows.firstMatch.frame)
+        defer { XCUIDevice.shared.orientation = original }
+        try openBrowse(app)
+        try chooseSource(app, "Callback Probe")
+        let section = app.buttons["Probe Shelf"].firstMatch
+        XCTAssertTrue(section.waitForExistence(timeout: 30))
+        XCTAssertTrue(scrollToHittable(app, section, horizontal: true))
+        section.tap()
+        let card = app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 60))
+        card.tap()
+        let detail = app.navigationBars["Probe Comic"].firstMatch
+        let download = app.descendants(matching: .any).matching(identifier: "detail.download").firstMatch
+        XCTAssertTrue(detail.waitForExistence(timeout: 30))
+        XCTAssertTrue(download.waitForExistence(timeout: 15))
+        XCTAssertTrue(download.isHittable)
+        let back = detail.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.exists && back.isHittable)
+
+        rotateWindow(app, to: original.isLandscape ? .portrait : .landscapeLeft)
+        XCTAssertTrue(detail.waitForExistence(timeout: 15), "detail navigation was rebuilt or hidden after resize")
+        XCTAssertTrue(download.waitForExistence(timeout: 15), "download toolbar item disappeared after resize")
+        XCTAssertTrue(download.isHittable)
+        let returned = detail.buttons.element(boundBy: 0)
+        XCTAssertTrue(returned.exists && returned.isHittable, "back item is missing after resize")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "detail-toolbar-after-resize"
+        shot.lifetime = .keepAlways
+        add(shot)
+        returned.tap()
+        XCTAssertTrue(detail.waitForNonExistence(timeout: 15), "resized detail could not return")
+        XCTAssertTrue(app.navigationBars["浏览"].waitForExistence(timeout: 15), "return did not reach the browse screen")
+    }
+
+    @MainActor func testTopChromeClearsWindowControls() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["NK_TIDE_WINDOW_DIAGNOSTIC"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["discover.edit"].waitForExistence(timeout: 20))
+        let brand = visibleBrand(app)
+        let diagnostic = app.descendants(matching: .any).matching(identifier: "tide.window.diagnostic").firstMatch
+        XCTAssertTrue(diagnostic.waitForExistence(timeout: 10), "window layout diagnostic missing")
+        let info = diagnostic.label
+        print("NK_TIDE_WINDOW=\(info)")
+        let diagnosticAttachment = XCTAttachment(string: info)
+        diagnosticAttachment.name = "window-controls-layout"
+        diagnosticAttachment.lifetime = .keepAlways
+        add(diagnosticAttachment)
+        let edit = app.buttons["discover.edit"].firstMatch
+        let browse = app.buttons["discover.browse"].firstMatch
+        let search = app.buttons["discover.search"].firstMatch
+        XCTAssertTrue(edit.exists && browse.exists && search.exists)
+        XCTAssertTrue(edit.isHittable && browse.isHittable && search.isHittable)
+        for field in ["screen=", "windowFrame=", "windowSafeTop=", "layoutWindow=", "clearance="] {
+            XCTAssertTrue(info.contains(field), "missing \(field) in window diagnostic: \(info)")
+        }
+        let appFrame = app.frame
+        let screen = UIScreen.main.bounds.size
+        let sameScreen = (abs(appFrame.width - screen.width) <= 2 && abs(appFrame.height - screen.height) <= 2)
+            || (abs(appFrame.width - screen.height) <= 2 && abs(appFrame.height - screen.width) <= 2)
+        // The expected window state comes from the UI runner's independent
+        // window bounds, not from the app's diagnostic or compensation value.
+        let expectsWindowControls = ProcessInfo.processInfo.isiOSAppOnMac || !sameScreen
+        func localTop(_ control: XCUIElement) -> CGFloat { control.frame.minY - appFrame.minY }
+        let trafficLights = CGRect(x: appFrame.minX + 20, y: appFrame.minY + 21, width: 42, height: 22)
+        if expectsWindowControls {
+            XCTAssertFalse(info.contains("clearance=0.0 "), "windowed frame received no top clearance: \(info)")
+            // Traffic lights sit outside UIKit's top safe area. XCUI reports
+            // global coordinates for a floating window whose origin is non-zero.
+            for control in [brand, edit, browse, search] {
+                XCTAssertGreaterThanOrEqual(localTop(control), 32, "window controls overlap \(control.identifier): localY=\(localTop(control)), frame=\(appFrame), \(info)")
+                XCTAssertTrue(control.frame.intersects(appFrame))
+                XCTAssertFalse(control.frame.intersects(trafficLights), "Window controls cover \(control.identifier)")
+            }
+            let homeShot = XCTAttachment(screenshot: app.screenshot())
+            homeShot.name = "window-controls-home"
+            homeShot.lifetime = .keepAlways
+            add(homeShot)
+            tab(app, "资源库")
+            let shelfTitle = app.staticTexts["tide.shelf.title"].firstMatch
+            XCTAssertTrue(shelfTitle.waitForExistence(timeout: 15))
+            XCTAssertGreaterThanOrEqual(localTop(shelfTitle), 32, "window controls overlap the shelf title: localY=\(localTop(shelfTitle)), frame=\(appFrame), \(info)")
+            XCTAssertFalse(shelfTitle.frame.intersects(trafficLights))
+            XCTAssertTrue(shelfTitle.isHittable)
+            if app.buttons["tide.tab.书架"].firstMatch.exists {
+                let shelfBrand = visibleBrand(app)
+                XCTAssertFalse(shelfBrand.frame.intersects(trafficLights))
+            }
+            let shelfShot = XCTAttachment(screenshot: app.screenshot())
+            shelfShot.name = "window-controls-shelf"
+            shelfShot.lifetime = .keepAlways
+            add(shelfShot)
+        } else {
+            XCTAssertTrue(info.contains("clearance=0.0 "), "unsupported extra clearance for full-screen window: \(info)")
+        }
+    }
+
+    /// Run on the simulator prepared by scripts/seed-visual-comparison.py.
+    @MainActor func testVisualComparison() throws {
+        let orientation = ProcessInfo.processInfo.environment["NK_VISUAL_ORIENTATION"]
+        let landscape = orientation.map { $0 == "landscape" } ?? (UIDevice.current.userInterfaceIdiom == .pad)
+        let server = try LocalImageServer()
+        try server.start()
+        addTeardownBlock { server.stop() }
+        let bannerURL = try XCTUnwrap(URL(string: "http://127.0.0.1:18731/visual-coast.jpg"))
+        let banner = try XCTUnwrap(UIImage(data: try Data(contentsOf: bannerURL)))
+        XCTAssertEqual(banner.size, CGSize(width: 1600, height: 900))
+        for index in 1...8 {
             let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18731/visual-cover-\(index).jpg"))
             let image = try XCTUnwrap(UIImage(data: try Data(contentsOf: url)))
             XCTAssertEqual(image.size, CGSize(width: 480, height: 680))
         }
         let app = launch()
+        let previousOrientation = restorableOrientation(app.windows.firstMatch.frame)
+        if orientation != "current" { rotateWindow(app, to: landscape ? .landscapeLeft : .portrait) }
+        defer { if orientation != "current" { XCUIDevice.shared.orientation = previousOrientation } }
         func require(_ item: XCUIElement, line: UInt = #line) {
             XCTAssertTrue(item.waitForExistence(timeout: 30), "Missing \(item)", line: line)
         }
@@ -1356,7 +2105,7 @@ final class NekularityUITests: XCTestCase {
             require(app.staticTexts[name])
         }
         func capture(_ name: String, on screen: String) {
-            require(app.navigationBars[screen])
+            require(screenAnchor(app, screen))
             // Wait for navigation and asynchronous artwork to settle on the actual display.
             var previous = app.screenshot().pngRepresentation
             let deadline = Date().addingTimeInterval(12)
@@ -1382,6 +2131,9 @@ final class NekularityUITests: XCTestCase {
             format: "label == %@ OR identifier == %@", "启用漫画源或小说源后，这里会显示推荐作品。", "discover.start"
         )).firstMatch
         require(empty)
+        let coast = app.images["tide.coast"]
+        require(coast)
+        XCTAssertGreaterThan(coast.frame.width, 200)
         let fixtureKey = ["comic", "visual_archive", "1"].joined(separator: ".")
         let reading = app.buttons["rex.reading.\(fixtureKey)"].firstMatch
         XCTAssertFalse(reading.exists)
@@ -1391,7 +2143,7 @@ final class NekularityUITests: XCTestCase {
         app.terminate()
         app.launch()
         tab(app, "发现")
-        let headings = ["discover.continueReading", "discover.continueWatching", "discover.featured"].map {
+        let headings = ["discover.resume", "discover.featured"].map {
             app.staticTexts[$0].firstMatch
         }
         for heading in headings {
@@ -1399,17 +2151,75 @@ final class NekularityUITests: XCTestCase {
             XCTAssertGreaterThan(heading.frame.height, 0)
         }
         XCTAssertLessThan(headings[0].frame.maxY, headings[1].frame.minY)
-        XCTAssertLessThan(headings[1].frame.maxY, headings[2].frame.minY)
+        XCTAssertGreaterThan(headings[1].frame.minY, headings[0].frame.maxY + 44)
         XCTAssertTrue(headings[0].isHittable, "Discover must be at the top for capture")
         let watching = app.buttons["rex.continueWatching.row.visual_cinema/ridge"].firstMatch
         require(reading)
         require(watching)
+        func checkResumeFrames() {
+            let upper = headings[0].frame.maxY
+            let lower = headings[1].frame.minY
+            let left = reading.frame
+            let right = watching.frame
+            print("NK_RESUME_FRAMES upper=\(upper) lower=\(lower) reading=\(left) watching=\(right)")
+            XCTAssertEqual(left.minY, right.minY, accuracy: 3)
+            XCTAssertGreaterThan(right.minX, left.minX)
+            XCTAssertLessThanOrEqual(left.maxX, right.minX, "Resume controls overlap horizontally")
+            // Test each button against its neighbours, independently of the
+            // other cover's aspect ratio and the user's caption text size.
+            for frame in [left, right] {
+                XCTAssertGreaterThanOrEqual(frame.minY, upper, "Resume action covers its section heading")
+                XCTAssertLessThanOrEqual(frame.maxY, lower, "Resume action reaches into featured picks")
+                XCTAssertGreaterThanOrEqual(frame.height, 44)
+            }
+        }
+        checkResumeFrames()
         XCTAssertTrue(reading.isEnabled && reading.label.contains("第 3 页"), reading.label)
         XCTAssertTrue(watching.label.contains("0:12") && watching.label.contains("第一集"), watching.label)
+        // Artwork, caption and badge share a single spoken label per work.
+        for token in ["潮汐来信", "第 3 页"] {
+            XCTAssertEqual(reading.label.components(separatedBy: token).count - 1, 1, reading.label)
+        }
+        for token in ["山脊以北", "0:12"] {
+            XCTAssertEqual(watching.label.components(separatedBy: token).count - 1, 1, watching.label)
+        }
         let hero = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
                                                    "潮汐来信", "查看详情")).firstMatch
         require(hero)
+        if orientation != "current" { XCTAssertEqual(app.frame.width > app.frame.height, landscape) }
+        let pad = app.frame.width >= 620 && app.frame.height >= 500
+        XCTAssertTrue(hero.isHittable)
+        _ = visibleBrand(app)
+        let headline = app.staticTexts["tide.hero.title"].firstMatch
+        require(headline)
+        XCTAssertEqual(headline.label, "潮汐来信")
+        XCTAssertTrue(headline.isHittable)
+        let summary = app.staticTexts["tide.hero.summary"].firstMatch
+        if pad {
+            require(summary)
+            XCTAssertTrue(summary.label.contains("未寄出的信"))
+            XCTAssertTrue(summary.isHittable)
+            XCTAssertLessThan(headline.frame.maxY, summary.frame.minY)
+            XCTAssertLessThan(summary.frame.maxY, hero.frame.minY)
+            if app.frame.width >= 1100 { XCTAssertGreaterThan(headline.frame.height, 55) }
+            let rail = app.buttons["tide.tab.精选"]
+            require(rail)
+            XCTAssertGreaterThan(hero.frame.minX, rail.frame.maxX)
+            XCTAssertGreaterThan(headings[0].frame.minX, rail.frame.maxX)
+        } else {
+            XCTAssertFalse(summary.exists)
+        }
         capture("discover", on: "发现")
+        capture(pad ? "ipad-home" : "iphone-home", on: "发现")
+        // Repeat after both asynchronous images have settled in the screenshot.
+        checkResumeFrames()
+        app.buttons["第 2 幅"].tap()
+        XCTAssertTrue(app.buttons["第 2 幅"].isSelected)
+        XCTAssertTrue(summary.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(headline.label, "星际列车")
+        app.buttons["第 1 幅"].tap()
+        XCTAssertEqual(headline.label, "潮汐来信")
+        if pad { require(summary) }
 
         tab(app, "我的")
         require(app.staticTexts["山海书房"])
@@ -1419,8 +2229,105 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(dayVideo.label.contains("0:12"), dayVideo.label)
         capture("mine", on: "我的")
         tab(app, "资源库")
-        require(element(app, "library.shelf"))
+        let stats = app.buttons["tide.stats"]
+        let split = app.buttons["tide.split"]
+        let first = app.buttons["tide.work.comic.visual_archive/1"]
+        require(stats)
+        require(first)
+        func expectLabel(_ control: XCUIElement, _ label: String) {
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: control)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+        }
+        if pad {
+            require(split)
+            if split.label == "展开目录" { split.tap() }
+            expectLabel(split, "收起目录")
+            XCTAssertGreaterThan(first.frame.minX, app.buttons["tide.tab.书架"].frame.maxX)
+            XCTAssertGreaterThan(stats.frame.minX, app.buttons["tide.tab.书架"].frame.maxX)
+        } else { XCTAssertFalse(split.exists) }
+        if stats.label == "切换圆环" { stats.tap() }
+        expectLabel(stats, "切换横条")
+        let singleBook = ProcessInfo.processInfo.environment["NK_VISUAL_SINGLE_BOOK"] == "1"
+        // 3/8 of the first of two chapters, averaged over eight works.
+        let readingValue = singleBook ? "阅读 38%" : "阅读 2%"
+        XCTAssertTrue((stats.value as? String)?.contains(readingValue) == true)
         capture("library", on: "资源库")
+        capture(pad ? "ipad-shelf-expanded" : "iphone-shelf", on: "资源库")
+        func checkColumns(_ count: Int) {
+            if singleBook {
+                XCTAssertFalse(app.buttons["tide.work.comic.visual_archive/2"].exists)
+                return
+            }
+            let next = app.buttons["tide.work.comic.visual_archive/\(count)"]
+            require(next)
+            XCTAssertEqual(first.frame.minY, next.frame.minY, accuracy: 2)
+            let secondRow = app.buttons["tide.work.comic.visual_archive/\(count + 1)"]
+            require(secondRow)
+            XCTAssertGreaterThan(secondRow.frame.minY, first.frame.minY + 44)
+            XCTAssertEqual(secondRow.frame.minX, first.frame.minX, accuracy: 2)
+        }
+        if (350...440).contains(app.frame.width) { checkColumns(3) }
+        if app.frame.width == 1024 { checkColumns(4) }
+        if app.frame.width == 1376 { checkColumns(6) }
+        let initialLeft = first.frame.minX
+        if pad {
+            split.tap()
+            expectLabel(split, "展开目录")
+            capture("ipad-shelf-compact", on: "资源库")
+            XCTAssertLessThan(first.frame.minX, initialLeft - 70)
+            XCTAssertGreaterThan(first.frame.minX, app.buttons["tide.tab.书架"].frame.maxX)
+            if app.frame.width == 1024 { checkColumns(5) }
+            if app.frame.width == 1376 { checkColumns(7) }
+        }
+        stats.tap()
+        expectLabel(stats, "切换圆环")
+        capture(pad ? "ipad-shelf-bars" : "iphone-shelf-bars", on: "资源库")
+        stats.tap()
+        expectLabel(stats, "切换横条")
+        if pad {
+            let start = split.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 113, dy: 0)))
+            expectLabel(split, "收起目录")
+        }
+        app.buttons["tide.select"].tap()
+        let pick = app.buttons["tide.pick.comic.visual_archive/1"]
+        require(pick)
+        pick.tap()
+        XCTAssertTrue(pick.isSelected)
+        if orientation != "current" {
+            let before = restorableOrientation(app.windows.firstMatch.frame)
+            rotateWindow(app, to: landscape ? .portrait : .landscapeLeft)
+            require(pick)
+            XCTAssertTrue(pick.isSelected, "Rotation discarded shelf selection")
+            rotateWindow(app, to: before)
+            XCTAssertTrue(pick.isSelected, "Restoring orientation discarded shelf selection")
+        }
+        tab(app, "设置")
+        tab(app, "资源库")
+        require(pick)
+        XCTAssertTrue(pick.isSelected, "Switching tabs discarded shelf selection")
+        pick.tap()
+        XCTAssertFalse(app.buttons["tide.remove"].isEnabled)
+        app.buttons["tide.all"].tap()
+        app.buttons["tide.remove"].tap()
+        require(app.buttons["tide.undo"])
+        XCTAssertTrue(first.waitForNonExistence(timeout: 5))
+        XCTAssertTrue((stats.value as? String)?.contains("阅读 0%") == true)
+        app.buttons["tide.undo"].tap()
+        require(first)
+        XCTAssertTrue((stats.value as? String)?.contains(readingValue) == true)
+        if !singleBook {
+            let second = app.buttons["tide.work.comic.visual_archive/2"]
+            require(second)
+            XCTAssertGreaterThan(second.frame.minX, first.frame.minX, "Undo changed the shelf order")
+        }
+        let shelfLink = try libraryAction(app, "library.shelf")
+        XCTAssertTrue(shelfLink.exists && shelfLink.isHittable)
+        shelfLink.tap()
+        require(app.navigationBars["书架"])
+        require(app.buttons["shelf.more"])
+        let folder = app.textFields["新收藏夹的名字"].firstMatch
+        XCTAssertTrue(scrollToHittable(app, folder), "书库没有可操作的收藏夹输入框")
         tab(app, "设置")
         require(element(app, "settings.profiles"))
         capture("settings", on: "设置")
@@ -1428,7 +2335,42 @@ final class NekularityUITests: XCTestCase {
         tab(app, "搜索")
         require(app.textFields["search.field"])
         let recent = app.buttons["山海"].firstMatch
-        require(recent)
+        // Use the actual vertical search container, not a whole-app swipe whose
+        // start can land on the horizontal chip row or the floating tab bar.
+        let categories = app.staticTexts["按类别浏览"].firstMatch
+        require(categories)
+        let searchScroll = app.scrollViews.allElementsBoundByIndex.first {
+            $0.exists && $0.frame.width > 100 && $0.frame.height > 40
+                && $0.frame.intersects(categories.frame)
+                && abs($0.frame.midX - categories.frame.midX) < $0.frame.width * 0.45
+        }
+        let scrollFrame = searchScroll?.frame ?? .zero
+        let appFrame = app.frame
+        let visibleScroll = scrollFrame.intersection(appFrame)
+        // The compact native tab bar floats over the middle of the scroll area.
+        // Stay on its left shoulder while using the actual container's height.
+        let dragX = visibleScroll.minX + max(24, min(140, visibleScroll.width * 0.17))
+        let dragStartY = min(visibleScroll.maxY - 12,
+                             max(visibleScroll.minY + 30, appFrame.maxY - max(40, appFrame.height * 0.12)))
+        let dragDistance = max(48, min(120, appFrame.height * 0.24))
+        let dragEndY = max(visibleScroll.minY + 12, dragStartY - dragDistance)
+        var searchLog: [String] = ["NK_SEARCH_SCROLL container=\(scrollFrame) visible=\(visibleScroll) drag=(\(dragX),\(dragStartY))→(\(dragX),\(dragEndY)) recentExists=\(recent.exists)"]
+        if let searchScroll, visibleScroll.height > 48, visibleScroll.width > dragX - visibleScroll.minX {
+            for attempt in 0..<8 {
+                if hittable(recent) { break }
+                let before = categories.exists ? categories.frame : .zero
+                let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: dragX, dy: dragStartY))
+                let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: dragX, dy: dragEndY))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+                let after = categories.exists ? categories.frame : .zero
+                let state = "attempt=\(attempt + 1) container=\(searchScroll.frame) before=\(before) after=\(after) recentExists=\(recent.exists) recentFrame=\(recent.exists ? String(describing: recent.frame) : "absent") hittable=\(hittable(recent))"
+                searchLog.append(state)
+                print("NK_SEARCH_SCROLL " + state)
+            }
+        } else {
+            print(searchLog[0])
+        }
+        XCTAssertTrue(hittable(recent), "recent search is not reachable: \(searchLog.joined(separator: " | "))")
         capture("search", on: "搜索")
         recent.tap()
         let result = app.scrollViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "潮汐来信")).firstMatch
@@ -1448,10 +2390,93 @@ final class NekularityUITests: XCTestCase {
         require(reading)
         XCTAssertTrue(reading.label.contains("第 3 页"), reading.label)
         XCTAssertTrue(watching.label.contains("0:12"), watching.label)
+        checkResumeFrames()
+        // A horizontal drag on the actual artwork must still reach the strip.
+        if watching.frame.maxX > app.frame.maxX {
+            let initialX = watching.frame.minX
+            reading.swipeLeft()
+            XCTAssertLessThan(watching.frame.minX, initialX)
+            checkResumeFrames()
+        }
+        // The heading's action sits inside the old oversized portrait hit box
+        // on phones. It must open history without activating the video.
+        let history = app.buttons["全部记录"].firstMatch
+        XCTAssertTrue(history.isHittable)
+        history.tap()
+        let timelineBar = app.navigationBars["全部记录"].firstMatch
+        require(timelineBar)
+        XCTAssertFalse(app.buttons["video.close"].exists)
+        timelineBar.buttons.firstMatch.tap()
+        XCTAssertTrue(timelineBar.waitForNonExistence(timeout: 15), "history did not exit")
+        XCTAssertTrue(app.buttons["discover.edit"].firstMatch.waitForExistence(timeout: 15))
+        require(reading)
+        require(watching)
+        let homeHeading = app.staticTexts["discover.resume"].firstMatch
+        func revealResumeCard(_ card: XCUIElement) -> Bool {
+            var log = ["NK_HOME_SCROLL card=\(card.identifier) started=\(hittable(card)) frame=\(card.frame) heading=\(homeHeading.exists ? String(describing: homeHeading.frame) : "absent")"]
+            for _ in 0..<6 {
+                if hittable(card) { break }
+                guard homeHeading.exists && hittable(homeHeading) else {
+                    log.append("heading is not an actionable drag origin")
+                    break
+                }
+                let candidates = app.scrollViews.allElementsBoundByIndex.filter { view in
+                    view.exists && view.frame.width > 100 && view.frame.height > 80
+                        && view.frame.contains(CGPoint(x: view.frame.midX, y: homeHeading.frame.midY))
+                }
+                let vertical = candidates.max(by: { $0.frame.height < $1.frame.height })
+                let bottom = app.tabBars.firstMatch.exists
+                    ? min(app.frame.maxY, app.tabBars.firstMatch.frame.minY) : app.frame.maxY
+                // Include the card's whole visible surface above the floating bar.
+                let overhang = card.frame.maxY - (bottom - 8)
+                let startX = homeHeading.frame.midX
+                let startY = homeHeading.frame.midY
+                let start = homeHeading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let availableUp = max(0, startY - (app.frame.minY + 24))
+                let distance = min(availableUp, max(56, min(220, overhang)))
+                guard distance >= 48 else {
+                    log.append("insufficient drag distance=\(distance) overhang=\(overhang)")
+                    break
+                }
+                let end = start.withOffset(CGVector(dx: 0, dy: -distance))
+                let before = card.frame
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+                let after = card.frame
+                log.append("container=\(vertical?.frame ?? .zero) bottom=\(bottom) drag=(\(startX),\(startY))→(\(startX),\(startY - distance)) distance=\(distance) before=\(before) after=\(after) moved=\(before.minY - after.minY) hittable=\(hittable(card))")
+                if abs(after.minY - before.minY) < 1 {
+                    log.append("no vertical movement")
+                    break
+                }
+            }
+            print(log.joined(separator: " | "))
+            return hittable(card)
+        }
+        XCTAssertTrue(revealResumeCard(watching), "Resume video is behind the tab bar or outside the viewport")
+        watching.tap()
+        require(app.buttons["video.close"])
+        XCTAssertTrue(showClock(app), server.clipSummary())
+        app.buttons["video.close"].tap()
+        XCTAssertTrue(app.buttons["video.close"].waitForNonExistence(timeout: 15))
+        // Playback updates the video history timestamp. Reopen the comic once
+        // so its unchanged position becomes newest again for the next run.
+        require(reading)
+        if !hittable(reading) {
+            watching.swipeRight()
+        }
+        XCTAssertTrue(revealResumeCard(reading), "Reading card is not tappable for order cleanup")
+        reading.tap()
+        let pages = app.staticTexts["reader.pages"].firstMatch
+        XCTAssertTrue(pages.waitForExistence(timeout: 30))
+        XCTAssertTrue(pages.label.contains("第 3 / 8 页"), pages.label)
+        let readerBack = app.navigationBars["海岸线"].buttons.element(boundBy: 0)
+        XCTAssertTrue(readerBack.waitForExistence(timeout: 15))
+        readerBack.tap()
+        require(reading)
+        require(watching)
+        XCTAssertLessThan(reading.frame.minX, watching.frame.minX, "Visual fixture order was not restored")
     }
 
     func testDiscoverSectionOrderAndEmptyProfile() throws {
-        try requireBehavior(.discover, .profiles)
         let app = launch()
         let name = "Discover-\(UUID().uuidString.prefix(8))"
         let switcher = app.buttons["profile.switch"]
@@ -1497,8 +2522,8 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 20))
         tab(app, "发现")
         XCTAssertTrue(app.staticTexts["discover.start"].waitForExistence(timeout: 20))
-        XCTAssertFalse(app.staticTexts["discover.continueReading"].exists)
-        XCTAssertFalse(app.staticTexts["discover.continueWatching"].exists)
+        XCTAssertFalse(app.staticTexts["discover.resume"].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'rex.reading.' OR identifier BEGINSWITH 'rex.continueWatching.row.'")).firstMatch.exists)
         let connect = app.buttons["discover.connectSources"]
         XCTAssertTrue(connect.isHittable)
         connect.tap()
@@ -1507,11 +2532,11 @@ final class NekularityUITests: XCTestCase {
     }
 
     func testDiscoverResumesVideoAfterReturnAndRelaunch() throws {
-        try requireBehavior(.continueWatching)
         // Leave time for XCUI queries while playback advances on a busy simulator.
         let server = try LocalImageServer(resumePlaylist: "resume/discover.m3u8")
         try server.start()
-        defer { server.stop() }
+        // XCTest can abort the test without unwinding Swift defers when an assertion fails.
+        addTeardownBlock { server.stop() }
         XCTAssertNotNil(LocalImageServer.hlsDirectory)
         let app = launch(diagnostic: true, environment: ["NK_SHELF_FILE": "discover-\(UUID()).json"])
         tab(app, "我的")
@@ -1519,11 +2544,16 @@ final class NekularityUITests: XCTestCase {
         let saved = try recordProbeVideoProgress(app, server: server, fromSearchTab: true, duration: "3:00")
         let row = app.buttons["rex.continueWatching.row.video_probe/resume"]
         tab(app, "我的")
-        XCTAssertTrue(app.navigationBars["我的"].waitForExistence(timeout: 20))
+        XCTAssertTrue(screenAnchor(app, "我的").waitForExistence(timeout: 20))
         XCTAssertTrue(scrollToHittable(app, row))
         let mineProgress = row.label
+        func assertSinglePlaybackLabel(_ label: String, line: UInt = #line) {
+            XCTAssertTrue(label.range(of: #"^Video Probe, Probe Resume, Episode 1 · [0-9]+:[0-5][0-9], 继续播放$"#,
+                                      options: .regularExpression) != nil, label, line: line)
+        }
+        assertSinglePlaybackLabel(mineProgress)
         tab(app, "发现")
-        let watching = app.staticTexts["discover.continueWatching"]
+        let watching = app.staticTexts["discover.resume"]
         XCTAssertTrue(watching.waitForExistence(timeout: 20))
         XCTAssertTrue(scrollToHittable(app, row))
         XCTAssertEqual(row.label, mineProgress)
@@ -1534,6 +2564,7 @@ final class NekularityUITests: XCTestCase {
         app.launch()
         tab(app, "发现")
         XCTAssertTrue(scrollToHittable(app, row))
+        XCTAssertEqual(row.label, mineProgress, "Relaunch changed the saved video label")
         row.tap()
         let close = element(app, "video.close")
         XCTAssertTrue(close.waitForExistence(timeout: 30))
@@ -1554,10 +2585,11 @@ final class NekularityUITests: XCTestCase {
         XCTAssertGreaterThan(later, clock, "The restored playback clock did not advance")
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 20))
-        XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 20))
+        XCTAssertTrue(screenAnchor(app, "发现").waitForExistence(timeout: 20))
         XCTAssertTrue(watching.waitForExistence(timeout: 20))
         XCTAssertTrue(scrollToHittable(app, row))
         XCTAssertTrue(row.label.contains("Episode 1"))
+        assertSinglePlaybackLabel(row.label)
     }
 
     /// Watching a 30 s clip past 7 s, closing it, relaunching the app, and
@@ -1568,7 +2600,6 @@ final class NekularityUITests: XCTestCase {
     /// both edges. The case uses a fresh UUID-named shelf file, so it neither
     /// inherits nor leaves a position in the app's default `shelf.json`.
     func testResumeStartsWhereTheVideoWasLeft() throws {
-        try requireBehavior(.player)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -1632,7 +2663,6 @@ final class NekularityUITests: XCTestCase {
     /// the English track can be chosen, its cue is actually drawn (the overlay's
     /// text, not the track name in a menu), and turning subtitles off removes it.
     func testHLSPlaysAndSwitchesSubtitles() throws {
-        try requireBehavior(.player)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -1817,7 +2847,6 @@ final class NekularityUITests: XCTestCase {
     /// and an external display, so the host must not draw a second copy. The
     /// case therefore checks that the words appear exactly once.
     func testHLSLongSubtitlesAreDrawnInThePicture() throws {
-        try requireBehavior(.player)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -1904,7 +2933,6 @@ final class NekularityUITests: XCTestCase {
     /// the loopback server, presses 更新全部, and expects the answer "already current"
     /// rather than a failure list.
     func testUpdateAllReportsCurrentRatherThanFailing() throws {
-        try requireBehavior(.sources)
         // Its own port: the seeded fixtures need 18731, and two cases in a row both
         // binding it is what failed the video case after this one.
         let server = try LocalImageServer(port: 18741)
@@ -1988,7 +3016,6 @@ final class NekularityUITests: XCTestCase {
     /// 编辑 is the entry this case uses. The long-press entry and persistence across
     /// a fresh process are exercised separately below.
     func testArrangingTheBoardShowsItsControls() throws {
-        try requireBehavior(.discover)
         let app = launch()
         tab(app, "发现")
 
@@ -2040,7 +3067,6 @@ final class NekularityUITests: XCTestCase {
     /// The press goes on the handle, not the whole card: a card long press belongs to
     /// `.draggable` and never reaches a simultaneous long-press gesture on the board.
     func testBoardLongPressAndSizeSurviveRelaunch() throws {
-        try requireBehavior(.discover)
         let app = launch()
         tab(app, "发现")
         defer {
@@ -2050,7 +3076,7 @@ final class NekularityUITests: XCTestCase {
             add(tree)
         }
 
-        XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 20))
+        XCTAssertTrue(screenAnchor(app, "发现").waitForExistence(timeout: 20))
         let sizeID = "home.size.template:history"
         let size = app.buttons.matching(NSPredicate(format: "identifier == %@", sizeID)).firstMatch
         XCTAssertFalse(size.exists, "arranging was already active before the long press")
@@ -2099,8 +3125,94 @@ final class NekularityUITests: XCTestCase {
     /// server**, and only then opens the reader. If the pages still draw, the
     /// bytes came from disk — which is the whole promise of a download, and the
     /// one thing a "the file exists" assertion would not prove.
+    func testVerticalReaderRestoresDecodedPageInViewport() throws {
+        let server = try LocalImageServer()
+        try server.start()
+        addTeardownBlock { server.stop() }
+        let app = launch(environment: ["NK_SEARCH_HISTORY_FILE": "privacy-\(UUID()).json"])
+        let keyword = "viewport-" + UUID().uuidString.lowercased()
+        func downloads() throws -> XCUIElement {
+            tab(app, "我的")
+            let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '下载'")).firstMatch
+            guard entry.waitForExistence(timeout: 15) else { throw BehaviorFailure("Downloads entry missing") }
+            entry.tap()
+            return app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Viewport Strip'")).firstMatch
+        }
+        func remove(_ row: XCUIElement) {
+            row.swipeLeft()
+            let delete = app.buttons["删除"].firstMatch
+            XCTAssertTrue(delete.waitForExistence(timeout: 5))
+            delete.tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 10))
+        }
+        let old = try downloads()
+        if old.waitForExistence(timeout: 3) { remove(old) }
+        app.navigationBars["下载"].buttons.firstMatch.tap()
+        tab(app, "搜索")
+        try chooseSource(app, "Callback Probe")
+        type(keyword + "\n", into: element(app, "search.field"), in: app)
+        let card = app.buttons["search.hit.callback_probe/" + keyword].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 30))
+        card.tap()
+        let chapter = element(app, "detail.chapter.0")
+        XCTAssertTrue(scrollToHittable(app, chapter))
+        chapter.press(forDuration: 1.2)
+        let keep = app.buttons["下载这一话"].firstMatch
+        XCTAssertTrue(keep.waitForExistence(timeout: 10))
+        keep.tap()
+        XCTAssertTrue(app.alerts.buttons["好"].waitForExistence(timeout: 20))
+        app.alerts.buttons["好"].tap()
+        let row = try downloads()
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
+        server.stop()
+        row.tap()
+        let counter = app.staticTexts["reader.pages"].firstMatch
+        func verify(_ number: Int) throws {
+            let page = app.images["reader.page.\(number)"].firstMatch
+            let deadline = Date().addingTimeInterval(20)
+            var frames: [CGRect] = []
+            while Date() < deadline && frames.count < 3 {
+                guard page.exists, counter.exists, counter.label == "第 \(number) / 8 页" else { frames = []; continue }
+                let frame = page.frame
+                let top = app.navigationBars["Viewport Strip"].firstMatch.frame.maxY
+                let bottom = counter.frame.minY
+                let visible = min(frame.maxY, bottom) - max(frame.minY, top)
+                guard visible > min(frame.height, bottom - top) * 0.6,
+                      abs(frame.height / frame.width - CGFloat(144 + 6 * number) / 120) < 0.02 else { frames = []; continue }
+                if let last = frames.last, abs(last.minY - frame.minY) > 1 { frames = [] }
+                frames.append(frame)
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "viewport-\(number)-\(frames.count)"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            guard frames.count == 3 else { throw BehaviorFailure("Decoded page \(number) was not stable inside the reading viewport") }
+        }
+        try verify(1)
+        // Establish progress only on the first visit. The cold visit must
+        // restore the viewport before any gesture is sent to the reader.
+        for _ in 0..<6 {
+            if (3...7).contains(where: { counter.label == "第 \($0) / 8 页" }) { break }
+            app.swipeUp(velocity: .slow)
+        }
+        let target = try XCTUnwrap((3...7).first { counter.label == "第 \($0) / 8 页" })
+        app.navigationBars["Viewport Strip"].buttons.firstMatch.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        app.terminate()
+        app.launch()
+        let restored = try downloads()
+        XCTAssertTrue(restored.waitForExistence(timeout: 15))
+        restored.tap()
+        try verify(target)
+        app.swipeUp()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", "第 \(target) / 8 页"), object: counter)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
+        app.navigationBars["Viewport Strip"].buttons.firstMatch.tap()
+        XCTAssertTrue(restored.waitForExistence(timeout: 10))
+        remove(restored)
+    }
+
     func testDownloadedChapterReadsWithNoServer() throws {
-        try requireBehavior(.downloads)
         let server = try LocalImageServer()
         try server.start()
         // Always stop it: a case that fails before this point used to hold port
@@ -2195,7 +3307,6 @@ final class NekularityUITests: XCTestCase {
     /// stopped. This replaces the old negative control, which asserted the
     /// incorrect "bad bytes still form a chapter" behaviour.
     func testDownloadedChapterBadImageFailsThenRetries() throws {
-        try requireBehavior(.downloads)
         let server = try LocalImageServer(corruptPages: true)
         try server.start()
         addTeardownBlock { server.stop() }
@@ -2218,7 +3329,7 @@ final class NekularityUITests: XCTestCase {
         }
         card.tap()
 
-        let chapter = firstElement(app, containing: "Chapter 1")
+        let chapter = element(app, "detail.chapter.0")
         XCTAssertTrue(scrollToExist(app, chapter), "the detail page lists no chapter")
         XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
         chapter.press(forDuration: 1.2)
@@ -2284,7 +3395,6 @@ final class NekularityUITests: XCTestCase {
     /// failure left no record: the row showed nothing, the downloads screen was
     /// empty, and the chapter the user asked for silently never arrived.
     func testAFailedDownloadCanBeRetriedFromTheDownloadsScreen() throws {
-        try requireBehavior(.downloads)
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
@@ -2313,7 +3423,7 @@ final class NekularityUITests: XCTestCase {
         }
         card.tap()
 
-        let chapter = firstElement(app, containing: "Chapter 1")
+        let chapter = element(app, "detail.chapter.0")
         XCTAssertTrue(scrollToExist(app, chapter), "the detail page lists no chapter")
         XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
         chapter.press(forDuration: 1.2)
@@ -2348,7 +3458,6 @@ final class NekularityUITests: XCTestCase {
     /// call the layout's move methods: it presses and drags the control a person
     /// would, then reads the card identifiers back from the screen.
     func testBoardDragOrderSurvivesRelaunch() throws {
-        try requireBehavior(.discover)
         let app = launch()
         tab(app, "发现")
 

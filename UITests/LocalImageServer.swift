@@ -74,6 +74,15 @@ final class LocalImageServer: @unchecked Sendable {
     /// player that asks and draws nothing look identical from the assertion alone.
     private var clipLog: [String] = []
     private let clipLock = NSLock()
+    private var privacyLog: [String] = []
+    private let privacyGate = DispatchSemaphore(value: 0)
+    func releasePrivacyRequest() { privacyGate.signal() }
+
+    func searchPrivacyEvents() -> [String] {
+        clipLock.lock()
+        defer { clipLock.unlock() }
+        return privacyLog
+    }
     /// Page requests to fail before answering, so a download can be made to fail
     /// once and then succeed on retry. Zero means answer normally.
     private var pagesToFail = 0
@@ -111,6 +120,7 @@ final class LocalImageServer: @unchecked Sendable {
         clipLock.unlock()
     }
 
+    private let strip: [Data]
     private let resumePlaylist: String
 
     init(port: UInt16 = LocalImageServer.fixturePort, corruptPages: Bool = false,
@@ -131,6 +141,16 @@ final class LocalImageServer: @unchecked Sendable {
                           userInfo: [NSLocalizedDescriptionKey: "a drawn image produced no PNG"])
         }
         png = data
+        strip = (1...8).map { number in
+            let size = CGSize(width: 120, height: 144 + CGFloat(number * 6))
+            return UIGraphicsImageRenderer(size: size).pngData { context in
+                UIColor(hue: CGFloat(number) / 9, saturation: 0.75, brightness: 0.85, alpha: 1).setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                NSString(string: String(number)).draw(at: CGPoint(x: 32, y: 28), withAttributes: [
+                    .font: UIFont.boldSystemFont(ofSize: 80), .foregroundColor: UIColor.white
+                ])
+            }
+        }
         // The runner's own bundle: `UITests/Fixtures/media/clip.mp4` is copied as a
         // resource of the test target.
         if let url = Bundle(for: LocalImageServer.self).url(forResource: "clip", withExtension: "mp4"),
@@ -249,7 +269,8 @@ final class LocalImageServer: @unchecked Sendable {
         }
 
         switch route {
-        case "/visual-cover-1.jpg", "/visual-cover-2.jpg", "/visual-cover-3.jpg", "/visual-cover-4.jpg":
+        case "/visual-cover-1.jpg", "/visual-cover-2.jpg", "/visual-cover-3.jpg", "/visual-cover-4.jpg",
+             "/visual-cover-5.jpg", "/visual-cover-6.jpg", "/visual-cover-7.jpg", "/visual-cover-8.jpg", "/visual-coast.jpg":
             let name = String(route.dropFirst().dropLast(4))
             guard let url = Bundle(for: Self.self).url(forResource: name, withExtension: "jpg"),
                   let data = try? Data(contentsOf: url) else {
@@ -257,6 +278,23 @@ final class LocalImageServer: @unchecked Sendable {
                 return
             }
             reply(connection, status: "200 OK", body: data, type: "image/jpeg")
+        case _ where route.hasPrefix("/strip/"):
+            guard let number = Int(route.dropFirst(7)), (1...8).contains(number) else { return }
+            reply(connection, status: "200 OK", body: strip[number - 1], type: "image/png")
+        case _ where route.hasPrefix("/privacy-search/"):
+            clipLock.lock()
+            let event = String(route.dropFirst("/privacy-search/".count))
+            privacyLog.append(event)
+            clipLock.unlock()
+            if event == "comic/delay" || event == "owner/delay" {
+                if privacyGate.wait(timeout: .now() + 45) == .timedOut {
+                    clipLock.lock(); privacyLog.append("timeout"); clipLock.unlock()
+                }
+            }
+            reply(connection, status: "200 OK", body: Data())
+            if event == "comic/delay" || event == "owner/delay" {
+                clipLock.lock(); privacyLog.append(event + "/released"); clipLock.unlock()
+            }
         case "/source.js":
             reply(connection, status: "200 OK", body: Data(Self.scriptBody.utf8),
                   type: "application/javascript")

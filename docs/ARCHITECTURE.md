@@ -13,7 +13,7 @@ iOS/iPadOS 26 及以上的原生客户端,界面用 SwiftUI。业务逻辑都在
 ## 分层
 
 ```
-App/                        SwiftUI 界面(只依赖 NekularityKit)
+App/                        SwiftUI 界面与平台桥接（NekularityKit、AetherEngine）
 │   NekularityApp           启动、依赖装配
 │   PromptCenter            源发起的提示、对话框、输入、选择、加载、人机验证
 │   SourcesView / SearchView / ComicDetailView / ReaderView
@@ -34,25 +34,9 @@ Sources/NekularityKit/      不含界面,可用 swift test 测试
 - Core 要求人机验证时,`WebViewVerifier` 在 `WKWebView` 中打开页面,等页面不再出现挑战特征、并且拿到 `cf_clearance` 后,把 WebView 的 User-Agent 返回给 Core。
 - `.venera` 备份不在这里解析。Core 的 `mobile.Core.ReadBackup(path, tempDir, knownKeysJSON)` 与 `PlanBackup(path, tempDir, knownKeysJSON, selectionJSON)` 已经把压缩包、sqlite 表、type hash 解析完,返回带 `history` / `folders` / `imageFavorites` / `searchHistory` / `sources` / `settingKeys` 的 JSON;客户端只负责把这份 JSON 落到自己的 `ShelfStore` 与 `SearchHistoryStore`(`merge` 已经就位),并按 `sources` 走正常安装流程。这样两端共用同一套解析,不会各自实现一份 zip/sqlite 逻辑。
 
-## 双壳:SwiftUI 与 UIKit 并行
+## SwiftUI 客户端
 
-界面要换成 UIKit,但不会一次换掉。所以仓库里有两个 app target,共用同一套 kit:
-
-```
-UIKit/                      UIKit 界面(新,NekularityU;只依赖 NekularityKit)
-│   SceneDelegate           窗口、AppContext、导航根
-│   AppContext              一次装配的 kit store,逐层传给 VC
-│   DesignTokens            DesignSystem.swift 的颜色、字号、间距
-│   ScreenCatalog           App/ 里每一屏的迁移清单,清单页由它生成
-App/                        SwiftUI 界面(旧,仍在出货)
-```
-
-规则:
-
-- 迁移按屏进行:一屏在 UIKit 里实现并通过该屏的 UITests 之后,才从 SwiftUI 一侧摘掉。两版共用 `NekularityKit`,所以能力只有一份实现。
-- 新界面不引 SwiftUI。导航是 `UINavigationController`,store 由 `AppContext` 逐层传入,不另写一份状态。
-- 除 `App/`(仍在出货的 SwiftUI 版,P5 删除)之外,仓库已不再有 SwiftUI:原先仅剩的 `Widgets/` 与 `Live/`(下载 Live Activity)已整体删除,下载进度只在 app 内(详情页与下载列表)可见。
-- `app-build.yml` 同时编两个 app,任一编不过就是红。
+`Nekularity` 使用 `App/`、NekularityKit 和 AetherEngine。正式包标识为 `com.laincat.nekularity`。`NekularityUITests` 在同一目标上验证行为。`scripts/ScreenCatalog.swift` 为截图导出保留 53 个稳定标识，截图入口只在模拟器专用工程中注入。
 
 ## Magpie 插件层的分层
 

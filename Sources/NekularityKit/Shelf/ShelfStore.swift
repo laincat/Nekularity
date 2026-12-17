@@ -34,6 +34,12 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
     public var chapterID: String?
     /// Its index in the chapter list when it was read.
     public var chapterIndex: Int
+    public var unitCount: Int? = nil
+    public var pageCount: Int? = nil
+    /// True when a legacy download supplied pages but no catalog position.
+    public var chapterPositionUnknown: Bool? = nil
+    /// When the catalog fields above were last confirmed by the source.
+    public var catalogUpdatedAt: Int? = nil
     /// The page last seen, nil when unknown.
     public var page: Int?
     /// How far into the chapter reading stopped, 0–100.
@@ -69,6 +75,9 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
         chapterIndex: Int = 0,
         page: Int? = nil,
         percent: Int? = nil,
+        unitCount: Int? = nil,
+        pageCount: Int? = nil,
+        catalogUpdatedAt: Int? = nil,
         time: Int = Int(Date().timeIntervalSince1970)
     ) {
         self.source = comic.source
@@ -79,6 +88,9 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
         self.chapter = chapter
         self.chapterID = chapterID
         self.chapterIndex = chapterIndex
+        self.unitCount = unitCount
+        self.pageCount = pageCount
+        self.catalogUpdatedAt = catalogUpdatedAt
         self.page = page
         self.percent = percent
         self.time = time
@@ -227,6 +239,9 @@ public final class ShelfStore {
     public private(set) var folders: [ShelfFolder] = []
     /// Pages kept from a chapter, newest first.
     public private(set) var pictures: [KeptPage] = []
+    /// Reading page for an individual downloaded chapter whose catalog cannot
+    /// safely replace the work's current progress (for example a legacy archive).
+    public private(set) var downloadPages: [String: DownloadedProgress] = [:]
     public private(set) var lastError: String?
 
     private let url: URL
@@ -234,10 +249,18 @@ public final class ShelfStore {
     private let decoder = JSONDecoder()
     @ObservationIgnored private var batchDepth = 0
     @ObservationIgnored private var dirty = false
+    public var hasPendingWrites: Bool { dirty }
     @ObservationIgnored private var progressSaveTask: Task<Void, Never>?
     @ObservationIgnored var progressSaveDelay: Duration = .milliseconds(800)
     @ObservationIgnored private(set) var diskWriteCount = 0
     @ObservationIgnored var fileWriter: ((Data, URL) throws -> Void)?
+
+    public struct DownloadedProgress: Codable, Hashable, Sendable {
+        public var chapterID: String
+        public var page: Int
+        public var pageCount: Int
+        public var time: Int
+    }
 
     /// Opens the shelf in a directory, creating the file on first write.
     ///
@@ -342,13 +365,17 @@ public final class ShelfStore {
     /// player closes, so an episode opened and abandoned still shows up.
     public func recordVideo(provider: String, videoID: String, title: String, cover: String? = nil,
                             episode: String? = nil, lineID: String? = nil, episodeID: String? = nil,
-                            serverID: String? = nil, seconds: Double, duration: Double) {
+                            serverID: String? = nil, seconds: Double, duration: Double,
+                            episodeIndex: Int = 0, episodeCount: Int? = nil) {
         guard !provider.isEmpty, !videoID.isEmpty,
               let savedSeconds = Int(exactly: seconds.rounded()), savedSeconds >= 0,
               let savedDuration = Int(exactly: duration.rounded()), savedDuration >= 0 else { return }
-        record(ShelfHistory(provider: provider, videoID: videoID, title: title, cover: cover,
-                            episode: episode, lineID: lineID, episodeID: episodeID, serverID: serverID,
-                            seconds: savedSeconds, duration: savedDuration))
+        var entry = ShelfHistory(provider: provider, videoID: videoID, title: title, cover: cover,
+                                 episode: episode, lineID: lineID, episodeID: episodeID, serverID: serverID,
+                                 seconds: savedSeconds, duration: savedDuration)
+        entry.chapterIndex = episodeIndex
+        entry.unitCount = episodeCount
+        record(entry)
     }
 
     public func record(_ entry: ShelfHistory) {
@@ -358,7 +385,9 @@ public final class ShelfStore {
         }
         history.removeAll { $0.source == entry.source && $0.id == entry.id }
         history.insert(entry, at: 0)
+        synchronizeDownloadedPage(entry)
         if history.count > Self.historyLimit {
+            for dropped in history.dropFirst(Self.historyLimit) { forgetPages(source: dropped.source, id: dropped.id) }
             history.removeLast(history.count - Self.historyLimit)
         }
         save()
@@ -411,6 +440,7 @@ public final class ShelfStore {
         }
         updated.time = Int(Date().timeIntervalSince1970)
         history[index] = updated
+        synchronizeDownloadedPage(updated)
         scheduleProgressSave()
         return true
     }
@@ -426,48 +456,226 @@ public final class ShelfStore {
         return true
     }
 
+    /// Opening a download must not substitute its locally readable chapter for
+    /// the catalog. A legacy archive can reuse the known position of the same
+    /// chapter; an unrelated legacy chapter must not erase known progress.
+    public struct ReadingStart: Equatable, Sendable {
+        public let displayed: Int
+        public let truncated: Bool
+        public init(wanted: Int?, count: Int, previousCount: Int? = nil) {
+            displayed = min(max(1, wanted ?? 1), max(1, count))
+            truncated = (wanted ?? 0) > count || (previousCount ?? 0) > count
+        }
+    }
+
+    public func readingStart(source: String, comicID: String, chapterID: String?,
+                             matching: ShelfHistory?, count: Int) -> ReadingStart {
+        let saved = chapterID.flatMap { downloadPages[pageKey(source, comicID, $0)] }
+        let wanted = matching?.page ?? chapterID.flatMap { chapterPage(source: source, comicID: comicID, chapterID: $0) }
+        return ReadingStart(wanted: wanted, count: count, previousCount: matching?.pageCount ?? saved?.pageCount)
+    }
+
+    public func downloadedPage(for chapter: DownloadStore.Chapter) -> Int? {
+        if let page = chapter.resumePage(from: entry(source: chapter.sourceKey, id: chapter.comicID)), page > 0 {
+            return page
+        }
+        return chapterPage(source: chapter.sourceKey, comicID: chapter.comicID, chapterID: chapter.chapterID)
+    }
+
+    private func pageKey(_ source: String, _ book: String, _ chapter: String) -> String {
+        [source, book, chapter].map { Data($0.utf8).base64EncodedString() }.joined(separator: ":")
+    }
+
+    public func chapterPage(source: String, comicID: String, chapterID: String) -> Int? {
+        let key = pageKey(source, comicID, chapterID)
+        if let saved = downloadPages[key] { return saved.page }
+        guard ![source, comicID, chapterID].contains(where: { $0.contains("|") }) else { return nil }
+        return downloadPages["\(source)|\(comicID)|\(chapterID)"]?.page
+    }
+
+    private func forgetPages(source: String, id: String) {
+        let prefix = pageKey(source, id, "")
+        let legacy = source + "|" + id + "|"
+        downloadPages = downloadPages.filter { !$0.key.hasPrefix(prefix) && !$0.key.hasPrefix(legacy) }
+    }
+
+    // Writes are serialized on the main actor. Mirror them in order even if
+    // two reads share a timestamp or the reader deliberately turns back.
+    private func synchronizeDownloadedPage(_ entry: ShelfHistory) {
+        guard !entry.isVideo, let id = entry.chapterID, let page = entry.page, page > 0 else { return }
+        guard !id.isEmpty else { return }
+        let key = pageKey(entry.source, entry.id, id)
+        downloadPages[key] = DownloadedProgress(chapterID: id, page: page,
+            pageCount: entry.pageCount ?? page, time: entry.time)
+    }
+
+    public func recordDownloadedPage(_ chapter: DownloadStore.Chapter, page: Int, opened: Bool) {
+        guard !chapter.pages.isEmpty else { return }
+        let existing = entry(source: chapter.sourceKey, id: chapter.comicID)
+        guard existing?.isVideo != true else { return }
+        let previous = existing
+        let sameChapter = previous.map { chapter.matches($0) } ?? false
+        let position = chapter.position.flatMap { DownloadStore.ChapterPosition(index: $0.index, total: $0.total) }
+        let count = chapter.pages.count
+        let page = min(count, max(1, page))
+        let now = Int(Date().timeIntervalSince1970)
+        if opened, readingStart(source: chapter.sourceKey, comicID: chapter.comicID, chapterID: chapter.chapterID,
+                                matching: sameChapter ? existing : nil, count: count).truncated { return }
+        let key = pageKey(chapter.sourceKey, chapter.comicID, chapter.chapterID)
+        downloadPages[key] = DownloadedProgress(chapterID: chapter.chapterID, page: page, pageCount: count, time: now)
+        guard position != nil || sameChapter || previous == nil || previous?.chapterPositionUnknown == true else {
+            if opened { save() } else { scheduleProgressSave() }
+            return
+        }
+        let priorStamp = previous?.catalogUpdatedAt ?? previous?.time ?? 0
+        let archiveStamp = chapter.positionUpdatedAt ?? 0
+        let trustedCatalog: Bool = {
+            guard let position else { return false }
+            guard let previous else { return true }
+            if previous.chapterPositionUnknown == true || previous.unitCount == nil { return true }
+            if previous.unitCount == position.total && (!sameChapter || previous.chapterIndex == position.index) { return true }
+            return archiveStamp > priorStamp
+        }()
+        let comic = previous?.comic ?? ShelfComic(source: chapter.sourceKey, id: chapter.comicID, title: chapter.comicTitle)
+        var updated = previous ?? ShelfHistory(comic: comic)
+        updated.chapter = chapter.chapterTitle
+        updated.chapterID = chapter.chapterID
+        updated.page = page
+        updated.percent = Int((100 * Double(page) / Double(count)).rounded())
+        updated.pageCount = count
+        if let position, trustedCatalog {
+            updated.chapterIndex = position.index
+            updated.unitCount = position.total
+            updated.chapterPositionUnknown = nil
+            updated.catalogUpdatedAt = max(archiveStamp, priorStamp)
+        } else if position == nil && previous == nil {
+            updated.chapterPositionUnknown = true
+            updated.unitCount = nil
+        } else if position == nil && previous?.chapterPositionUnknown == true {
+            updated.chapterIndex = 0
+            updated.chapterPositionUnknown = true
+        }
+        if sameChapter {
+            updated.time = now
+            if let previous, let index = history.firstIndex(of: previous) { history.remove(at: index) }
+            history.insert(updated, at: 0)
+            if opened { save() } else { scheduleProgressSave() }
+        } else if previous == nil || previous?.chapterPositionUnknown == true || (position != nil && trustedCatalog) {
+            updated.time = now
+            record(updated)
+        } else if opened {
+            save()
+        } else {
+            scheduleProgressSave()
+        }
+    }
+
     public func forgetHistory(source: String, id: String) {
         let before = history.count
+        let pages = downloadPages.count
+        forgetPages(source: source, id: id)
         history.removeAll { $0.source == source && $0.id == id }
-        guard history.count != before else { return }
+        guard history.count != before || pages != downloadPages.count else { return }
         save()
     }
 
     /// Keeps a comic in a folder, creating the folder. Returns whether it was
     /// new there.
     @discardableResult
-    public func add(_ comic: ShelfComic, to folderName: String = ShelfStore.defaultFolder) -> Bool {
+    public func add(_ comic: ShelfComic, to folderName: String = ShelfStore.defaultFolder, at position: Int? = nil) -> Bool {
         let name = folderName.isEmpty ? Self.defaultFolder : folderName
-        if let index = folders.firstIndex(where: { $0.name == name }) {
-            if folders[index].items.contains(where: { $0.key == comic.key }) { return false }
-            folders[index].items.append(comic)
+        var updated = folders
+        if let index = updated.firstIndex(where: { $0.name == name }) {
+            if updated[index].items.contains(where: { $0.key == comic.key }) { return false }
+            let count = updated[index].items.count
+            updated[index].items.insert(comic, at: min(count, max(0, position ?? count)))
         } else {
-            folders.append(ShelfFolder(name: name, items: [comic]))
+            updated.append(ShelfFolder(name: name, items: [comic]))
         }
-        save()
-        return true
+        do { try replaceFavorites(with: updated); lastError = nil; return true }
+        catch { lastError = "未能保存书架变更：\(error.localizedDescription)"; return false }
     }
 
     public func remove(_ comic: ShelfComic, from folderName: String? = nil) {
         let name = folderName ?? folderHolding(source: comic.source, id: comic.id) ?? Self.defaultFolder
         guard let index = folders.firstIndex(where: { $0.name == name }) else { return }
-        let before = folders[index].items.count
-        folders[index].items.removeAll { $0.key == comic.key }
-        guard folders[index].items.count != before else { return }
-        save()
+        var updated = folders
+        let before = updated[index].items.count
+        updated[index].items.removeAll { $0.key == comic.key }
+        guard updated[index].items.count != before else { return }
+        do { try replaceFavorites(with: updated) }
+        catch { lastError = "未能保存书架变更：\(error.localizedDescription)" }
+    }
+
+    /// One removal receipt preserves the actual entry and its original position
+    /// in every folder, including different metadata for the same work.
+    public struct RemovedFavorite: Sendable {
+        public let folder: String
+        public var workKey: String { comic.key }
+        let index: Int
+        let comic: ShelfComic
+        let originalKeys: [String]
+        let owner: UUID
+    }
+
+    private let receiptOwner = UUID()
+
+    public func removeFromAllFolders(_ comics: [ShelfComic]) throws -> [RemovedFavorite] {
+        let idsBySource = Dictionary(grouping: comics, by: \.source).mapValues { Set($0.map(\.id)) }
+        func selected(_ comic: ShelfComic) -> Bool { idsBySource[comic.source]?.contains(comic.id) == true }
+        var updated = folders
+        var removed: [RemovedFavorite] = []
+        for index in folders.indices {
+            let folder = folders[index]
+            let keys = folder.items.map(\.key)
+            for (position, item) in folder.items.enumerated() where selected(item) {
+                removed.append(RemovedFavorite(folder: folder.name, index: position, comic: item,
+                                                originalKeys: keys, owner: receiptOwner))
+            }
+            updated[index].items.removeAll(where: selected)
+        }
+        if !removed.isEmpty { try replaceFavorites(with: updated) }
+        return removed
+    }
+
+    public func restoreFavorites(_ removed: [RemovedFavorite]) throws {
+        guard !removed.isEmpty else { return }
+        guard removed.allSatisfy({ $0.owner == receiptOwner }) else { throw CoreError("无法跨环境撤销收藏。") }
+        var updated = folders
+        let folderNames = Set(removed.map(\.folder))
+        for name in folderNames {
+            guard updated.contains(where: { $0.name == name }) else {
+                throw CoreError("收藏夹“\(name)”已删除或重命名，无法撤销到该收藏夹。")
+            }
+        }
+        for name in folderNames {
+            let receipts = removed.filter { $0.folder == name }.sorted { $0.index < $1.index }
+            guard let folderIndex = updated.firstIndex(where: { $0.name == name }) else { continue }
+            updated[folderIndex].items = ShelfUndo.restore(original: receipts[0].originalKeys,
+                removed: receipts.map(\.comic), current: updated[folderIndex].items,
+                additionsAtFront: false, key: { $0.key })
+        }
+        if updated != folders { try replaceFavorites(with: updated) }
     }
 
     /// Moves a comic between folders, reporting whether anything changed.
     @discardableResult
-    public func move(_ comic: ShelfComic, to folderName: String) -> Bool {
+    public func move(_ comic: ShelfComic, from origin: String? = nil, to folderName: String) -> Bool {
         let name = folderName.isEmpty ? Self.defaultFolder : folderName
-        if folderHolding(source: comic.source, id: comic.id) == name { return false }
-        var added = false
-        performBatch {
-            remove(comic)
-            added = add(comic, to: name)
-        }
-        return added
+        guard let sourceName = origin ?? folderHolding(source: comic.source, id: comic.id), sourceName != name,
+              let source = folders.firstIndex(where: { $0.name == sourceName }),
+              let offset = folders[source].items.firstIndex(where: { $0.source == comic.source && $0.id == comic.id }) else { return false }
+        var updated = folders
+        let stored = updated[source].items.remove(at: offset)
+        if let target = updated.firstIndex(where: { $0.name == name }) {
+            guard !updated[target].items.contains(where: { $0.source == stored.source && $0.id == stored.id }) else {
+                lastError = "目标收藏夹已有这部作品，已保留两边的收藏。"
+                return false
+            }
+            updated[target].items.append(stored)
+        } else { updated.append(ShelfFolder(name: name, items: [stored])) }
+        do { try replaceFavorites(with: updated); return true }
+        catch { lastError = error.localizedDescription; return false }
     }
 
     public func createFolder(_ name: String) {
@@ -537,6 +745,7 @@ public final class ShelfStore {
         /// Omitted when empty, so an older desktop build reads this file as
         /// before.
         var pictures: [KeptPage]?
+        var downloadPages: [String: DownloadedProgress]?
     }
 
     private func load() {
@@ -546,6 +755,7 @@ public final class ShelfStore {
             history = file.history
             folders = file.folders
             pictures = file.pictures ?? []
+            downloadPages = file.downloadPages ?? [:]
         } catch {
             // A broken file is reported, not silently replaced: the reader can
             // still see the error and the file stays for repair. It is also copied
@@ -588,8 +798,34 @@ public final class ShelfStore {
             return
         }
         do {
-            let file = File(history: history, folders: folders,
-                            pictures: pictures.isEmpty ? nil : pictures)
+            try persist(folders)
+            dirty = false
+        } catch {
+            // Keep dirty set so the next flush() or mutation retries writing.
+            dirty = true
+        }
+    }
+
+    private func replaceFavorites(with updated: [ShelfFolder]) throws {
+        if batchDepth > 0 {
+            folders = updated
+            dirty = true
+            return
+        }
+        // Commit on disk before publishing the new shelf or an undo receipt.
+        // On failure neither the existing favorites nor pending progress is lost.
+        if !inMemory { try persist(updated) }
+        folders = updated
+        progressSaveTask?.cancel()
+        progressSaveTask = nil
+        dirty = false
+    }
+
+    private func persist(_ favorites: [ShelfFolder]) throws {
+        do {
+            let file = File(history: history, folders: favorites,
+                            pictures: pictures.isEmpty ? nil : pictures,
+                            downloadPages: downloadPages.isEmpty ? nil : downloadPages)
             let data = try encoder.encode(file)
             if let fileWriter {
                 try fileWriter(data, url)
@@ -599,12 +835,10 @@ public final class ShelfStore {
                 try data.write(to: url, options: .atomic)
             }
             diskWriteCount += 1
-            dirty = false
             lastError = nil
         } catch {
-            // Keep dirty set so the next flush() or mutation retries writing.
-            dirty = true
             lastError = "writing shelf.json: \(error.localizedDescription)"
+            throw error
         }
     }
 }

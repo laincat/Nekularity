@@ -16,6 +16,17 @@ struct PlaybackProgressTests {
         #expect(PlaybackProgress.seconds(fromTicks: ticks) == seconds)
     }
 
+    @Test func relativeSeeksRequireKnownDurationAndClampEnds() {
+        #expect(PlaybackProgress.seekTarget(current: 120, delta: 15, duration: nil) == nil)
+        #expect(PlaybackProgress.seekTarget(current: 120, delta: 15, duration: 0) == nil)
+        #expect(PlaybackProgress.seekTarget(current: 120, delta: 15, duration: .infinity) == nil)
+        #expect(PlaybackProgress.seekTarget(current: 5, delta: -15, duration: 100) == 0)
+        #expect(PlaybackProgress.seekTarget(current: 120, delta: -15, duration: 100) == 100)
+        #expect(PlaybackProgress.seekTarget(current: 95, delta: 15, duration: 100) == 100)
+        #expect(PlaybackProgress.seekTarget(current: 10, delta: -15, duration: 100) == 0)
+        #expect(PlaybackProgress.seekTarget(current: 40, delta: 15, duration: 100) == 55)
+    }
+
     @Test(arguments: [0.0, 1.0, 125.5, 3_600.0])
     func secondsSurviveTheRoundTrip(seconds: Double) {
         let ticks = PlaybackProgress.ticks(fromSeconds: seconds)

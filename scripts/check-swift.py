@@ -155,13 +155,13 @@ def code_only(text: str) -> str:
 def missing_kit_imports(root: pathlib.Path, files: list[pathlib.Path]) -> list[tuple[str, str]]:
     """App files that name a kit type without importing the kit.
 
-    Only App/, UIKit/ and the tests are checked: the kit imports itself, and the
+    Only App/ and the tests are checked: the kit imports itself, and the
     tests use `@testable import NekularityKit`, which contains the same bytes.
     """
     problems: list[tuple[str, str]] = []
     for path in files:
         parts = path.relative_to(root).parts
-        if not parts or parts[0] not in ("App", "UIKit"):
+        if not parts or parts[0] not in ("App",):
             continue
         source = path.read_bytes()
         if KIT_IMPORT in source:
@@ -371,7 +371,7 @@ def unknown_identifiers(root: pathlib.Path, files: list[pathlib.Path]) -> list[t
     checked, so an email or a URL in a test is not mistaken for a tag.
     """
     app_text = "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*.swift")
-                         if p.relative_to(root).parts[0] in ("App", "UIKit", "Sources"))
+                         if p.relative_to(root).parts[0] in ("App", "Sources"))
     namespaces = set(re.findall(r'"([a-z][A-Za-z0-9_]*)\.', app_text))
     problems: list[tuple[str, str]] = []
     for path in files:
@@ -437,7 +437,7 @@ def missing_kit_import(root: pathlib.Path, files: list[pathlib.Path]) -> list[tu
     problems: list[tuple[str, str]] = []
     for path in files:
         parts = path.relative_to(root).parts
-        if parts[0] not in ("App", "UIKit", "Tests"):
+        if parts[0] not in ("App", "Tests"):
             continue
         text = path.read_text(encoding="utf-8")
         if re.search(r"^\s*(?:@testable\s+)?import NekularityKit\s*$", text, re.M):
@@ -484,6 +484,138 @@ def members_outside_a_type(root: pathlib.Path, files: list[pathlib.Path]) -> lis
             depth += line.count("{") - line.count("}")
             if depth < 0:
                 depth = 0
+    return problems
+
+
+def test_locals_used_before_declaration(root: pathlib.Path, files: list[pathlib.Path]) -> list[tuple[str, str]]:
+    """Catch a test-local value that its function mentions before declaring it.
+
+    Parsing accepts the ordering and XCTest later fails to compile the whole bundle.
+    Track declarations at the test function's own brace depth, blank string literals
+    and comments per line, and flag a direct reference above the first declaration.
+    This deliberately stays conservative: nested closure and conditional locals are
+    not promoted to the function's scope, and member names after a dot are ignored.
+    """
+    problems: list[tuple[str, str]] = []
+    start = re.compile(r'^(\s*)func\s+(test\w+)\s*\('
+                        r'[^\n]*\{')
+    local = re.compile(r'^(?:let|var)\s+([a-z_]\w*)\s*=')
+    for path in files:
+        parts = path.relative_to(root).parts
+        if parts[0] != "UITests":
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        index = 0
+        while index < len(lines):
+            match = start.match(lines[index])
+            if not match:
+                index += 1
+                continue
+            indent = len(match.group(1)) + 4
+            depth = 0
+            body: list[tuple[int, int, str]] = []
+            declarations: dict[str, int] = {}
+            cursor = index
+            while cursor < len(lines):
+                raw = lines[cursor]
+                cleaned = re.sub(r'"(?:\\.|[^"\\])*"', '""', raw)
+                cleaned = cleaned.split("//", 1)[0]
+                if depth == 1 and len(raw) - len(raw.lstrip(" ")) == indent:
+                    declaration = local.match(cleaned.strip())
+                    if declaration and declaration.group(1) not in declarations:
+                        declarations[declaration.group(1)] = cursor + 1
+                if depth >= 1:
+                    body.append((cursor + 1, depth, cleaned))
+                depth += cleaned.count("{") - cleaned.count("}")
+                cursor += 1
+                if depth <= 0:
+                    break
+            for name, declared_at in declarations.items():
+                # `launch(diagnostic: true)` and `XCTAttachment(screenshot:)` are
+                # argument labels, not reads of the similarly named local.
+                reference = re.compile(r'(?<![.\w])' + re.escape(name) + r'\b(?!\s*:)')
+                for number, depth, cleaned in body:
+                    if number >= declared_at:
+                        break
+                    if depth != 1 or re.match(r'\s*func\b', cleaned):
+                        continue
+                    if reference.search(cleaned):
+                        problems.append((str(path.relative_to(root)),
+                                         f"line {number}: test local {name!r} is used before line {declared_at} declares it"))
+                        break
+            index = max(cursor, index + 1)
+    return problems
+
+
+def undeclared_sibling_test_locals(root: pathlib.Path, files: list[pathlib.Path]) -> list[tuple[str, str]]:
+    """A test using a sibling case's local without declaring its own.
+
+    The opposite ordering mistake—`page` belongs to the next test entirely—is
+    also syntactically valid. Candidates come only from test-local declarations
+    in the same file, keeping this separate from arbitrary missing names that need
+    real type checking.
+    """
+    problems: list[tuple[str, str]] = []
+    start = re.compile(r'^(\s*)(?:@MainActor\s+)?func\s+(test\w+)\s*\(([^\n]*)\{')
+    declaration = re.compile(r'\b(?:let|var)\s+([a-z_]\w*)')
+    for path in files:
+        parts = path.relative_to(root).parts
+        if parts[0] != "UITests":
+            continue
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        functions: list[tuple[str, int, int, list[str], list[str]]] = []
+        siblings: set[str] = set()
+        index = 0
+        while index < len(lines):
+            match = start.match(lines[index])
+            if not match:
+                index += 1
+                continue
+            depth = 0
+            cursor = index
+            all_locals: list[str] = []
+            clean_body: list[str] = []
+            while cursor < len(lines):
+                cleaned = re.sub(r'"(?:\\.|[^"\\])*"', '""', lines[cursor]).split("//", 1)[0]
+                if depth >= 1:
+                    all_locals += declaration.findall(cleaned)
+                    all_locals += re.findall(r'(?:^|,)\s*([a-z_]\w*)\s*(?::[^=]+)?=', cleaned)
+                    all_locals += re.findall(r'\bfor\s+([a-z_]\w*)\s+in\b', cleaned)
+                    clean_body.append(cleaned)
+                depth += cleaned.count("{") - cleaned.count("}")
+                cursor += 1
+                if depth <= 0:
+                    break
+            functions.append((match.group(2), index + 1, cursor, all_locals, clean_body))
+            index = cursor
+        # Only locals at test-body depth add a new candidate. Declarations inside
+        # closures can be intentionally private to that closure.
+        for _, _, _, _, body in functions:
+            for line in body:
+                if len(line) - len(line.lstrip(" ")) == 8:
+                    found = re.match(r'let\s+([a-z_]\w*)\s*=', line.strip())
+                    if found:
+                        siblings.add(found.group(1))
+        members = re.findall(r'^ {4}(?:private\s+|static\s+|override\s+|@MainActor\s+)*(?:let|var|func)\s+([a-z_]\w*)', text, re.M)
+        free_functions = re.findall(r'^(?:private\s+)?func\s+([a-z_]\w*)', text, re.M)
+        nested_functions = re.findall(r'\bfunc\s+([a-z_]\w*)\s*\(', text)
+        for parameters in re.findall(r'\bfunc\s+\w+\s*\(([^)]*)\)', text, re.S):
+            members += re.findall(r'\b([a-z_]\w*)\s*:', parameters)
+        for parameters in re.findall(r'\{\s*(?:\(([^)]*)\)|([a-z_]\w*(?:\s*,\s*[a-z_]\w*)*))\s+in\b', text):
+            members += re.findall(r'\b([a-z_]\w*)\b', " ".join(parameters))
+        for header in re.findall(r'\bfor\s+(?:case\s+)?(?:let\s+)?([^\n]+?)\s+in\b', text):
+            members += [name for name in re.findall(r'\b([a-z_]\w*)\b', header) if name != "let"]
+        file_members = set(members + free_functions + nested_functions)
+        for name, _, _, locals_in_function, body in functions:
+            parameters = set(re.findall(r'\b([a-z_]\w*)\s*(?=:)', body[0] if body else ""))
+            resolved = set(locals_in_function) | parameters | file_members
+            for line in body:
+                for reference in siblings - resolved:
+                    if re.search(r'(?<![.\w])' + re.escape(reference) + r'\b(?!\s*:)', line):
+                        problems.append((str(path.relative_to(root)),
+                                         f"{name}: local {reference!r} belongs to another test, not this scope"))
+                        resolved.add(reference)
     return problems
 
 
@@ -566,6 +698,14 @@ def main() -> int:
     for rel, detail in stored_predicates(root, files):
         failed += 1
         print(f"{rel}: {detail}; build it at the call site")
+
+    for rel, detail in test_locals_used_before_declaration(root, files):
+        failed += 1
+        print(f"{rel}: {detail}")
+
+    for rel, detail in undeclared_sibling_test_locals(root, files):
+        failed += 1
+        print(f"{rel}: {detail}")
 
     if failed:
         print(f"check-swift: {failed} problem(s) across {len(files)} files")

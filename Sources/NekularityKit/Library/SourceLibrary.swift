@@ -47,8 +47,21 @@ public final class SourceLibrary {
         }
     }
 
+    private var refreshID = UUID()
+    private func availability(_ record: PluginRecord, enabled: Bool, clear: Bool = false) {
+        let partition = record.isVideo ? CookiePartition.video(record.key) : CookiePartition.comic(record.key)
+        core.host.transport.sourceAvailability(enabled, partition: partition, clear: clear)
+    }
+
     public func refresh() async {
-        sources = (try? await core.plugins()) ?? []
+        let id = UUID()
+        refreshID = id
+        let records = (try? await core.plugins()) ?? []
+        guard refreshID == id else { return }
+        let installed = Set(records.map { $0.isVideo ? CookiePartition.video($0.key) : CookiePartition.comic($0.key) })
+        core.host.cookies.reconcilePrepared(installed: installed)
+        for record in records { availability(record, enabled: record.enabled) }
+        sources = records
     }
 
     /// Installs a script given as text (paste or file import).
@@ -318,29 +331,43 @@ public final class SourceLibrary {
     public func remove(_ key: String) async throws {
         try await withMutation {
             let previousRecordsJSON = try await core.recordsJSON()
-            let removed = (try? await core.plugins())?.first(where: { $0.key == key })
-            try await core.remove(key: key)
+            let removed = try await core.plugins().first(where: { $0.key == key })
+            let partition = removed?.isVideo == true ? CookiePartition.video(key) : CookiePartition.comic(key)
+            do { try core.host.cookies.beginRemoval(partition) }
+            catch {
+                if let removed { availability(removed, enabled: removed.enabled) }
+                throw CoreError("旧会话未能完成清理，请重试删除来源。")
+            }
+            core.host.transport.sourceAvailability(false, partition: partition)
+            do { try await core.remove(key: key) }
+            catch {
+                try core.host.cookies.finishRemoval(partition, commit: false)
+                if let removed { availability(removed, enabled: removed.enabled) }
+                throw error
+            }
             do {
                 try await persistRecords()
             } catch {
                 if let single = Self.recordJSON(for: key, in: previousRecordsJSON) {
                     _ = try? await core.restore(recordsJSON: single)
                 }
+                try core.host.cookies.finishRemoval(partition, commit: false)
                 await refresh()
                 throw error
             }
+            refreshID = UUID()
+            sources.removeAll { $0.key == key }
+            let cleanup = Result { try core.host.cookies.finishRemoval(partition, commit: true) }
             try core.host.store.removeSource(key: key)
-            core.host.cookies.clear(partition: CookiePartition.comic(key))
-            if removed?.isVideo == true {
-                core.host.cookies.clear(partition: CookiePartition.video(key))
-            }
             await refresh()
+            if case .failure = cleanup { throw CoreError("来源已移除，旧会话已隔离，清理文件将在下次保存时重试。") }
         }
     }
 
     public func setEnabled(_ key: String, _ on: Bool) async throws {
         try await withMutation {
-            let previousEnabled = (try? await core.plugins())?.first(where: { $0.key == key })?.enabled
+            let record = (try? await core.plugins())?.first(where: { $0.key == key })
+            let previousEnabled = record?.enabled
             try await core.setEnabled(key: key, on)
             do {
                 try await persistRecords()
@@ -351,6 +378,7 @@ public final class SourceLibrary {
                 await refresh()
                 throw error
             }
+            if let record { availability(record, enabled: on) }
             await refresh()
         }
     }

@@ -18,8 +18,8 @@ public final class SearchHistoryStore {
     private let url: URL
     private var inMemory = false
 
-    public init(directory: URL) {
-        self.url = directory.appendingPathComponent("searches.json")
+    public init(directory: URL, filename: String = "searches.json") {
+        self.url = directory.appendingPathComponent(filename)
         load()
     }
 
@@ -32,8 +32,7 @@ public final class SearchHistoryStore {
     /// Puts a keyword at the front. Case-insensitive repeats replace the old
     /// entry, so "One Piece" after "one piece" keeps one.
     public func add(_ query: String) {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard let trimmed = SearchKeyword(query)?.value else { return }
         queries.removeAll { $0.compare(trimmed, options: .caseInsensitive) == .orderedSame }
         queries.insert(trimmed, at: 0)
         if queries.count > Self.limit {
@@ -46,20 +45,20 @@ public final class SearchHistoryStore {
     @discardableResult
     public func merge(_ imported: [String]) -> Int {
         var added = 0
+        let capacity = max(0, Self.limit - queries.count)
+        // Imported text follows the same keyword boundary as newly submitted
+        // text. The source backup itself is never rewritten.
+        let valid = imported.compactMap { SearchKeyword($0)?.value }
         // Appended, not inserted at the front: the newest-first list keeps what
         // this device searched first, and the imported queries follow in their
         // own order instead of arriving reversed.
-        for query in imported {
-            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
+        for trimmed in valid {
+            guard added < capacity else { break }
             if queries.contains(where: { $0.compare(trimmed, options: .caseInsensitive) == .orderedSame }) {
                 continue
             }
             queries.append(trimmed)
             added += 1
-        }
-        if queries.count > Self.limit {
-            queries.removeLast(queries.count - Self.limit)
         }
         if added > 0 { save() }
         return added
@@ -84,7 +83,16 @@ public final class SearchHistoryStore {
     private func load() {
         guard let data = try? Data(contentsOf: url) else { return }
         do {
-            queries = try JSONDecoder().decode(File.self, from: data).queries
+            // Old local files and restores may contain links. Keep the original
+            // file intact until a real mutation, and expose only safe keywords.
+            var seen: [String] = []
+            for raw in try JSONDecoder().decode(File.self, from: data).queries {
+                guard let query = SearchKeyword(raw)?.value,
+                      !seen.contains(where: { $0.compare(query, options: .caseInsensitive) == .orderedSame }) else { continue }
+                seen.append(query)
+                if seen.count == Self.limit { break }
+            }
+            queries = seen
         } catch {
             // Before the next search saves an empty list over it.
             _ = StoreRescue.keepCopy(of: url)

@@ -191,7 +191,6 @@ final class ZZStandardAIStreamTests: XCTestCase {
     // MARK: - Cases
 
     func testStreamedAnswer() throws {
-        try requireBehavior(.standardAI)
         try requireFixture()
         let before = requestBodies().count
         app = XCUIApplication()
@@ -223,7 +222,6 @@ final class ZZStandardAIStreamTests: XCTestCase {
     }
 
     func testStreamCutoff() throws {
-        try requireBehavior(.standardAI)
         try requireFixture()
         app = XCUIApplication()
         app.launch()

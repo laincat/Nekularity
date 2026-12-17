@@ -4,7 +4,9 @@ import XCTest
 
 /// Loopback responses consumed by the production reader, login WebView and
 /// Jellyfin client. The reader serves a bundled photograph through the chapter URL.
-final class LegacyBaselineHTTP {
+/// The only stored state is an immutable listener. XCTest teardown may call
+/// its thread-safe cancel method from a different queue.
+final class LegacyBaselineHTTP: @unchecked Sendable {
     private let listener: NWListener
 
     init(port: UInt16) throws {

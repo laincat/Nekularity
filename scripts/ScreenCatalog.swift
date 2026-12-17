@@ -1,15 +1,6 @@
 import Foundation
 
-/// One screen the UIKit shell still owes.
-///
-/// The list is the migration's own checklist: every entry names the SwiftUI file
-/// it replaces, so a person can open that file and read what the UIKit screen has
-/// to do. P0 draws each entry as an empty page with its title; nothing here claims
-/// a screen works, only that it is known and accounted for.
-///
-/// An entry is a *screen*, not a file: `MediaServersView.swift` holds three
-/// screens and gets three entries, because each of them is a separate thing to
-/// migrate and a separate thing to verify.
+/// Stable IDs for the screenshot exporter and simulator capture.
 struct ShellScreen: Identifiable, Hashable, Sendable {
     enum Group: String, CaseIterable, Sendable {
         case reading = "浏览与阅读"

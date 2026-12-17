@@ -6,7 +6,7 @@ import XCTest
 final class LegacyBaselineTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
-        #if DEBUG && !NEKULARITY_UIKIT_TESTS
+        #if DEBUG
         try XCTSkipUnless(ProcessInfo.processInfo.environment["NK_LEGACY_CAPTURE"] == "1", "Set NK_LEGACY_CAPTURE=1 in the legacy screenshot runner.")
         #else
         throw XCTSkip("Legacy screenshots require the Debug SwiftUI test target.")
@@ -14,11 +14,11 @@ final class LegacyBaselineTests: XCTestCase {
     }
 
     @MainActor func testDiscover() throws {
-        try capture("discover", bar: "发现", anchor: "discover.start")
+        try capture("discover", anchor: "discover.edit")
     }
 
     @MainActor func testFeatured() throws {
-        try capture("discover.featured", bar: "发现", anchor: "查看详情")
+        try capture("discover.featured", anchor: "discover.featured")
     }
 
     @MainActor func testHomeEditor() throws {
@@ -43,7 +43,7 @@ final class LegacyBaselineTests: XCTestCase {
 
     @MainActor func testReader() throws {
         let server = try LegacyBaselineHTTP(port: LocalImageServer.fixturePort)
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
         try capture("reader", anchor: "reader.page.1")
     }
 
@@ -64,29 +64,29 @@ final class LegacyBaselineTests: XCTestCase {
     }
 
     @MainActor func testLibrary() throws {
-        try capture("library", bar: "资源库", anchor: "library.shelf")
+        try capture("library", anchor: "tide.shelf.title")
     }
 
     @MainActor func testLocal() throws {
         let server = try LocalImageServer()
         try server.start()
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
         try capture("local", bar: "本地漫画", anchor: "本地画册")
     }
 
     @MainActor func testLocalReader() throws {
         let server = try LocalImageServer()
         try server.start()
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
         try capture("local.reader", bar: "本地画册", anchor: "local.page")
     }
 
     @MainActor func testContinueReading() throws {
-        try capture("rex.reading", bar: "发现", anchor: "rex.reading.comic.callback_probe.1")
+        try capture("rex.reading", anchor: "rex.reading.comic.callback_probe.1")
     }
 
     @MainActor func testContinueWatching() throws {
-        try capture("rex.watching", bar: "发现", anchor: "rex.continueWatching.row.video_probe/clip")
+        try capture("rex.watching", anchor: "rex.continueWatching.row.video_probe/clip")
     }
 
     @MainActor func testCalendar() throws {
@@ -94,7 +94,7 @@ final class LegacyBaselineTests: XCTestCase {
     }
 
     @MainActor func testMine() throws {
-        try capture("mine", bar: "我的", anchor: "mine.calendar")
+        try capture("mine", bar: "足迹", anchor: "mine.calendar")
     }
 
     @MainActor func testBangumi() throws {
@@ -123,7 +123,7 @@ final class LegacyBaselineTests: XCTestCase {
 
     @MainActor func testWebviewLogin() throws {
         let login = try LegacyBaselineHTTP(port: LocalImageServer.fixturePort)
-        defer { login.stop() }
+        addTeardownBlock { login.stop() }
         try capture("webview.login", bar: "登录 callback_probe", anchor: "Callback Probe 登录")
     }
 
@@ -138,7 +138,7 @@ final class LegacyBaselineTests: XCTestCase {
     @MainActor func testVideoPlayer() throws {
         let server = try LocalImageServer()
         try server.start()
-        defer { server.stop() }
+        addTeardownBlock { server.stop() }
         try capture("video.player", bar: "Episode 1", anchor: "video.duration")
     }
 
@@ -156,7 +156,7 @@ final class LegacyBaselineTests: XCTestCase {
 
     @MainActor func testMediaBrowser() throws {
         let jellyfin = try LegacyBaselineHTTP(port: 18732)
-        defer { jellyfin.stop() }
+        addTeardownBlock { jellyfin.stop() }
         try capture("media.browser", bar: "测试片库", anchor: "星塔夜雨 剧场版")
     }
 
@@ -293,21 +293,15 @@ final class LegacyBaselineTests: XCTestCase {
         switch id {
         case "mine", "library", "settings", "airing":
             let tab = id == "mine" ? "我的" : (id == "library" ? "资源库" : "设置")
-            let inBar = app.tabBars.buttons[tab].firstMatch
-            let button = inBar.waitForExistence(timeout: 2) ? inBar : app.buttons[tab].firstMatch
+            let button = sectionControl(app, tab)
             guard button.waitForExistence(timeout: 15) else { throw Missing(tab) }
             button.tap()
         case "discover.featured":
-            // Frame the actual featured shelf inside Discover. On a tall device
-            // the hero may already be visible in the unscrolled Discover capture.
-            let heading = try visible("discover.featured", in: app)
-            let top = app.frame.height * 0.20
-            if heading.frame.minY > top {
-                let distance = min(0.48, (heading.frame.minY - top) / app.frame.height)
-                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75 - distance))
-                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
-            }
+            _ = try visible("tide.hero.detail", in: app)
+            _ = try visible("discover.featured", in: app)
+            let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'discover.featured.item.'")).firstMatch
+            guard first.waitForExistence(timeout: 20) else { throw Missing("精选作品列表为空") }
+            _ = try visible(first.identifier, in: app)
         case "search":
             try visible("discover.search", in: app).tap()
             let field = try visible("search.field", in: app)

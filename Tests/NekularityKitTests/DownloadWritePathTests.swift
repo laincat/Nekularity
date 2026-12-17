@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import NekularityKit
@@ -7,7 +8,7 @@ import Testing
 @MainActor
 @Suite("Download writes, failures and retries")
 struct DownloadWritePathTests {
-    private let id = "probe|comic|ch1"
+    private let id = DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "ch1")
 
     private func root() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "download-write-\(UUID().uuidString)")
@@ -28,6 +29,267 @@ struct DownloadWritePathTests {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         return condition()
+    }
+
+    @Test func damagedArchiveSurvivesFailedReplacementsAndRestart() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        let pages = (1...8).map { "page-\($0)" }
+        let job = request(pages)
+        store.download(job) { Data($0.url.utf8) }
+        try #require(await waitFor { store.chapters[id] != nil })
+        let old = try #require(store.chapters[id])
+        let manifest = dir.appending(path: "manifest.json")
+        let original = try Data(contentsOf: manifest)
+        try FileManager.default.removeItem(at: dir.appending(path: old.files[7]))
+        func preserved(_ arch: DownloadStore) throws {
+            #expect(try Data(contentsOf: manifest) == original)
+            #expect(arch.chapters[id] == old)
+            #expect(!arch.isDownloaded(sourceKey: "probe", comicID: "comic", chapterID: "ch1"))
+            for (url, file) in zip(pages, old.files).prefix(7) {
+                let key = ImageLoader.Key(source: "probe", url: url, comicID: "comic", chapterID: "ch1", isThumbnail: false)
+                let data = try Data(contentsOf: dir.appending(path: file))
+                #expect(SHA256.hash(data: data) == SHA256.hash(data: Data(url.utf8)))
+                #expect(arch.bytes(for: key) == data)
+            }
+        }
+        let replacement: DownloadStore.Fetch = { Data(("new-" + $0.url).utf8) }
+        do {
+            _ = try await store.enqueue(job, pages: { throw URLError(.notConnectedToInternet) }, fetch: replacement)
+            Issue.record("List failure was swallowed")
+        } catch is URLError {}
+        try preserved(store)
+        let empty = try await store.enqueue(job, pages: { [] }, fetch: replacement)
+        #expect(!empty)
+        try preserved(DownloadStore(root: dir))
+        store.download(job) { key in
+            if key.url == "page-4" { throw CancellationError() }
+            return try await replacement(key)
+        }
+        try #require(await waitFor { store.progress[id]?.failure != nil })
+        try preserved(store)
+        try preserved(DownloadStore(root: dir))
+        store.manifestWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        store.download(job, fetch: replacement)
+        try #require(await waitFor { store.progress[id]?.failure != nil })
+        try preserved(store)
+        let cold = DownloadStore(root: dir)
+        try preserved(cold)
+        cold.fallbackFetch = replacement
+        cold.retry(id)
+        try #require(await waitFor { cold.chapters[id]?.revision != old.revision && cold.active[id] == nil })
+        let final = DownloadStore(root: dir)
+        let chapter = try #require(final.chapters[id])
+        #expect(final.isComplete(chapter) && chapter.files.count == 8 && final.failures[id] == nil)
+        #expect(!FileManager.default.fileExists(atPath: dir.appending(path: old.folder).path))
+        for (url, file) in zip(pages, chapter.files) {
+            #expect(try Data(contentsOf: dir.appending(path: file)) == Data(("new-" + url).utf8))
+        }
+    }
+
+    @Test func retiredStoreCannotRecreateDeletedProfileOrOverwriteItsReplacement() async throws {
+        for reopen in [false, true] {
+            let base = try root()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let prefs = try #require(UserDefaults(suiteName: UUID().uuidString))
+            let profiles = ProfileStore(support: base, defaults: prefs)
+            let a = profiles.activeID
+            let b = try profiles.create(name: "B")
+            let dir = profiles.activeDirectory.appending(path: "Downloads")
+            let old = DownloadStore(root: dir)
+            let job = request(["page"])
+            old.download(request(["saved"], chapterID: "saved")) { _ in Data("saved".utf8) }
+            try #require(await waitFor { old.running == 0 })
+            old.download(request(["retry"], chapterID: "retry")) { _ in throw URLError(.timedOut) }
+            try #require(await waitFor { old.running == 0 })
+            let lists = AsyncStream<Void>.makeStream()
+            let images = AsyncStream<Void>.makeStream()
+            let errors = AsyncStream<Void>.makeStream()
+            let started = Fetches()
+            let unexpected = Fetches()
+            let forbidden: DownloadStore.Fetch = { _ in _ = unexpected.next(); return Data([1]) }
+            let pending = Task { @MainActor in
+                try await old.enqueue(job, pages: {
+                    _ = started.next()
+                    for await _ in lists.stream { break }
+                    return ["late"]
+                }, fetch: forbidden)
+            }
+            try #require(await waitFor { started.value == 1 })
+            old.download(job) { _ in
+                _ = started.next()
+                for await _ in images.stream { break }
+                return Data("old".utf8)
+            }
+            old.download(request(["failed"], chapterID: "fail")) { _ in
+                _ = started.next()
+                for await _ in errors.stream { break }
+                throw URLError(.timedOut)
+            }
+            old.download(request(["queued"], chapterID: "queued"), fetch: forbidden)
+            try #require(await waitFor { started.value == 3 })
+            old.retire()
+            profiles.activate(b.id)
+            if reopen {
+                profiles.activate(a)
+                let fresh = DownloadStore(root: dir)
+                fresh.download(job) { _ in Data("fresh".utf8) }
+                try #require(await waitFor { fresh.running == 0 })
+            } else { try profiles.remove(a) }
+            lists.continuation.finish()
+            do { _ = try await pending.value; Issue.record("Retired page list accepted") }
+            catch is CancellationError {}
+            images.continuation.finish()
+            errors.continuation.finish()
+            try #require(await waitFor { old.running == 0 })
+            old.retry(DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "retry"))
+            old.removeAll()
+            old.download(job, fetch: forbidden)
+            #expect(old.active.isEmpty && unexpected.value == 0)
+            if reopen {
+                let cold = DownloadStore(root: dir)
+                let latest = try #require(cold.chapters[id])
+                #expect(cold.firstPageData(of: latest) == Data("fresh".utf8))
+                #expect(cold.chapters.count == 2 && cold.failures.count == 1)
+                #expect(cold.failures[DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "retry")] != nil)
+            } else {
+                #expect(!FileManager.default.fileExists(atPath: profiles.directory(for: a).path))
+                #expect(ProfileStore(support: base, defaults: prefs).activeID == b.id)
+            }
+        }
+    }
+
+    @Test func deletingOneFutureChapterLeavesCurrentAndLaterListsRunning() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        let gate = AsyncStream<Void>.makeStream()
+        let calls = Fetches()
+        let jobs = ["B", "A", "C"].map { request([], chapterID: $0) }
+        let batch = Task { @MainActor in
+            await store.forEachInBatch(jobs, id: { $0.id }) { job in
+                _ = try? await store.enqueue(job, pages: {
+                    if calls.next() == 1 { for await _ in gate.stream { break } }
+                    return [job.chapterID]
+                }, fetch: { Data($0.url.utf8) })
+            }
+        }
+        try #require(await waitFor { calls.value == 1 })
+        store.remove(sourceKey: "probe", comicID: "comic", chapterID: "A")
+        gate.continuation.finish()
+        await batch.value
+        try #require(await waitFor { store.running == 0 })
+        let cold = DownloadStore(root: dir)
+        #expect(calls.value == 2 && Set(cold.chapters.keys) == [jobs[0].id, jobs[2].id])
+        store.failureWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        store.download(request(["bad"])) { _ in throw URLError(.badServerResponse) }
+        try #require(await waitFor { store.running == 0 })
+        #expect(store.failure != nil && store.failures[id] != nil)
+    }
+
+    @Test func clearingDuringPageListStopsEntireBatch() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        let lists = AsyncStream<Void>.makeStream()
+        let started = Fetches()
+        let jobs = (1...4).map { request([], chapterID: "ch\($0)") }
+        let batch = Task { @MainActor in
+            await store.forEachInBatch(jobs, id: { $0.id }) { job in
+                _ = try? await store.enqueue(job, pages: {
+                    _ = started.next()
+                    for await _ in lists.stream { break }
+                    return ["page"]
+                }, fetch: { _ in Data([1]) })
+            }
+        }
+        try #require(await waitFor { started.value == 1 })
+        store.removeAll()
+        lists.continuation.finish()
+        await batch.value
+        #expect(started.value == 1 && store.running == 0)
+        #expect(DownloadStore(root: dir).chapters.isEmpty)
+    }
+
+    @Test func obsoleteFailureCannotClearNewAttempt() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        let first = AsyncStream<Void>.makeStream()
+        let second = AsyncStream<Void>.makeStream()
+        let started = Fetches()
+        let job = request(["page"])
+        store.download(job) { _ in
+            _ = started.next()
+            for await _ in first.stream { break }
+            throw URLError(.cancelled)
+        }
+        try #require(await waitFor { started.value == 1 })
+        store.remove(sourceKey: "probe", comicID: "comic", chapterID: "ch1")
+        store.download(job) { _ in
+            _ = started.next()
+            for await _ in second.stream { break }
+            return Data("new".utf8)
+        }
+        try #require(await waitFor { started.value == 2 })
+        // The queued third request starts only after the old callback has exited.
+        store.download(request(["other"], chapterID: "ch2")) { _ in Data("other".utf8) }
+        first.continuation.finish()
+        try #require(await waitFor { store.chapters[DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "ch2")] != nil })
+        #expect(store.active[id] != nil && store.failures[id] == nil)
+        second.continuation.finish()
+        try #require(await waitFor { store.chapters[id] != nil })
+        let cold = DownloadStore(root: dir)
+        let saved = try #require(cold.chapters[id])
+        #expect(cold.firstPageData(of: saved) == Data("new".utf8))
+    }
+
+    @Test func activityEndsOnlyAfterManifestCommitAndTracksFailureAndCancellation() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        var events: [TideDownloadStatus] = []
+        var pages: [Int] = []
+        store.onActivity = { _, done, _, status in events.append(status); pages.append(done) }
+        let job = request(["one", "two"])
+        store.manifestWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        store.download(job) { Data($0.url.utf8) }
+        try #require(await waitFor { store.running == 0 })
+        #expect(events == [.running, .running, .failed])
+        store.manifestWriter = nil
+        events.removeAll(); pages.removeAll()
+        store.retry(id)
+        try #require(await waitFor { store.running == 0 })
+        #expect(events == [.running, .running, .complete] && pages == [0, 1, 2])
+        store.download(request(["other"], chapterID: "ch2")) { _ in Data([1]) }
+        store.retire()
+        try #require(await waitFor { store.running == 0 })
+        #expect(events.last == .cancelled)
+    }
+
+    @Test func arbitraryPipeCharactersCannotCollideTwoDownloads() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        let a = DownloadStore.Request(sourceKey: "s", comicID: "book|part", comicTitle: "A", chapterID: "end", chapterTitle: "A", pages: ["a"])
+        let b = DownloadStore.Request(sourceKey: "s", comicID: "book", comicTitle: "B", chapterID: "part|end", chapterTitle: "B", pages: ["b"])
+        #expect(a.id != b.id)
+        store.download(a) { _ in Data("alpha".utf8) }
+        store.download(b) { _ in Data("beta".utf8) }
+        try #require(await waitFor { store.running == 0 })
+        #expect(store.chapters[a.id]?.pages == ["a"] && store.chapters[b.id]?.pages == ["b"])
+        store.remove(sourceKey: a.sourceKey, comicID: a.comicID, chapterID: a.chapterID)
+        #expect(store.chapters[a.id] == nil && store.chapters[b.id] != nil)
+        let failed = DownloadStore.Request(sourceKey: "s", comicID: "book", comicTitle: "C", chapterID: "retry", chapterTitle: "C", pages: ["c"])
+        store.download(failed) { _ in throw URLError(.timedOut) }
+        try #require(await waitFor { store.running == 0 })
+        let cold = DownloadStore(root: dir)
+        #expect(cold.chapters[b.id] != nil && cold.failures[failed.id] != nil)
+        cold.fallbackFetch = { _ in Data("retry".utf8) }
+        cold.retry(failed.id)
+        try #require(await waitFor { cold.running == 0 })
+        #expect(DownloadStore(root: dir).chapters.count == 2)
     }
 
     @Test func pagesAreWrittenAndIndexed() async throws {
@@ -148,7 +410,7 @@ struct DownloadWritePathTests {
         var requests: [DownloadStore.Request] = []
         for number in 1...4 {
             let request = request(pages, chapterID: "ch\(number)")
-            ids.append("probe|comic|ch\(number)")
+            ids.append(DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "ch\(number)"))
             requests.append(request)
             store.download(request) { key in
                 try await Task.sleep(nanoseconds: 150_000_000)
@@ -356,7 +618,7 @@ struct DownloadWritePathTests {
         store.download(request(pages, chapterID: "ch1")) { key in Data(key.url.utf8) }
         #expect(await waitFor { store.chapters[id] != nil })
         store.download(request(pages, chapterID: "ch2")) { _ in throw CoreError("upstream failed") }
-        let failed = "probe|comic|ch2"
+        let failed = DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "ch2")
         #expect(await waitFor { store.failures[failed] != nil })
 
         store.discardFailure(failed)
@@ -366,5 +628,27 @@ struct DownloadWritePathTests {
         let reopened = DownloadStore(root: dir)
         #expect(reopened.failures[failed] == nil)
         #expect(reopened.chapters[id] != nil)
+    }
+    @Test func archivedHealthIsCachedOffMainAndInvalidatedWhenReplaced() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        let pages = ["https://fixture.invalid/1.jpg"]
+        store.download(request(pages)) { Data($0.url.utf8) }
+        try #require(await waitFor { store.running == 0 })
+        let first = try #require(store.chapters[id])
+        #expect(store.displayComplete(first))
+        #expect(await store.verifyArchive(first))
+        #expect(store.displayComplete(first))
+        try Data("broken".utf8).write(to: dir.appending(path: first.files[0]))
+        #expect(await store.verifyArchive(first) == false)
+        #expect(!store.displayComplete(first))
+        store.remove(sourceKey: "probe", comicID: "comic", chapterID: "ch1")
+        store.download(request(pages)) { _ in Data("fresh".utf8) }
+        try #require(await waitFor { store.running == 0 })
+        let second = try #require(store.chapters[id])
+        #expect(second.revision != first.revision)
+        #expect(await store.verifyArchive(second))
+        #expect(store.displayComplete(second))
     }
 }

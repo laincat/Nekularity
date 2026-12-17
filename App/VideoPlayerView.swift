@@ -252,6 +252,12 @@ struct VideoPlayerView: View {
     var showTitle: String = ""
     /// Where to start, for a file the library already knows.
     var startPosition: Double = 0
+    struct NextEpisode {
+        let title: String
+        let select: @MainActor () -> Void
+    }
+    var nextEpisode: NextEpisode? = nil
+    @AppStorage("tide.videoRate") private var preferredRate = 1.0
     /// Called when the screen closes, with where playback got to.
     var onClose: ((Double, Double) -> Void)?
     @Environment(\.dismiss) private var dismiss
@@ -284,7 +290,7 @@ struct VideoPlayerView: View {
                         }
                     }
                 } else if let engine = model.engine {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 0) {
                         AetherPlayerSurface(engine: engine)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .overlay { danmakuLayer }
@@ -297,6 +303,7 @@ struct VideoPlayerView: View {
                 }
             }
             .navigationTitle(title)
+            .tideImmersive()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if model.pip.isPossible {
@@ -316,7 +323,10 @@ struct VideoPlayerView: View {
                         .accessibilityIdentifier("video.close")
                 }
             }
-            .task(id: attempt) { await model.start(play, from: retryStart ?? startPosition) }
+            .task(id: attempt) {
+                await model.start(play, from: retryStart ?? startPosition)
+                if !Task.isCancelled, preferredRate != 1 { model.setRate(Float(preferredRate)) }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { saveProgress() }
             }
@@ -328,6 +338,9 @@ struct VideoPlayerView: View {
                           allowedContentTypes: [.xml, .json, .plainText]) { result in
                 loadDanmaku(result)
             }
+            .tint(Color(red: 0.38, green: 0.88, blue: 0.82))
+            .background(Color.black.ignoresSafeArea())
+            .environment(\.colorScheme, .dark)
             .onDisappear {
                 // Button dismissal and the sheet's swipe gesture share one exit.
                 // Capture progress before stopping the engine resets its clock.
@@ -342,97 +355,132 @@ struct VideoPlayerView: View {
         onClose?(model.position, duration)
     }
 
-    private func transport(_ engine: AetherEngine) -> some View {
-        HStack(spacing: 12) {
+    private var playbackClock: Double { scrubTime ?? model.time }
+
+    private func primaryTransport(_ engine: AetherEngine, duration: Double) -> some View {
+        let canSeek = duration.isFinite && duration > 0
+        return HStack(spacing: 10) {
+            Button {
+                guard canSeek,
+                      let target = PlaybackProgress.seekTarget(current: model.time, delta: -15, duration: duration) else { return }
+                Task { await engine.seek(to: target) }
+            } label: {
+                Image(systemName: "gobackward.15").font(.title2).frame(width: 48, height: 48)
+            }
+            .disabled(!canSeek)
+            .accessibilityLabel("后退 15 秒").accessibilityIdentifier("video.back15")
             Button {
                 engine.togglePlayPause()
             } label: {
                 Image(systemName: model.phase == "playing" ? "pause.fill" : "play.fill")
-                    .imageScale(.large).frame(minWidth: 44, minHeight: 44)
+                    .font(.title2).frame(width: 48, height: 48)
+                    .background(.tint.opacity(0.18), in: Circle())
             }
             .accessibilityLabel(model.phase == "playing" ? "暂停" : "播放")
             .accessibilityIdentifier("video.playPause")
+            .accessibilityValue(model.phase)
+            Button {
+                guard canSeek,
+                      let target = PlaybackProgress.seekTarget(current: model.time, delta: 15, duration: duration) else { return }
+                Task { await engine.seek(to: target) }
+            } label: {
+                Image(systemName: "goforward.15").font(.title2).frame(width: 48, height: 48)
+            }
+            .disabled(!canSeek)
+            .accessibilityLabel("快进 15 秒").accessibilityIdentifier("video.forward15")
+            if let nextEpisode {
+                Spacer(minLength: 4)
+                Button {
+                    nextEpisode.select()
+                    dismiss()
+                } label: {
+                    Label(nextEpisode.title, systemImage: "forward.end.fill")
+                        .labelStyle(.titleAndIcon).lineLimit(2).font(.caption.bold())
+                        .frame(minHeight: 44).padding(.horizontal, 10)
+                        .background(.tint.opacity(0.12), in: Capsule())
+                }
+                .accessibilityLabel("下一集 · " + nextEpisode.title)
+                .accessibilityIdentifier("video.nextEpisode")
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func secondaryTransport(_ engine: AetherEngine) -> some View {
+        HStack(spacing: 8) {
             speedMenu(engine)
             subtitleMenu(engine)
             danmakuMenu
-            if let duration = model.duration, duration > 0 {
-                Text(PlaybackProgress.clock(duration)).font(.caption.monospacedDigit())
-                    .accessibilityIdentifier("video.duration")
-                    // The picture's own clock, read by VoiceOver as "played so
-                    // far" and by the interface test as evidence that frames are
-                    // advancing: a duration alone exists as soon as decoding
-                    // starts, even if the picture then stalls on its first frame.
-                    .accessibilityValue(PlaybackProgress.clock(model.time))
-            }
+            Spacer(minLength: 4)
             if !model.format.isEmpty {
-                Text(model.format).font(.caption2).foregroundStyle(.secondary)
+                Text(model.format.uppercased()).font(.caption2.monospaced()).foregroundStyle(.secondary)
             }
             if Self.diagnosticRequested {
-                // One line naming who owns subtitles on this route. A caption that
-                // never appears is ambiguous without it: the engine's cue list, the
-                // host overlay and AVKit's legible output are three different
-                // owners, and only the last one is invisible to the accessibility
-                // tree.
+                // Keep attribution available to tests without exposing an extra visual row.
                 Text(Self.diagnosticLabel(model))
-                    .font(.caption2)
-                    .foregroundStyle(.clear)
+                    .font(.caption2).foregroundStyle(.clear)
                     .accessibilityIdentifier("video.diagnostic")
             }
         }
-
     }
 
-    /// The transport, with the skip-the-opening button on top of it when there is
-    /// an opening to skip.
+    /// One continuous card: scrub and timestamps first, primary transport below,
+    /// then options that change how the same playback is presented or continued.
     @ViewBuilder
     private func bottomBar(_ engine: AetherEngine) -> some View {
-        VStack(spacing: 10) {
-            if let mark = introMark, mark.contains(model.position) {
-                Button {
-                    Task { await engine.seek(to: mark.end) }
-                } label: {
-                    Label("跳过片头", systemImage: "forward.fill")
-                        .font(.callout)
-                }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("video.skipIntro")
-            }
-            VStack(spacing: 4) {
-                if let duration = model.duration, duration > 0 {
-                    Slider(value: Binding(get: { scrubTime ?? min(duration, max(0, model.time)) },
+        VStack(spacing: 8) {
+            if let duration = model.duration, duration > 0 {
+                VStack(spacing: 2) {
+                    HStack {
+                        Text(PlaybackProgress.clock(playbackClock)).accessibilityIdentifier("video.elapsed")
+                        Spacer()
+                        Text(PlaybackProgress.clock(duration))
+                            .accessibilityIdentifier("video.duration")
+                            .accessibilityValue(PlaybackProgress.clock(model.time))
+                    }
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Slider(value: Binding(get: { min(duration, max(0, playbackClock)) },
                                           set: { scrubTime = $0 }), in: 0...duration, onEditingChanged: { editing in
                         if !editing, let target = scrubTime {
                             scrubTime = nil
                             Task { await engine.seek(to: target) }
                         }
                     })
+                    .tint(Tide.teal)
                     .accessibilityLabel("播放进度")
-                    .accessibilityValue(PlaybackProgress.clock(scrubTime ?? model.time))
+                    .accessibilityValue(PlaybackProgress.clock(playbackClock))
                     .accessibilityAdjustableAction { direction in
-                        let step: Double
-                        switch direction {
-                        case .increment: step = 10
-                        case .decrement: step = -10
-                        @unknown default: return
-                        }
+                        let step: Double = direction == .increment ? 10 : -10
                         let target = min(duration, max(0, model.time + step))
                         Task { await engine.seek(to: target) }
                     }
                     .accessibilityIdentifier("video.seek")
                 }
-                ViewThatFits(in: .horizontal) {
-                    transport(engine).fixedSize(horizontal: true, vertical: false)
-                    ScrollView(.horizontal) { transport(engine) }
+            }
+            primaryTransport(engine, duration: max(0, model.duration ?? 0))
+            ViewThatFits(in: .horizontal) {
+                secondaryTransport(engine).fixedSize(horizontal: true, vertical: false)
+                ScrollView(.horizontal, showsIndicators: false) { secondaryTransport(engine) }
+            }
+            if let mark = introMark, mark.contains(model.position) {
+                Button {
+                    Task { await engine.seek(to: mark.end) }
+                } label: {
+                    Label("跳过片头", systemImage: "forward.fill").font(.callout)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("video.skipIntro")
             }
-            .padding(.horizontal, 14).padding(.vertical, 6)
-            .frame(maxWidth: 520)
-            .background {
-                if reduceTransparency { RoundedRectangle(cornerRadius: 18).fill(.background) }
-            }
-            .glassEffect(reduceTransparency ? .identity : .regular, in: .rect(cornerRadius: 18))
-            .padding(.horizontal, 12).padding(.bottom, 8)
         }
+        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
+        .frame(maxWidth: 580)
+        .background {
+            if reduceTransparency { RoundedRectangle(cornerRadius: 24).fill(Color(white: 0.08)) }
+        }
+        .glassEffect(reduceTransparency ? .identity : .regular, in: .rect(cornerRadius: 24))
+        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)
     }
 
     private var danmakuMenu: some View {
@@ -590,6 +638,7 @@ struct VideoPlayerView: View {
         Menu {
             ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2], id: \.self) { rate in
                 Button {
+                    preferredRate = Double(rate)
                     model.setRate(rate)
                 } label: {
                     if rate == model.rate {

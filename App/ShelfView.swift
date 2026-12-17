@@ -147,7 +147,7 @@ struct ShelfView: View {
         } else {
             Menu("移动到") {
                 ForEach(others, id: \.self) { name in
-                    Button(name) { shelf.move(comic, to: name) }
+                    Button(name) { shelf.move(comic, from: folder.name, to: name) }
                 }
             }
         }

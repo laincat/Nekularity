@@ -8,37 +8,34 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
     let title: String
     let titleFont: Font
     var isVideo = false
+    var isNovel = false
     @ViewBuilder let metadata: () -> Metadata
     @ViewBuilder let action: () -> Action
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(ThemeStore.self) private var themes: ThemeStore?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
-                : AnyLayout(HStackLayout(alignment: .center, spacing: 18))
-            layout {
+        VStack(alignment: .leading, spacing: 14) {
+            ZStack(alignment: .bottomLeading) {
                 if let cover, !cover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    SourceImage(key: isVideo ? .init(videoPosterSource: source, url: cover)
-                                            : .init(source: source, url: cover, isThumbnail: true), maxPixel: 480,
-                                imageLabel: "\(title)封面")
-                        .frame(width: 104, height: 148)
-                        .background(.thinMaterial)
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
-                        .shadow(color: .black.opacity(0.16), radius: 3, y: 2)
+                    Color.clear.frame(height: 238).overlay {
+                        SourceImage(key: isNovel ? .init(novelSource: source, url: cover)
+                                                : isVideo ? .init(videoPosterSource: source, url: cover)
+                                                : .init(source: source, url: cover, isThumbnail: true), maxPixel: 1400,
+                                    imageLabel: "\(title)封面")
+                    }.clipped()
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(title).font(titleFont).textSelection(.enabled).accessibilityAddTraits(.isHeader)
-                    metadata()
-                    if !typeSize.isAccessibilitySize { action().buttonStyle(.borderedProminent) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(title).font(titleFont).textSelection(.enabled).accessibilityAddTraits(.isHeader)
+                    .foregroundStyle(.white).padding(18)
+                    .frame(maxWidth: .infinity, minHeight: 140, alignment: .bottomLeading)
+                    .background(Tide.shade)
             }
-            if typeSize.isAccessibilitySize {
+            .background(Color(red: 0.035, green: 0.19, blue: 0.24))
+            VStack(alignment: .leading, spacing: 10) {
+                metadata()
                 action().buttonStyle(.borderedProminent).controlSize(.large)
-            }
+            }.padding(.horizontal, 16).padding(.bottom, 16)
         }
-        .padding(.vertical, 8)
+        .listRowInsets(EdgeInsets())
         .listRowBackground(themes?.active.cardSurface ?? Color(.secondarySystemGroupedBackground))
     }
 }
@@ -116,15 +113,14 @@ struct ComicDetailView: View {
         .toolbar {
             if let details {
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button {
-                            Task { await downloadAll(details) }
-                        } label: {
-                            Label("下载全部章节", systemImage: "arrow.down.circle")
-                        }
+                    // A single explicit action keeps its identity and label when
+                    // a compact tablet window expands onto the Duo inner screen.
+                    Button {
+                        Task { await downloadAll(details) }
                     } label: {
-                        Image(systemName: "arrow.down.circle")
+                        Label("下载全部章节", systemImage: "arrow.down.circle")
                     }
+                    .accessibilityLabel("下载全部章节")
                     .accessibilityIdentifier("detail.download")
                 }
             }
@@ -165,11 +161,23 @@ struct ComicDetailView: View {
         .accessibilityIdentifier("detail.loading")
     }
 
+    @State private var catalogTime = 0
+    @State private var catalogRequest = UUID()
+
     private func load() async {
+        let request = UUID()
+        catalogRequest = request
         error = nil
         let started = Date()
         do {
-            details = try await library.core.details(key: route.source, comicID: route.comic.id)
+            let loaded = try await library.core.details(key: route.source, comicID: route.comic.id)
+            guard request == catalogRequest, !Task.isCancelled else { return }
+            catalogTime = Int(Date().timeIntervalSince1970)
+            details = loaded
+            do {
+                try downloads.refreshCatalog(source: route.source, book: route.comic.id,
+                                             ids: loaded.chapters.map(\.id), confirmedAt: catalogTime)
+            } catch { downloadNote = "章节位置保存失败，请重试。" }
             if let details {
                 SourceProbe.log("step=detail source=\(route.source) comic=\(route.comic.id)"
                                 + " chapters=\(details.chapters.count) tags=\(details.tags.count)"
@@ -213,6 +221,13 @@ struct ComicDetailView: View {
     }
 
     /// The source's own favorites, drawn only when the source keeps them.
+    private func localFavorite(_ detail: ComicDetails) -> some View {
+        let comic = ShelfComic(source: route.source, id: route.comic.id,
+                               title: detail.title.isEmpty ? route.comic.title : detail.title,
+                               author: detail.subtitle, cover: detail.cover ?? route.comic.cover)
+        return ComicShelfButton(comic: comic, identifier: "detail.localFavorite")
+    }
+
     @ViewBuilder private var sourceFavoriteRow: some View {
         if sourceFavorites.support.supported {
             VStack(alignment: .leading, spacing: 6) {
@@ -310,6 +325,7 @@ struct ComicDetailView: View {
                 if let desc = d.description, !desc.isEmpty {
                     Text(desc).font(.callout).textSelection(.enabled)
                 }
+                localFavorite(d)
                 commentRow
                 sourceFavoriteRow
                 ForEach(Array(d.tags.enumerated()), id: \.offset) { _, tag in
@@ -405,22 +421,39 @@ struct ComicDetailView: View {
     /// Keeps one chapter, using the page list the reader would have loaded.
     private func download(_ chapter: ComicDetails.Chapter) async {
         guard let images, let comicInfo = details else { return }
+        let position = comicInfo.chapters.firstIndex { $0.id == chapter.id }.flatMap {
+            DownloadStore.ChapterPosition(index: $0, total: comicInfo.chapters.count)
+        }
+        if let existing = downloads.chapter(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id) {
+            if await downloads.verifyArchive(existing) {
+                if let position {
+                    let changed = downloads.updateCatalogPosition(sourceKey: route.source, comicID: route.comic.id,
+                                                                 chapterID: chapter.id, position: position, updatedAt: catalogTime)
+                    if !changed, existing.position != position { downloadNote = "已下载，章节位置未能更新" }
+                    else { downloadNote = changed ? "已下载，已更新章节位置" : "已下载，无需重复下载" }
+                } else {
+                    downloadNote = "已下载，无需重复下载"
+                }
+                return
+            }
+        }
         do {
-            let pages = try await library.core.chapterImages(key: route.source, comicID: route.comic.id,
-                                                             chapterID: chapter.id)
-            guard !pages.isEmpty else { downloadNote = "这一章没有图片"; return }
-            downloads.download(.init(sourceKey: route.source, comicID: route.comic.id,
-                                     comicTitle: comicInfo.title, chapterID: chapter.id,
-                                     chapterTitle: chapter.title, pages: pages),
-                              fetch: { try await images.raw($0) })
-            downloadNote = "已加入下载"
-        } catch {
+            var request = DownloadStore.Request(sourceKey: route.source, comicID: route.comic.id,
+                                                comicTitle: comicInfo.title, chapterID: chapter.id,
+                                                chapterTitle: chapter.title, pages: [], position: position)
+            request.positionUpdatedAt = catalogTime
+            let queued = try await downloads.enqueue(request, pages: {
+                try await library.core.chapterImages(key: route.source, comicID: route.comic.id, chapterID: chapter.id)
+            }, fetch: { try await images.raw($0) })
+            downloadNote = queued ? "已加入下载" : "这一章没有图片"
+        } catch is CancellationError { return }
+        catch {
             downloadNote = CoreError.readable(error.localizedDescription)
         }
     }
 
     private func downloadAll(_ comic: ComicDetails) async {
-        for chapter in comic.chapters {
+        await downloads.forEachInBatch(comic.chapters, id: { DownloadStore.identifier(sourceKey: route.source, comicID: route.comic.id, chapterID: $0.id) }) { chapter in
             await download(chapter)
         }
     }
@@ -430,17 +463,17 @@ struct ComicDetailView: View {
                                       comicTitle: details.title.isEmpty ? route.comic.title : details.title,
                                       author: details.subtitle ?? route.comic.subtitle,
                                       cover: details.cover ?? route.comic.cover,
-                                      chapters: details.chapters, index: index))
+                                      chapters: details.chapters, index: index, catalogTime: catalogTime))
     }
 
     private func chapterRow(_ chapter: ComicDetails.Chapter, current: Bool) -> some View {
-        HStack {
+        let key = DownloadStore.identifier(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id)
+        return HStack {
             Text(chapter.title)
             Spacer()
             if current {
                 Text("读到").font(.caption).foregroundStyle(.secondary)
             }
-            let key = "\(route.source)|\(route.comic.id)|\(chapter.id)"
             if downloads.isDownloaded(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id) {
                 Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary)
             } else if downloads.failures[key] != nil {
@@ -455,6 +488,11 @@ struct ComicDetailView: View {
                 Task { await download(chapter) }
             } label: {
                 Label("下载这一话", systemImage: "arrow.down.circle")
+            }
+        }
+        .task(id: key) {
+            if let saved = downloads.chapter(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id) {
+                await downloads.verifyArchive(saved)
             }
         }
     }
@@ -490,15 +528,15 @@ struct ReaderRoute: Hashable {
     /// Empty for a single-chapter comic.
     let chapters: [ComicDetails.Chapter]
     var index: Int
-    /// Pages already on this device. When set, the chapter is read from the
-    /// archive and the source is never asked: that is what "downloaded" means,
-    /// and a plane or a dead site must not turn it into a spinner.
-    var offlinePages: [String]? = nil
+    /// The archive carries its own pages and optional catalog position.
+    /// `chapters` and `index` describe online navigation only.
+    var archive: DownloadStore.Chapter? = nil
+    var catalogTime = Int(Date().timeIntervalSince1970)
 
-    var isOffline: Bool { !(offlinePages ?? []).isEmpty }
+    var isOffline: Bool { archive != nil }
 
-    var chapterID: String? { chapters.indices.contains(index) ? chapters[index].id : nil }
-    var title: String { chapters.indices.contains(index) ? chapters[index].title : "阅读" }
+    var chapterID: String? { archive?.chapterID ?? (chapters.indices.contains(index) ? chapters[index].id : nil) }
+    var title: String { archive?.chapterTitle ?? (chapters.indices.contains(index) ? chapters[index].title : "阅读") }
 }
 
 /// The source's own favorites for the comic on screen: whether it keeps them,

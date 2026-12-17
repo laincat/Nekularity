@@ -168,6 +168,12 @@ public struct NovelAdaptWorkspace: Codable, Sendable, Hashable, Identifiable {
 @Observable
 public final class NovelAdaptStore {
     public static let defaultFilename = "novel_adapt.json"
+    var retired = false
+    public func retire() {
+        retired = true
+        dirty = false
+    }
+    func requireWritable() throws { if retired { throw CancellationError() } }
 
     public private(set) var workspaces: [String: NovelAdaptWorkspace] = [:]
     public private(set) var lastError: String?
@@ -180,6 +186,7 @@ public final class NovelAdaptStore {
     @ObservationIgnored private var memoryBlobs: [String: Data] = [:]
     @ObservationIgnored private var batchDepth = 0
     @ObservationIgnored private var dirty = false
+    public var hasPendingWrites: Bool { dirty }
     @ObservationIgnored private(set) var diskWriteCount = 0
     @ObservationIgnored var fileWriter: ((Data, URL) throws -> Void)?
 
@@ -278,7 +285,7 @@ public final class NovelAdaptStore {
 
     /// Removes a workspace and deletes its locally cached panel and reference files.
     public func removeWorkspace(id projectID: String) {
-        guard let removed = workspaces.removeValue(forKey: projectID) else { return }
+        guard !retired, let removed = workspaces.removeValue(forKey: projectID) else { return }
         for entry in removed.panelImages.values {
             deleteBlob(relativePath: entry.relativePath)
         }
@@ -600,6 +607,7 @@ public final class NovelAdaptStore {
     }
 
     private func writeBlob(_ data: Data, relativePath: String) throws {
+        try requireWritable()
         if inMemory {
             memoryBlobs[relativePath] = data
             return
@@ -625,6 +633,7 @@ public final class NovelAdaptStore {
     }
 
     private func deleteBlob(relativePath: String) {
+        guard !retired else { return }
         if inMemory {
             memoryBlobs.removeValue(forKey: relativePath)
             return
@@ -653,12 +662,14 @@ public final class NovelAdaptStore {
     }
 
     private func save() {
+        guard !retired else { return }
         dirty = true
         if batchDepth > 0 { return }
         writeManifestNow()
     }
 
     private func writeManifestNow() {
+        guard !retired else { return }
         guard !inMemory else {
             dirty = false
             return

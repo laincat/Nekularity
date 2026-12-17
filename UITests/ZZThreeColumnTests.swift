@@ -4,7 +4,6 @@ import UIKit
 /// P1 evidence: the board at a real 3-column width.
 final class ZZThreeColumnTests: XCTestCase {
     func testLandscapeBoardHasThreeColumns() throws {
-        try requireBehavior(.discover)
         // The board drops to one column at accessibility text sizes on purpose —
         // a three-column board at that size would be unreadable. This case is about
         // the width bands, so it says so instead of failing. The runner is an app on
@@ -18,9 +17,7 @@ final class ZZThreeColumnTests: XCTestCase {
         app.launch()
         // iPhone draws the sections in a bottom tab bar, iPad in a compact top bar
         // of plain buttons outside any `TabBar` element.
-        let inBar = app.tabBars.buttons["发现"].firstMatch
-        let discover = inBar.exists ? inBar
-            : app.buttons.matching(NSPredicate(format: "label == %@", "发现")).firstMatch
+        let discover = sectionControl(app, "发现")
         XCTAssertTrue(discover.waitForExistence(timeout: 30), "no discover tab")
         discover.tap()
         let edit = app.descendants(matching: .any)

@@ -6,7 +6,7 @@
 
 ## 发布流程
 
-1. 版本号与构建号写在 `project.yml` 的两个 app target（`Nekularity` 与 `NekularityU`）里，一次改两处；构建号每次公开产物递增。
+1. 在 `project.yml` 的 `Nekularity` 目标维护版本号与构建号。每次公开发布递增构建号。
 2. 提交推上 `main`，在**该提交**上打注释标签 `vX.Y.Z`（预发布用 `vX.Y.Z-beta.N`），然后推送标签。
 3. 标签推送触发 `.github/workflows/ios-release.yml`：构建 Core、Magpie 回环验收、文档与 Swift 语法检查、Kit 单测、无签名设备构建与 ATS 校验、界面测试编译、打包 IPA 并上传产物；最后一步用 `gh release create --generate-notes` 建 Release。
 4. `--generate-notes` 只写一条 compare 链接，发布后要用真实更新日志覆盖：`gh release edit vX.Y.Z --notes-file ...`。不改标签、不重写历史、不动公共依赖的跟随方式。
