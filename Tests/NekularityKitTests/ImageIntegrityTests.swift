@@ -263,6 +263,31 @@ struct ImageIntegrityTests {
         #expect(downloads.bytes(for: page) == good)
     }
 
+    @Test func artworkKeepsRuntimeKindsAndCookiePartitionsSeparate() async throws {
+        let novel = ImageLoader.Key(novelSource: "shared", url: "https://fixture.invalid/cover.png")
+        let comic = ImageLoader.Key(source: "shared", url: "https://fixture.invalid/cover.png", isThumbnail: true)
+        let video = ImageLoader.Key(videoPosterSource: "shared", url: "https://fixture.invalid/cover.png")
+        let server = ImageLoader.Key(serverID: "server-1", url: "https://fixture.invalid/cover.png")
+        #expect(novel.partition == CookiePartition.comic("shared"))
+        #expect(novel.cachePartition != comic.cachePartition && novel.cachePartition != video.cachePartition)
+        #expect(video.partition == CookiePartition.video("shared"))
+        #expect(server.partition == "server:server-1")
+        let comicRecord = PluginRecord(type: PluginRecord.comicType, key: "shared", name: "C", version: "1",
+                                       origin: nil, indexUrl: nil, enabled: true, attribution: nil, warnings: nil)
+        let novelRecord = PluginRecord(type: PluginRecord.novelJSType, key: "shared", name: "N", version: "1",
+                                       origin: nil, indexUrl: nil, enabled: true, attribution: nil, warnings: nil)
+        #expect(comic.permitsNetwork(in: [comicRecord]) && !novel.permitsNetwork(in: [comicRecord]))
+        #expect(novel.permitsNetwork(in: [novelRecord]))
+        #expect(!novel.permitsNetwork(in: [PluginRecord(type: novelRecord.type, key: "shared",
+            name: "N", version: "1", origin: nil, indexUrl: nil, enabled: false, attribution: nil, warnings: nil)]))
+        #expect(!video.permitsNetwork(in: [novelRecord]) && !server.permitsNetwork(in: [comicRecord]))
+        let (_, core, _, root) = try await environment { _ in source(key: "integrity_art") }
+        defer { try? FileManager.default.removeItem(at: root) }
+        let unsafe = ImageLoader.Key(novelSource: "integrity_art", url: "file:///private/cover.png")
+        do { _ = try await unsafe.request(core: core); Issue.record("File artwork reached a transport") }
+        catch {}
+    }
+
     /// A bad first address is followed through Core's onLoadFailed to a good
     /// mirror, and the mirror's valid bytes are saved unchanged.
     @Test func rawFollowsOnLoadFailedToAValidMirror() async throws {

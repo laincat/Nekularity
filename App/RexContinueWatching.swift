@@ -89,7 +89,8 @@ struct RexContinueWatching: View {
                           percent: entry.videoPercent, badge: entry.seconds == nil ? nil : clock,
                           action: unavailable ? "来源不可用" : "继续播放",
                           actionSymbol: unavailable ? "exclamationmark.circle" : "play.fill", localFile: file,
-                          videoSource: entry.serverID == nil && !isLocal ? provider?.key : nil)
+                          videoSource: entry.serverID == nil && !isLocal ? provider?.key : nil,
+                          mediaServerID: entry.serverID)
     }
 
     private func openLocal(_ entry: ShelfHistory) {

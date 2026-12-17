@@ -215,11 +215,24 @@ struct SourceImage: View {
     var allowNetwork = true
     var resumeArtwork = false
     @Environment(\.imageLoader) private var loader
-    @Environment(\.displayScale) private var scale
+    @Environment(SourceLibrary.self) private var library: SourceLibrary?
+    @Environment(MediaServerStore.self) private var servers: MediaServerStore?
     @State private var image: CGImage?
     @State private var failed = false
 
+    private struct Request: Equatable {
+        let key: ImageLoader.Key
+        let maxPixel: Int
+        let network: Bool
+        let loader: ObjectIdentifier?
+    }
+
     var body: some View {
+        let enabled = key.serverID.map { id in servers?.servers.contains { $0.id == id } == true }
+            ?? key.permitsNetwork(in: library?.sources ?? [])
+        let request = Request(key: key, maxPixel: maxPixel,
+                              network: allowNetwork && (!key.isThumbnail || enabled),
+                              loader: loader.map(ObjectIdentifier.init))
         ZStack {
             if let image {
                 if let imageLabel {
@@ -235,11 +248,11 @@ struct SourceImage: View {
                 ProgressView()
             }
         }
-        .task(id: key) {
+        .task(id: request) {
             image = nil
             failed = false
             do {
-                let loaded = try await loader?.image(key, maxPixel: maxPixel, allowNetwork: allowNetwork).image
+                let loaded = try await loader?.image(request.key, maxPixel: request.maxPixel, allowNetwork: request.network).image
                 guard !Task.isCancelled else { return }
                 image = loaded
             } catch {

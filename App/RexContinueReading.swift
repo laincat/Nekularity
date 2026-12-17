@@ -24,12 +24,14 @@ struct RexContinueReading: View {
         } else {
             ResumePages(entries: entries, id: \.id, paged: featured && readingEntry == nil) { entry in
                 let source = entry.source(in: library)
+                let novelSource = source?.isNovel == true ? entry.sourceKey : nil
                 let reason = source == nil ? "来源已移除" : (source?.enabled == false ? "来源已停用" : nil)
                 NavigationLink {
                     ReadingDestination(entry: entry)
                 } label: {
                     ResumeCard(style: featured ? .reading : .compact, title: entry.title, sourceName: source?.name ?? entry.sourceKey,
                                comicSource: source?.isComic == true ? entry.sourceKey : nil,
+                               novelSource: novelSource,
                                cover: reason == nil ? entry.cover : nil, symbol: entry.symbol,
                                position: entry.position, percent: entry.percent, badge: entry.badge,
                                action: reason ?? "继续阅读", actionSymbol: reason == nil ? "book.fill" : "exclamationmark.circle")
@@ -71,6 +73,8 @@ struct DiscoverArtwork: View {
     let symbol: String
     var localFile: URL? = nil
     var videoSource: String? = nil
+    var novelSource: String? = nil
+    var mediaServerID: String? = nil
     var maxPixel = 400
     var heroWindow: TideLayout? = nil
     var resumeArtwork = false
@@ -91,13 +95,14 @@ struct DiscoverArtwork: View {
                 } else if let videoSource {
                     SourceImage(key: .init(videoPosterSource: videoSource, url: cover),
                                 maxPixel: 400, failureSymbol: symbol, resumeArtwork: resumeArtwork)
+                } else if let novelSource {
+                    SourceImage(key: .init(novelSource: novelSource, url: cover), maxPixel: maxPixel,
+                                failureSymbol: symbol, resumeArtwork: resumeArtwork)
+                } else if let mediaServerID {
+                    SourceImage(key: .init(serverID: mediaServerID, url: cover), maxPixel: maxPixel,
+                                failureSymbol: symbol, resumeArtwork: resumeArtwork)
                 } else {
-                    AsyncImage(url: URL(string: cover)) { phase in
-                        if let image = phase.image {
-                            if resumeArtwork { ResumeArtwork(image: image) }
-                            else { positioned { image.resizable().scaledToFill() } }
-                        } else { fallback }
-                    }
+                    fallback
                 }
             } else if let localFile {
                 fallback
@@ -160,6 +165,8 @@ struct ResumeCard: View {
     let actionSymbol: String
     var localFile: URL? = nil
     var videoSource: String? = nil
+    var novelSource: String? = nil
+    var mediaServerID: String? = nil
 
     var body: some View {
         // The enclosing Button or NavigationLink owns the action. Give it one
@@ -177,7 +184,8 @@ struct ResumeCard: View {
         case .reading, .video:
             VStack(alignment: .leading, spacing: 6) {
                 DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile,
-                                videoSource: videoSource, resumeArtwork: true)
+                                videoSource: videoSource, novelSource: novelSource, mediaServerID: mediaServerID,
+                                resumeArtwork: true)
                     .aspectRatio(1.84, contentMode: .fit)
                     .overlay(Tide.shade)
                     .overlay(alignment: .bottomLeading) {
@@ -215,7 +223,8 @@ struct ResumeCard: View {
     private var compactCard: some View {
         HStack(alignment: .top, spacing: 12) {
             DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile,
-                            videoSource: videoSource, resumeArtwork: true)
+                            videoSource: videoSource, novelSource: novelSource, mediaServerID: mediaServerID,
+                            resumeArtwork: true)
                 .frame(width: 68, height: 96)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 5) {

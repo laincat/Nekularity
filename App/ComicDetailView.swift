@@ -8,6 +8,7 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
     let title: String
     let titleFont: Font
     var isVideo = false
+    var isNovel = false
     @ViewBuilder let metadata: () -> Metadata
     @ViewBuilder let action: () -> Action
     @Environment(ThemeStore.self) private var themes: ThemeStore?
@@ -17,7 +18,8 @@ struct MediaDetailHeader<Metadata: View, Action: View>: View {
             ZStack(alignment: .bottomLeading) {
                 if let cover, !cover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Color.clear.frame(height: 238).overlay {
-                        SourceImage(key: isVideo ? .init(videoPosterSource: source, url: cover)
+                        SourceImage(key: isNovel ? .init(novelSource: source, url: cover)
+                                                : isVideo ? .init(videoPosterSource: source, url: cover)
                                                 : .init(source: source, url: cover, isThumbnail: true), maxPixel: 1400,
                                     imageLabel: "\(title)封面")
                     }.clipped()

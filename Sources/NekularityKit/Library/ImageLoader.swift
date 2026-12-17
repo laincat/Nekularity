@@ -16,17 +16,56 @@ public actor ImageLoader {
         public var chapterID: String?
         /// Covers use onThumbnailLoad, pages onImageLoad.
         public var isThumbnail: Bool
-        private var isVideoPoster = false
+        private enum Artwork: String, Sendable { case comic, novel, video, server }
+        private var artwork: Artwork = .comic
+        fileprivate var cachePartition: String { artwork.rawValue + ":" + partition }
+        public var serverID: String? { artwork == .server ? source : nil }
+
+        public init(novelSource source: String, url: String) {
+            self.init(source: source, url: url, isThumbnail: true)
+            artwork = .novel
+        }
+
+        public init(serverID: String, url: String) {
+            self.init(source: serverID, url: url, isThumbnail: true)
+            artwork = .server
+        }
+
+        public func permitsNetwork(in sources: [PluginRecord]) -> Bool {
+            sources.contains { record in
+                guard record.enabled, record.key == source else { return false }
+                switch artwork {
+                case .comic: return record.isComic
+                case .novel: return record.isNovel
+                case .video: return record.isVideo
+                case .server: return false
+                }
+            }
+        }
 
         public init(videoPosterSource source: String, url: String) {
             self.init(source: source, url: url, isThumbnail: true)
-            isVideoPoster = true
+            artwork = .video
         }
 
-        var partition: String { isVideoPoster ? CookiePartition.video(source) : CookiePartition.comic(source) }
+        var partition: String {
+            switch artwork {
+            case .comic: CookiePartition.comic(source)
+            case .novel: CookiePartition.novel(source)
+            case .video: CookiePartition.video(source)
+            case .server: "server:" + source
+            }
+        }
 
         func request(core: CoreClient) async throws -> ImageRequest {
-            if isVideoPoster { return ImageRequest(url: url) }
+            if isThumbnail {
+                let address = url.hasPrefix("//") ? "https:" + url : url
+                guard let parsed = URL(string: address), let scheme = parsed.scheme?.lowercased(),
+                      ["http", "https"].contains(scheme), parsed.host?.isEmpty == false else {
+                    throw CoreError("封面地址必须使用 HTTP 或 HTTPS")
+                }
+            }
+            if artwork != .comic { return ImageRequest(url: url) }
             if isThumbnail { return try await core.thumbnailRequest(key: source, url: url) }
             return try await core.imageRequest(key: source, url: url, comicID: comicID ?? "", chapterID: chapterID)
         }
@@ -129,7 +168,7 @@ public actor ImageLoader {
 
     private func image(_ key: Key, limit: Limit, allowNetwork: Bool = true) async throws -> CGImageBox {
         let ck = CacheKey(key: key, limit: limit, allowNetwork: allowNetwork)
-        let name = "\(key.partition)|\(key.isThumbnail)|\(key.comicID ?? "")|\(key.chapterID ?? "")|\(key.url)|\(limit)" as NSString
+        let name = "\(key.cachePartition)|\(key.isThumbnail)|\(key.comicID ?? "")|\(key.chapterID ?? "")|\(key.url)|\(limit)" as NSString
         if let hit = cache.object(forKey: name) { return hit }
         if let running = inFlight[ck] {
             running.waiters += 1

@@ -113,7 +113,7 @@ struct NovelView: View {
                         NovelDetailView(sourceKey: catalog.sourceKey, novelID: item.id, title: item.title)
                     } label: {
                         HStack(spacing: 14) {
-                            DiscoverArtwork(comicSource: nil, cover: item.cover, symbol: "text.book.closed")
+                            DiscoverArtwork(comicSource: nil, cover: item.cover, symbol: "text.book.closed", novelSource: catalog.sourceKey)
                                 .frame(width: 48, height: 68)
                                 .clipShape(RoundedRectangle(cornerRadius: 5))
                             VStack(alignment: .leading, spacing: 5) {
@@ -234,7 +234,7 @@ struct NovelDetailView: View {
                 let saved = shelf.readingProgress(source: sourceKey, novelID: detail.id)
                 let savedIndex = detail.chapters.firstIndex { $0.id == saved?.chapterID }
                 Section {
-                    MediaDetailHeader(source: sourceKey, cover: detail.cover,
+                    MediaDetailHeader(source: sourceKey, cover: detail.cover, isNovel: true,
                                       title: detail.title.isEmpty ? title : detail.title,
                                       titleFont: .system(.largeTitle, design: .serif, weight: .semibold)) {
                         if let author = detail.author, !author.isEmpty { Text("作者：\(author)") }

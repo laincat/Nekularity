@@ -147,7 +147,7 @@ struct LibraryView: View {
     private enum Poster {
         case source(ImageLoader.Key)
         case file(URL)
-        case remote(String)
+        case remote(String, String)
 
         static func cover(source: String, url: String?) -> Poster? {
             guard let url, !url.isEmpty else { return nil }
@@ -163,7 +163,7 @@ struct LibraryView: View {
     private var videoPoster: Poster? {
         for entry in shelf.history where entry.isVideo {
             guard let cover = entry.cover, !cover.isEmpty else { continue }
-            if entry.serverID != nil { return .remote(cover) }
+            if let serverID = entry.serverID { return .remote(serverID, cover) }
             if videos.contains(where: { $0.key == entry.source && $0.enabled }) {
                 return .source(.init(videoPosterSource: entry.source, url: cover))
             }
@@ -198,7 +198,8 @@ struct LibraryView: View {
                     switch poster {
                     case .source(let key): SourceImage(key: key, maxPixel: 480)
                     case .file(let url): LibraryFilePoster(url: url)
-                    case .remote(let cover): DiscoverArtwork(comicSource: nil, cover: cover, symbol: symbol)
+                    case .remote(let serverID, let cover):
+                        DiscoverArtwork(comicSource: nil, cover: cover, symbol: symbol, mediaServerID: serverID)
                     case nil: EmptyView()
                     }
                 }

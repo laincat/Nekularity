@@ -49,7 +49,7 @@ enum TideWork: Identifiable {
             }
         case .novel(let item):
             TidePoster(title: item.title, subtitle: item.author ?? "小说") {
-                DiscoverArtwork(comicSource: nil, cover: item.cover, symbol: "text.book.closed")
+                DiscoverArtwork(comicSource: nil, cover: item.cover, symbol: "text.book.closed", novelSource: item.source)
             }
         }
     }
