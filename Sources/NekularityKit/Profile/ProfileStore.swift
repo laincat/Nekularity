@@ -39,7 +39,7 @@ struct ProfileCredentialMigration: Codable {
     static func make(identity: UUID = UUID(), previousLedger: Data?, previousOwnership: Data?, nextLedger: Data, nextOwnership: Data) -> Self {
         var content = Data()
         for part in [previousLedger ?? Data(), previousOwnership ?? Data(), nextLedger, nextOwnership] + [
-            Data(identity.uuidString.utf8), Data(previousLedger == nil ? "0" : "1".utf8), Data(previousOwnership == nil ? "0" : "1".utf8)
+            Data(identity.uuidString.utf8), Data((previousLedger == nil ? "0" : "1").utf8), Data((previousOwnership == nil ? "0" : "1").utf8)
         ] {
             var length = UInt64(part.count).bigEndian
             withUnsafeBytes(of: &length) { content.append(contentsOf: $0) }
@@ -259,13 +259,15 @@ public final class ProfileStore {
         credentialNamespace(for: id, base: "com.laincat.nekularity.magpie")
     }
 
-    private var mappingIsValid: Bool {
-        if ownership.owner.map({ !ledger.confirmed.contains($0) || ledger.revoked.contains($0) }) == true { return false }
-        let replacements = ownership.replacements.values.map { $0.uuidString.lowercased() }
-        let reserved = Set((profiles.map(\.id) + Array(ownership.replacements.keys) + Array(ownership.revoked ?? [])).map { $0.lowercased() })
+    private var mappingIsValid: Bool { mappingIsValid(for: profiles, ownership: ownership, ledger: ledger) }
+
+    private func mappingIsValid(for list: [Profile], ownership ownershipValue: Ownership, ledger ledgerValue: Ledger) -> Bool {
+        if ownershipValue.owner.map({ !ledgerValue.confirmed.contains($0) || ledgerValue.revoked.contains($0) }) == true { return false }
+        let replacements = ownershipValue.replacements.values.map { $0.uuidString.lowercased() }
+        let reserved = Set((list.map(\.id) + Array(ownershipValue.replacements.keys) + Array(ownershipValue.revoked ?? [])).map { $0.lowercased() })
         return Set(replacements).count == replacements.count && reserved.isDisjoint(with: replacements)
-            && (ownership.owner == nil) == (ownership.binding == nil)
-            && ownership.owner.map({ ownership.replacements[$0] != nil }) != true
+            && (ownershipValue.owner == nil) == (ownershipValue.binding == nil)
+            && ownershipValue.owner.map({ ownershipValue.replacements[$0] != nil }) != true
     }
 
     private func ownsLegacy(_ profile: Profile) -> Bool {
@@ -337,13 +339,37 @@ public final class ProfileStore {
     }
 
     private func recoveryIsProtected() -> Bool {
-        // Never rewrite a conflicted/protected manifest or a deletion in progress.
-        if FileManager.default.fileExists(atPath: support.appending(path: "profile-deletion.json").path) { return true }
-        guard let bytes = try? Data(contentsOf: manifest), let list = try? JSONDecoder().decode([Profile].self, from: bytes) else { return true }
-        let counts = Dictionary(grouping: list, by: { $0.id.lowercased() }).mapValues { $0.count }
-        if list.contains(where: { !Self.validID($0.id) || counts[$0.id.lowercased()] != 1 }) { return true }
-        let dirs = (try? FileManager.default.contentsOfDirectory(at: support, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-        return dirs.contains { $0.lastPathComponent.hasPrefix("retired-") && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        // Fail closed: every read/decode/directory problem leaves journal and files untouched.
+        do {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: support.appending(path: "profile-deletion.json").path) { return true }
+            let dirs = try fm.contentsOfDirectory(at: support, includingPropertiesForKeys: [.isDirectoryKey])
+            for url in dirs {
+                let values = try url.resourceValues(forKeys: [.isDirectoryKey])
+                guard let isDirectory = values.isDirectory else { return true }
+                if url.lastPathComponent.hasPrefix("retired-") && isDirectory { return true }
+            }
+            guard fm.fileExists(atPath: manifest.path) else { return true }
+            let bytes = try Data(contentsOf: manifest)
+            guard let list = try? JSONDecoder().decode([Profile].self, from: bytes) else { return true }
+            let counts = Dictionary(grouping: list, by: { $0.id.lowercased() }).mapValues { $0.count }
+            if list.contains(where: { !Self.validID($0.id) || counts[$0.id.lowercased()] != 1 }) { return true }
+            let storedLedger: Ledger
+            if fm.fileExists(atPath: ledgerURL.path) {
+                let data = try Data(contentsOf: ledgerURL)
+                guard let decoded = try? JSONDecoder().decode(Ledger.self, from: data) else { return true }
+                storedLedger = decoded
+            } else { storedLedger = Ledger() }
+            // Match the init protection filter, which compares revoked IDs exactly.
+            if list.contains(where: { storedLedger.revoked.contains($0.id) }) { return true }
+            let storedOwnership: Ownership
+            if fm.fileExists(atPath: ownershipURL.path) {
+                let data = try Data(contentsOf: ownershipURL)
+                guard let decoded = try? JSONDecoder().decode(Ownership.self, from: data) else { return true }
+                storedOwnership = decoded
+            } else { storedOwnership = Ownership() }
+            return !mappingIsValid(for: list, ownership: storedOwnership, ledger: storedLedger)
+        } catch { return true }
     }
 
     private func recoverCredentialMigration() throws {

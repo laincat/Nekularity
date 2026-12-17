@@ -241,13 +241,12 @@ struct ProfileStoreTests {
         #expect(ProfileStore(support: root, defaults: prefs).credentialNamespace(for: a.id, base: base) == scopeA)
     }
 
-    @Test func credentialMigrationRecoveryRejectsUnrelatedJournalsAndRepairsOnlyExactPairs() throws {
+    @Test func credentialMigrationRecoveryMatchesExactSnapshotsAndRejectsStaleOrInvalidJournals() throws {
         let root = try temporary()
         defer { try? FileManager.default.removeItem(at: root) }
         let prefs = defaults()
         let a = Profile(id: "A", name: "A")
         try JSONEncoder().encode([a]).write(to: root.appending(path: "profiles.json"))
-        let base = "synthetic." + UUID().uuidString
         let oldScope = UUID().uuidString, newScope = UUID().uuidString
         func ledger(_ scope: String) -> Data { Data(#"{"confirmed":[],"revoked":[],"currentScopes":{"A":"\#(scope)"}}"#.utf8) }
         func ownership(_ scope: String) -> Data { Data(#"{"replacements":{"A":"\#(scope)"}}"#.utf8) }
@@ -256,12 +255,16 @@ struct ProfileStoreTests {
         let journal = root.appending(path: "credential-migration.json")
         let tx = ProfileCredentialMigration.make(previousLedger: ledger(oldScope), previousOwnership: ownership(oldScope),
                                                   nextLedger: ledger(newScope), nextOwnership: ownership(newScope))
-        try JSONEncoder().encode(tx).write(to: journal)
+        // Exact previous and exact next are finished/retryable states: keep bytes and remove journal.
         for (l, o) in [(ledger(oldScope), ownership(oldScope)), (ledger(newScope), ownership(newScope))] {
             try l.write(to: ledgerURL); try o.write(to: ownershipURL)
+            try JSONEncoder().encode(tx).write(to: journal)
             let store = ProfileStore(support: root, defaults: prefs)
-            #expect(store.credentialNamespace(for: "A", base: base).contains(oldScope == (l == ledger(oldScope) ? oldScope : newScope) ? oldScope : newScope))
+            #expect(try Data(contentsOf: ledgerURL) == l)
+            #expect(try Data(contentsOf: ownershipURL) == o)
             #expect(!FileManager.default.fileExists(atPath: journal.path))
+            let scope = store.credentialNamespace(for: "A", base: "synthetic")
+            #expect(scope.contains(l == ledger(oldScope) ? oldScope : newScope))
         }
         // A mixed pair from the same transaction rolls back to previous bytes.
         try ledger(newScope).write(to: ledgerURL); try ownership(oldScope).write(to: ownershipURL)
@@ -269,14 +272,56 @@ struct ProfileStoreTests {
         _ = ProfileStore(support: root, defaults: prefs)
         #expect(try Data(contentsOf: ledgerURL) == ledger(oldScope))
         #expect(try Data(contentsOf: ownershipURL) == ownership(oldScope))
-        // An unrelated stale/colliding journal must not touch either file.
-        try ledger(newScope).write(to: ledgerURL); try ownership(newScope).write(to: ownershipURL)
+        #expect(!FileManager.default.fileExists(atPath: journal.path))
+        // A stale/unrelated journal must leave both files and the journal untouched.
+        let unrelatedLedger = ledger(UUID().uuidString)
+        let unrelatedOwnership = ownership(UUID().uuidString)
+        try unrelatedLedger.write(to: ledgerURL); try unrelatedOwnership.write(to: ownershipURL)
         try JSONEncoder().encode(tx).write(to: journal)
-        let beforeL = try Data(contentsOf: ledgerURL), beforeO = try Data(contentsOf: ownershipURL)
         _ = ProfileStore(support: root, defaults: prefs)
-        #expect(try Data(contentsOf: ledgerURL) == beforeL)
-        #expect(try Data(contentsOf: ownershipURL) == beforeO)
+        #expect(try Data(contentsOf: ledgerURL) == unrelatedLedger)
+        #expect(try Data(contentsOf: ownershipURL) == unrelatedOwnership)
         #expect(FileManager.default.fileExists(atPath: journal.path))
+        // Even when current files equal tx.next, a bad digest is rejected without cleanup.
+        try ledger(newScope).write(to: ledgerURL); try ownership(newScope).write(to: ownershipURL)
+        let bad = ProfileCredentialMigration(identity: tx.identity, previousLedger: tx.previousLedger,
+            previousOwnership: tx.previousOwnership, nextLedger: tx.nextLedger, nextOwnership: tx.nextOwnership,
+            digest: Data([0]))
+        try JSONEncoder().encode(bad).write(to: journal)
+        _ = ProfileStore(support: root, defaults: prefs)
+        #expect(try Data(contentsOf: ledgerURL) == ledger(newScope))
+        #expect(try Data(contentsOf: ownershipURL) == ownership(newScope))
+        #expect(FileManager.default.fileExists(atPath: journal.path))
+    }
+
+    @Test func credentialMigrationLeavesProtectedStatesByteIdentical() throws {
+        let baseLedger = Data(#"{"confirmed":[],"revoked":[],"currentScopes":{"A":"\#(UUID().uuidString)"}}"#.utf8)
+        let baseOwnership = Data(#"{"replacements":{"A":"\#(UUID().uuidString)"}}"#.utf8)
+        for mode in ["revoked", "badLedger", "badOwnership", "duplicate", "staged"] {
+            let root = try temporary()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let prefs = defaults()
+            var list = [Profile(id: "A", name: "A")]
+            if mode == "duplicate" { list.append(Profile(id: "a", name: "A2")) }
+            let manifest = try JSONEncoder().encode(list)
+            try manifest.write(to: root.appending(path: "profiles.json"))
+            let ledgerURL = root.appending(path: "credential-revocations.json")
+            let ownershipURL = root.appending(path: "credential-ownership.json")
+            let journal = root.appending(path: "credential-migration.json")
+            let ledger = mode == "revoked" ? Data(#"{"confirmed":[],"revoked":["A"],"currentScopes":{}}"#.utf8)
+                : mode == "badLedger" ? Data([0]) : baseLedger
+            let ownership = mode == "badOwnership" ? Data([0]) : baseOwnership
+            try ledger.write(to: ledgerURL); try ownership.write(to: ownershipURL)
+            if mode == "staged" { try FileManager.default.createDirectory(at: root.appending(path: "retired-\(UUID())"), withIntermediateDirectories: true) }
+            let tx = ProfileCredentialMigration.make(previousLedger: baseLedger, previousOwnership: baseOwnership,
+                                                      nextLedger: ledger, nextOwnership: ownership)
+            try JSONEncoder().encode(tx).write(to: journal)
+            _ = ProfileStore(support: root, defaults: prefs)
+            #expect(try Data(contentsOf: manifest) == manifest)
+            #expect(try Data(contentsOf: ledgerURL) == ledger)
+            #expect(try Data(contentsOf: ownershipURL) == ownership)
+            #expect(FileManager.default.fileExists(atPath: journal.path))
+        }
     }
 
     @Test func conflictingRowsLeaveUnambiguousProfileAndManifestIntact() throws {
