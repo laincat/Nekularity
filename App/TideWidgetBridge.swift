@@ -10,6 +10,7 @@ import WidgetKit
     private var operations: [String: Task<Void, Never>] = [:]
     private var last: [String: State] = [:]
     private var current: UUID?
+    private var activeToken: UUID?
     private var previous: TideSnapshot?
     private var storage: TideSnapshotStore?
     private var suspended = false
@@ -28,6 +29,7 @@ import WidgetKit
         let token = existing ?? UUID()
         defaults.set(id, forKey: "tide.widget.profile")
         defaults.set(token.uuidString, forKey: "tide.widget.token")
+        activeToken = token
         current = token
         suspended = false
         env.downloads.onActivity = { [weak self] id, done, total, status in
@@ -36,21 +38,34 @@ import WidgetKit
         return token
     }
 
-    func revokeBeforeSwitch() throws {
+    func suspendBeforeSwitch() async throws {
         storage = TideSnapshot.location.map { TideSnapshotStore(file: $0) }
         do { try TideSnapshotStore.revokeForSwitch(storage: storage, marker: marker) }
         catch { throw CoreError("暂时无法清除旧环境的小组件进度，请恢复共享权限或待快照过期后重试。") }
+        current = nil
         suspended = true
+        for id in sessions.values { enqueueActivity(id, state: nil, end: true) }
+        sessions.removeAll()
+        await finishAll()
         WidgetCenter.shared.reloadAllTimelines()
     }
 
+    func finishAll() async {
+        while !operations.isEmpty {
+            let tasks = Array(operations.values)
+            for task in tasks { await task.value }
+        }
+    }
+
     func rollbackSwitch() {
+        current = activeToken
         suspended = false
         if let value = previous { previous = nil; publish(value) }
     }
 
     func clear() {
         current = nil
+        activeToken = nil
         previous = nil
         for id in sessions.values { enqueueActivity(id, state: nil, end: true) }
         sessions.removeAll(); last.removeAll()

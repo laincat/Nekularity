@@ -158,6 +158,7 @@ final class AppModel {
             }
             let ready = try await build(profiles, root: profiles.activeDirectory,
                                         service: profiles.keychainService(for: profiles.activeID))
+            await widgets.finishAll()
             widgetToken = widgets.attach(ready)
             state = .ready(ready)
         } catch {
@@ -276,6 +277,7 @@ final class AppModel {
               profiles.profiles.contains(where: { $0.id == id }), case .ready(let env) = state else { return }
         state = .starting
         do {
+            try await widgets.suspendBeforeSwitch()
             let ready = try await profiles.prepareSwitch(to: id, flush: {
                 env.shelf.flush()
                 env.novelShelf.flush()
@@ -284,9 +286,7 @@ final class AppModel {
                     throw CoreError("当前环境仍有内容未能保存，请重试。")
                 }
             }, build: { root, service in
-                let candidate = try await self.build(profiles, root: root, service: service)
-                try self.widgets.revokeBeforeSwitch()
-                return candidate
+                try await self.build(profiles, root: root, service: service)
             })
             env.downloads.retire()
             env.novelAdapt.store.retire()
