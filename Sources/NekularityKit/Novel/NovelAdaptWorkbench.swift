@@ -60,6 +60,7 @@ public final class NovelAdaptWorkbench {
 
     public func saveSettings() {
         do {
+            try store.requireWritable()
             try settingsStore.save(settings)
         } catch {
             message = "设置没有保存:\(error.localizedDescription)"
@@ -73,6 +74,7 @@ public final class NovelAdaptWorkbench {
 
     public func saveKey(_ kind: NovelAdaptKeyKind, key: String) {
         do {
+            try store.requireWritable()
             try keys.save(kind, key: key)
             message = nil
         } catch {
@@ -83,6 +85,7 @@ public final class NovelAdaptWorkbench {
 
     public func removeKey(_ kind: NovelAdaptKeyKind) {
         do {
+            try store.requireWritable()
             try keys.remove(kind)
         } catch {
             message = error.localizedDescription

@@ -139,7 +139,9 @@ public final class NovelAdaptCoordinator {
         )
 
         do {
+            try store.requireWritable()
             let response = try await client.adaptChapter(request)
+            try store.requireWritable()
             lastAdaptResponse = response
 
             store.performBatch {
@@ -203,7 +205,9 @@ public final class NovelAdaptCoordinator {
         )
 
         do {
+            try store.requireWritable()
             let response = try await client.renderStoryboard(request)
+            try store.requireWritable()
             lastRenderSummary = response.result
 
             try store.performBatch {
@@ -283,7 +287,9 @@ public final class NovelAdaptCoordinator {
         )
 
         do {
+            try store.requireWritable()
             let response = try await client.renderPanel(request)
+            try store.requireWritable()
             try store.performBatch {
                 _ = store.upsertProject(response.project)
                 if !response.skipped, let bytes = response.imageData, !bytes.isEmpty {
@@ -381,6 +387,7 @@ public final class NovelAdaptCoordinator {
     }
 
     private func recordFailure(_ error: Error) {
+        guard !store.retired else { phase = .idle; return }
         if let coreError = error as? CoreError {
             let code: AdaptErrorCode?
             if coreError.isBudgetExceeded {

@@ -289,6 +289,7 @@ final class AppModel {
                 return candidate
             })
             env.downloads.retire()
+            env.novelAdapt.store.retire()
             widgets.clear()
             widgetToken = widgets.attach(ready)
             state = .ready(ready)
