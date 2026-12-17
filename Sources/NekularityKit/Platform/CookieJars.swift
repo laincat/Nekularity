@@ -66,6 +66,21 @@ public final class CookieJars: @unchecked Sendable {
 
     private let lock = NSLock()
     private var jars: [String: [Stored]] = [:]
+    private var generations: [String: Int] = [:]
+    private var suspended: Set<String> = []
+
+    func generation(_ partition: String) -> Int { lock.withLock { generations[partition] ?? 0 } }
+    func accepts(_ partition: String, generation: Int) -> Bool {
+        lock.withLock { !suspended.contains(partition) && (generations[partition] ?? 0) == generation }
+    }
+    func availability(_ enabled: Bool, partition: String, clear: Bool = false) {
+        lock.withLock {
+            guard clear || suspended.contains(partition) == enabled else { return }
+            generations[partition, default: 0] += 1
+            if enabled { suspended.remove(partition) } else { suspended.insert(partition) }
+            if clear, let old = jars.removeValue(forKey: partition), !persistentCookies(in: old).isEmpty { persist() }
+        }
+    }
     private let file: URL?
     private let now: @Sendable () -> Date
     private var persistCount = 0
@@ -94,8 +109,13 @@ public final class CookieJars: @unchecked Sendable {
 
     /// Stores cookies received for url.
     public func save(partition: String, url: URL, cookies: [WireCookie]) {
+        save(partition: partition, url: url, cookies: cookies, generation: nil)
+    }
+
+    func save(partition: String, url: URL, cookies: [WireCookie], generation: Int?) {
         guard !cookies.isEmpty, let host = url.host()?.lowercased(), !host.isEmpty else { return }
         lock.lock(); defer { lock.unlock() }
+        guard !suspended.contains(partition), generation == nil || generation == (generations[partition] ?? 0) else { return }
         let before = jars[partition] ?? []
         let beforePersistent = persistentCookies(in: before)
         var jar = before

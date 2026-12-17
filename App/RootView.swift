@@ -231,7 +231,7 @@ struct SourceImage: View {
         let enabled = key.serverID.map { id in servers?.servers.contains { $0.id == id } == true }
             ?? key.permitsNetwork(in: library?.sources ?? [])
         let request = Request(key: key, maxPixel: maxPixel,
-                              network: allowNetwork && (!key.isThumbnail || enabled),
+                              network: allowNetwork && enabled,
                               loader: loader.map(ObjectIdentifier.init))
         ZStack {
             if let image {

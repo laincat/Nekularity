@@ -15,6 +15,7 @@ public final class URLSessionTransport: NSObject, @unchecked Sendable {
         public var body: Data?
         public var useCookies: Bool
         public var partition: String
+        var generation: Int? = nil
     }
 
     public struct Response: Sendable {
@@ -102,9 +103,19 @@ public final class URLSessionTransport: NSObject, @unchecked Sendable {
         try await perform(r, onResponse: onResponse, stopAfterHead: stopAfterHead, onChunk: onChunk)
     }
 
+    func sourceAvailability(_ enabled: Bool, partition: String, clear: Bool = false) {
+        cookies.availability(enabled, partition: partition, clear: clear)
+        if !enabled {
+            lock.withLock { partitionSchemes[partition] = nil }
+            delegate.cancelInvalidated(partition)
+        }
+    }
+
     private func perform(_ r: Request, onResponse: (@Sendable (Response) -> Void)? = nil,
                          stopAfterHead: (@Sendable (Response) -> Bool)? = nil,
                          onChunk: (@Sendable (Data) -> Void)?) async throws -> Response {
+        let generation = r.generation ?? cookies.generation(r.partition)
+        guard cookies.accepts(r.partition, generation: generation) else { throw CancellationError() }
         if takeEarlyCancellation(r.id) {
             throw CoreError("request cancelled before it started")
         }
@@ -136,7 +147,7 @@ public final class URLSessionTransport: NSObject, @unchecked Sendable {
 
         let state = TaskState(limit: maxBodyBytes, partition: r.partition, useCookies: r.useCookies,
                               manualHeaders: manual, manualCookie: manualCookie,
-                              cookies: cookies, origin: r.url, onResponse: onResponse,
+                              cookies: cookies, origin: r.url, generation: generation, onResponse: onResponse,
                               stopAfterHead: stopAfterHead, onChunk: onChunk)
         // A failure, size refusal or cancellation used to skip both cleanup
         // lines below; the delegate then kept the state (and its body/chunk
@@ -162,7 +173,8 @@ public final class URLSessionTransport: NSObject, @unchecked Sendable {
                 lock.unlock()
                 // Cancellation can land between attach and resume. The task is
                 // still suspended here, so cancelling it prevents any bytes.
-                if state.isCancelled {
+                if state.isCancelled || !state.isCurrent {
+                    state.cancel()
                     task.cancel()
                     return
                 }
@@ -181,9 +193,10 @@ public final class URLSessionTransport: NSObject, @unchecked Sendable {
         if r.useCookies {
             let received = Self.responseCookies(http)
             if !received.isEmpty {
-                cookies.save(partition: r.partition, url: finalURL, cookies: received)
+                cookies.save(partition: r.partition, url: finalURL, cookies: received, generation: generation)
             }
         }
+        guard state.isCurrent else { throw CancellationError() }
         rememberScheme(partition: r.partition, url: finalURL)
         return Response(status: http.statusCode, headers: headers, body: data, finalURL: finalURL)
     }
@@ -286,6 +299,11 @@ final class TransportDelegate: NSObject, URLSessionDataDelegate, URLSessionTaskD
     private let lock = NSLock()
     private var states: [Int: TaskState] = [:]
 
+    func cancelInvalidated(_ partition: String) {
+        let matching = lock.withLock { states.values.filter { $0.partition == partition } }
+        for state in matching where !state.isCurrent { state.cancel() }
+    }
+
     func register(task: URLSessionTask, state: TaskState) {
         lock.withLock { states[task.taskIdentifier] = state }
     }
@@ -359,10 +377,11 @@ final class TransportDelegate: NSObject, URLSessionDataDelegate, URLSessionTaskD
     /// travel on.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
-        guard let state = state(for: task) else { return request }
+        guard let state = state(for: task), state.isCurrent else { return nil }
         let from = response.url ?? task.currentRequest?.url ?? state.origin
         state.storeHopCookies(from: from, response: response)
-        return state.redirected(request)
+        let next = state.redirected(request)
+        return state.isCurrent ? next : nil
     }
 }
 
@@ -437,6 +456,8 @@ final class TaskState: @unchecked Sendable {
     let manualCookie: String?
     let cookies: CookieJars
     let origin: URL
+    let generation: Int
+    var isCurrent: Bool { cookies.accepts(partition, generation: generation) }
     /// Called when the final response head is accepted, before body pieces.
     private let onResponse: (@Sendable (URLSessionTransport.Response) -> Void)?
     /// Asked about the head alone; when it says yes the body is never read.
@@ -456,7 +477,7 @@ final class TaskState: @unchecked Sendable {
     private var headOnly = false
 
     init(limit: Int, partition: String, useCookies: Bool, manualHeaders: [String: [String]],
-         manualCookie: String?, cookies: CookieJars, origin: URL,
+         manualCookie: String?, cookies: CookieJars, origin: URL, generation: Int? = nil,
          onResponse: (@Sendable (URLSessionTransport.Response) -> Void)? = nil,
          stopAfterHead: (@Sendable (URLSessionTransport.Response) -> Bool)? = nil,
          onChunk: (@Sendable (Data) -> Void)? = nil) {
@@ -467,6 +488,7 @@ final class TaskState: @unchecked Sendable {
         self.manualCookie = manualCookie
         self.cookies = cookies
         self.origin = origin
+        self.generation = generation ?? cookies.generation(partition)
         self.onResponse = onResponse
         self.stopAfterHead = stopAfterHead
         self.onChunk = onChunk
@@ -551,7 +573,7 @@ final class TaskState: @unchecked Sendable {
         guard useCookies else { return }
         let received = URLSessionTransport.responseCookies(response)
         guard !received.isEmpty else { return }
-        cookies.save(partition: partition, url: url, cookies: received)
+        cookies.save(partition: partition, url: url, cookies: received, generation: generation)
     }
 
     func finish(_ result: Result<URL, Error>) {

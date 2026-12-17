@@ -47,8 +47,19 @@ public final class SourceLibrary {
         }
     }
 
+    private var refreshID = UUID()
+    private func availability(_ record: PluginRecord, enabled: Bool, clear: Bool = false) {
+        let partition = record.isVideo ? CookiePartition.video(record.key) : CookiePartition.comic(record.key)
+        core.host.transport.sourceAvailability(enabled, partition: partition, clear: clear)
+    }
+
     public func refresh() async {
-        sources = (try? await core.plugins()) ?? []
+        let id = UUID()
+        refreshID = id
+        let records = (try? await core.plugins()) ?? []
+        guard refreshID == id else { return }
+        for record in records { availability(record, enabled: record.enabled) }
+        sources = records
     }
 
     /// Installs a script given as text (paste or file import).
@@ -329,18 +340,20 @@ public final class SourceLibrary {
                 await refresh()
                 throw error
             }
+            refreshID = UUID()
+            if let record = removed ?? sources.first(where: { $0.key == key }) {
+                availability(record, enabled: false, clear: true)
+            } else { core.host.transport.sourceAvailability(false, partition: CookiePartition.comic(key), clear: true) }
+            sources.removeAll { $0.key == key }
             try core.host.store.removeSource(key: key)
-            core.host.cookies.clear(partition: CookiePartition.comic(key))
-            if removed?.isVideo == true {
-                core.host.cookies.clear(partition: CookiePartition.video(key))
-            }
             await refresh()
         }
     }
 
     public func setEnabled(_ key: String, _ on: Bool) async throws {
         try await withMutation {
-            let previousEnabled = (try? await core.plugins())?.first(where: { $0.key == key })?.enabled
+            let record = (try? await core.plugins())?.first(where: { $0.key == key })
+            let previousEnabled = record?.enabled
             try await core.setEnabled(key: key, on)
             do {
                 try await persistRecords()
@@ -351,6 +364,7 @@ public final class SourceLibrary {
                 await refresh()
                 throw error
             }
+            if let record { availability(record, enabled: on) }
             await refresh()
         }
     }

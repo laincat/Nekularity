@@ -325,6 +325,61 @@ struct ImageIntegrityTests {
         }
     }
 
+    @Test func lateLoopbackArtworkCannotRepopulateRemovedSource() async throws {
+        let server = try AnswerServer()
+        let port = try server.start()
+        defer { server.stop() }
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = "http://127.0.0.1:\(port)/cover.png"
+        let endpoint = try #require(URL(string: url))
+        func setup(_ name: String) throws -> (SourceLibrary, ImageLoader, CookieJars) {
+            let jars = CookieJars(file: nil)
+            let host = CoreHost(store: try SourceStore(root: root.appending(path: name)), cookies: jars,
+                                transport: URLSessionTransport(cookies: jars, defaultUserAgent: "fixture"))
+            let core = try CoreClient(config: CoreConfig(appVersion: "1.0", locale: "zh_CN", defaultUserAgent: "fixture"), host: host)
+            return (SourceLibrary(core: core, cookieJars: jars), ImageLoader(core: core), jars)
+        }
+        let (library, loader, jars) = try setup("A")
+        let (second, other, otherJars) = try setup("B")
+        let script = source(key: "art_one")
+        _ = try await library.install(script: script, origin: "test")
+        _ = try await library.install(script: source(key: "art_two"), origin: "test")
+        _ = try await second.install(script: script, origin: "test")
+        let one = ImageLoader.Key(source: "art_one", url: url, isThumbnail: true)
+        let two = ImageLoader.Key(source: "art_two", url: url, isThumbnail: true)
+        server.configure(png(width: 8), hold: true)
+        let pending = Task { try await loader.image(one, maxPixel: 60) }
+        for _ in 0..<300 {
+            if server.requests == 1 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(server.requests == 1)
+        let redirect = TaskState(limit: 1000, partition: "comic:art_one", useCookies: true, manualHeaders: [:],
+                                 manualCookie: nil, cookies: jars, origin: endpoint)
+        try await library.remove("art_one")
+        server.release(png(width: 8))
+        do { _ = try await pending.value; Issue.record("Removed cover returned") } catch {}
+        _ = try await library.install(script: script, origin: "test")
+        let response = try #require(HTTPURLResponse(url: endpoint, statusCode: 302, httpVersion: nil,
+                                                     headerFields: ["Set-Cookie": "synthetic=late; Path=/"]))
+        redirect.storeHopCookies(from: endpoint, response: response)
+        #expect(jars.header(partition: "comic:art_one", url: endpoint) == nil)
+        server.configure(png(width: 12))
+        let fresh = try await loader.image(one, maxPixel: 60)
+        #expect(fresh.image.width == 12)
+        #expect(otherJars.header(partition: "comic:art_one", url: endpoint) == nil)
+        server.configure(png(width: 16))
+        let peer = try await loader.image(two, maxPixel: 60)
+        let isolated = try await other.image(one, maxPixel: 60)
+        #expect(peer.image.width == 16 && isolated.image.width == 16)
+        try await library.setEnabled("art_one", false)
+        let before = server.requests
+        do { _ = try await loader.image(one, maxPixel: 60); Issue.record("Disabled source reached cache") } catch {}
+        _ = try await loader.image(two, maxPixel: 60)
+        #expect(server.requests == before)
+    }
+
     @Test func artworkKeepsRuntimeKindsAndCookiePartitionsSeparate() async throws {
         let novel = ImageLoader.Key(novelSource: "shared", url: "https://fixture.invalid/cover.png")
         let comic = ImageLoader.Key(source: "shared", url: "https://fixture.invalid/cover.png", isThumbnail: true)

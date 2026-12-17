@@ -199,7 +199,7 @@ struct LibraryView: View {
                 .overlay {
                     Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
                     switch poster {
-                    case .source(let key): SourceImage(key: key, maxPixel: 480)
+                    case .source(let key): SourceImage(key: key, maxPixel: 480, allowNetwork: key.isThumbnail)
                     case .file(let url): LibraryFilePoster(url: url)
                     case .remote(let serverID, let cover):
                         DiscoverArtwork(comicSource: nil, cover: cover, symbol: symbol, mediaServerID: serverID)

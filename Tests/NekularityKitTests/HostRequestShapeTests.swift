@@ -5,7 +5,27 @@ import Testing
 
 /// A one-request HTTP server that answers with a fixed body, so a test can see
 /// whether a request was made at all.
-private final class AnswerServer: @unchecked Sendable {
+final class AnswerServer: @unchecked Sendable {
+    private var responseBody = Data("proof".utf8)
+    private var delayed: NWConnection?
+    private var holdNext = false
+    func configure(_ bytes: Data, hold: Bool = false) {
+        condition.lock(); defer { condition.unlock() }
+        responseBody = bytes
+        holdNext = hold
+    }
+    func release(_ bytes: Data) {
+        condition.lock()
+        let connection = delayed
+        delayed = nil
+        condition.unlock()
+        if let connection { reply(connection, bytes) }
+    }
+    private func reply(_ connection: NWConnection, _ bytes: Data) {
+        let header = "HTTP/1.1 200 OK\r\nSet-Cookie: synthetic=loopback; Path=/\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(header.utf8) + bytes, contentContext: .finalMessage,
+                        isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+    }
     private let listener: NWListener
     private let queue = DispatchQueue(label: "answer-server")
     private let condition = NSCondition()
@@ -57,12 +77,13 @@ private final class AnswerServer: @unchecked Sendable {
             if buffer.range(of: Data("\r\n\r\n".utf8)) != nil {
                 condition.lock()
                 hits += 1
+                let held = holdNext
+                holdNext = false
+                if held { delayed = connection }
+                let body = responseBody
                 condition.broadcast()
                 condition.unlock()
-                let body = "proof"
-                let response = "HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
-                connection.send(content: Data(response.utf8), contentContext: .finalMessage,
-                                isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+                if !held { reply(connection, body) }
             } else if complete || error != nil {
                 connection.cancel()
             } else {
