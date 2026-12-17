@@ -162,7 +162,8 @@ public final class DownloadStore {
     /// Bumped whenever an attempt must stop counting: a removed chapter's write
     /// must not put itself back into the archive when it finishes later.
     private var generation: [String: Int] = [:]
-    private var running = 0
+    private(set) var running = 0
+    private var retired = false
     /// Two at a time: a phone on a slow connection gains nothing from more, and
     /// every extra fetch is another way for a site to start refusing.
     private let parallel = 2
@@ -242,9 +243,31 @@ public final class DownloadStore {
     private var clearRevision = 0
     private var unreadableManifest = false
 
+    /// Permanently disconnect this profile's writers before another store can
+    /// open the same root. Finished chapters and saved failures stay on disk.
+    public func retire() {
+        guard !retired else { return }
+        retired = true
+        clearRevision += 1
+        for id in active.keys { generation[id, default: 0] += 1 }
+        queue.removeAll()
+        active.removeAll()
+        progress.removeAll()
+        fallbackFetch = nil
+    }
+
+    public func forEachInBatch<Element>(_ items: [Element], _ operation: @MainActor (Element) async -> Void) async {
+        let revision = clearRevision
+        for item in items {
+            guard !retired, revision == clearRevision, !Task.isCancelled else { break }
+            await operation(item)
+        }
+    }
+
     /// A page list can arrive after a delete or a newer download.
     public func enqueue(_ request: Request, pages: @MainActor () async throws -> [String],
                         fetch: @escaping Fetch) async throws -> Bool {
+        guard !retired else { throw CancellationError() }
         let token = generation[request.id]
         let clear = clearRevision
         var ready = request
@@ -262,7 +285,7 @@ public final class DownloadStore {
         // restart `progress` is empty, and asking for it again would fetch every
         // page a second time. A failed attempt may be retried, or a chapter that
         // never downloaded could never be asked for again.
-        guard !request.pages.isEmpty else { return }
+        guard !retired, !request.pages.isEmpty else { return }
         if let existing = chapters[id], isComplete(existing) {
             // Reuse a complete archive. A renewed catalog is allowed to update
             // its position without touching page files or fetching images.
@@ -282,6 +305,7 @@ public final class DownloadStore {
     }
 
     public func remove(sourceKey: String, comicID: String, chapterID: String) {
+        guard !retired else { return }
         let id = "\(sourceKey)|\(comicID)|\(chapterID)"
         // Invalidate any attempt before looking for a record. A chapter that is
         // still downloading has none yet, and returning early here would let its
@@ -304,12 +328,12 @@ public final class DownloadStore {
     /// untouched: a failure that outlives its launch must be dismissable on its
     /// own, or the only way to clear one stale row would be to delete the library.
     public func discardFailure(_ id: String) {
-        guard failures.removeValue(forKey: id) != nil else { return }
+        guard !retired, failures.removeValue(forKey: id) != nil else { return }
         saveFailures()
     }
 
     public func retry(_ id: String) {
-        guard let failure = failures[id] else { return }
+        guard !retired, let failure = failures[id] else { return }
         guard let fetch = failure.fetch ?? fallbackFetch else { return }
         download(failure.request, fetch: fetch)
     }
@@ -317,6 +341,7 @@ public final class DownloadStore {
     /// Drops the whole archive. Used by the storage screen, and the only way a
     /// user can get the space back.
     public func removeAll() {
+        guard !retired else { return }
         clearRevision += 1
         // Snapshot the keys: remove() mutates the dictionary.
         for id in Array(chapters.keys) {
@@ -339,7 +364,7 @@ public final class DownloadStore {
     }
 
     private func pump() {
-        while running < parallel, !queue.isEmpty {
+        while !retired, running < parallel, !queue.isEmpty {
             let (request, fetch, attempt) = queue.removeFirst()
             active["\(request.sourceKey)|\(request.comicID)|\(request.chapterID)"] = request
             running += 1
@@ -357,7 +382,7 @@ public final class DownloadStore {
 
     private func write(_ request: Request, fetch: @escaping Fetch, attempt: Int) async {
         let id = request.id
-        guard generation[id] == attempt else { return }
+        guard !retired, generation[id] == attempt else { return }
         let revision = UUID()
         let relative = "\(request.sourceKey)/\(Chapter.digest(request.comicID))/\(revision.uuidString)"
         let folder = root.appending(path: relative, directoryHint: .isDirectory)
@@ -394,7 +419,7 @@ public final class DownloadStore {
             active[id] = nil
         } catch {
             try? FileManager.default.removeItem(at: folder)
-            guard generation[id] == attempt else { return }
+            guard !retired, generation[id] == attempt else { return }
             // Keep the attempt so the screen can name it and offer a retry; a
             // failure the user cannot see is a chapter that silently never
             // arrives.
@@ -430,7 +455,7 @@ public final class DownloadStore {
                                       position: ChapterPosition, updatedAt: Int? = nil) -> Bool {
         let id = "\(sourceKey)|\(comicID)|\(chapterID)"
         let stamp = updatedAt ?? Int(Date().timeIntervalSince1970)
-        guard let existing = chapters[id], position.index >= 0, position.index < position.total,
+        guard !retired, let existing = chapters[id], position.index >= 0, position.index < position.total,
               stamp >= (existing.positionUpdatedAt ?? 0),
               existing.position != position || existing.positionUpdatedAt != stamp else { return false }
         var next = existing
@@ -508,6 +533,7 @@ public final class DownloadStore {
     }
 
     private func saveFailures() {
+        guard !retired else { return }
         let stored = failures.mapValues { StoredFailure(request: $0.request, message: $0.message) }
         guard let data = try? JSONEncoder().encode(stored) else { return }
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -528,6 +554,7 @@ public final class DownloadStore {
     @ObservationIgnored var manifestWriter: ((Data, URL) throws -> Void)?
 
     private func publish(_ next: Chapter?, replacing old: Chapter?) throws {
+        guard !retired else { throw CancellationError() }
         guard !unreadableManifest else { throw CocoaError(.fileReadCorruptFile) }
         guard let id = next?.id ?? old?.id else { return }
         var candidate = chapters

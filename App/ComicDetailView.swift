@@ -450,7 +450,7 @@ struct ComicDetailView: View {
     }
 
     private func downloadAll(_ comic: ComicDetails) async {
-        for chapter in comic.chapters {
+        await downloads.forEachInBatch(comic.chapters) { chapter in
             await download(chapter)
         }
     }

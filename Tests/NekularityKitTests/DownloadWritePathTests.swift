@@ -88,6 +88,102 @@ struct DownloadWritePathTests {
         }
     }
 
+    @Test func retiredStoreCannotRecreateDeletedProfileOrOverwriteItsReplacement() async throws {
+        for reopen in [false, true] {
+            let base = try root()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let prefs = try #require(UserDefaults(suiteName: UUID().uuidString))
+            let profiles = ProfileStore(support: base, defaults: prefs)
+            let a = profiles.activeID
+            let b = try profiles.create(name: "B")
+            let dir = profiles.activeDirectory.appending(path: "Downloads")
+            let old = DownloadStore(root: dir)
+            let job = request(["page"])
+            old.download(request(["saved"], chapterID: "saved")) { _ in Data("saved".utf8) }
+            try #require(await waitFor { old.running == 0 })
+            old.download(request(["retry"], chapterID: "retry")) { _ in throw URLError(.timedOut) }
+            try #require(await waitFor { old.running == 0 })
+            let lists = AsyncStream<Void>.makeStream()
+            let images = AsyncStream<Void>.makeStream()
+            let errors = AsyncStream<Void>.makeStream()
+            let started = Fetches()
+            let unexpected = Fetches()
+            let forbidden: DownloadStore.Fetch = { _ in _ = unexpected.next(); return Data([1]) }
+            let pending = Task { @MainActor in
+                try await old.enqueue(job, pages: {
+                    _ = started.next()
+                    for await _ in lists.stream { break }
+                    return ["late"]
+                }, fetch: forbidden)
+            }
+            try #require(await waitFor { started.value == 1 })
+            old.download(job) { _ in
+                _ = started.next()
+                for await _ in images.stream { break }
+                return Data("old".utf8)
+            }
+            old.download(request(["failed"], chapterID: "fail")) { _ in
+                _ = started.next()
+                for await _ in errors.stream { break }
+                throw URLError(.timedOut)
+            }
+            old.download(request(["queued"], chapterID: "queued"), fetch: forbidden)
+            try #require(await waitFor { started.value == 3 })
+            old.retire()
+            profiles.activate(b.id)
+            if reopen {
+                profiles.activate(a)
+                let fresh = DownloadStore(root: dir)
+                fresh.download(job) { _ in Data("fresh".utf8) }
+                try #require(await waitFor { fresh.running == 0 })
+            } else { try profiles.remove(a) }
+            lists.continuation.finish()
+            do { _ = try await pending.value; Issue.record("Retired page list accepted") }
+            catch is CancellationError {}
+            images.continuation.finish()
+            errors.continuation.finish()
+            try #require(await waitFor { old.running == 0 })
+            old.retry("probe|comic|retry")
+            old.removeAll()
+            old.download(job, fetch: forbidden)
+            #expect(old.active.isEmpty && unexpected.value == 0)
+            if reopen {
+                let cold = DownloadStore(root: dir)
+                let latest = try #require(cold.chapters[id])
+                #expect(cold.firstPageData(of: latest) == Data("fresh".utf8))
+                #expect(cold.chapters.count == 2 && cold.failures.count == 1)
+                #expect(cold.failures["probe|comic|retry"] != nil)
+            } else {
+                #expect(!FileManager.default.fileExists(atPath: profiles.directory(for: a).path))
+                #expect(ProfileStore(support: base, defaults: prefs).activeID == b.id)
+            }
+        }
+    }
+
+    @Test func clearingDuringPageListStopsEntireBatch() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        let lists = AsyncStream<Void>.makeStream()
+        let started = Fetches()
+        let jobs = (1...4).map { request([], chapterID: "ch\($0)") }
+        let batch = Task { @MainActor in
+            await store.forEachInBatch(jobs) { job in
+                _ = try? await store.enqueue(job, pages: {
+                    _ = started.next()
+                    for await _ in lists.stream { break }
+                    return ["page"]
+                }, fetch: { _ in Data([1]) })
+            }
+        }
+        try #require(await waitFor { started.value == 1 })
+        store.removeAll()
+        lists.continuation.finish()
+        await batch.value
+        #expect(started.value == 1 && store.running == 0)
+        #expect(DownloadStore(root: dir).chapters.isEmpty)
+    }
+
     @Test func obsoleteFailureCannotClearNewAttempt() async throws {
         let dir = try root()
         defer { try? FileManager.default.removeItem(at: dir) }

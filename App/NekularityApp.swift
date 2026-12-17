@@ -253,7 +253,9 @@ final class AppModel {
     }
 
     func switchProfile(to id: String) async {
-        guard let profiles = profileStore, profiles.activeID != id else { return }
+        guard let profiles = profileStore, profiles.activeID != id,
+              profiles.profiles.contains(where: { $0.id == id }), case .ready(let env) = state else { return }
+        env.downloads.retire()
         flushShelf()
         profiles.activate(id)
         state = .starting
