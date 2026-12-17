@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -42,6 +43,7 @@ public final class DownloadStore {
         public var position: ChapterPosition? = nil
         public var positionUpdatedAt: Int? = nil
         var revision: UUID? = nil
+        var digests: [Data]? = nil
 
         public var id: String { "\(sourceKey)|\(comicID)|\(chapterID)" }
         var folder: String { "\(sourceKey)/\(Self.digest(comicID))/\(revision?.uuidString ?? Self.digest(chapterID))" }
@@ -174,7 +176,14 @@ public final class DownloadStore {
         self.root = root
         load()
         unreadableManifest = failure != nil
-        if !unreadableManifest { sweepPartials() }
+        if !unreadableManifest {
+            sweepPartials()
+            let stale = failures.keys.filter { id in
+                guard let chapter = chapters[id], chapter.digests != nil else { return false }
+                return isComplete(chapter)
+            }
+            if !stale.isEmpty { for id in stale { failures[id] = nil }; saveFailures() }
+        }
     }
 
     // MARK: - Reading
@@ -241,6 +250,8 @@ public final class DownloadStore {
     // MARK: - Writing
 
     private var clearRevision = 0
+    private var listRequests: [String: UUID] = [:]
+    @ObservationIgnored private var verified: [String: Date] = [:]
     private var unreadableManifest = false
 
     /// Permanently disconnect this profile's writers before another store can
@@ -272,15 +283,26 @@ public final class DownloadStore {
     public func enqueue(_ request: Request, pages: @MainActor () async throws -> [String],
                         fetch: @escaping Fetch) async throws -> Bool {
         guard !retired else { throw CancellationError() }
+        let nonce = UUID()
+        listRequests[request.id] = nonce
+        defer { if listRequests[request.id] == nonce { listRequests[request.id] = nil } }
         let token = generation[request.id]
         let clear = clearRevision
         var ready = request
         ready.pages = try await pages()
         try Task.checkCancellation()
-        guard token == generation[request.id], clear == clearRevision else { throw CancellationError() }
+        guard listRequests[request.id] == nonce, token == generation[request.id], clear == clearRevision else { throw CancellationError() }
         guard !ready.pages.isEmpty else { return false }
+        if let old = chapters[request.id], !isComplete(old), !covers(old, with: ready) {
+            throw CoreError("新页图列表不完整，已保留原下载。")
+        }
         download(ready, fetch: fetch)
         return true
+    }
+
+    private func covers(_ old: Chapter, with request: Request) -> Bool {
+        request.pages.count >= old.pages.count && request.pages.starts(with: old.pages)
+            && request.pages.allSatisfy { !$0.isEmpty }
     }
 
     public func download(_ request: Request, fetch: @escaping Fetch) {
@@ -300,6 +322,10 @@ public final class DownloadStore {
             }
             return
         }
+        if let existing = chapters[id], !covers(existing, with: request) {
+            failure = "新页图列表无法确认覆盖原章节，已保留原下载。"
+            return
+        }
         if active[id] != nil || queue.contains(where: { $0.request.id == id }) { return }
         progress[id] = Progress(done: 0, total: request.pages.count, failure: nil)
         let attempt = (generation[id] ?? 0) + 1
@@ -311,9 +337,11 @@ public final class DownloadStore {
     public func remove(sourceKey: String, comicID: String, chapterID: String) {
         guard !retired else { return }
         let id = "\(sourceKey)|\(comicID)|\(chapterID)"
-        // Invalidate any attempt before looking for a record. A chapter that is
-        // still downloading has none yet, and returning early here would let its
-        // write put the chapter back after the user deleted it.
+        if let chapter = chapters[id] {
+            do { try publish(nil, replacing: chapter) }
+            catch { failure = "删除下载清单记录失败，已保留原文件"; return }
+        }
+        clearRevision += 1
         generation[id, default: 0] += 1
         onActivity?(id, 0, 1, .cancelled)
         progress[id] = nil
@@ -323,9 +351,7 @@ public final class DownloadStore {
         queue.removeAll { item in
             "\(item.request.sourceKey)|\(item.request.comicID)|\(item.request.chapterID)" == id
         }
-        guard let chapter = chapters[id] else { return }
-        do { try publish(nil, replacing: chapter) }
-        catch { failure = "删除下载清单记录失败，已保留原文件" }
+
     }
 
     /// Runs a failed attempt again with the request and fetcher it kept.
@@ -364,7 +390,8 @@ public final class DownloadStore {
             progress[id] = nil
             active[id] = nil
         }
-        failures.removeAll()
+        failures = failures.filter { chapters[$0.key] != nil }
+        if !chapters.isEmpty { failure = "部分章节未能删除，已保留原文件" }
         saveFailures()
         queue.removeAll()
     }
@@ -395,6 +422,7 @@ public final class DownloadStore {
         let folder = root.appending(path: relative, directoryHint: .isDirectory)
         var files: [String] = []
         var saved: [String] = []
+        var digests: [Data] = []
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             for (number, page) in request.pages.enumerated() {
@@ -408,7 +436,12 @@ public final class DownloadStore {
                 guard !body.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
                 let file = folder.appending(path: "\(number).img")
                 try body.write(to: file, options: .atomic)
-                guard try Data(contentsOf: file) == body else { throw CocoaError(.fileReadCorruptFile) }
+                let hash = try await Task.detached {
+                    guard try Data(contentsOf: file) == body else { throw CocoaError(.fileReadCorruptFile) }
+                    return Data(SHA256.hash(data: body))
+                }.value
+                guard generation[id] == attempt else { throw AttemptReplaced() }
+                digests.append(hash)
                 files.append("\(relative)/\(number).img")
                 saved.append(page)
                 progress[id] = Progress(done: number + 1, total: request.pages.count, failure: nil)
@@ -418,7 +451,7 @@ public final class DownloadStore {
             let chapter = Chapter(sourceKey: request.sourceKey, comicID: request.comicID,
                                   comicTitle: request.comicTitle, chapterID: request.chapterID,
                                   chapterTitle: request.chapterTitle, pages: saved, files: files, position: request.position,
-                                  positionUpdatedAt: request.positionUpdatedAt, revision: revision)
+                                  positionUpdatedAt: request.positionUpdatedAt, revision: revision, digests: digests)
             guard isComplete(chapter) else { throw CocoaError(.fileReadCorruptFile) }
             try publish(chapter, replacing: chapters[id])
             onActivity?(id, saved.count, saved.count, .complete)
@@ -452,10 +485,17 @@ public final class DownloadStore {
     /// without downloading images again.
     public func isComplete(_ chapter: Chapter) -> Bool {
         guard !chapter.pages.isEmpty, chapter.files.count == chapter.pages.count else { return false }
-        return chapter.files.allSatisfy { file in
-            guard let info = try? root.appending(path: file).resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) else { return false }
-            return info.isRegularFile == true && (info.fileSize ?? 0) > 0
+        for (offset, file) in chapter.files.enumerated() {
+            let url = root.appending(path: file)
+            guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
+                  info.isRegularFile == true, (info.fileSize ?? 0) > 0 else { return false }
+            if let hashes = chapter.digests, verified[file] == nil || verified[file] != info.contentModificationDate {
+                guard hashes.indices.contains(offset), let bytes = try? Data(contentsOf: url, options: .mappedIfSafe),
+                      Data(SHA256.hash(data: bytes)) == hashes[offset] else { return false }
+                verified[file] = info.contentModificationDate
+            }
         }
+        return true
     }
 
     /// Persist a catalog position for an already downloaded chapter. The

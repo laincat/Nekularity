@@ -263,6 +263,48 @@ struct ImageIntegrityTests {
         #expect(downloads.bytes(for: page) == good)
     }
 
+    @Test func shortListAndCorruptPNGDoNotDestroySevenReadablePages() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        let pages = (1...8).map { "p\($0)" }
+        let bodies = Dictionary(uniqueKeysWithValues: pages.enumerated().map { ($0.element, png(width: $0.offset + 8)) })
+        let fetch: DownloadStore.Fetch = { key in bodies[key.url]! }
+        var request = DownloadStore.Request(sourceKey: "test", comicID: "1", comicTitle: "Synthetic", chapterID: "A", chapterTitle: "A", pages: pages)
+        let id = request.id
+        store.manifestWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        store.download(request, fetch: fetch)
+        try #require(await waitForDownload(store, id, failure: true))
+        #expect(store.chapters[id] == nil)
+        store.manifestWriter = nil
+        store.retry(id)
+        try #require(await waitForDownload(store, id, failure: false))
+        let old = try #require(store.chapters[id])
+        let last = dir.appending(path: old.files[7])
+        try Data("bad".utf8).write(to: last, options: .atomic)
+        #expect(!store.isComplete(old))
+        try FileManager.default.removeItem(at: last)
+        request.pages = [pages[0]]
+        store.download(request, fetch: fetch)
+        #expect(store.active.isEmpty && store.failure != nil)
+        for (file, url) in zip(old.files, pages).prefix(7) {
+            #expect(try Data(contentsOf: dir.appending(path: file)) == bodies[url])
+        }
+        request.pages = pages
+        store.download(request, fetch: fetch)
+        for _ in 0..<300 {
+            if store.running == 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let cold = DownloadStore(root: dir)
+        let fresh = try #require(cold.chapters[id])
+        #expect(cold.isComplete(fresh) && fresh.files.count == 8 && fresh.revision != old.revision)
+        for (file, url) in zip(fresh.files, pages) {
+            let data = try Data(contentsOf: dir.appending(path: file))
+            #expect(ImageLoader.isImage(data) && data == bodies[url])
+        }
+    }
+
     @Test func artworkKeepsRuntimeKindsAndCookiePartitionsSeparate() async throws {
         let novel = ImageLoader.Key(novelSource: "shared", url: "https://fixture.invalid/cover.png")
         let comic = ImageLoader.Key(source: "shared", url: "https://fixture.invalid/cover.png", isThumbnail: true)
