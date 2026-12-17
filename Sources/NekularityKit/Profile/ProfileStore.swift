@@ -124,6 +124,29 @@ public final class ProfileStore {
         if stagedDirectories { listProtected = true }
         if !listProtected && !invalidList { migrateLegacyIfNeeded() }
         let counts = Dictionary(grouping: profiles, by: { $0.id.lowercased() }).mapValues { $0.count }
+        if ownershipReadable && ledger.currentScopes == nil && ownership.replacements.values.isEmpty == false {
+            var scopes: [String: UUID] = [:]
+            var evidence = ledger
+            var next = ownership
+            for item in profiles {
+                guard let prior = ownership.replacements[item.id] else { continue }
+                guard ledger.confirmed.contains(item.id), !ledger.revoked.contains(item.id),
+                      !ledger.revoked.contains(prior.uuidString), prior.uuidString.lowercased() != item.id.lowercased() else {
+                    ownershipReadable = false
+                    break
+                }
+                let fresh = UUID()
+                evidence.revoked.insert(prior.uuidString)
+                evidence.confirmed.remove(item.id)
+                scopes[item.id] = fresh
+                next.replacements[item.id] = fresh
+            }
+            if ownershipReadable {
+                evidence.currentScopes = scopes
+                do { try saveLedger(evidence); try persist(next) }
+                catch { ownershipReadable = false }
+            }
+        }
         let scopeTableMissing = ownershipReadable && ledger.currentScopes == nil
             && profiles.contains(where: { ownership.replacements[$0.id] != nil })
         let safe = profiles.filter { item in
@@ -151,29 +174,6 @@ public final class ProfileStore {
             // restored list containing a deleted account. Allocate fresh scopes.
             // Scopes are allocated below and bound to a ledger generation.
             do { try persist(ownership) } catch { ownershipReadable = false }
-        }
-        if ownershipReadable && ledger.currentScopes == nil && ownership.replacements.values.isEmpty == false {
-            var scopes: [String: UUID] = [:]
-            var evidence = ledger
-            var next = ownership
-            for item in profiles {
-                guard let prior = ownership.replacements[item.id] else { continue }
-                guard ledger.confirmed.contains(item.id), !ledger.revoked.contains(item.id),
-                      !ledger.revoked.contains(prior.uuidString), prior.uuidString.lowercased() != item.id.lowercased() else {
-                    ownershipReadable = false
-                    break
-                }
-                let fresh = UUID()
-                evidence.revoked.insert(prior.uuidString)
-                evidence.confirmed.remove(item.id)
-                scopes[item.id] = fresh
-                next.replacements[item.id] = fresh
-            }
-            if ownershipReadable {
-                evidence.currentScopes = scopes
-                do { try saveLedger(evidence); try persist(next) }
-                catch { ownershipReadable = false }
-            }
         }
         if ownershipReadable {
             var next = ownership

@@ -214,6 +214,33 @@ struct ProfileStoreTests {
         }
     }
 
+    @Test func confirmedLegacyReplacementMigratesStableScopeAndCanBeDeleted() throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let prefs = defaults()
+        let a = Profile(id: "legacyA", name: "A")
+        let b = Profile(id: "legacyB", name: "B")
+        try JSONEncoder().encode([a, b]).write(to: root.appending(path: "profiles.json"))
+        let base = "synthetic." + UUID().uuidString
+        let oldA = UUID(), oldB = UUID()
+        let receipt = #"{"signInNotice":true,"replacements":{"legacyA":"\#(oldA.uuidString)","legacyB":"\#(oldB.uuidString)"}}"#
+        try Data(receipt.utf8).write(to: root.appending(path: "credential-ownership.json"))
+        let ledger = #"{"confirmed":["legacyA","legacyB"],"revoked":[]}"#
+        try Data(ledger.utf8).write(to: root.appending(path: "credential-revocations.json"))
+        let first = ProfileStore(support: root, defaults: prefs)
+        let scopeA = first.credentialNamespace(for: a.id, base: base)
+        let scopeB = first.credentialNamespace(for: b.id, base: base)
+        #expect(scopeA != scopeB && scopeA != base + ".isolated." + oldA.uuidString)
+        #expect(scopeA.contains(".isolated."))
+        first.activate(b.id)
+        try first.remove(b.id)
+        let next = ProfileStore(support: root, defaults: prefs)
+        #expect(next.activeID == a.id && next.profiles.map(\.id) == [a.id])
+        #expect(next.credentialNamespace(for: a.id, base: base) == scopeA)
+        #expect(next.credentialNamespace(for: b.id, base: base) != scopeB)
+        #expect(ProfileStore(support: root, defaults: prefs).credentialNamespace(for: a.id, base: base) == scopeA)
+    }
+
     @Test func conflictingRowsLeaveUnambiguousProfileAndManifestIntact() throws {
         let root = try temporary()
         defer { try? FileManager.default.removeItem(at: root) }
