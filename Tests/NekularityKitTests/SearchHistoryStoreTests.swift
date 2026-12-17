@@ -73,7 +73,7 @@ import Testing
         let dir = directory()
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let addresses = ["nas/p?tag=nk-privacy-synthetic", "nas:8080/p?tag=nk-privacy-synthetic",
+        let addresses = ["nas/p?tag=nk-privacy-synthetic", "3nas:8080/p?tag=nk-privacy-synthetic", "nas:8080/p?tag=nk-privacy-synthetic",
                          "[fe80::1%25en0]:8080/p?tag=nk-privacy-synthetic", "reader@nas:8080/p?tag=nk-privacy-synthetic", "www。example/p?tag=nk-privacy-synthetic",
                          "nk-owned。example/p?tag=nk-privacy-synthetic", "nk-owned．example?q=x", "nk-owned｡example?q=x",
                          "nk-owned.example/a b?tag=nk-privacy-synthetic", "nk-owned.example?q=a b",
