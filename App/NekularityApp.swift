@@ -281,13 +281,16 @@ final class AppModel {
                     throw CoreError(message)
                 }
             }, build: { root, service in
-                try await self.build(profiles, root: root, service: service)
+                let candidate = try await self.build(profiles, root: root, service: service)
+                try self.widgets.revokeBeforeSwitch()
+                return candidate
             })
             env.downloads.retire()
             widgets.clear()
             widgetToken = widgets.attach(ready)
             state = .ready(ready)
         } catch {
+            widgets.rollbackSwitch()
             state = .ready(env)
             switchError = error.localizedDescription
         }

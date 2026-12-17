@@ -39,11 +39,39 @@ public struct TideSnapshot: Codable, Equatable, Sendable {
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?.appending(path: "tide-v1.json")
     }
     public static func load(at file: URL?, now: Date = Date()) -> Self? {
+        guard let file, let grant = try? Data(contentsOf: TideSnapshotStore.grant(for: file)),
+              let value = decode(at: file, now: now), grant == Data(value.token.uuidString.utf8) else { return nil }
+        return value
+    }
+    private static func decode(at file: URL?, now: Date) -> Self? {
         guard let file, let bytes = try? Data(contentsOf: file), bytes.count < 1024,
               let value = try? JSONDecoder().decode(Self.self, from: bytes),
               (0..<86400).contains(now.timeIntervalSince(value.created)), value.count >= 0,
               [value.reading, value.watching, value.shelf].compactMap({ $0 }).allSatisfy({ (0...100).contains($0) }) else { return nil }
         return value
+    }
+}
+
+public struct TideSnapshotStore {
+    public let file: URL
+    var writer: (Data, URL) throws -> Void = { data, url in
+        #if os(iOS)
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        #else
+        try data.write(to: url, options: .atomic)
+        #endif
+    }
+    var erase: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+    public init(file: URL) { self.file = file }
+    static func grant(for file: URL) -> URL { file.appendingPathExtension("grant") }
+    public func revoke() throws {
+        try writer(Data(), Self.grant(for: file))
+        try? erase(file)
+    }
+    public func publish(_ value: TideSnapshot) throws {
+        try revoke()
+        try writer(JSONEncoder().encode(value), file)
+        try writer(Data(value.token.uuidString.utf8), Self.grant(for: file))
     }
 }
 

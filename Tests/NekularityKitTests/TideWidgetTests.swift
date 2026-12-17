@@ -18,12 +18,43 @@ import Testing
         }
     }
 
+    @Test func staleSnapshotCannotSurviveRevocationOrFailedWrite() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "test.json")
+        let a = TideSnapshot(token: UUID(), reading: 65, watching: nil, shelf: 10, count: 2)
+        let b = TideSnapshot(token: UUID(), reading: nil, watching: 10, shelf: 80, count: 3)
+        var store = TideSnapshotStore(file: file)
+        try store.publish(a)
+        let old = try Data(contentsOf: file)
+        store.writer = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(throws: CocoaError.self) { try store.revoke() }
+        #expect(TideSnapshot.load(at: file) == a)
+        store.erase = { _ in throw CocoaError(.fileWriteNoPermission) }
+        store.writer = { bytes, target in
+            if target == file { throw CocoaError(.fileWriteOutOfSpace) }
+            try bytes.write(to: target, options: .atomic)
+        }
+        try store.revoke()
+        #expect(throws: CocoaError.self) { try store.publish(b) }
+        #expect(try Data(contentsOf: file) == old)
+        #expect(TideSnapshot.load(at: file) == nil)
+        try TideSnapshotStore(file: file).publish(b)
+        #expect(TideSnapshot.load(at: file) == b)
+        try old.write(to: file, options: .atomic)
+        #expect(TideSnapshot.load(at: file) == nil)
+        try FileManager.default.removeItem(at: TideSnapshotStore.grant(for: file))
+        #expect(TideSnapshot.load(at: file) == nil)
+    }
+
     @Test func snapshotIsMinimalAndExpires() throws {
         let location = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: location) }
         let value = TideSnapshot(token: UUID(), reading: 120, watching: nil, shelf: 40, count: 3)
         let bytes = try JSONEncoder().encode(value)
-        try bytes.write(to: location, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: TideSnapshotStore.grant(for: location)) }
+        try TideSnapshotStore(file: location).publish(value)
         #expect(TideSnapshot.load(at: location) == value)
         #expect(value.reading == 100)
         #expect(TideSnapshot.load(at: nil) == nil)

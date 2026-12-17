@@ -10,8 +10,11 @@ import WidgetKit
     private var last: [String: State] = [:]
     private var current: UUID?
     private var previous: TideSnapshot?
+    private var storage: TideSnapshotStore?
+    private var suspended = false
 
     init() {
+        storage = TideSnapshot.location.map { TideSnapshotStore(file: $0) }
         for activity in Live.activities { Task { await activity.end(nil, dismissalPolicy: .immediate) } }
     }
 
@@ -24,10 +27,23 @@ import WidgetKit
         defaults.set(id, forKey: "tide.widget.profile")
         defaults.set(token.uuidString, forKey: "tide.widget.token")
         current = token
+        suspended = false
         env.downloads.onActivity = { [weak self] id, done, total, status in
             self?.receive(id, token: token, state: State(done: done, total: total, status: status))
         }
         return token
+    }
+
+    func revokeBeforeSwitch() throws {
+        if storage == nil, let file = TideSnapshot.location { storage = TideSnapshotStore(file: file) }
+        try storage?.revoke()
+        suspended = true
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    func rollbackSwitch() {
+        suspended = false
+        if let value = previous { previous = nil; publish(value) }
     }
 
     func clear() {
@@ -35,19 +51,19 @@ import WidgetKit
         previous = nil
         for session in sessions.values { Task { await session.end(nil, dismissalPolicy: .immediate) } }
         sessions.removeAll(); last.removeAll()
-        if let file = TideSnapshot.location { try? FileManager.default.removeItem(at: file) }
+        try? storage?.revoke()
         WidgetCenter.shared.reloadAllTimelines()
     }
 
     func publish(_ value: TideSnapshot) {
-        guard current == value.token, let file = TideSnapshot.location else { return }
+        guard !suspended, current == value.token, let storage else { return }
         if let previous, previous.reading == value.reading, previous.watching == value.watching,
            previous.count == value.count, previous.shelf == value.shelf,
            value.created.timeIntervalSince(previous.created) < 3600 { return }
         do {
-            try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtection])
+            try storage.publish(value)
             previous = value
-        } catch { try? FileManager.default.removeItem(at: file); previous = nil }
+        } catch { previous = nil }
         WidgetCenter.shared.reloadAllTimelines()
     }
 

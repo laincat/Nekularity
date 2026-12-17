@@ -115,7 +115,11 @@ private struct Panel: View {
 private struct ProgressWidget: Widget {
     let action: TideShortcut
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "Tide." + action.rawValue, provider: Provider()) { entry in Panel(action: action, entry: entry) }
+        StaticConfiguration(kind: "Tide." + action.rawValue, provider: Provider()) { entry in
+            let latest = TideSnapshot.load(at: TideSnapshot.location)
+            Panel(action: action, entry: Entry(date: entry.date,
+                snapshot: latest?.token == entry.snapshot?.token ? latest : nil))
+        }
             .configurationDisplayName(Text(action.label))
             .description("查看当前环境的进度，轻点返回汐页。")
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryInline, .accessoryCircular, .accessoryRectangular])
