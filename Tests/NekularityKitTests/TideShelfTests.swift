@@ -72,6 +72,40 @@ private final class TideFetchCount: @unchecked Sendable {
         #expect(reopened.downloadedPage(for: second) == 4)
     }
 
+    @Test func crossChapterPagesSurviveFirstOnlineReadShortArchiveAndHistoryDeletion() throws {
+        for offlineFirst in [true, false] {
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let shelf = ShelfStore(directory: root)
+            let first = try archive(0, total: 2)
+            let second = try archive(1, total: 2, id: "c2")
+            let book = ShelfComic(source: "offline", id: "1", title: "Book")
+            if offlineFirst { shelf.recordDownloadedPage(first, page: 6, opened: true) }
+            else {
+                shelf.record(ShelfHistory(comic: book, chapter: "Old title", chapterID: "c1", page: 1, unitCount: 2, pageCount: 8))
+                #expect(shelf.updateProgress(source: "offline", id: "1", page: 6))
+            }
+            shelf.recordDownloadedPage(second, page: 4, opened: true)
+            let cold = ShelfStore(directory: root)
+            let wanted = try #require(cold.chapterPage(source: "offline", comicID: "1", chapterID: "c1"))
+            #expect(wanted == 6 && cold.downloadedPage(for: first) == 6)
+            cold.record(ShelfHistory(comic: book, chapter: "New title", chapterID: "c1", page: wanted, unitCount: 2, pageCount: 8))
+            let short = try archive(0, total: 2, pages: 3)
+            cold.recordDownloadedPage(short, page: 3, opened: true)
+            cold.flush()
+            #expect(ShelfStore(directory: root).downloadedPage(for: first) == 6)
+            cold.recordDownloadedPage(first, page: 1, opened: false)
+            cold.flush()
+            #expect(cold.downloadedPage(for: first) == 1 && cold.downloadedPage(for: second) == 4)
+            cold.forgetHistory(source: "offline", id: "1")
+            let cleared = ShelfStore(directory: root)
+            #expect(cleared.downloadedPage(for: first) == nil && cleared.downloadedPage(for: second) == nil)
+            #expect(ShelfHistory(comic: book, chapter: "阅读", page: 3, unitCount: 0, pageCount: 8).workFraction == 0.375)
+            cold.recordVideo(provider: "v", videoID: "movie", title: "Movie", seconds: 30, duration: 60)
+            #expect(cold.entry(source: "v", id: "movie")?.workFraction == 0.5)
+        }
+    }
+
     @Test func freshCatalogUpdatesStaleArchiveWithoutDowngradingOnlineProgress() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -386,6 +386,7 @@ public final class ShelfStore {
         history.insert(entry, at: 0)
         synchronizeDownloadedPage(entry)
         if history.count > Self.historyLimit {
+            for dropped in history.dropFirst(Self.historyLimit) { forgetPages(source: dropped.source, id: dropped.id) }
             history.removeLast(history.count - Self.historyLimit)
         }
         save()
@@ -461,18 +462,34 @@ public final class ShelfStore {
         if let page = chapter.resumePage(from: entry(source: chapter.sourceKey, id: chapter.comicID)), page > 0 {
             return page
         }
-        return downloadPages[chapter.id]?.page
+        return chapterPage(source: chapter.sourceKey, comicID: chapter.comicID, chapterID: chapter.chapterID)
+    }
+
+    private func pageKey(_ source: String, _ book: String, _ chapter: String) -> String {
+        [source, book, chapter].map { Data($0.utf8).base64EncodedString() }.joined(separator: ":")
+    }
+
+    public func chapterPage(source: String, comicID: String, chapterID: String) -> Int? {
+        let key = pageKey(source, comicID, chapterID)
+        if let saved = downloadPages[key] { return saved.page }
+        guard ![source, comicID, chapterID].contains(where: { $0.contains("|") }) else { return nil }
+        return downloadPages["\(source)|\(comicID)|\(chapterID)"]?.page
+    }
+
+    private func forgetPages(source: String, id: String) {
+        let prefix = pageKey(source, id, "")
+        let legacy = source + "|" + id + "|"
+        downloadPages = downloadPages.filter { !$0.key.hasPrefix(prefix) && !$0.key.hasPrefix(legacy) }
     }
 
     // Writes are serialized on the main actor. Mirror them in order even if
     // two reads share a timestamp or the reader deliberately turns back.
     private func synchronizeDownloadedPage(_ entry: ShelfHistory) {
         guard !entry.isVideo, let id = entry.chapterID, let page = entry.page, page > 0 else { return }
-        let key = "\(entry.source)|\(entry.id)|\(id)"
-        guard var saved = downloadPages[key] else { return }
-        saved.page = page
-        saved.time = entry.time
-        downloadPages[key] = saved
+        guard !id.isEmpty else { return }
+        let key = pageKey(entry.source, entry.id, id)
+        downloadPages[key] = DownloadedProgress(chapterID: id, page: page,
+            pageCount: entry.pageCount ?? page, time: entry.time)
     }
 
     public func recordDownloadedPage(_ chapter: DownloadStore.Chapter, page: Int, opened: Bool) {
@@ -485,7 +502,9 @@ public final class ShelfStore {
         let count = chapter.pages.count
         let page = min(count, max(1, page))
         let now = Int(Date().timeIntervalSince1970)
-        downloadPages[chapter.id] = DownloadedProgress(chapterID: chapter.chapterID, page: page, pageCount: count, time: now)
+        if opened, let wanted = downloadedPage(for: chapter), wanted > count { return }
+        let key = pageKey(chapter.sourceKey, chapter.comicID, chapter.chapterID)
+        downloadPages[key] = DownloadedProgress(chapterID: chapter.chapterID, page: page, pageCount: count, time: now)
         guard position != nil || sameChapter || previous == nil || previous?.chapterPositionUnknown == true else {
             if opened { save() } else { scheduleProgressSave() }
             return
@@ -519,16 +538,9 @@ public final class ShelfStore {
             updated.chapterPositionUnknown = true
         }
         if sameChapter {
-            updated.time = opened ? now : (previous?.time ?? now)
-            if let previous, let index = history.firstIndex(of: previous) {
-                guard updated != previous else {
-                    if opened { save() }
-                    return
-                }
-                history[index] = updated
-            } else {
-                history.insert(updated, at: 0)
-            }
+            updated.time = now
+            if let previous, let index = history.firstIndex(of: previous) { history.remove(at: index) }
+            history.insert(updated, at: 0)
             if opened { save() } else { scheduleProgressSave() }
         } else if previous == nil || previous?.chapterPositionUnknown == true || (position != nil && trustedCatalog) {
             updated.time = now
@@ -542,8 +554,10 @@ public final class ShelfStore {
 
     public func forgetHistory(source: String, id: String) {
         let before = history.count
+        let pages = downloadPages.count
+        forgetPages(source: source, id: id)
         history.removeAll { $0.source == source && $0.id == id }
-        guard history.count != before else { return }
+        guard history.count != before || pages != downloadPages.count else { return }
         save()
     }
 

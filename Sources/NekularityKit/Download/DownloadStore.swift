@@ -49,14 +49,13 @@ public final class DownloadStore {
         func matches(_ entry: ShelfHistory) -> Bool {
             guard !entry.isVideo, entry.source == sourceKey, entry.id == comicID else { return false }
             if let saved = entry.chapterID, !saved.isEmpty {
-                guard saved == chapterID else { return false }
-                if let title = entry.chapter, !title.isEmpty, title != chapterTitle { return false }
-                return true
+                return saved == chapterID
             }
             if let title = entry.chapter, !title.isEmpty {
                 guard title == chapterTitle else { return false }
-                if let position { return position.index == entry.chapterIndex }
-                return entry.chapterIndex >= 0
+                guard let position, position.index >= 0, position.index < position.total,
+                      entry.chapterPositionUnknown != true else { return false }
+                return position.index == entry.chapterIndex
             }
             // A real backup carries only the chapter index. It can match the
             // downloaded chapter only when a valid catalog position exists,

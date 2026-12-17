@@ -245,7 +245,7 @@ struct ReaderView: View {
                                  page: lastPage, percent: percent) {
             shelf.record(ShelfHistory(comic: comic, chapter: route.title, chapterID: route.chapterID,
                                      chapterIndex: route.index, page: lastPage, percent: percent,
-                                     unitCount: route.chapters.count, pageCount: images.count))
+                                     unitCount: max(1, route.chapters.count), pageCount: images.count))
         }
     }
 
@@ -255,7 +255,19 @@ struct ReaderView: View {
         guard images.indices.contains(number - 1) else { return }
         // A single-chapter comic has no chapter id; the shelf stores "" for
         // it, the same way an empty chapter name is stored.
-        let catalogIndex = route.archive?.position?.index ?? route.index
+        var catalogIndex = route.index
+        if let archive = route.archive {
+            if let saved = shelf.entry(source: route.source, id: route.comicID),
+               saved.chapterID == archive.chapterID, saved.chapterPositionUnknown != true,
+               saved.chapterIndex >= 0, saved.chapterIndex < (saved.unitCount ?? 0) {
+                catalogIndex = saved.chapterIndex
+            } else if let position = archive.position, position.index >= 0, position.index < position.total {
+                catalogIndex = position.index
+            } else {
+                keptNote = "请先联网更新章节目录"
+                return
+            }
+        }
         let page = KeptPage(source: route.source, comicID: route.comicID,
                             comicTitle: route.comicTitle.isEmpty ? route.title : route.comicTitle,
                             chapterID: route.chapterID ?? "", chapterIndex: catalogIndex,
@@ -295,7 +307,8 @@ struct ReaderView: View {
             let saved = shelf.entry(source: route.source, id: route.comicID)
             let wanted = route.archive != nil
                 ? route.archive.flatMap { shelf.downloadedPage(for: $0) }
-                : (saved?.resumeChapter(in: route.chapters) == route.index ? saved?.page : nil)
+                : ((saved?.resumeChapter(in: route.chapters) == route.index ? saved?.page : nil)
+                    ?? route.chapterID.flatMap { shelf.chapterPage(source: route.source, comicID: route.comicID, chapterID: $0) })
             let page = min(max(1, wanted ?? 1), pages.count)
             images = pages
             verticalPage = page - 1
@@ -311,7 +324,7 @@ struct ReaderView: View {
                                       author: route.author, cover: route.cover),
                     chapter: route.title, chapterID: route.chapterID, chapterIndex: route.index,
                     page: page, percent: Int((100 * Double(page) / Double(pages.count)).rounded()),
-                    unitCount: route.chapters.count, pageCount: pages.count,
+                    unitCount: max(1, route.chapters.count), pageCount: pages.count,
                     catalogUpdatedAt: Int(Date().timeIntervalSince1970)))
             }
         } catch {
