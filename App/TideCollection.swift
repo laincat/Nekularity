@@ -152,24 +152,26 @@ struct TideCollection: View {
         var pending: [Removal] = []
         var current = videos
         var errors = Set<String>()
+        var order = ShelfUndo.RetryOrder()
         for var item in receipts.reversed() {
-            do { try shelf.restoreFavorites(item.comics); item.comics = [] }
-            catch { errors.insert(error.localizedDescription) }
+            if let error = order.attempt(.comics, { try shelf.restoreFavorites(item.comics); item.comics = [] }) {
+                errors.insert(error.localizedDescription)
+            }
             if !item.books.isEmpty {
-                do {
+                if order.attempt(.novels, {
                     try novels.replaceSelection(with: ShelfUndo.restore(original: item.bookOrder, removed: item.books,
                         current: novels.items, additionsAtFront: true, key: { $0.key }))
                     item.books = []
-                } catch { errors.insert("小说书架未能保存") }
+                }) != nil { errors.insert("小说书架未能保存") }
             }
             if !item.films.isEmpty {
-                do {
+                if order.attempt(.videos, {
                     let restored = ShelfUndo.restore(original: item.filmOrder, removed: item.films,
                         current: current, additionsAtFront: true, key: { TideWork.video($0).id })
                     try profiles.commitWatchlist(JSONEncoder().encode(restored), profile: profile)
                     current = restored
                     item.films = []
-                } catch { errors.insert("待看列表未能保存") }
+                }) != nil { errors.insert("待看列表未能保存") }
             }
             if item.count > 0 { pending.append(item) }
         }

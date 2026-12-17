@@ -1,6 +1,17 @@
 /// Reinsert only missing items next to an original survivor, leaving newer
 /// metadata and additions in place. New novels and videos arrive at the front.
 public enum ShelfUndo {
+    public struct RetryOrder {
+        private var blocked: Set<Kind> = []
+        public enum Kind: Hashable { case comics, novels, videos }
+        public init() {}
+        public mutating func attempt(_ kind: Kind, _ work: () throws -> Void) -> (any Error)? {
+            guard !blocked.contains(kind) else { return nil }
+            do { try work(); return nil }
+            catch { blocked.insert(kind); return error }
+        }
+    }
+
     public static func restore<Item>(original: [String], removed: [Item], current: [Item],
                                      additionsAtFront: Bool, key: (Item) -> String) -> [Item] {
         let selected = Set(removed.map(key))

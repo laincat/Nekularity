@@ -312,6 +312,31 @@ import Testing
         #expect(checked == 8190)
     }
 
+    @Test func newerUndoFailureBlocksOlderMetadataUntilRetry() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shelf = ShelfStore(directory: dir)
+        let old = ShelfComic(source: "s", id: "x", title: "Old")
+        let fresh = ShelfComic(source: "s", id: "x", title: "Fresh")
+        shelf.add(old)
+        let earlier = try shelf.removeFromAllFolders([old])
+        shelf.add(fresh)
+        let later = try shelf.removeFromAllFolders([fresh])
+        for turn in 0..<3 {
+            var order = ShelfUndo.RetryOrder()
+            shelf.fileWriter = nil
+            if turn < 2 { shelf.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) } }
+            let error = order.attempt(.comics) { try shelf.restoreFavorites(later) }
+            var reachedOlder = false
+            _ = order.attempt(.comics) { reachedOlder = true; try shelf.restoreFavorites(earlier) }
+            var reachedVideo = false
+            _ = order.attempt(.videos) { reachedVideo = true }
+            #expect(reachedVideo && reachedOlder == (turn == 2))
+            #expect((error == nil) == (turn == 2))
+            #expect(ShelfStore(directory: dir).folders.first?.items == (turn == 2 ? [fresh] : []))
+        }
+    }
+
     @Test func identicalDirtyNovelSelectionNeedsAConfirmedWrite() throws {
         let dir = directory()
         defer { try? FileManager.default.removeItem(at: dir) }
