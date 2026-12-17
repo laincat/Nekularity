@@ -403,11 +403,24 @@ public final class CookieJars: @unchecked Sendable {
         .sorted { $0.path.count > $1.path.count }
     }
 
+    private func clearMarkerForNewSession(_ partition: String) -> Bool {
+        guard let file else { return true }
+        var next = removals
+        next.prepared.remove(partition)
+        next.committed.remove(partition)
+        do {
+            try JSONEncoder().encode(next).write(to: file.appendingPathExtension("revoked"), options: .atomic)
+            removals = next
+            return true
+        } catch { return false }
+    }
+
     private func persist() { try? persistChecked() }
 
     private func persistChecked() throws {
         guard let file else { return }
         guard !unsafeReceipt else { throw CocoaError(.fileReadCorruptFile) }
+        guard ownsFile() else { throw CocoaError(.fileWriteNoPermission) }
         let persistent = jars.mapValues { $0.filter { $0.expiresAt != nil } }.filter { !$0.value.isEmpty }
         try writeCookies(JSONEncoder().encode(persistent), file)
         persistCount += 1
