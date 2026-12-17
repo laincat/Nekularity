@@ -48,6 +48,9 @@ struct NekularityApp: App {
             }
             .environment(app.themes)
             .preferredColorScheme(app.themes.appearance.colorScheme)
+            .alert("未能切换环境", isPresented: Binding(get: { app.switchError != nil }, set: { if !$0 { app.switchError = nil } })) {
+                Button("好") { app.switchError = nil }
+            } message: { Text(app.switchError ?? "") }
             .task { await app.start() }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { app.flushShelf() }
@@ -130,6 +133,7 @@ final class AppModel {
 
     var state: State = .starting
     private var started = false
+    var switchError: String?
     /// Kept so a switch can rebuild the graph; the environment hands it to the
     /// views, but the app model is what opens another one.
     @ObservationIgnored private var profileStore: ProfileStore?
@@ -141,9 +145,15 @@ final class AppModel {
         do {
             let profiles = ProfileStore(support: Self.support)
             profileStore = profiles
-            // Everything an environment owns lives under its own directory; the
-            // themes stay at the root, because a look is not an account.
-            let root = profiles.activeDirectory
+            state = .ready(try await build(profiles, root: profiles.activeDirectory,
+                                           service: profiles.keychainService(for: profiles.activeID)))
+        } catch {
+            started = false
+            state = .failed(error.localizedDescription)
+        }
+    }
+
+    private func build(_ profiles: ProfileStore, root: URL, service: String) async throws -> Environment {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let store = try SourceStore(root: root)
             let cookies = CookieJars(file: root.appending(path: "cookies.json"))
@@ -163,7 +173,7 @@ final class AppModel {
             host.ui = prompts
             let library = SourceLibrary(core: core, cookieJars: cookies)
             await library.restore()
-            let keychain = KeychainMagpieAuthStore(service: profiles.keychainService(for: profiles.activeID))
+            let keychain = KeychainMagpieAuthStore(service: service)
             let magpieDir = root.appending(path: "Magpie", directoryHint: .isDirectory)
             let magpie = MagpieAccounts(
                 packages: MagpiePackageStore(directory: magpieDir),
@@ -197,9 +207,9 @@ final class AppModel {
             let services = ServiceStore(
                 directory: root.appending(path: "Services", directoryHint: .isDirectory),
                 host: host,
-                accounts: KeychainServiceAccounts(service: profiles.keychainService(for: profiles.activeID) + ".services"))
+                accounts: KeychainServiceAccounts(service: service + ".services"))
             let serviceBridge = services.makeBridge()
-            state = .ready(Environment(
+            return Environment(
                 library: library,
                 images: images,
                 prompts: prompts,
@@ -210,17 +220,17 @@ final class AppModel {
                     store: NovelAdaptStore(directory: root.appending(path: "NovelAdapt", directoryHint: .isDirectory)),
                     settings: NovelAdaptSettingsStore(directory: root),
                     keys: KeychainNovelAdaptKeyStore(
-                        service: profiles.keychainService(for: profiles.activeID) + ".adapt")),
+                        service: service + ".adapt")),
                 searches: SearchHistoryStore(directory: root, filename: Self.searchHistoryFile),
                 magpie: magpie,
                 downloads: downloads,
                 media: VideoLibraryStore(directory: root.appending(path: "Media", directoryHint: .isDirectory)),
                 servers: MediaServerStore(
                     directory: root,
-                    tokens: KeychainMediaTokenStore(service: profiles.keychainService(for: profiles.activeID) + ".media")),
+                    tokens: KeychainMediaTokenStore(service: service + ".media")),
                 metadata: MetadataStore(
                     directory: root,
-                    keys: KeychainMetadataKeyStore(service: profiles.keychainService(for: profiles.activeID) + ".tmdb"),
+                    keys: KeychainMetadataKeyStore(service: service + ".tmdb"),
                     serviceBridge: serviceBridge),
                 intros: IntroStore(directory: root),
                 local: LocalComicStore(directory: root),
@@ -230,13 +240,9 @@ final class AppModel {
                 switchProfile: { [weak self] id in await self?.switchProfile(to: id) },
                 bangumi: BangumiStore(
                     tokens: KeychainBangumiTokenStore(
-                        service: profiles.keychainService(for: profiles.activeID) + ".bangumi"),
+                        service: service + ".bangumi"),
                     serviceBridge: serviceBridge),
-                services: services))
-        } catch {
-            started = false
-            state = .failed(error.localizedDescription)
-        }
+                services: services)
     }
 
     /// Opens another environment, rebuilding everything it owns.
@@ -255,12 +261,24 @@ final class AppModel {
     func switchProfile(to id: String) async {
         guard let profiles = profileStore, profiles.activeID != id,
               profiles.profiles.contains(where: { $0.id == id }), case .ready(let env) = state else { return }
-        env.downloads.retire()
-        flushShelf()
-        profiles.activate(id)
         state = .starting
-        started = false
-        await start()
+        do {
+            let ready = try await profiles.prepareSwitch(to: id, flush: {
+                env.shelf.flush()
+                env.novelShelf.flush()
+                env.novelAdapt.store.flush()
+                if let message = env.shelf.lastError ?? env.novelShelf.lastError ?? env.novelAdapt.store.lastError {
+                    throw CoreError(message)
+                }
+            }, build: { root, service in
+                try await self.build(profiles, root: root, service: service)
+            })
+            env.downloads.retire()
+            state = .ready(ready)
+        } catch {
+            state = .ready(env)
+            switchError = error.localizedDescription
+        }
     }
 
     /// The source API level, named once in the kit so a test can check it.

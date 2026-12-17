@@ -207,7 +207,7 @@ public final class ProfileStore {
     public func remove(_ id: String) throws {
         guard profiles.count > 1, profiles.contains(where: { $0.id == id }) else { return }
         guard activeID != id else { throw CoreError("请先切换到其他环境再删除当前环境。") }
-        guard ownershipReadable, !invalidList, !FileManager.default.fileExists(atPath: journal.path) else {
+        guard !switching, ownershipReadable, !invalidList, !FileManager.default.fileExists(atPath: journal.path) else {
             throw CoreError("登录归属记录或环境清单需要修复，未删除环境。")
         }
         var next = ownership
@@ -240,8 +240,31 @@ public final class ProfileStore {
         try? recoverDeletion() // Retry cleanup at next launch if the volume is busy.
     }
 
+    private var switching = false
+
+    public func prepareSwitch<Value>(to id: String, flush: @MainActor () throws -> Void,
+                                     build: @MainActor (URL, String) async throws -> Value) async throws -> Value {
+        guard !switching, !invalidList, activeID != id, profiles.contains(where: { $0.id == id }) else {
+            throw CoreError("无法切换环境，请稍后重试。")
+        }
+        switching = true
+        defer { switching = false }
+        let original = activeID
+        let service = keychainService(for: id)
+        try flush()
+        let ready = try await build(directory(for: id), service)
+        try Task.checkCancellation()
+        guard activeID == original, profiles.contains(where: { $0.id == id }),
+              keychainService(for: id) == service else { throw CancellationError() }
+        try flush()
+        try JSONEncoder().encode(profiles).write(to: manifest, options: .atomic)
+        defaults.set(id, forKey: "activeProfile")
+        activeID = id
+        return ready
+    }
+
     public func activate(_ id: String) {
-        guard profiles.contains(where: { $0.id == id }) else { return }
+        guard !switching, profiles.contains(where: { $0.id == id }) else { return }
         activeID = id
         save()
     }

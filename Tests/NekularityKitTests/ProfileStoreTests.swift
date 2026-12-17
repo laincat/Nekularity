@@ -153,6 +153,43 @@ struct ProfileStoreTests {
         }
     }
 
+    @Test func switchRejectsReentryAndRetainsDirtyStateOnFailure() async throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let prefs = defaults()
+        let store = ProfileStore(support: root, defaults: prefs)
+        let a = store.activeID
+        let b = try store.create(name: "B").id
+        let c = try store.create(name: "C").id
+        let shelf = ShelfStore(directory: store.activeDirectory)
+        shelf.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        shelf.record(ShelfHistory(comic: ShelfComic(source: "test", id: "A", title: "A"), page: 6))
+        do {
+            try await store.prepareSwitch(to: b, flush: {
+                shelf.flush()
+                if shelf.lastError != nil { throw CocoaError(.fileWriteOutOfSpace) }
+            }, build: { _, _ in Issue.record("started despite failed flush") })
+        } catch is CocoaError {}
+        #expect(store.activeID == a)
+        shelf.fileWriter = nil
+        shelf.flush()
+        #expect(ShelfStore(directory: store.activeDirectory).entry(source: "test", id: "A")?.page == 6)
+        do {
+            let _: Bool = try await store.prepareSwitch(to: b, flush: {}, build: { _, _ in throw URLError(.timedOut) })
+        } catch is URLError {}
+        #expect(ProfileStore(support: root, defaults: prefs).activeID == a)
+        let ready = try await store.prepareSwitch(to: b, flush: {}) { directory, _ in
+            #expect(directory == store.directory(for: b) && store.activeID == a)
+            do {
+                try await store.prepareSwitch(to: c, flush: {}, build: { _, _ in Issue.record("overlapping switch") })
+                Issue.record("C was accepted while B was building")
+            } catch is CoreError {}
+            return directory
+        }
+        #expect(store.activeDirectory == ready && store.activeID == b)
+        #expect(ProfileStore(support: root, defaults: prefs).activeID == b)
+    }
+
     @Test func failedProfileDeletionRestoresFilesAndOwnership() throws {
         for step in ["directory", "ownership", "manifest"] {
             let root = try temporary()
