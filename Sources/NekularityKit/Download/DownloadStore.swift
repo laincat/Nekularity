@@ -187,7 +187,7 @@ public final class DownloadStore {
     }
 
     /// Length-prefixed tuple: arbitrary IDs cannot collide by containing a delimiter.
-    public static func identifier(sourceKey: String, comicID: String, chapterID: String) -> String {
+    nonisolated public static func identifier(sourceKey: String, comicID: String, chapterID: String) -> String {
         let parts = [sourceKey, comicID, chapterID]
         return "v2:" + parts.map { "\($0.utf8.count):" }.joined() + parts.joined()
     }
