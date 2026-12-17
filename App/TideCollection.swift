@@ -34,7 +34,12 @@ struct TideCollection: View {
         var films: [VideoRoute]
         let bookOrder: [String]
         let filmOrder: [String]
-        var count: Int { Set(comics.map(\.workKey)).count + books.count + films.count }
+        var ids: Set<String> {
+            Set(comics.map { "comic." + $0.workKey })
+                .union(books.map { TideWork.novel($0).id })
+                .union(films.map { TideWork.video($0).id })
+        }
+        var count: Int { ids.count }
     }
 
     var body: some View {
@@ -53,7 +58,7 @@ struct TideCollection: View {
             if !receipts.isEmpty {
                 HStack {
                     let folders = Set(receipts.flatMap { $0.comics.map(\.folder) }).count
-                    let count = receipts.reduce(0) { $0 + $1.count }
+                    let count = Set(receipts.flatMap { $0.ids }).count
                     Text(folders > 1 ? "已移除 \(count) 部，涉及 \(folders) 个收藏夹" : "已移除 \(count) 部")
                         .font(.callout)
                     Spacer()
@@ -142,7 +147,8 @@ struct TideCollection: View {
 
     private func restore() {
         guard profiles.activeID == profile else { return }
-        let count = receipts.reduce(0) { $0 + $1.count }
+        let requested = Set(receipts.flatMap { $0.ids })
+        let present = Set(TideWork.all(shelf, novels, videos).map(\.id))
         var pending: [Removal] = []
         var current = videos
         var errors = Set<String>()
@@ -168,8 +174,14 @@ struct TideCollection: View {
             if item.count > 0 { pending.append(item) }
         }
         receipts = Array(pending.reversed())
-        let remaining = receipts.reduce(0) { $0 + $1.count }
-        issue = remaining == 0 ? nil : "已恢复 \(count - remaining) 部，剩余 \(remaining) 部可重试。" + errors.sorted().joined(separator: "、")
+        let remaining = Set(receipts.flatMap { $0.ids })
+        let done = requested.subtracting(remaining)
+        let existing = done.intersection(present).count
+        let added = done.subtracting(present).count
+        if remaining.isEmpty && existing == 0 { issue = nil }
+        else {
+            issue = "实际新增 \(added) 部，已存在 \(existing) 部，未保存 \(remaining.count) 部。" + errors.sorted().joined(separator: "、")
+        }
         selected.removeAll()
         retryIDs.removeAll()
     }

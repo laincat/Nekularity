@@ -312,6 +312,21 @@ import Testing
         #expect(checked == 8190)
     }
 
+    @Test func identicalDirtyNovelSelectionNeedsAConfirmedWrite() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let novels = NovelShelfStore(directory: dir)
+        let novel = NovelShelfItem(source: "s", novelID: "n", title: "New N")
+        novels.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        novels.add(novel)
+        #expect(novels.hasPendingWrites)
+        #expect(throws: CocoaError.self) { try novels.replaceSelection(with: [novel]) }
+        #expect(novels.hasPendingWrites && NovelShelfStore(directory: dir).items.isEmpty)
+        novels.fileWriter = nil
+        try novels.replaceSelection(with: [novel])
+        #expect(!novels.hasPendingWrites && NovelShelfStore(directory: dir).items == [novel])
+    }
+
     @Test func novelSelectionFailureAndRetryPreserveNewerFrontAddition() throws {
         let dir = directory()
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -203,7 +203,7 @@ public final class NovelShelfStore {
 
     /// Publish a selection only after the same file as reading progress commits.
     public func replaceSelection(with candidate: [NovelShelfItem]) throws {
-        guard candidate != items else { return }
+        guard candidate != items || dirty else { return }
         if !inMemory {
             do { try persist(candidate) }
             catch { lastError = "小说书架保存失败，请重试。"; throw error }
