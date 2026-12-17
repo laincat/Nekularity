@@ -121,6 +121,8 @@ public final class ProfileStore {
         if stagedDirectories { listProtected = true }
         if !listProtected && !invalidList { migrateLegacyIfNeeded() }
         let counts = Dictionary(grouping: profiles, by: { $0.id.lowercased() }).mapValues { $0.count }
+        let scopeTableMissing = ownershipReadable && ledger.currentScopes == nil
+            && profiles.contains(where: { ownership.replacements[$0.id] != nil })
         let safe = profiles.filter { item in
             guard Self.validID(item.id), counts[item.id.lowercased()] == 1, !ledger.revoked.contains(item.id),
                   stagedDirectories || item.id.lowercased() != unresolvedDeletion?.lowercased() else { return false }
@@ -128,7 +130,7 @@ public final class ProfileStore {
             // Open only intact directories so startup cannot recreate it.
             return !stagedDirectories || ((try? directory(for: item.id).resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true)
         }
-        if knownInstallation && !mappingIsValid { ownershipReadable = false }
+        if knownInstallation && (!mappingIsValid || scopeTableMissing) { ownershipReadable = false }
         if invalidList || safe.count != profiles.count || listProtected {
             listProtected = true
             mayNeedSignIn = true
@@ -224,6 +226,7 @@ public final class ProfileStore {
     }
 
     private var mappingIsValid: Bool {
+        if ownership.owner.map({ !ledger.confirmed.contains($0) || ledger.revoked.contains($0) }) == true { return false }
         let replacements = ownership.replacements.values.map { $0.uuidString.lowercased() }
         let reserved = Set((profiles.map(\.id) + Array(ownership.replacements.keys) + Array(ownership.revoked ?? [])).map { $0.lowercased() })
         return Set(replacements).count == replacements.count && reserved.isDisjoint(with: replacements)
@@ -232,7 +235,8 @@ public final class ProfileStore {
     }
 
     private func ownsLegacy(_ profile: Profile) -> Bool {
-        ownershipReadable && ledger.currentScopes?[profile.id] == nil && !ledger.revoked.contains(profile.id) && ownership.owner == profile.id && ownership.binding != nil
+        ownershipReadable && ownership.owner == profile.id && ledger.confirmed.contains(profile.id)
+            && !ledger.revoked.contains(profile.id) && ownership.owner == profile.id && ownership.binding != nil
             && ownership.binding == profile.legacyCredentialBinding
     }
 

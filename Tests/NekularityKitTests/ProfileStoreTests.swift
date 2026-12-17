@@ -53,6 +53,7 @@ struct ProfileStoreTests {
         try JSONEncoder().encode([owner]).write(to: manifest)
         let receipt = #"{"owner":"\#(a)","binding":"\#(binding.uuidString)","replacements":{}}"#
         try Data(receipt.utf8).write(to: root.appending(path: "credential-ownership.json"))
+        try Data(#"{"confirmed":["\#(a)"],"revoked":[]}"#.utf8).write(to: root.appending(path: "credential-revocations.json"))
         let initial = ProfileStore(support: root, defaults: prefs)
         let b = try initial.create(name: "B").id
         let reversed = try JSONEncoder().encode(Array(initial.profiles.reversed()))
@@ -101,6 +102,7 @@ struct ProfileStoreTests {
         try JSONEncoder().encode([first, duplicate]).write(to: manifest)
         let receipt = #"{"owner":"\#(first.id)","binding":"\#(binding.uuidString)","replacements":{}}"#
         try Data(receipt.utf8).write(to: root.appending(path: "credential-ownership.json"))
+        try Data(#"{"confirmed":["\#(first.id)"],"revoked":[]}"#.utf8).write(to: root.appending(path: "credential-revocations.json"))
         let store = ProfileStore(support: root, defaults: prefs)
         #expect(store.profiles.count == 1 && store.activeID != first.id && store.mayNeedSignIn)
         #expect(store.credentialNamespace(for: first.id, base: base) != base)
