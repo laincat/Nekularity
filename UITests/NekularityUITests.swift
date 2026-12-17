@@ -1675,7 +1675,8 @@ final class NekularityUITests: XCTestCase {
                                   "comic/delay": 3, "comic/delay/released": 3, "second/delay": 1])
         XCTAssertTrue(scrollToHittable(app, recent))
         XCTAssertFalse(app.buttons["nk-privacy-draft-after"].exists, "Draft entered history")
-        for label in app.buttons.allElementsBoundByIndex.map(\.label) {
+        for button in app.buttons.allElementsBoundByIndex {
+            let label = button.label
             XCTAssertFalse(label.contains("token") || label.contains("[::1]") || label.contains("nk-owned") || label.contains("nk-privacy-synthetic"), "Link entered history: \(label)")
         }
     }
