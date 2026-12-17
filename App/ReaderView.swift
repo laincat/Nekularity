@@ -25,6 +25,7 @@ struct ReaderView: View {
     /// The page to return to once the chapter's images arrive.
     @State private var verticalPage: Int?
     @State private var userScrolled = false
+    @State private var displayOnly = false
 
     init(route: ReaderRoute) { _route = State(initialValue: route) }
 
@@ -230,7 +231,7 @@ struct ReaderView: View {
 
     /// Writes a page number to the shelf, for the paged reader.
     private func recordPage(_ number: Int) {
-        guard !images.isEmpty else { return }
+        guard !images.isEmpty, number != lastPage else { return }
         lastPage = min(max(1, number), images.count)
         if let archive = route.archive {
             shelf.recordDownloadedPage(archive, page: lastPage, opened: false)
@@ -240,9 +241,10 @@ struct ReaderView: View {
         let comic = ShelfComic(source: route.source, id: route.comicID,
                                title: route.comicTitle.isEmpty ? route.title : route.comicTitle,
                                author: route.author, cover: route.cover)
-        if !shelf.updateProgress(source: route.source, id: route.comicID,
+        if displayOnly || !shelf.updateProgress(source: route.source, id: route.comicID,
                                  chapter: route.title, chapterIndex: route.index,
                                  page: lastPage, percent: percent) {
+            displayOnly = false
             shelf.record(ShelfHistory(comic: comic, chapter: route.title, chapterID: route.chapterID,
                                      chapterIndex: route.index, page: lastPage, percent: percent,
                                      unitCount: max(1, route.chapters.count), pageCount: images.count))
@@ -305,15 +307,21 @@ struct ReaderView: View {
                             + " chapter=\(route.chapterID ?? "null") pages=\(pages.count)"
                             + " ms=\(SourceProbe.since(started))")
             let saved = shelf.entry(source: route.source, id: route.comicID)
-            let wanted = route.archive != nil
-                ? route.archive.flatMap { shelf.downloadedPage(for: $0) }
-                : ((saved?.resumeChapter(in: route.chapters) == route.index ? saved?.page : nil)
-                    ?? route.chapterID.flatMap { shelf.chapterPage(source: route.source, comicID: route.comicID, chapterID: $0) })
-            let page = min(max(1, wanted ?? 1), pages.count)
+            let start: ShelfStore.ReadingStart
+            if let archive = route.archive {
+                start = .init(wanted: shelf.downloadedPage(for: archive), count: pages.count)
+            } else {
+                let matching = saved?.resumeChapter(in: route.chapters) == route.index ? saved : nil
+                start = shelf.readingStart(source: route.source, comicID: route.comicID,
+                                           chapterID: route.chapterID, matching: matching, count: pages.count)
+            }
+            displayOnly = start.truncated
+            let page = start.displayed
             images = pages
             verticalPage = page - 1
             pagedNumber = page
             lastPage = page
+            guard !displayOnly else { return }
             if let archive = route.archive {
                 shelf.recordDownloadedPage(archive, page: page, opened: true)
             } else {

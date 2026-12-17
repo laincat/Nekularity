@@ -106,6 +106,26 @@ private final class TideFetchCount: @unchecked Sendable {
         }
     }
 
+    @Test func onlineShortResponseClampsOnlyTheViewport() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shelf = ShelfStore(directory: root)
+        let first = try archive(0, total: 2)
+        shelf.recordDownloadedPage(first, page: 6, opened: true)
+        let saved = try #require(shelf.entry(source: "offline", id: "1"))
+        let short = shelf.readingStart(source: "offline", comicID: "1", chapterID: "c1", matching: saved, count: 3)
+        #expect(short.truncated && short.displayed == 3)
+        shelf.flush()
+        let cold = ShelfStore(directory: root)
+        #expect(cold.entry(source: "offline", id: "1") == saved)
+        #expect(cold.chapterPage(source: "offline", comicID: "1", chapterID: "c1") == 6)
+        let full = cold.readingStart(source: "offline", comicID: "1", chapterID: "c1", matching: saved, count: 8)
+        #expect(full.displayed == 6 && !full.truncated && saved.workFraction == 0.375)
+        #expect(cold.updateProgress(source: "offline", id: "1", page: 1, percent: 13))
+        cold.flush()
+        #expect(ShelfStore(directory: root).downloadedPage(for: first) == 1)
+    }
+
     @Test func freshCatalogUpdatesStaleArchiveWithoutDowngradingOnlineProgress() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

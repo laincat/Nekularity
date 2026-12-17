@@ -458,6 +458,22 @@ public final class ShelfStore {
     /// Opening a download must not substitute its locally readable chapter for
     /// the catalog. A legacy archive can reuse the known position of the same
     /// chapter; an unrelated legacy chapter must not erase known progress.
+    public struct ReadingStart: Equatable, Sendable {
+        public let displayed: Int
+        public let truncated: Bool
+        public init(wanted: Int?, count: Int, previousCount: Int? = nil) {
+            displayed = min(max(1, wanted ?? 1), max(1, count))
+            truncated = (wanted ?? 0) > count || (previousCount ?? 0) > count
+        }
+    }
+
+    public func readingStart(source: String, comicID: String, chapterID: String?,
+                             matching: ShelfHistory?, count: Int) -> ReadingStart {
+        let saved = chapterID.flatMap { downloadPages[pageKey(source, comicID, $0)] }
+        let wanted = matching?.page ?? chapterID.flatMap { chapterPage(source: source, comicID: comicID, chapterID: $0) }
+        return ReadingStart(wanted: wanted, count: count, previousCount: matching?.pageCount ?? saved?.pageCount)
+    }
+
     public func downloadedPage(for chapter: DownloadStore.Chapter) -> Int? {
         if let page = chapter.resumePage(from: entry(source: chapter.sourceKey, id: chapter.comicID)), page > 0 {
             return page
@@ -502,7 +518,8 @@ public final class ShelfStore {
         let count = chapter.pages.count
         let page = min(count, max(1, page))
         let now = Int(Date().timeIntervalSince1970)
-        if opened, let wanted = downloadedPage(for: chapter), wanted > count { return }
+        if opened, readingStart(source: chapter.sourceKey, comicID: chapter.comicID, chapterID: chapter.chapterID,
+                                matching: sameChapter ? existing : nil, count: count).truncated { return }
         let key = pageKey(chapter.sourceKey, chapter.comicID, chapter.chapterID)
         downloadPages[key] = DownloadedProgress(chapterID: chapter.chapterID, page: page, pageCount: count, time: now)
         guard position != nil || sameChapter || previous == nil || previous?.chapterPositionUnknown == true else {
