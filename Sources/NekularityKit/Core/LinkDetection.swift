@@ -41,8 +41,14 @@ public enum LinkDetection {
         if host.hasPrefix("[") {
             guard let close = host.firstIndex(of: "]"), close > host.index(after: host.startIndex) else { return false }
             let inside = host[host.index(after: host.startIndex)..<close]
+            let pieces = inside.split(separator: "%", maxSplits: 1)
+            let zone = pieces.count == 2 ? pieces[1] : nil
+            if let zone {
+                guard !zone.isEmpty, zone.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == "%") } else { return false }
+            }
+            let address = zone == nil ? inside[...] : inside[..<inside.firstIndex(of: "%")!]
             let rest = host[host.index(after: close)...]
-            guard inside.contains(":"), inside.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." }) else { return false }
+            guard address.contains(":"), address.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." }) else { return false }
             if !rest.isEmpty {
                 guard rest.first == ":", rest.count > 1, validPort(rest.dropFirst()) else { return false }
                 hasPort = true
@@ -74,12 +80,13 @@ public enum LinkDetection {
             && ((host.split(separator: ".").last?.allSatisfy(\.isLetter) ?? false)
                 || (host.split(separator: ".").last?.hasPrefix("xn--") == true
                     && (host.split(separator: ".").last?.count ?? 0) > 4))
-        let singleHost = hasPort && !host.contains(".") && host.first?.isLetter == true
+        let singleHost = (hasPort || hasPath) && !host.contains(".") && host.first?.isLetter == true
             && host.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
         guard local || ipv4 || bracketHost || domain || singleHost else { return false }
         // A bare dotted name can be a book title (Dr.STONE). It only becomes a
         // link when syntax makes it an address, never by guessing a possible host.
-        let explicitlyWeb = original.lowercased().hasPrefix("www.")
+        let normalizedOriginal = original.lowercased().map { "。．｡".contains($0) ? "." : $0 }
+        let explicitlyWeb = String(normalizedOriginal).hasPrefix("www.")
         return hadUserInfo || hasPort || hasPath || hadTrailingDot || explicitlyWeb
     }
 
