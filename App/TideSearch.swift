@@ -15,6 +15,7 @@ struct TideSearchResults: View {
     @State private var errors: [String] = []
     @State private var loading = true
     @State private var retry = 0
+    @State private var completed: Request?
 
     private struct Request: Equatable {
         let sources: [PluginRecord]
@@ -36,6 +37,7 @@ struct TideSearchResults: View {
     }
 
     var body: some View {
+        let request = Request(sources: sources, keyword: keyword, kind: kind, retry: retry)
         ScrollView {
             LazyVGrid(columns: ComicCard.columns(for: typeSize), spacing: 20) {
                 ForEach(works) { work in
@@ -52,7 +54,12 @@ struct TideSearchResults: View {
                 Button("重试") { retry += 1 }.disabled(loading).frame(minHeight: 44)
             }
         }
-        .task(id: Request(sources: sources, keyword: keyword, kind: kind, retry: retry)) { await load() }
+        .task(id: request) {
+            guard !Task.isCancelled, completed != request else { return }
+            completed = nil
+            await load()
+            if !Task.isCancelled { completed = request }
+        }
     }
 
     private func load() async {

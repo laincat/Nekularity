@@ -45,6 +45,7 @@ public final class SearchHistoryStore {
     @discardableResult
     public func merge(_ imported: [String]) -> Int {
         var added = 0
+        let capacity = max(0, Self.limit - queries.count)
         // Imported text follows the same keyword boundary as newly submitted
         // text. The source backup itself is never rewritten.
         let valid = imported.compactMap { SearchKeyword($0)?.value }
@@ -52,14 +53,12 @@ public final class SearchHistoryStore {
         // this device searched first, and the imported queries follow in their
         // own order instead of arriving reversed.
         for trimmed in valid {
+            guard added < capacity else { break }
             if queries.contains(where: { $0.compare(trimmed, options: .caseInsensitive) == .orderedSame }) {
                 continue
             }
             queries.append(trimmed)
             added += 1
-        }
-        if queries.count > Self.limit {
-            queries.removeLast(queries.count - Self.limit)
         }
         if added > 0 { save() }
         return added

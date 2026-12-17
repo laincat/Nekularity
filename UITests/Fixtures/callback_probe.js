@@ -45,9 +45,6 @@ class CallbackProbe extends ComicSource {
                 const probe = keyword === "nk-privacy-keyword" ? "keyword"
                     : keyword === "nk-privacy-delay" ? "delay" : "unexpected";
                 await Network.get("http://127.0.0.1:18731/privacy-search/comic/" + probe);
-                if (keyword === "nk-privacy-delay") {
-                    await new Promise(resolve => setTimeout(resolve, 900));
-                }
             }
             // Exercise the source realm's URL classes through the client, as real
             // sources do when parsing addresses and editing request queries.
@@ -84,7 +81,8 @@ class CallbackProbe extends ComicSource {
             domains: ["nk-owned.example"],
             linkToId: async (url) => {
                 if (url.includes("nk-privacy-")) {
-                    await Network.get("http://127.0.0.1:18731/privacy-search/owner")
+                    const held = url.includes("/held/")
+                    await Network.get("http://127.0.0.1:18731/privacy-search/" + (held ? "owner/delay" : "owner"))
                 }
                 if (url.includes("/throw")) {
                     throw new Error("synthetic link parser failure")

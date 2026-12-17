@@ -38,6 +38,10 @@ import Testing
         #expect(SearchHistoryStore(directory: dir).queries == ["keyword"])
         let contents = try String(contentsOf: dir.appending(path: "searches.json"), encoding: .utf8)
         #expect(!contents.contains("token"))
+        #expect(SearchKeyword("nk-owned.example/a b?tag=nk-privacy-synthetic") == nil)
+        #expect(SearchKeyword("Dr.STONE is a title")?.value == "Dr.STONE is a title")
+        store.add("nk-owned.example/a b?tag=nk-privacy-synthetic")
+        #expect(SearchHistoryStore(directory: dir).queries == ["keyword"])
     }
 
     @Test func legacyAndImportedLinksAreFilteredWithoutChangingKeywordsOrder() throws {
@@ -58,6 +62,28 @@ import Testing
         #expect(!(try String(contentsOf: file, encoding: .utf8)).contains("privacy"))
     }
 
+    @Test func bridgeFailureAndUnclaimedLinkHaveSeparateNotices() async {
+        let empty = await SearchLinkResult.resolve { LinkTarget(key: "", id: "") }
+        let failure = await SearchLinkResult.resolve { throw CocoaError(.fileReadCorruptFile) }
+        #expect(empty == .unclaimed && empty.notice == "已启用的漫画源无法打开此链接。")
+        #expect(failure == .failed && failure.notice == "暂时无法识别此链接。请检查来源后重试。")
+    }
+
+    @Test func addressFormsNeverBecomeKeywords() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let addresses = ["nk-owned.example/a b?tag=nk-privacy-synthetic", "nk-owned.example?q=a b",
+                         "reader@nk-owned.example/p?tag=nk-privacy-synthetic", "nk.xn--fiqs8s/p?tag=nk-privacy-synthetic"]
+        let file = dir.appending(path: "searches.json")
+        try JSONEncoder().encode(["queries": addresses + ["Dr.STONE", "one piece"]]).write(to: file)
+        let store = SearchHistoryStore(directory: dir)
+        #expect(store.queries == ["Dr.STONE", "one piece"])
+        for address in addresses { store.add(address) }
+        #expect(store.merge(addresses + ["ONE PIECE", "dr.stone"]) == 0)
+        #expect(store.queries == ["Dr.STONE", "one piece"])
+    }
+
     @Test func mergeKeepsCapacityAndSkipsInvalidEntries() {
         let store = SearchHistoryStore(directory: directory())
         store.add("local")
@@ -68,6 +94,9 @@ import Testing
         #expect(store.queries.first == "local")
         #expect(store.queries[1] == "word-0")
         #expect(store.queries.last == "word-\(SearchHistoryStore.limit - 2)")
+        let full = store.queries
+        #expect(store.merge(["LOCAL", "new", "NEW"]) == 0)
+        #expect(store.queries == full)
     }
 
     @Test func listIsCapped() {

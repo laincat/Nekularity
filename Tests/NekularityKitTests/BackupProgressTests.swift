@@ -87,6 +87,8 @@ struct BackupProgressTests {
         let store = SearchHistoryStore(directory: root)
         var plan = BackupPlan()
         plan.searchHistory = ["Dr.STONE", "海贼王", "https://nk-owned.example/x?token=secret",
+                              "reader@nk-owned.example/p?tag=nk-privacy-synthetic",
+                              "nk-owned.example/a b?tag=nk-privacy-synthetic", "nk.xn--fiqs8s/p?q=a b",
                               "nk-owned.example./x?tag=secret", "[::1]:18731/p?token=secret", "localhost:18731/p"]
         let imported = await BackupImporter().apply(plan, library: lib, shelf: ShelfStore(directory: root.appending(path: "Shelf")), searches: store)
         #expect(imported.searchesAdded == 2)
@@ -98,8 +100,8 @@ struct BackupProgressTests {
         try archive.write(to: file)
         let unwind = root.appending(path: "unwind", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: unwind, withIntermediateDirectories: true)
-        let plan = try await lib.core.readBackup(path: file.path, tempDir: unwind.path, knownKeys: [])
-        #expect(plan.searchHistory == ["Dr.STONE", "海贼王"])
+        let readPlan = try await lib.core.readBackup(path: file.path, tempDir: unwind.path, knownKeys: [])
+        #expect(readPlan.searchHistory == ["海贼王", "Dr.STONE"]) // Core preserves the exported oldest-first order.
     }
 
     @Test func theImportNamesTheSourceItIsInstalling() async throws {

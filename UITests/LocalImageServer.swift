@@ -75,6 +75,8 @@ final class LocalImageServer: @unchecked Sendable {
     private var clipLog: [String] = []
     private let clipLock = NSLock()
     private var privacyLog: [String] = []
+    private let privacyGate = DispatchSemaphore(value: 0)
+    func releasePrivacyRequest() { privacyGate.signal() }
 
     func searchPrivacyEvents() -> [String] {
         clipLock.lock()
@@ -267,9 +269,18 @@ final class LocalImageServer: @unchecked Sendable {
             reply(connection, status: "200 OK", body: data, type: "image/jpeg")
         case _ where route.hasPrefix("/privacy-search/"):
             clipLock.lock()
-            privacyLog.append(String(route.dropFirst("/privacy-search/".count)))
+            let event = String(route.dropFirst("/privacy-search/".count))
+            privacyLog.append(event)
             clipLock.unlock()
+            if event == "comic/delay" || event == "owner/delay" {
+                if privacyGate.wait(timeout: .now() + 45) == .timedOut {
+                    clipLock.lock(); privacyLog.append("timeout"); clipLock.unlock()
+                }
+            }
             reply(connection, status: "200 OK", body: Data())
+            if event == "comic/delay" || event == "owner/delay" {
+                clipLock.lock(); privacyLog.append(event + "/released"); clipLock.unlock()
+            }
         case "/source.js":
             reply(connection, status: "200 OK", body: Data(Self.scriptBody.utf8),
                   type: "application/javascript")

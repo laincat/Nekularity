@@ -17,11 +17,23 @@ public enum LinkDetection {
         if trimmed.contains("://") || trimmed.hasPrefix("//") || lower.hasPrefix("https:") || lower.hasPrefix("http:") {
             return true
         }
-        guard !trimmed.contains(where: \.isWhitespace) else { return false }
-        let authorityEnd = trimmed.firstIndex { "/?#".contains($0) } ?? trimmed.endIndex
-        let authority = String(trimmed[..<authorityEnd])
+        // Stop at a URL separator or whitespace. A space later in a path or
+        // query must not turn an address into a keyword, while “Dr.STONE is
+        // good” has whitespace before any address delimiter.
+        let delimiter = trimmed.firstIndex { "/?#".contains($0) || $0.isWhitespace } ?? trimmed.endIndex
+        let rawAuthority = String(trimmed[..<delimiter])
+        if let at = rawAuthority.lastIndex(of: "@") {
+            return isAddressAuthority(String(rawAuthority[rawAuthority.index(after: at)...]),
+                                     hasPath: delimiter != trimmed.endIndex && !trimmed[delimiter].isWhitespace,
+                                     original: rawAuthority, hadUserInfo: true)
+        }
+        return isAddressAuthority(rawAuthority,
+                                  hasPath: delimiter != trimmed.endIndex && !trimmed[delimiter].isWhitespace,
+                                  original: rawAuthority, hadUserInfo: false)
+    }
+
+    private static func isAddressAuthority(_ authority: String, hasPath: Bool, original: String, hadUserInfo: Bool) -> Bool {
         guard !authority.isEmpty else { return false }
-        let hasPath = authorityEnd != trimmed.endIndex
         var host = authority.lowercased()
         var hasPort = false
         var bracketHost = false
@@ -43,6 +55,8 @@ public enum LinkDetection {
             host = String(name)
             hasPort = true
         }
+        // Authentication fields are user info, not part of the host name.
+        guard !host.contains("@") else { return false }
         let hadTrailingDot = host.hasSuffix(".")
         while host.hasSuffix(".") { host.removeLast() }
         guard !host.isEmpty else { return false }
@@ -56,17 +70,38 @@ public enum LinkDetection {
                 !part.isEmpty && part.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
             }
             && (host.split(separator: ".").last?.count ?? 0) >= 2
-            && (host.split(separator: ".").last?.allSatisfy(\.isLetter) ?? false)
+            && ((host.split(separator: ".").last?.allSatisfy(\.isLetter) ?? false)
+                || (host.split(separator: ".").last?.hasPrefix("xn--") == true
+                    && (host.split(separator: ".").last?.count ?? 0) > 4))
         guard local || ipv4 || bracketHost || domain else { return false }
         // A bare dotted name can be a book title (Dr.STONE). It only becomes a
         // link when syntax makes it an address, never by guessing a possible host.
-        let explicitlyWeb = authority.lowercased().hasPrefix("www.")
-        return hasPort || hasPath || hadTrailingDot || explicitlyWeb
+        let explicitlyWeb = original.lowercased().hasPrefix("www.")
+        return hadUserInfo || hasPort || hasPath || hadTrailingDot || explicitlyWeb
     }
 
     private static func validPort<S: StringProtocol>(_ text: S) -> Bool {
         guard !text.isEmpty, text.count <= 5, text.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
         return (Int(text) ?? 0) > 0
+    }
+}
+
+public enum SearchLinkResult: Equatable, Sendable {
+    case opened(LinkTarget), unclaimed, failed
+
+    public static func resolve(_ lookup: @Sendable () async throws -> LinkTarget) async -> Self {
+        do {
+            let target = try await lookup()
+            return target.isEmpty ? .unclaimed : .opened(target)
+        } catch { return .failed }
+    }
+
+    public var notice: String? {
+        switch self {
+        case .opened: return nil
+        case .unclaimed: return "已启用的漫画源无法打开此链接。"
+        case .failed: return "暂时无法识别此链接。请检查来源后重试。"
+        }
     }
 }
 

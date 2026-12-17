@@ -26,6 +26,7 @@ struct SearchView: View {
     @State private var medium = TideSearchKind.comics
     @State private var submitted: SearchKeyword?
     @State private var revision = 0
+    @State private var completedRequest: ComicRequest?
     @State private var linkRequest: LinkRequest?
     @State private var linkNotice: String?
 
@@ -140,15 +141,22 @@ struct SearchView: View {
         .task(id: comicRequest) {
             guard !Task.isCancelled else { return }
             if let comicRequest {
+                guard completedRequest != comicRequest else { return }
+                completedRequest = nil
                 await model.search(library.core, sources: comicRequest.keys,
                                    keyword: comicRequest.keyword, scope: comicRequest.scope)
-            } else { model.clear() }
+                if !Task.isCancelled { completedRequest = comicRequest }
+            } else { completedRequest = nil; model.clear() }
         }
         .task(id: linkRequest) {
             if let linkRequest { await resolve(linkRequest) }
         }
         .onDisappear {
             if self.linkRequest != nil { self.linkRequest = nil; linkNotice = nil }
+            if comicRequest != nil && completedRequest == nil && model.hits.isEmpty {
+                submitted = nil
+                model.clear()
+            }
         }
     }
 
@@ -334,6 +342,7 @@ struct SearchView: View {
                             ComicCard(source: hit.source, comic: hit.comic, showsSource: model.scope == .all)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("search.hit." + hit.id)
                         .onAppear {
                             if model.error == nil, hit.id == model.hits.last?.id {
                                 Task { await model.loadMore(library.core) }
@@ -401,14 +410,16 @@ struct SearchView: View {
     }
 
     private func resolve(_ request: LinkRequest) async {
-        let target = try? await library.core.openLink(request.text)
+        let core = library.core
+        let text = request.text
+        let result = await SearchLinkResult.resolve { try await core.openLink(text) }
         guard !Task.isCancelled, linkRequest == request, input == request.text, selection == request.selection else { return }
         linkRequest = nil
-        if let target, !target.isEmpty, sources.contains(where: { $0.key == target.key }) {
+        if case .opened(let target) = result, sources.contains(where: { $0.key == target.key }) {
             linkNotice = nil
             opened = ComicRoute(source: target.key, comic: Comic(id: target.id, title: ""))
         } else {
-            linkNotice = target == nil ? "暂时无法识别此链接。请检查来源后重试。" : "已启用的漫画源无法打开此链接。"
+            linkNotice = result.notice ?? SearchLinkResult.unclaimed.notice
         }
     }
 }
@@ -664,7 +675,7 @@ final class SearchModel {
             }
             // Another search started while this one was answering; its results
             // would belong to a keyword that is no longer on screen.
-            guard generation.isCurrent(current) else { return }
+            guard !Task.isCancelled, generation.isCurrent(current) else { return }
             // Sources repeat items across pages; keep the first.
             let seen = Set(hits.map(\.id))
             hits += result.comics.map { Hit(source: key, comic: $0) }.filter { !seen.contains($0.id) }
@@ -672,7 +683,7 @@ final class SearchModel {
             SourceProbe.log("step=search source=\(key) keyword=\(keyword) results=\(result.comics.count)"
                             + " kept=\(hits.count) page=\(step.page) ms=\(SourceProbe.since(started))")
         } catch {
-            guard generation.isCurrent(current) else { return }
+            guard !Task.isCancelled, generation.isCurrent(current) else { return }
             if (error as? CoreError)?.isCancelled != true {
                 SourceProbe.failed("search", source: key, error: error)
                 self.error = error.localizedDescription

@@ -422,25 +422,19 @@ final class NekularityUITests: XCTestCase {
     func testSeededSourcesAppear() throws {
         let app = launch()
         try openSources(app)
-        // The seed the repository ships carries the two sources the other cases
-        // press. It used to carry `nhentai` and `Komiic`, which are not in this
-        // repository and whose absence turned this case into a skip on every
-        // machine that did not have them - a skip that said nothing about the
-        // client.
+        // Only the two comic fixtures belong on this screen. Other tests can
+        // independently install a Batch source.
         // The sources list is filled by Core, and on a cold launch that can take
         // longer than the 25 s the other cases wait: this one runs first and saw
         // an empty list while the next case found the same row in a second.
         guard element(app, "source.callback_probe").waitForExistence(timeout: 60) else {
             throw BehaviorFailure("no sources seeded: run scripts/seed-simulator.sh first")
         }
-        // The video source is a video source: it is not in this list at all, so
-        // asking for it here would fail on a perfectly good seed. What the case
-        // is about is that a seeded source reaches the list, which the row above
-        // proves; the count guards against a seed that only half landed.
-        XCTAssertEqual(app.descendants(matching: .any)
-                        .matching(NSPredicate(format: "identifier BEGINSWITH 'source.'"))
-                        .allElementsBoundByIndex.count, 1,
-                       "the seed put more or fewer sources in the list than it declares")
+        XCTAssertTrue(element(app, "source.privacy_probe").waitForExistence(timeout: 30))
+        for key in ["callback_probe", "privacy_probe", "novel_probe", "video_probe"] {
+            let rows = app.descendants(matching: .any).matching(identifier: "source." + key)
+            XCTAssertEqual(rows.count, ["callback_probe", "privacy_probe"].contains(key) ? 1 : 0, key)
+        }
     }
 
     /// A source that logs in on its own page must offer that, not a sentence
@@ -1524,7 +1518,7 @@ final class NekularityUITests: XCTestCase {
     func testSearchKeepsDraftsAndLinksOutOfOtherSourcesAndHistory() throws {
         let server = try LocalImageServer()
         try server.start()
-        addTeardownBlock { server.stop() }
+        addTeardownBlock { server.releasePrivacyRequest(); server.stop() }
         let app = launch(environment: ["NK_SEARCH_HISTORY_FILE": "privacy-\(UUID()).json"])
         tab(app, "搜索")
         try chooseSource(app, "Callback Probe")
@@ -1586,12 +1580,21 @@ final class NekularityUITests: XCTestCase {
         XCTAssertEqual(counts(), ["owner": 3])
 
         allMedia.tap()
+        for address in ["nk-owned.example/a b?tag=nk-privacy-synthetic", "nk-owned.example/p?q=a b&tag=nk-privacy-synthetic",
+                        "reader@nk-owned.example/p?tag=nk-privacy-synthetic", "nk.xn--fiqs8s/p?tag=nk-privacy-synthetic"] {
+            type(address + "\n", into: field, in: app)
+            notice("无法打开此链接")
+            clear()
+            XCTAssertTrue(linkNotice.waitForNonExistence(timeout: 10))
+            XCTAssertFalse(app.staticTexts["最近搜索"].exists)
+        }
+        XCTAssertEqual(counts(), ["owner": 4])
         type("nk-privacy-keyword\n", into: field, in: app)
         XCTAssertTrue(callbackHit.waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["tide.hit.novel.novel_probe/n1"].firstMatch.waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["tide.hit.video.video_probe/clip"].firstMatch.waitForExistence(timeout: 30))
         XCTAssertTrue(waitFor { eventCount("second/keyword") == 1 })
-        XCTAssertEqual(counts(), ["owner": 3, "comic/keyword": 1, "novel/keyword": 1,
+        XCTAssertEqual(counts(), ["owner": 4, "comic/keyword": 1, "novel/keyword": 1,
                                   "video/keyword": 1, "second/keyword": 1])
         clear()
         let recent = app.buttons["nk-privacy-keyword"].firstMatch
@@ -1602,46 +1605,78 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tide.hit.video.video_probe/clip"].firstMatch.waitForExistence(timeout: 30))
         XCTAssertTrue(waitFor { eventCount("second/keyword") == 2 })
         XCTAssertTrue(callbackHit.exists)
-        XCTAssertEqual(counts(), ["owner": 3, "comic/keyword": 2, "novel/keyword": 2,
+        XCTAssertEqual(counts(), ["owner": 4, "comic/keyword": 2, "novel/keyword": 2,
                                   "video/keyword": 2, "second/keyword": 2])
         clear()
 
-        app.buttons["当前源"].firstMatch.tap()
+        comics.tap()
+        let current = app.buttons["当前源"].firstMatch
+        XCTAssertTrue(waitFor { current.exists && current.isHittable })
+        current.tap()
         try chooseSource(app, "Callback Probe")
+        let single = app.buttons["search.hit.callback_probe/1"].firstMatch
+        type("nk-privacy-keyword\n", into: field, in: app)
+        XCTAssertTrue(single.waitForExistence(timeout: 20))
+        XCTAssertEqual(eventCount("comic/keyword"), 3)
+        clear()
+        XCTAssertTrue(single.waitForNonExistence(timeout: 10))
+        func release(_ event: String, _ count: Int) {
+            server.releasePrivacyRequest()
+            XCTAssertTrue(waitFor { eventCount(event + "/released") == count })
+        }
+        for phase in 1...3 {
+            type("https://nk-owned.example/held/comic/owned?tag=nk-privacy-\(phase)\n", into: field, in: app)
+            XCTAssertTrue(waitFor { eventCount("owner/delay") == phase })
+            if phase == 1 { clear(); type("nk-privacy-draft-after", into: field, in: app) }
+            if phase == 2 { try chooseSource(app, "Privacy Probe") }
+            if phase == 3 { tab(app, "我的") }
+            release("owner/delay", phase)
+            if phase == 3 { tab(app, "搜索") }
+            XCTAssertTrue(field.waitForExistence(timeout: 15))
+            XCTAssertTrue(linkNotice.waitForNonExistence(timeout: 10))
+            XCTAssertFalse(owned.exists || single.exists)
+            if app.buttons["search.clear"].firstMatch.exists { clear() }
+            if phase == 2 { try chooseSource(app, "Callback Probe") }
+        }
         type("nk-privacy-delay\n", into: field, in: app)
         XCTAssertTrue(waitFor { eventCount("comic/delay") == 1 })
         clear()
         type("nk-privacy-draft-after", into: field, in: app)
-        Thread.sleep(forTimeInterval: 1.3)
-        XCTAssertFalse(callbackHit.exists, "A cancelled delayed response populated the screen")
+        release("comic/delay", 1)
+        XCTAssertFalse(single.exists, "A cancelled delayed response populated the screen")
         XCTAssertEqual(eventCount("comic/delay"), 1)
-        XCTAssertEqual(eventCount("owner"), 3)
+        XCTAssertEqual(eventCount("owner"), 4)
         clear()
 
         type("nk-privacy-delay\n", into: field, in: app)
         XCTAssertTrue(waitFor { eventCount("comic/delay") == 2 })
         try chooseSource(app, "Privacy Probe")
+        release("comic/delay", 2)
         XCTAssertTrue(waitFor { eventCount("second/delay") == 1 })
-        Thread.sleep(forTimeInterval: 1.3)
-        XCTAssertFalse(callbackHit.exists, "Old source response leaked after switching source")
+        XCTAssertTrue(element(app, "search.empty").waitForExistence(timeout: 15))
+        XCTAssertFalse(single.exists, "Old source response leaked after switching source")
         XCTAssertEqual(eventCount("comic/delay"), 2)
         XCTAssertEqual(eventCount("second/delay"), 1)
-        XCTAssertEqual(eventCount("owner"), 3)
+        XCTAssertEqual(eventCount("owner"), 4)
 
         try chooseSource(app, "Callback Probe")
         XCTAssertTrue(waitFor { eventCount("comic/delay") == 3 })
         tab(app, "我的")
-        Thread.sleep(forTimeInterval: 1.3)
+        release("comic/delay", 3)
         tab(app, "搜索")
         XCTAssertTrue(field.waitForExistence(timeout: 15))
-        XCTAssertFalse(callbackHit.exists, "Response arrived after leaving the search tab")
-        XCTAssertEqual(eventCount("comic/delay"), 3)
-
-        clear()
+        XCTAssertFalse(single.exists, "Response arrived after leaving the search tab")
+        app.terminate()
+        app.launch()
+        tab(app, "搜索")
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertEqual(counts(), ["owner": 4, "comic/keyword": 3, "novel/keyword": 2, "video/keyword": 2,
+                                  "second/keyword": 2, "owner/delay": 3, "owner/delay/released": 3,
+                                  "comic/delay": 3, "comic/delay/released": 3, "second/delay": 1])
         XCTAssertTrue(scrollToHittable(app, recent))
         XCTAssertFalse(app.buttons["nk-privacy-draft-after"].exists, "Draft entered history")
         for label in app.buttons.allElementsBoundByIndex.map(\.label) {
-            XCTAssertFalse(label.contains("token") || label.contains("[::1]") || label.contains("nk-owned"), "Link entered history: \(label)")
+            XCTAssertFalse(label.contains("token") || label.contains("[::1]") || label.contains("nk-owned") || label.contains("nk-privacy-synthetic"), "Link entered history: \(label)")
         }
     }
 

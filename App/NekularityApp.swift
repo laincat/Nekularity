@@ -64,10 +64,8 @@ final class AppModel {
     static var searchHistoryFile: String {
 #if DEBUG
         guard let name = ProcessInfo.processInfo.environment["NK_SEARCH_HISTORY_FILE"],
-              name.hasSuffix(".json") else { return "searches.json" }
-        let stem = name.dropLast(5)
-        guard !stem.isEmpty, stem.count <= 80,
-              stem.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+              name.hasPrefix("privacy-"), name.hasSuffix(".json"), name.utf8.count == 49,
+              UUID(uuidString: String(name.dropFirst(8).dropLast(5))) != nil
         else { return "searches.json" }
         return name
 #else
