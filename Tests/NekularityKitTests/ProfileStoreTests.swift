@@ -142,6 +142,31 @@ struct ProfileStoreTests {
         }
     }
 
+    @Test func protectedAndNormalListsNeverOverrideLedgerScopeWithLegacyBinding() throws {
+        for conflict in [false, true] {
+            let root = try temporary()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let prefs = defaults()
+            let binding = UUID()
+            var a = Profile(id: "A", name: "A")
+            a.legacyCredentialBinding = binding
+            let b = Profile(id: "B", name: "B")
+            let file = root.appending(path: "profiles.json")
+            let data = try JSONEncoder().encode(conflict ? [a, b, b] : [a])
+            try data.write(to: file)
+            let receipt = #"{"owner":"A","binding":"\#(binding.uuidString)","replacements":{}}"#
+            try Data(receipt.utf8).write(to: root.appending(path: "credential-ownership.json"))
+            let ledger = #"{"confirmed":[],"revoked":[],"currentScopes":{"A":"\#(UUID().uuidString)"}}"#
+            try Data(ledger.utf8).write(to: root.appending(path: "credential-revocations.json"))
+            for _ in 0..<2 {
+                let store = ProfileStore(support: root, defaults: prefs)
+                let name = store.credentialNamespace(for: "A", base: "synthetic")
+                #expect(name != "synthetic" && name != "synthetic.A")
+                #expect(try Data(contentsOf: file) == data)
+            }
+        }
+    }
+
     @Test func safeProfilesCanSwitchInAConflictedManifest() async throws {
         for ids in [["A", "B", "b", "C"], ["A", "", "C"], ["A", "B", "B", "C"]] {
             let root = try temporary()
@@ -384,6 +409,9 @@ struct ProfileStoreTests {
             let cold = ProfileStore(support: root, defaults: prefs)
             let current = cold.credentialNamespace(for: b.id, base: base)
             #expect(![base, base + "." + b.id, r1, r2].contains(current))
+            #expect(!cold.profiles.contains { $0.id == b.id })
+            cold.activate(b.id)
+            #expect(cold.activeID == a)
             for id in [a, c] { #expect(cold.credentialNamespace(for: id, base: base) == base + "." + id) }
         }
     }

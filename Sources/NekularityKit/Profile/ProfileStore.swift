@@ -55,6 +55,7 @@ public final class ProfileStore {
     private var journal: URL { support.appending(path: "profile-deletion.json") }
     private let quarantine = UUID().uuidString
     private var invalidList = false
+    private var unresolvedDeletion: String?
     public private(set) var recoveryRequired = false
     public private(set) var listProtected = false
     @ObservationIgnored var beforeDeletionStep: ((String) throws -> Void)?
@@ -101,6 +102,10 @@ public final class ProfileStore {
         }
         do { try recoverDeletion() } catch {
             listProtected = true
+            if let data = try? Data(contentsOf: journal) {
+                struct Target: Decodable { let id: String }
+                unresolvedDeletion = (try? JSONDecoder().decode(Target.self, from: data))?.id
+            }
             if ledger.confirmed.isEmpty && ledger.currentScopes == nil { ownershipReadable = false }
         }
         let knownInstallation = FileManager.default.fileExists(atPath: ownershipURL.path)
@@ -113,7 +118,11 @@ public final class ProfileStore {
         load()
         if !listProtected && !invalidList { migrateLegacyIfNeeded() }
         let counts = Dictionary(grouping: profiles, by: { $0.id.lowercased() }).mapValues { $0.count }
-        let safe = profiles.filter { Self.validID($0.id) && counts[$0.id.lowercased()] == 1 }
+        let safe = profiles.filter { item in
+            Self.validID(item.id) && counts[item.id.lowercased()] == 1 && !ledger.revoked.contains(item.id)
+                && item.id.lowercased() != unresolvedDeletion?.lowercased()
+        }
+        if knownInstallation && !mappingIsValid { ownershipReadable = false }
         if invalidList || safe.count != profiles.count || listProtected {
             listProtected = true
             mayNeedSignIn = true
@@ -131,13 +140,6 @@ public final class ProfileStore {
             // restored list containing a deleted account. Allocate fresh scopes.
             // Scopes are allocated below and bound to a ledger generation.
             do { try persist(ownership) } catch { ownershipReadable = false }
-        }
-        let replacements = ownership.replacements.values.map { $0.uuidString.lowercased() }
-        let reserved = Set((profiles.map(\.id) + Array(ownership.replacements.keys) + Array(ownership.revoked ?? [])).map { $0.lowercased() })
-        if Set(replacements).count != replacements.count || !reserved.isDisjoint(with: replacements)
-            || (ownership.owner == nil) != (ownership.binding == nil)
-            || ownership.owner.map({ ownership.replacements[$0] != nil }) == true {
-            ownershipReadable = false
         }
         if ownershipReadable {
             var next = ownership
@@ -215,8 +217,16 @@ public final class ProfileStore {
         credentialNamespace(for: id, base: "com.laincat.nekularity.magpie")
     }
 
+    private var mappingIsValid: Bool {
+        let replacements = ownership.replacements.values.map { $0.uuidString.lowercased() }
+        let reserved = Set((profiles.map(\.id) + Array(ownership.replacements.keys) + Array(ownership.revoked ?? [])).map { $0.lowercased() })
+        return Set(replacements).count == replacements.count && reserved.isDisjoint(with: replacements)
+            && (ownership.owner == nil) == (ownership.binding == nil)
+            && ownership.owner.map({ ownership.replacements[$0] != nil }) != true
+    }
+
     private func ownsLegacy(_ profile: Profile) -> Bool {
-        ownershipReadable && !ledger.revoked.contains(profile.id) && ownership.owner == profile.id && ownership.binding != nil
+        ownershipReadable && ledger.currentScopes?[profile.id] == nil && !ledger.revoked.contains(profile.id) && ownership.owner == profile.id && ownership.binding != nil
             && ownership.binding == profile.legacyCredentialBinding
     }
 
@@ -224,8 +234,10 @@ public final class ProfileStore {
         guard ownershipReadable, Self.validID(id), profiles.contains(where: { $0.id == id }) else {
             return base + ".isolated." + quarantine + "." + Data(id.utf8).base64EncodedString()
         }
-        if let replacement = ownership.replacements[id], ledger.currentScopes?[id] == replacement,
-           !ledger.revoked.contains(replacement.uuidString) {
+        if let replacement = ledger.currentScopes?[id] {
+            guard ownership.replacements[id] == replacement, !ledger.revoked.contains(replacement.uuidString) else {
+                return base + ".isolated." + quarantine + "." + id
+            }
             return base + ".isolated." + replacement.uuidString
         }
         if profiles.contains(where: { $0.id == id && ownsLegacy($0) }) { return base }
@@ -352,7 +364,7 @@ public final class ProfileStore {
 
     public func prepareSwitch<Value>(to id: String, flush: @MainActor () throws -> Void,
                                      build: @MainActor (URL, String) async throws -> Value) async throws -> Value {
-        guard !switching, !invalidList, activeID != id, profiles.contains(where: { $0.id == id }) else {
+        guard !switching, !invalidList, !recoveryRequired, activeID != id, profiles.contains(where: { $0.id == id }) else {
             throw CoreError("无法切换环境，请稍后重试。")
         }
         switching = true
