@@ -120,6 +120,7 @@ struct ReaderView: View {
             if !images.isEmpty { withAnimation(reduceMotion ? nil : .default) { chromeHidden.toggle() } }
         }
         .onChange(of: layout) {
+            userScrolled = false
             pagedNumber = max(1, lastPage)
             verticalPage = max(0, lastPage - 1)
         }
@@ -131,29 +132,43 @@ struct ReaderView: View {
     /// One page under the last: the long strip the app started with.
     @ViewBuilder
     private func vertical(_ geo: GeometryProxy) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(images.enumerated()), id: \.offset) { i, url in
-                    ReaderPage(key: .init(source: route.source, url: url, comicID: route.comicID,
-                                          chapterID: route.chapterID, isThumbnail: false),
-                               width: geo.size.width, number: i + 1)
-                        .id(i)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(images.enumerated()), id: \.offset) { i, url in
+                        ReaderPage(key: .init(source: route.source, url: url, comicID: route.comicID,
+                                              chapterID: route.chapterID, isThumbnail: false),
+                                   width: geo.size.width, number: i + 1)
+                            .id(i)
+                    }
+                    chapterFooter
+                    if autoNext {
+                        Color.clear.frame(height: 1).onAppear(perform: nextChapterIfPossible)
+                    }
                 }
-                chapterFooter
-                if autoNext {
-                    Color.clear.frame(height: 1).onAppear(perform: nextChapterIfPossible)
-                }
+                .scrollTargetLayout()
             }
-            .scrollTargetLayout()
+            .scrollPosition(id: $verticalPage, anchor: .top)
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting { userScrolled = true }
+            }
+            .onChange(of: verticalPage) { _, page in
+                if userScrolled, let page { recordPage(page + 1) }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .onAppear { restorePosition(proxy) }
+            .onScrollGeometryChange(for: CGSize.self) { $0.contentSize } action: { _, _ in
+                // Decoding replaces estimated heights. The binding can already
+                // point at the first visible row, so use the saved page here.
+                restorePosition(proxy)
+            }
         }
-        .scrollPosition(id: $verticalPage, anchor: .top)
-        .onScrollPhaseChange { _, phase in
-            if phase == .interacting { userScrolled = true }
-        }
-        .onChange(of: verticalPage) { _, page in
-            if userScrolled, let page { recordPage(page + 1) }
-        }
-        .frame(width: geo.size.width, height: geo.size.height)
+        .id(route)
+    }
+
+    private func restorePosition(_ proxy: ScrollViewProxy) {
+        guard !userScrolled, lastPage > 1, images.indices.contains(lastPage - 1) else { return }
+        proxy.scrollTo(lastPage - 1, anchor: .top)
     }
 
     /// One page at a time, swipe to turn. Right-to-left reverses the order so
@@ -166,7 +181,7 @@ struct ReaderView: View {
                 VStack(spacing: 0) {
                     ReaderPage(key: .init(source: route.source, url: images[i], comicID: route.comicID,
                                           chapterID: route.chapterID, isThumbnail: false),
-                               width: geo.size.width, number: i + 1)
+                               width: geo.size.width, number: i + 1, pageHeight: geo.size.height)
                         .frame(maxHeight: .infinity, alignment: .center)
                     chapterFooter
                 }
@@ -331,6 +346,7 @@ private struct ReaderPage: View {
     let key: ImageLoader.Key
     let width: CGFloat
     let number: Int
+    var pageHeight: CGFloat? = nil
     @Environment(\.imageLoader) private var loader
     @Environment(\.displayScale) private var scale
     @State private var image: CGImage?
@@ -338,10 +354,10 @@ private struct ReaderPage: View {
     @State private var attempt = 0
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if let image {
                 Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
-                    .frame(width: width)
+                    .frame(width: width, height: pageHeight ?? (width * CGFloat(image.height) / CGFloat(max(1, image.width))))
                     .accessibilityLabel("第 \(number) 页")
                     .accessibilityIdentifier("reader.page.\(number)")
             } else {

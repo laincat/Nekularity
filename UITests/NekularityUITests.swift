@@ -3107,6 +3107,93 @@ final class NekularityUITests: XCTestCase {
     /// server**, and only then opens the reader. If the pages still draw, the
     /// bytes came from disk — which is the whole promise of a download, and the
     /// one thing a "the file exists" assertion would not prove.
+    func testVerticalReaderRestoresDecodedPageInViewport() throws {
+        let server = try LocalImageServer()
+        try server.start()
+        addTeardownBlock { server.stop() }
+        let app = launch(environment: ["NK_SEARCH_HISTORY_FILE": "privacy-\(UUID()).json"])
+        let keyword = "viewport-" + UUID().uuidString.lowercased()
+        func downloads() throws -> XCUIElement {
+            tab(app, "我的")
+            let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '下载'")).firstMatch
+            guard entry.waitForExistence(timeout: 15) else { throw BehaviorFailure("Downloads entry missing") }
+            entry.tap()
+            return app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Viewport Strip'")).firstMatch
+        }
+        func remove(_ row: XCUIElement) {
+            row.swipeLeft()
+            let delete = app.buttons["删除"].firstMatch
+            XCTAssertTrue(delete.waitForExistence(timeout: 5))
+            delete.tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 10))
+        }
+        let old = try downloads()
+        if old.waitForExistence(timeout: 3) { remove(old) }
+        app.navigationBars["下载"].buttons.firstMatch.tap()
+        tab(app, "搜索")
+        try chooseSource(app, "Callback Probe")
+        type(keyword + "\n", into: element(app, "search.field"), in: app)
+        let card = app.buttons["search.hit.callback_probe/" + keyword].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 30))
+        card.tap()
+        let chapter = element(app, "detail.chapter.0")
+        XCTAssertTrue(scrollToHittable(app, chapter))
+        chapter.press(forDuration: 1.2)
+        let keep = app.buttons["下载这一话"].firstMatch
+        XCTAssertTrue(keep.waitForExistence(timeout: 10))
+        keep.tap()
+        XCTAssertTrue(app.alerts.buttons["好"].waitForExistence(timeout: 20))
+        app.alerts.buttons["好"].tap()
+        let row = try downloads()
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
+        server.stop()
+        row.tap()
+        let counter = app.staticTexts["reader.pages"].firstMatch
+        func verify(_ number: Int) throws {
+            let page = app.images["reader.page.\(number)"].firstMatch
+            let deadline = Date().addingTimeInterval(20)
+            var frames: [CGRect] = []
+            while Date() < deadline && frames.count < 3 {
+                guard page.exists, counter.exists, counter.label == "第 \(number) / 8 页" else { frames = []; continue }
+                let frame = page.frame
+                let top = app.navigationBars["Viewport Strip"].firstMatch.frame.maxY
+                let bottom = counter.frame.minY
+                let visible = min(frame.maxY, bottom) - max(frame.minY, top)
+                guard visible > min(frame.height, bottom - top) * 0.6,
+                      abs(frame.height / frame.width - CGFloat(144 + 6 * number) / 120) < 0.02 else { frames = []; continue }
+                if let last = frames.last, abs(last.minY - frame.minY) > 1 { frames = [] }
+                frames.append(frame)
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "viewport-\(number)-\(frames.count)"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            guard frames.count == 3 else { throw BehaviorFailure("Decoded page \(number) was not stable inside the reading viewport") }
+        }
+        try verify(1)
+        // Establish progress only on the first visit. The cold visit must
+        // restore the viewport before any gesture is sent to the reader.
+        for _ in 0..<6 {
+            if (3...7).contains(where: { counter.label == "第 \($0) / 8 页" }) { break }
+            app.swipeUp(velocity: .slow)
+        }
+        let target = try XCTUnwrap((3...7).first { counter.label == "第 \($0) / 8 页" })
+        app.navigationBars["Viewport Strip"].buttons.firstMatch.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        app.terminate()
+        app.launch()
+        let restored = try downloads()
+        XCTAssertTrue(restored.waitForExistence(timeout: 15))
+        restored.tap()
+        try verify(target)
+        app.swipeUp()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", "第 \(target) / 8 页"), object: counter)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
+        app.navigationBars["Viewport Strip"].buttons.firstMatch.tap()
+        XCTAssertTrue(restored.waitForExistence(timeout: 10))
+        remove(restored)
+    }
+
     func testDownloadedChapterReadsWithNoServer() throws {
         let server = try LocalImageServer()
         try server.start()

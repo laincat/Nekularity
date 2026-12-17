@@ -54,6 +54,7 @@ class CallbackProbe extends ComicSource {
             if (address.host !== "probe.example.com" || query.get("q") !== "Probe Comic" || query.get("page") !== "2") {
                 throw new Error("Core URL compatibility regression")
             }
+            if (keyword.startsWith("viewport-")) return {comics: [{id: keyword, title: "Viewport"}], maxPage: 1}
             return {comics: [{id: "1", title: "Probe Comic"}], maxPage: 1}
         },
     }
@@ -92,9 +93,9 @@ class CallbackProbe extends ComicSource {
         },
         loadInfo: async (id) => ({
             id: id,
-            title: id === "owned" ? "Owned Probe Comic" : "Probe Comic",
+            title: id.startsWith("viewport-") ? "Viewport" : id === "owned" ? "Owned Probe Comic" : "Probe Comic",
             tags: {"Genre": ["probe", "test"]},
-            chapters: {"1": "Chapter 1"},
+            chapters: id.startsWith("viewport-") ? {"strip": "Viewport Strip"} : {"1": "Chapter 1"},
         }),
         onClickTag: (namespace, tag) => ({action: "search", keyword: tag}),
         // One page, served by the test runner on loopback (see
@@ -105,7 +106,9 @@ class CallbackProbe extends ComicSource {
         // address but no page. Measured with the desktop reader check: it reports
         // `images=1 decoded=0` and stops, which is why no desktop probe opens a
         // chapter of this source.
-        loadEp: async () => ({images: ["http://127.0.0.1:18731/page.png"]}),
+        loadEp: async (id) => ({images: id.startsWith("viewport-")
+            ? Array.from({length: 8}, (_, i) => "http://127.0.0.1:18731/strip/" + (i + 1))
+            : ["http://127.0.0.1:18731/page.png"]}),
         // A thread, so the comments screen can be checked without a site. Real
         // sources declare these on the comic object too, under the same names.
         loadComments: async (comicId, subId, page, replyTo) => ({

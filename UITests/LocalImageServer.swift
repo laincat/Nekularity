@@ -120,6 +120,7 @@ final class LocalImageServer: @unchecked Sendable {
         clipLock.unlock()
     }
 
+    private let strip: [Data]
     private let resumePlaylist: String
 
     init(port: UInt16 = LocalImageServer.fixturePort, corruptPages: Bool = false,
@@ -140,6 +141,16 @@ final class LocalImageServer: @unchecked Sendable {
                           userInfo: [NSLocalizedDescriptionKey: "a drawn image produced no PNG"])
         }
         png = data
+        strip = (1...8).map { number in
+            let size = CGSize(width: 120, height: 144 + CGFloat(number * 6))
+            return UIGraphicsImageRenderer(size: size).pngData { context in
+                UIColor(hue: CGFloat(number) / 9, saturation: 0.75, brightness: 0.85, alpha: 1).setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                NSString(string: String(number)).draw(at: CGPoint(x: 32, y: 28), withAttributes: [
+                    .font: UIFont.boldSystemFont(ofSize: 80), .foregroundColor: UIColor.white
+                ])
+            }
+        }
         // The runner's own bundle: `UITests/Fixtures/media/clip.mp4` is copied as a
         // resource of the test target.
         if let url = Bundle(for: LocalImageServer.self).url(forResource: "clip", withExtension: "mp4"),
@@ -267,6 +278,9 @@ final class LocalImageServer: @unchecked Sendable {
                 return
             }
             reply(connection, status: "200 OK", body: data, type: "image/jpeg")
+        case _ where route.hasPrefix("/strip/"):
+            guard let number = Int(route.dropFirst(7)), (1...8).contains(number) else { return }
+            reply(connection, status: "200 OK", body: strip[number - 1], type: "image/png")
         case _ where route.hasPrefix("/privacy-search/"):
             clipLock.lock()
             let event = String(route.dropFirst("/privacy-search/".count))
