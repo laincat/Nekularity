@@ -118,9 +118,15 @@ public final class ProfileStore {
         load()
         if !listProtected && !invalidList { migrateLegacyIfNeeded() }
         let counts = Dictionary(grouping: profiles, by: { $0.id.lowercased() }).mapValues { $0.count }
+        let stagedDirectories = listProtected && ((try? FileManager.default.contentsOfDirectory(atPath: support.path)) ?? [])
+            .contains { $0.hasPrefix("retired-") }
         let safe = profiles.filter { item in
-            Self.validID(item.id) && counts[item.id.lowercased()] == 1 && !ledger.revoked.contains(item.id)
-                && item.id.lowercased() != unresolvedDeletion?.lowercased()
+            guard Self.validID(item.id), counts[item.id.lowercased()] == 1, !ledger.revoked.contains(item.id),
+                  item.id.lowercased() != unresolvedDeletion?.lowercased() else { return false }
+            // An unreadable journal cannot identify the staged environment.
+            // Open only intact directories so startup cannot recreate it.
+            return !stagedDirectories || unresolvedDeletion != nil
+                || ((try? directory(for: item.id).resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true)
         }
         if knownInstallation && !mappingIsValid { ownershipReadable = false }
         if invalidList || safe.count != profiles.count || listProtected {

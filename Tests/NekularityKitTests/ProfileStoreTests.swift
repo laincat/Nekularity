@@ -167,6 +167,31 @@ struct ProfileStoreTests {
         }
     }
 
+    @Test func unknownJournalCannotOpenAnEnvironmentWhoseDirectoryIsStaged() async throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let prefs = defaults()
+        let initial = ProfileStore(support: root, defaults: prefs)
+        let a = initial.activeID
+        let b = try initial.create(name: "B").id
+        let c = try initial.create(name: "C").id
+        try FileManager.default.createDirectory(at: initial.directory(for: a), withIntermediateDirectories: true)
+        let parked = root.appending(path: "retired-\(UUID())")
+        try FileManager.default.moveItem(at: initial.directory(for: b), to: parked)
+        let journal = root.appending(path: "profile-deletion.json")
+        for bytes in [Data([0]), Data("{}".utf8)] {
+            try bytes.write(to: journal)
+            let cold = ProfileStore(support: root, defaults: prefs)
+            #expect(cold.profiles.map(\.id) == [a, c])
+            cold.activate(b)
+            #expect(cold.activeID != b)
+            let opened = try await cold.prepareSwitch(to: cold.activeID == a ? c : a, flush: {}, build: { root, _ in root })
+            #expect(opened == cold.activeDirectory)
+            #expect(!FileManager.default.fileExists(atPath: initial.directory(for: b).path))
+            #expect(try Data(contentsOf: journal) == bytes)
+        }
+    }
+
     @Test func safeProfilesCanSwitchInAConflictedManifest() async throws {
         for ids in [["A", "B", "b", "C"], ["A", "", "C"], ["A", "B", "B", "C"]] {
             let root = try temporary()
