@@ -489,4 +489,32 @@ struct VideoResumeTests {
         shelf.recordVideo(provider: "p", videoID: "d", title: "丁", seconds: 120, duration: 0)
         #expect(shelf.playbackStart(provider: "p", videoID: "d") == nil)
     }
+
+    @Test func undoKeepsNewerMetadataAndOriginalRelativeOrder() throws {
+        let shelf = try store()
+        let x = ShelfComic(source: "s", id: "1", title: "X")
+        let y = ShelfComic(source: "s", id: "2", title: "Y")
+        let z = ShelfComic(source: "s", id: "3", title: "Z")
+        shelf.add(x); shelf.add(y); shelf.add(z)
+        let removed = try shelf.removeFromAllFolders([x, y])
+        let newer = ShelfComic(source: "s", id: "1", title: "X new")
+        #expect(shelf.add(newer))
+        try shelf.restoreFavorites(removed)
+        #expect(shelf.folders[0].items.map(\.title) == ["Y", "Z", "X new"])
+        shelf.deleteFolder(ShelfStore.defaultFolder)
+        #expect(throws: CoreError.self) { try shelf.restoreFavorites(removed) }
+        #expect(shelf.folders.isEmpty, "Undo must not recreate a deleted folder")
+    }
+
+    @Test func failedFirstAddRollsBackSoRetryAddsInsteadOfRemoving() throws {
+        let shelf = try store()
+        let comic = ShelfComic(source: "s", id: "1", title: "X")
+        shelf.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(!shelf.add(comic))
+        #expect(shelf.folders.isEmpty && shelf.lastError != nil)
+        shelf.fileWriter = nil
+        #expect(shelf.add(comic))
+        #expect(!shelf.add(comic))
+        #expect(shelf.folders[0].items == [comic])
+    }
 }

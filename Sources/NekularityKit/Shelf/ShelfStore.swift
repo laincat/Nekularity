@@ -552,24 +552,27 @@ public final class ShelfStore {
     @discardableResult
     public func add(_ comic: ShelfComic, to folderName: String = ShelfStore.defaultFolder, at position: Int? = nil) -> Bool {
         let name = folderName.isEmpty ? Self.defaultFolder : folderName
-        if let index = folders.firstIndex(where: { $0.name == name }) {
-            if folders[index].items.contains(where: { $0.key == comic.key }) { return false }
-            let count = folders[index].items.count
-            folders[index].items.insert(comic, at: min(count, max(0, position ?? count)))
+        var updated = folders
+        if let index = updated.firstIndex(where: { $0.name == name }) {
+            if updated[index].items.contains(where: { $0.key == comic.key }) { return false }
+            let count = updated[index].items.count
+            updated[index].items.insert(comic, at: min(count, max(0, position ?? count)))
         } else {
-            folders.append(ShelfFolder(name: name, items: [comic]))
+            updated.append(ShelfFolder(name: name, items: [comic]))
         }
-        save()
-        return true
+        do { try replaceFavorites(with: updated); lastError = nil; return true }
+        catch { lastError = "未能保存书架变更：\(error.localizedDescription)"; return false }
     }
 
     public func remove(_ comic: ShelfComic, from folderName: String? = nil) {
         let name = folderName ?? folderHolding(source: comic.source, id: comic.id) ?? Self.defaultFolder
         guard let index = folders.firstIndex(where: { $0.name == name }) else { return }
-        let before = folders[index].items.count
-        folders[index].items.removeAll { $0.key == comic.key }
-        guard folders[index].items.count != before else { return }
-        save()
+        var updated = folders
+        let before = updated[index].items.count
+        updated[index].items.removeAll { $0.key == comic.key }
+        guard updated[index].items.count != before else { return }
+        do { try replaceFavorites(with: updated) }
+        catch { lastError = "未能保存书架变更：\(error.localizedDescription)" }
     }
 
     /// One removal receipt preserves the actual entry and its original position
@@ -578,6 +581,7 @@ public final class ShelfStore {
         public let folder: String
         let index: Int
         let comic: ShelfComic
+        let originalKeys: [String]
     }
 
     public func removeFromAllFolders(_ comics: [ShelfComic]) throws -> [RemovedFavorite] {
@@ -588,7 +592,8 @@ public final class ShelfStore {
         for index in folders.indices {
             let folder = folders[index]
             for (position, item) in folder.items.enumerated() where selected(item) {
-                removed.append(RemovedFavorite(folder: folder.name, index: position, comic: item))
+                removed.append(RemovedFavorite(folder: folder.name, index: position, comic: item,
+                                                originalKeys: folder.items.map(\.key)))
             }
             updated[index].items.removeAll(where: selected)
         }
@@ -597,16 +602,39 @@ public final class ShelfStore {
     }
 
     public func restoreFavorites(_ removed: [RemovedFavorite]) throws {
+        guard !removed.isEmpty else { return }
         var updated = folders
-        for entry in removed {
-            // Preserve newer additions and other changes made since removal.
-            if folder(named: entry.folder)?.items.contains(where: {
-                $0.source == entry.comic.source && $0.id == entry.comic.id
-            }) == true { continue }
-            if let index = updated.firstIndex(where: { $0.name == entry.folder }) {
-                updated[index].items.insert(entry.comic, at: min(entry.index, updated[index].items.count))
-            } else {
-                updated.append(ShelfFolder(name: entry.folder, items: [entry.comic]))
+        let folderNames = Set(removed.map(\.folder))
+        for name in folderNames {
+            guard updated.contains(where: { $0.name == name }) else {
+                throw CoreError("收藏夹“\(name)”已删除或重命名，无法撤销到该收藏夹。")
+            }
+        }
+        for name in folderNames {
+            let receipts = removed.filter { $0.folder == name }.sorted { $0.index < $1.index }
+            let removedKeys = Set(receipts.map(\.comic.key))
+            let originalKeys = receipts[0].originalKeys
+            guard let folderIndex = updated.firstIndex(where: { $0.name == name }) else { continue }
+            var restoredKeys = Set<String>()
+            for entry in receipts {
+                // A newer copy already in the folder wins over older metadata.
+                if updated[folderIndex].items.contains(where: { $0.key == entry.comic.key }) { continue }
+                let rank = originalKeys.firstIndex(of: entry.comic.key) ?? entry.index
+                let survivors = updated[folderIndex].items.enumerated().filter { _, item in
+                    !removedKeys.contains(item.key) && originalKeys.contains(item.key)
+                }
+                let insertion: Int
+                if let next = survivors.first(where: { (originalKeys.firstIndex(of: $0.element.key) ?? -1) > rank }) {
+                    insertion = next.offset
+                } else if let previous = survivors.last(where: { (originalKeys.firstIndex(of: $0.element.key) ?? Int.max) < rank }) {
+                    insertion = previous.offset + 1
+                } else if let lastRestored = updated[folderIndex].items.lastIndex(where: { restoredKeys.contains($0.key) }) {
+                    insertion = lastRestored + 1
+                } else {
+                    insertion = 0
+                }
+                updated[folderIndex].items.insert(entry.comic, at: insertion)
+                restoredKeys.insert(entry.comic.key)
             }
         }
         if updated != folders { try replaceFavorites(with: updated) }
