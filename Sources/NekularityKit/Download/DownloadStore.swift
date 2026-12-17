@@ -41,9 +41,10 @@ public final class DownloadStore {
         /// Old archives have no catalog position.
         public var position: ChapterPosition? = nil
         public var positionUpdatedAt: Int? = nil
+        var revision: UUID? = nil
 
         public var id: String { "\(sourceKey)|\(comicID)|\(chapterID)" }
-        var folder: String { "\(sourceKey)/\(Self.digest(comicID))/\(Self.digest(chapterID))" }
+        var folder: String { "\(sourceKey)/\(Self.digest(comicID))/\(revision?.uuidString ?? Self.digest(chapterID))" }
 
         func matches(_ entry: ShelfHistory) -> Bool {
             guard !entry.isVideo, entry.source == sourceKey, entry.id == comicID else { return false }
@@ -60,7 +61,8 @@ public final class DownloadStore {
             // A real backup carries only the chapter index. It can match the
             // downloaded chapter only when a valid catalog position exists,
             // never by a guessed title or an unknown index.
-            guard let position else { return false }
+            guard let position, position.index >= 0, position.index < position.total,
+                  entry.chapterPositionUnknown != true else { return false }
             return entry.chapterIndex >= 0 && position.index == entry.chapterIndex
         }
 
@@ -170,13 +172,15 @@ public final class DownloadStore {
     public init(root: URL) {
         self.root = root
         load()
-        sweepPartials()
+        unreadableManifest = failure != nil
+        if !unreadableManifest { sweepPartials() }
     }
 
     // MARK: - Reading
 
     public func isDownloaded(sourceKey: String, comicID: String, chapterID: String) -> Bool {
-        chapters["\(sourceKey)|\(comicID)|\(chapterID)"] != nil
+        guard let saved = chapter(sourceKey: sourceKey, comicID: comicID, chapterID: chapterID) else { return false }
+        return isComplete(saved)
     }
 
     /// The downloaded copy of an image, or nil when it has never been kept.
@@ -235,13 +239,31 @@ public final class DownloadStore {
 
     // MARK: - Writing
 
+    private var clearRevision = 0
+    private var unreadableManifest = false
+
+    /// A page list can arrive after a delete or a newer download.
+    public func enqueue(_ request: Request, pages: @MainActor () async throws -> [String],
+                        fetch: @escaping Fetch) async throws -> Bool {
+        let token = generation[request.id]
+        let clear = clearRevision
+        var ready = request
+        ready.pages = try await pages()
+        try Task.checkCancellation()
+        guard token == generation[request.id], clear == clearRevision else { throw CancellationError() }
+        guard !ready.pages.isEmpty else { return false }
+        download(ready, fetch: fetch)
+        return true
+    }
+
     public func download(_ request: Request, fetch: @escaping Fetch) {
         let id = "\(request.sourceKey)|\(request.comicID)|\(request.chapterID)"
         // A chapter on disk is finished, whatever this session remembers: after a
         // restart `progress` is empty, and asking for it again would fetch every
         // page a second time. A failed attempt may be retried, or a chapter that
         // never downloaded could never be asked for again.
-        if let existing = chapters[id] {
+        guard !request.pages.isEmpty else { return }
+        if let existing = chapters[id], isComplete(existing) {
             // Reuse a complete archive. A renewed catalog is allowed to update
             // its position without touching page files or fetching images.
             if let position = request.position {
@@ -251,9 +273,7 @@ public final class DownloadStore {
             }
             return
         }
-        if let existing = progress[id], existing.failure == nil { return }
-        failures[id] = nil
-        saveFailures()
+        if active[id] != nil || queue.contains(where: { $0.request.id == id }) { return }
         progress[id] = Progress(done: 0, total: request.pages.count, failure: nil)
         let attempt = (generation[id] ?? 0) + 1
         generation[id] = attempt
@@ -275,14 +295,8 @@ public final class DownloadStore {
             "\(item.request.sourceKey)|\(item.request.comicID)|\(item.request.chapterID)" == id
         }
         guard let chapter = chapters[id] else { return }
-        let folder = root.appending(path: chapter.folder, directoryHint: .isDirectory)
-        try? FileManager.default.removeItem(at: folder)
-        for page in chapter.pages {
-            index[Self.indexKey(source: sourceKey, comicID: comicID,
-                                chapterID: chapterID, url: page)] = nil
-        }
-        chapters[id] = nil
-        save()
+        do { try publish(nil, replacing: chapter) }
+        catch { failure = "删除下载清单记录失败，已保留原文件" }
     }
 
     /// Runs a failed attempt again with the request and fetcher it kept.
@@ -303,6 +317,7 @@ public final class DownloadStore {
     /// Drops the whole archive. Used by the storage screen, and the only way a
     /// user can get the space back.
     public func removeAll() {
+        clearRevision += 1
         // Snapshot the keys: remove() mutates the dictionary.
         for id in Array(chapters.keys) {
             remove(sourceKey: chapters[id]!.sourceKey, comicID: chapters[id]!.comicID,
@@ -342,8 +357,10 @@ public final class DownloadStore {
 
     private func write(_ request: Request, fetch: @escaping Fetch, attempt: Int) async {
         let id = request.id
-        let folder = root.appending(path: "\(request.sourceKey)/\(Chapter.digest(request.comicID))/\(Chapter.digest(request.chapterID))",
-                                    directoryHint: .isDirectory)
+        guard generation[id] == attempt else { return }
+        let revision = UUID()
+        let relative = "\(request.sourceKey)/\(Chapter.digest(request.comicID))/\(revision.uuidString)"
+        let folder = root.appending(path: relative, directoryHint: .isDirectory)
         var files: [String] = []
         var saved: [String] = []
         do {
@@ -355,9 +372,12 @@ public final class DownloadStore {
                 if generation[id] != attempt { throw AttemptReplaced() }
                 let body = try await fetch(key)
                 if generation[id] != attempt { throw AttemptReplaced() }
+                try Task.checkCancellation()
+                guard !body.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
                 let file = folder.appending(path: "\(number).img")
                 try body.write(to: file, options: .atomic)
-                files.append(file.path.replacingOccurrences(of: root.path + "/", with: ""))
+                guard try Data(contentsOf: file) == body else { throw CocoaError(.fileReadCorruptFile) }
+                files.append("\(relative)/\(number).img")
                 saved.append(page)
                 progress[id] = Progress(done: number + 1, total: request.pages.count, failure: nil)
             }
@@ -365,21 +385,16 @@ public final class DownloadStore {
             let chapter = Chapter(sourceKey: request.sourceKey, comicID: request.comicID,
                                   comicTitle: request.comicTitle, chapterID: request.chapterID,
                                   chapterTitle: request.chapterTitle, pages: saved, files: files, position: request.position,
-                                  positionUpdatedAt: request.positionUpdatedAt)
-            chapters[id] = chapter
-            for (page, file) in zip(saved, files) {
-                index[Self.indexKey(source: request.sourceKey, comicID: request.comicID,
-                                    chapterID: request.chapterID, url: page)] = file
-            }
+                                  positionUpdatedAt: request.positionUpdatedAt, revision: revision)
+            guard isComplete(chapter) else { throw CocoaError(.fileReadCorruptFile) }
+            try publish(chapter, replacing: chapters[id])
+            failures[id] = nil
+            saveFailures()
             progress[id] = Progress(done: saved.count, total: request.pages.count, failure: nil)
             active[id] = nil
-            save()
-        } catch is AttemptReplaced {
-            // The user removed the chapter while it was being written. Leave the
-            // record as removed; do not report a failure the user did not cause.
-            try? FileManager.default.removeItem(at: folder)
-            active[id] = nil
         } catch {
+            try? FileManager.default.removeItem(at: folder)
+            guard generation[id] == attempt else { return }
             // Keep the attempt so the screen can name it and offer a retry; a
             // failure the user cannot see is a chapter that silently never
             // arrives.
@@ -388,10 +403,6 @@ public final class DownloadStore {
             failures[id] = Failure(request: request, message: CoreError.readable(error.localizedDescription),
                                    fetch: fetch)
             saveFailures()
-            // A half-written chapter is not a chapter: keeping it would make the
-            // reader show three pages of a twenty-page chapter and call it a
-            // download.
-            try? FileManager.default.removeItem(at: folder)
             progress[id] = Progress(done: 0, total: request.pages.count,
                                     failure: CoreError.readable(error.localizedDescription))
             active[id] = nil
@@ -406,7 +417,10 @@ public final class DownloadStore {
     /// without downloading images again.
     public func isComplete(_ chapter: Chapter) -> Bool {
         guard !chapter.pages.isEmpty, chapter.files.count == chapter.pages.count else { return false }
-        return chapter.files.allSatisfy { FileManager.default.fileExists(atPath: root.appending(path: $0).path) }
+        return chapter.files.allSatisfy { file in
+            guard let info = try? root.appending(path: file).resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) else { return false }
+            return info.isRegularFile == true && (info.fileSize ?? 0) > 0
+        }
     }
 
     /// Persist a catalog position for an already downloaded chapter. The
@@ -415,17 +429,15 @@ public final class DownloadStore {
     public func updateCatalogPosition(sourceKey: String, comicID: String, chapterID: String,
                                       position: ChapterPosition, updatedAt: Int? = nil) -> Bool {
         let id = "\(sourceKey)|\(comicID)|\(chapterID)"
-        guard let existing = chapters[id], existing.position != position
-            || (updatedAt ?? Int(Date().timeIntervalSince1970)) > (existing.positionUpdatedAt ?? 0) else { return false }
+        let stamp = updatedAt ?? Int(Date().timeIntervalSince1970)
+        guard let existing = chapters[id], position.index >= 0, position.index < position.total,
+              stamp >= (existing.positionUpdatedAt ?? 0),
+              existing.position != position || existing.positionUpdatedAt != stamp else { return false }
         var next = existing
         next.position = position
-        next.positionUpdatedAt = updatedAt ?? Int(Date().timeIntervalSince1970)
-        chapters[id] = next
-        guard save() else {
-            chapters[id] = existing
-            return false
-        }
-        return true
+        next.positionUpdatedAt = stamp
+        do { try publish(next, replacing: existing); return true }
+        catch { failure = "章节位置保存失败"; return false }
     }
 
     // MARK: - Persistence
@@ -433,7 +445,10 @@ public final class DownloadStore {
     private func load() {
         loadFailures()
         let manifest = root.appending(path: "manifest.json")
-        guard let data = try? Data(contentsOf: manifest) else { return }
+        guard let data = try? Data(contentsOf: manifest) else {
+            if FileManager.default.fileExists(atPath: manifest.path) { failure = "下载清单无法读取" }
+            return
+        }
         guard let list = try? JSONDecoder().decode([Chapter].self, from: data) else {
             // A manifest that will not decode means chapters that exist on disk but
             // are unreachable; saving an empty one next would delete the record of
@@ -510,16 +525,32 @@ public final class DownloadStore {
         }
     }
 
-    @discardableResult
-    private func save() -> Bool {
-        do {
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            let list = chapters.values.sorted { $0.id < $1.id }
-            let data = try JSONEncoder().encode(list)
-            try data.write(to: root.appending(path: "manifest.json"), options: .atomic)
-            return true
-        } catch {
-            return false
+    @ObservationIgnored var manifestWriter: ((Data, URL) throws -> Void)?
+
+    private func publish(_ next: Chapter?, replacing old: Chapter?) throws {
+        guard !unreadableManifest else { throw CocoaError(.fileReadCorruptFile) }
+        guard let id = next?.id ?? old?.id else { return }
+        var candidate = chapters
+        candidate[id] = next
+        let data = try JSONEncoder().encode(candidate.values.sorted { $0.id < $1.id })
+        let manifest = root.appending(path: "manifest.json")
+        if let manifestWriter { try manifestWriter(data, manifest) }
+        else { try data.write(to: manifest, options: .atomic) }
+        if let old {
+            for page in old.pages {
+                index[Self.indexKey(source: old.sourceKey, comicID: old.comicID, chapterID: old.chapterID, url: page)] = nil
+            }
+        }
+        if let next {
+            for (page, file) in zip(next.pages, next.files) {
+                index[Self.indexKey(source: next.sourceKey, comicID: next.comicID, chapterID: next.chapterID, url: page)] = file
+            }
+        }
+        chapters = candidate
+        failure = nil
+        if let old, old.folder != next?.folder,
+           !candidate.values.contains(where: { $0.folder == old.folder || $0.files.contains { $0.hasPrefix(old.folder + "/") } }) {
+            try? FileManager.default.removeItem(at: root.appending(path: old.folder))
         }
     }
 }

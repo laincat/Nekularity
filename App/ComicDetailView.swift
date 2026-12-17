@@ -427,25 +427,24 @@ struct ComicDetailView: View {
                 if let position {
                     let changed = downloads.updateCatalogPosition(sourceKey: route.source, comicID: route.comic.id,
                                                                  chapterID: chapter.id, position: position)
-                    downloadNote = changed ? "已下载，已更新章节位置" : "已下载，无需重复下载"
+                    if !changed, existing.position != position { downloadNote = "已下载，章节位置未能更新" }
+                    else { downloadNote = changed ? "已下载，已更新章节位置" : "已下载，无需重复下载" }
                 } else {
                     downloadNote = "已下载，无需重复下载"
                 }
                 return
             }
-            // Retain retry for an archive missing pages; do not report it ready.
-            downloads.remove(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id)
         }
         do {
-            let pages = try await library.core.chapterImages(key: route.source, comicID: route.comic.id,
-                                                             chapterID: chapter.id)
-            guard !pages.isEmpty else { downloadNote = "这一章没有图片"; return }
-            downloads.download(.init(sourceKey: route.source, comicID: route.comic.id,
-                                     comicTitle: comicInfo.title, chapterID: chapter.id,
-                                     chapterTitle: chapter.title, pages: pages, position: position),
-                              fetch: { try await images.raw($0) })
-            downloadNote = "已加入下载"
-        } catch {
+            let request = DownloadStore.Request(sourceKey: route.source, comicID: route.comic.id,
+                                                comicTitle: comicInfo.title, chapterID: chapter.id,
+                                                chapterTitle: chapter.title, pages: [], position: position)
+            let queued = try await downloads.enqueue(request, pages: {
+                try await library.core.chapterImages(key: route.source, comicID: route.comic.id, chapterID: chapter.id)
+            }, fetch: { try await images.raw($0) })
+            downloadNote = queued ? "已加入下载" : "这一章没有图片"
+        } catch is CancellationError { return }
+        catch {
             downloadNote = CoreError.readable(error.localizedDescription)
         }
     }

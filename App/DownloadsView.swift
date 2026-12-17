@@ -69,7 +69,7 @@ struct DownloadsView: View {
                         Section {
                             LabeledContent("设备空间", value: Self.size(downloads.totalBytes))
                                 .font(.footnote)
-                            Label("这些章节不需要网络，飞行模式下也能打开。", systemImage: "wifi.slash")
+                            Label("完整下载的章节可离线打开。", systemImage: "wifi.slash")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -119,7 +119,9 @@ struct DownloadsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(chapter.chapterTitle).font(.system(.headline, design: .serif))
                 HStack(spacing: 6) {
-                    if let progress {
+                    if downloads.active[id] == nil && !downloads.isComplete(chapter) {
+                        Text("缺少页图，请在详情页重新下载").foregroundStyle(.orange)
+                    } else if let progress, progress.done < progress.total || progress.failure != nil {
                         if let failure = progress.failure {
                             Text(failure).foregroundStyle(Color(.systemRed))
                         } else {

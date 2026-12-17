@@ -84,11 +84,14 @@ private final class TideFetchCount: @unchecked Sendable {
         shelf.recordDownloadedPage(stale, page: 3, opened: true)
         let kept = try #require(ShelfStore(directory: root).entry(source: "offline", id: "1"))
         #expect(kept.chapterIndex == 1 && kept.unitCount == 3 && abs(kept.workFraction - 0.4583333333) < 0.000001)
-        var fresh = try archive(1, total: 3, id: "c1")
-        fresh.positionUpdatedAt = 300
-        shelf.recordDownloadedPage(fresh, page: 3, opened: true)
+        var reordered = try archive(0, total: 3, id: "c1")
+        reordered.positionUpdatedAt = 100
+        shelf.recordDownloadedPage(reordered, page: 3, opened: true)
         #expect(shelf.entry(source: "offline", id: "1")?.chapterIndex == 1)
-        #expect(shelf.entry(source: "offline", id: "1")?.catalogUpdatedAt != nil)
+        reordered.positionUpdatedAt = 300
+        shelf.recordDownloadedPage(reordered, page: 3, opened: true)
+        #expect(shelf.entry(source: "offline", id: "1")?.chapterIndex == 0)
+        #expect(shelf.entry(source: "offline", id: "1")?.catalogUpdatedAt == 300)
         #expect(ShelfStore(directory: root).entry(source: "offline", id: "1")?.unitCount == 3)
     }
 
@@ -207,6 +210,15 @@ private final class TideFetchCount: @unchecked Sendable {
         let afterRestart = try #require(DownloadStore(root: root).chapter(sourceKey: "offline", comicID: "1", chapterID: "c1"))
         #expect(afterRestart.position?.index == 1 && afterRestart.position?.total == 3)
         #expect(afterRestart.files == legacy.files)
+        let changed = try #require(DownloadStore.ChapterPosition(index: 2, total: 3))
+        let stamp = try #require(updated.positionUpdatedAt)
+        #expect(!reloaded.updateCatalogPosition(sourceKey: "offline", comicID: "1", chapterID: "c1",
+                                                position: changed, updatedAt: stamp - 1))
+        reloaded.manifestWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(!reloaded.updateCatalogPosition(sourceKey: "offline", comicID: "1", chapterID: "c1",
+                                                position: changed, updatedAt: stamp + 1))
+        #expect(reloaded.chapters[updated.id] == updated)
+        #expect(DownloadStore(root: root).chapters[updated.id] == updated)
         // A missing stored page is not complete and must not be reported ready.
         try FileManager.default.removeItem(at: root.appending(path: legacy.files[0]))
         #expect(!reloaded.isComplete(updated))
