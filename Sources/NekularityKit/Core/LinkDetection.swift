@@ -34,7 +34,8 @@ public enum LinkDetection {
 
     private static func isAddressAuthority(_ authority: String, hasPath: Bool, original: String, hadUserInfo: Bool) -> Bool {
         guard !authority.isEmpty else { return false }
-        var host = authority.lowercased()
+        // IDNA treats the ideographic, fullwidth and halfwidth full stops as dots.
+        var host = String(authority.lowercased().map { "。．｡".contains($0) ? Character(".") : $0 })
         var hasPort = false
         var bracketHost = false
         if host.hasPrefix("[") {
@@ -73,7 +74,9 @@ public enum LinkDetection {
             && ((host.split(separator: ".").last?.allSatisfy(\.isLetter) ?? false)
                 || (host.split(separator: ".").last?.hasPrefix("xn--") == true
                     && (host.split(separator: ".").last?.count ?? 0) > 4))
-        guard local || ipv4 || bracketHost || domain else { return false }
+        let singleHost = hasPort && !host.contains(".") && host.first?.isLetter == true
+            && host.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+        guard local || ipv4 || bracketHost || domain || singleHost else { return false }
         // A bare dotted name can be a book title (Dr.STONE). It only becomes a
         // link when syntax makes it an address, never by guessing a possible host.
         let explicitlyWeb = original.lowercased().hasPrefix("www.")

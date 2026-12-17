@@ -146,10 +146,18 @@ struct SearchView: View {
                 await model.search(library.core, sources: comicRequest.keys,
                                    keyword: comicRequest.keyword, scope: comicRequest.scope)
                 if !Task.isCancelled { completedRequest = comicRequest }
+                #if DEBUG
+                if comicRequest.scope == .current { reportCompletion("comic", input: comicRequest.keyword.value) }
+                #endif
             } else { completedRequest = nil; model.clear() }
         }
         .task(id: linkRequest) {
-            if let linkRequest { await resolve(linkRequest) }
+            if let linkRequest {
+                await resolve(linkRequest)
+                #if DEBUG
+                reportCompletion("owner", input: linkRequest.text)
+                #endif
+            }
         }
         .onDisappear {
             if self.linkRequest != nil { self.linkRequest = nil; linkNotice = nil }
@@ -408,6 +416,22 @@ struct SearchView: View {
             linkNotice = "正在识别链接…"
         }
     }
+
+    #if DEBUG
+    // Test-only completion events carry a fixed category and no submitted text.
+    private func reportCompletion(_ category: String, input: String) {
+        let flags = ProcessInfo.processInfo.environment
+        guard AppModel.searchHistoryFile.hasPrefix("privacy-"), let marker = flags["NK_SEARCH_TEST_MARKER"],
+              !marker.isEmpty, input.contains(marker), let port = flags["NK_SEARCH_TEST_PORT"].flatMap(UInt16.init),
+              let url = URL(string: "http://127.0.0.1:\(port)/privacy-search/client/\(category)") else { return }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        let session = URLSession(configuration: config)
+        session.dataTask(with: url).resume()
+        session.finishTasksAndInvalidate()
+    }
+    #endif
 
     private func resolve(_ request: LinkRequest) async {
         let core = library.core

@@ -1519,7 +1519,8 @@ final class NekularityUITests: XCTestCase {
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.releasePrivacyRequest(); server.stop() }
-        let app = launch(environment: ["NK_SEARCH_HISTORY_FILE": "privacy-\(UUID()).json"])
+        let app = launch(environment: ["NK_SEARCH_HISTORY_FILE": "privacy-\(UUID()).json",
+                                       "NK_SEARCH_TEST_MARKER": "nk-privacy-delay", "NK_SEARCH_TEST_PORT": "18731"])
         tab(app, "搜索")
         try chooseSource(app, "Callback Probe")
         let field = app.textFields["search.field"].firstMatch
@@ -1580,7 +1581,8 @@ final class NekularityUITests: XCTestCase {
         XCTAssertEqual(counts(), ["owner": 3])
 
         allMedia.tap()
-        for address in ["nk-owned.example/a b?tag=nk-privacy-synthetic", "nk-owned.example/p?q=a b&tag=nk-privacy-synthetic",
+        for address in ["nas:8080/p?tag=nk-privacy-synthetic", "reader@nas:8080/p?tag=nk-privacy-synthetic",
+                        "nk-owned。example/p?tag=nk-privacy-synthetic", "nk-owned.example/a b?tag=nk-privacy-synthetic", "nk-owned.example/p?q=a b&tag=nk-privacy-synthetic",
                         "reader@nk-owned.example/p?tag=nk-privacy-synthetic", "nk.xn--fiqs8s/p?tag=nk-privacy-synthetic"] {
             type(address + "\n", into: field, in: app)
             notice("无法打开此链接")
@@ -1623,9 +1625,12 @@ final class NekularityUITests: XCTestCase {
         func release(_ event: String, _ count: Int) {
             server.releasePrivacyRequest()
             XCTAssertTrue(waitFor { eventCount(event + "/released") == count })
+            let client = event == "owner/delay" ? "client/owner" : "client/comic"
+            let expected = event == "comic/delay" && count >= 2 ? count + 1 : count
+            XCTAssertTrue(waitFor { eventCount(client) == expected }, "Client did not settle after \(event)")
         }
         for phase in 1...3 {
-            type("https://nk-owned.example/held/comic/owned?tag=nk-privacy-\(phase)\n", into: field, in: app)
+            type("https://nk-owned.example/held/comic/owned?tag=nk-privacy-delay-\(phase)\n", into: field, in: app)
             XCTAssertTrue(waitFor { eventCount("owner/delay") == phase })
             if phase == 1 { clear(); type("nk-privacy-draft-after", into: field, in: app) }
             if phase == 2 { try chooseSource(app, "Privacy Probe") }
@@ -1666,13 +1671,25 @@ final class NekularityUITests: XCTestCase {
         tab(app, "搜索")
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         XCTAssertFalse(single.exists, "Response arrived after leaving the search tab")
+        if app.buttons["search.clear"].firstMatch.exists { clear() }
+        try chooseSource(app, "Callback Probe")
+        type("nk-privacy-delay\n", into: field, in: app)
+        XCTAssertTrue(waitFor { eventCount("comic/delay") == 4 })
+        release("comic/delay", 4)
+        XCTAssertTrue(single.waitForExistence(timeout: 20))
+        clear()
+        type("https://nk-owned.example/held/comic/owned?tag=nk-privacy-delay-positive\n", into: field, in: app)
+        XCTAssertTrue(waitFor { eventCount("owner/delay") == 4 })
+        release("owner/delay", 4)
+        XCTAssertTrue(owned.waitForExistence(timeout: 20))
         app.terminate()
         app.launch()
         tab(app, "搜索")
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         XCTAssertEqual(counts(), ["owner": 4, "comic/keyword": 3, "novel/keyword": 2, "video/keyword": 2,
-                                  "second/keyword": 2, "owner/delay": 3, "owner/delay/released": 3,
-                                  "comic/delay": 3, "comic/delay/released": 3, "second/delay": 1])
+                                  "second/keyword": 2, "owner/delay": 4, "owner/delay/released": 4,
+                                  "comic/delay": 4, "comic/delay/released": 4, "second/delay": 1,
+                                  "client/owner": 4, "client/comic": 5])
         XCTAssertTrue(scrollToHittable(app, recent))
         XCTAssertFalse(app.buttons["nk-privacy-draft-after"].exists, "Draft entered history")
         for button in app.buttons.allElementsBoundByIndex {

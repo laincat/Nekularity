@@ -73,13 +73,16 @@ import Testing
         let dir = directory()
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let addresses = ["nk-owned.example/a b?tag=nk-privacy-synthetic", "nk-owned.example?q=a b",
+        let addresses = ["nas:8080/p?tag=nk-privacy-synthetic", "reader@nas:8080/p?tag=nk-privacy-synthetic",
+                         "nk-owned。example/p?tag=nk-privacy-synthetic", "nk-owned．example?q=x", "nk-owned｡example?q=x",
+                         "nk-owned.example/a b?tag=nk-privacy-synthetic", "nk-owned.example?q=a b",
                          "reader@nk-owned.example/p?tag=nk-privacy-synthetic", "nk.xn--fiqs8s/p?tag=nk-privacy-synthetic"]
         let file = dir.appending(path: "searches.json")
         try JSONEncoder().encode(["queries": addresses + ["Dr.STONE", "one piece"]]).write(to: file)
         let store = SearchHistoryStore(directory: dir)
         #expect(store.queries == ["Dr.STONE", "one piece"])
         for address in addresses { store.add(address) }
+        for keyword in ["Dr.STONE", "v1.2", "one piece", "夜航 2.0"] { #expect(SearchKeyword(keyword)?.value == keyword) }
         #expect(store.merge(addresses + ["ONE PIECE", "dr.stone"]) == 0)
         #expect(store.queries == ["Dr.STONE", "one piece"])
     }
