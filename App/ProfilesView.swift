@@ -53,8 +53,8 @@ struct ProfilesView: View {
                         .accessibilityAddTraits(profile.id == profiles.activeID ? .isSelected : [])
                         .accessibilityIdentifier("profile.\(profile.name)")
                         .swipeActions {
-                            Button("重命名") { renaming = profile; renameText = profile.name }
-                            if !busy && profile.id != profiles.activeID && profiles.profiles.count > 1 {
+                            if !profiles.listProtected { Button("重命名") { renaming = profile; renameText = profile.name } }
+                            if !profiles.listProtected && !busy && profile.id != profiles.activeID && profiles.profiles.count > 1 {
                                 Button("删除", role: .destructive) {
                                     guard !busy else { return }
                                     do { try profiles.remove(profile.id) }
@@ -65,6 +65,7 @@ struct ProfilesView: View {
                     }
                 } footer: {
                     Text("每个环境有自己的漫画源、登录状态、书架和下载。要删除当前环境，请先切换到其他环境。")
+                    if profiles.listProtected { Text("环境清单需要恢复，仅显示没有冲突的环境。清单修复前可切换，不能增删或重命名。") }
                     if profiles.mayNeedSignIn {
                         Text("升级后部分旧登录无法确认所属环境，请在对应环境重新登录。书架和本地文件仍然保留。")
                     }
@@ -78,6 +79,7 @@ struct ProfilesView: View {
                         Label("新建环境", systemImage: "plus.circle")
                     }
                     .accessibilityIdentifier("profile.create")
+                    .disabled(profiles.listProtected)
                 }
             }
             .disabled(busy)

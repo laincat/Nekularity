@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -49,16 +50,21 @@ public final class ProfileStore {
         let stage: UUID
         let previous: Ownership
         let originalManifest: Data?
+        let candidateManifest: Data?
     }
     private var journal: URL { support.appending(path: "profile-deletion.json") }
     private let quarantine = UUID().uuidString
     private var invalidList = false
+    public private(set) var recoveryRequired = false
+    public private(set) var listProtected = false
     @ObservationIgnored var beforeDeletionStep: ((String) throws -> Void)?
     private var ownership = Ownership()
     private struct Ledger: Codable {
         var confirmed: Set<String> = []
         var currentScopes: [String: UUID]?
         var committedDeletion: UUID?
+        var pendingDigest: Data?
+        var committedDigest: Data?
         var revoked: Set<String> = []
     }
     private var ledger = Ledger()
@@ -93,7 +99,10 @@ public final class ProfileStore {
             do { ledger = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: ledgerURL)) }
             catch { ownershipReadable = false }
         }
-        do { try recoverDeletion() } catch { invalidList = true; ownershipReadable = false }
+        do { try recoverDeletion() } catch {
+            listProtected = true
+            if ledger.confirmed.isEmpty && ledger.currentScopes == nil { ownershipReadable = false }
+        }
         let knownInstallation = FileManager.default.fileExists(atPath: ownershipURL.path)
         if knownInstallation {
             do { ownership = try JSONDecoder().decode(Ownership.self, from: Data(contentsOf: ownershipURL)) }
@@ -102,7 +111,19 @@ public final class ProfileStore {
         let existingManifest = FileManager.default.fileExists(atPath: manifest.path)
         let existingProfiles = FileManager.default.fileExists(atPath: support.appending(path: "Profiles").path)
         load()
-        migrateLegacyIfNeeded()
+        if !listProtected && !invalidList { migrateLegacyIfNeeded() }
+        let counts = Dictionary(grouping: profiles, by: { $0.id.lowercased() }).mapValues { $0.count }
+        let safe = profiles.filter { Self.validID($0.id) && counts[$0.id.lowercased()] == 1 }
+        if invalidList || safe.count != profiles.count || listProtected {
+            listProtected = true
+            mayNeedSignIn = true
+            recoveryRequired = safe.isEmpty
+            profiles = safe.isEmpty ? [Profile(id: "recovery", name: "环境清单需要恢复")] : safe
+            if !profiles.contains(where: { $0.id == activeID }) { activeID = profiles[0].id }
+            if !knownInstallation { ownershipReadable = false }
+            if !recoveryRequired { refreshWatchlist() }
+            return
+        }
         if !knownInstallation && ownershipReadable {
             mayNeedSignIn = existingManifest || existingProfiles || !profiles.isEmpty
             ownership.signInNotice = mayNeedSignIn
@@ -146,15 +167,6 @@ public final class ProfileStore {
         if profiles.contains(where: { ownership.replacements[$0.id] != nil || ownership.revoked?.contains($0.id) == true }) { mayNeedSignIn = true }
         if ownership.signInNotice == true || !ownershipReadable || (ownership.owner != nil && !profiles.contains(where: { ownsLegacy($0) })) {
             mayNeedSignIn = true
-        }
-        let counts = Dictionary(grouping: profiles, by: { $0.id.lowercased() }).mapValues { $0.count }
-        let safe = profiles.filter { Self.validID($0.id) && counts[$0.id.lowercased()] == 1 }
-        if invalidList || safe.count != profiles.count {
-            invalidList = true
-            mayNeedSignIn = true
-            profiles = safe.isEmpty ? [Profile(name: "临时环境")] : safe
-            if !profiles.contains(where: { $0.id == activeID }) { activeID = profiles[0].id }
-            return
         }
         if profiles.isEmpty {
             let first = Profile(name: "默认环境")
@@ -230,18 +242,27 @@ public final class ProfileStore {
     private func recoverDeletion() throws {
         let fm = FileManager.default
         guard fm.fileExists(atPath: journal.path) else { return }
-        let transaction = try JSONDecoder().decode(Deletion.self, from: Data(contentsOf: journal))
+        let bytes = try Data(contentsOf: journal)
+        let digest = Data(SHA256.hash(data: bytes))
+        let transaction = try JSONDecoder().decode(Deletion.self, from: bytes)
         guard Self.validID(transaction.id) else { throw CocoaError(.fileReadCorruptFile) }
-        guard ownershipReadable, let original = transaction.originalManifest else { throw CocoaError(.fileReadCorruptFile) }
+        guard ownershipReadable, let original = transaction.originalManifest, let candidate = transaction.candidateManifest else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let current = try Data(contentsOf: manifest)
         let staged = support.appending(path: "retired-" + transaction.stage.uuidString)
-        if ledger.committedDeletion != transaction.stage {
-            try original.write(to: manifest, options: .atomic)
+        if ledger.pendingDigest == digest, current == original || current == candidate {
+            if current != original { try original.write(to: manifest, options: .atomic) }
             if fm.fileExists(atPath: staged.path) { try fm.moveItem(at: staged, to: directory(for: transaction.id)) }
             try persist(transaction.previous)
-        } else {
+            var restored = ledger
+            restored.pendingDigest = nil
+            try saveLedger(restored)
+        } else if ledger.committedDeletion == transaction.stage, ledger.committedDigest == digest,
+                  ledger.revoked.contains(transaction.id), current == candidate {
             defaults.removeObject(forKey: "videoWatchlist." + transaction.id)
             if fm.fileExists(atPath: staged.path) { try fm.removeItem(at: staged) }
-        }
+        } else { throw CocoaError(.fileReadCorruptFile) }
         try fm.removeItem(at: journal)
     }
 
@@ -254,7 +275,7 @@ public final class ProfileStore {
 
     @discardableResult
     public func create(name: String) throws -> Profile {
-        guard !invalidList else { throw CoreError("环境清单需要修复") }
+        guard !invalidList, !listProtected else { throw CoreError("环境清单需要修复") }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let profile = Profile(name: trimmed.isEmpty ? "新环境" : trimmed)
         try FileManager.default.createDirectory(at: directory(for: profile.id), withIntermediateDirectories: true)
@@ -266,7 +287,7 @@ public final class ProfileStore {
     }
 
     public func rename(_ id: String, to name: String) {
-        guard !invalidList else { return }
+        guard !invalidList, !listProtected else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let index = profiles.firstIndex(where: { $0.id == id }) else { return }
         profiles[index].name = trimmed
@@ -279,7 +300,7 @@ public final class ProfileStore {
     public func remove(_ id: String) throws {
         guard profiles.count > 1, profiles.contains(where: { $0.id == id }) else { return }
         guard activeID != id else { throw CoreError("请先切换到其他环境再删除当前环境。") }
-        guard !switching, ownershipReadable, !invalidList, !FileManager.default.fileExists(atPath: journal.path) else {
+        guard !switching, ownershipReadable, !invalidList, !listProtected, !FileManager.default.fileExists(atPath: journal.path) else {
             throw CoreError("登录归属记录或环境清单需要修复，未删除环境。")
         }
         var next = ownership
@@ -289,9 +310,15 @@ public final class ProfileStore {
         if let prior = next.replacements[id] { revoked.insert(prior.uuidString) }
         next.revoked = revoked
         next.replacements[id] = UUID()
-        let transaction = Deletion(id: id, stage: UUID(), previous: ownership, originalManifest: try Data(contentsOf: manifest))
         let remaining = profiles.filter { $0.id != id }
-        try JSONEncoder().encode(transaction).write(to: journal, options: .atomic)
+        let candidate = try JSONEncoder().encode(remaining)
+        let transaction = Deletion(id: id, stage: UUID(), previous: ownership,
+                                   originalManifest: try Data(contentsOf: manifest), candidateManifest: candidate)
+        let bytes = try JSONEncoder().encode(transaction)
+        var pending = ledger
+        pending.pendingDigest = Data(SHA256.hash(data: bytes))
+        try saveLedger(pending)
+        try bytes.write(to: journal, options: .atomic)
         do {
             let directory = directory(for: id)
             try beforeDeletionStep?("directory")
@@ -301,8 +328,10 @@ public final class ProfileStore {
             try beforeDeletionStep?("ownership")
             try persist(next)
             try beforeDeletionStep?("manifest")
-            try JSONEncoder().encode(remaining).write(to: manifest, options: .atomic)
+            try candidate.write(to: manifest, options: .atomic)
             var decision = ledger
+            decision.committedDigest = decision.pendingDigest
+            decision.pendingDigest = nil
             decision.committedDeletion = transaction.stage
             decision.confirmed.remove(id)
             decision.revoked.insert(id)
@@ -336,7 +365,7 @@ public final class ProfileStore {
         guard activeID == original, profiles.contains(where: { $0.id == id }),
               keychainService(for: id) == service else { throw CancellationError() }
         try flush()
-        try JSONEncoder().encode(profiles).write(to: manifest, options: .atomic)
+        if !listProtected { try JSONEncoder().encode(profiles).write(to: manifest, options: .atomic) }
         defaults.set(id, forKey: "activeProfile")
         activeID = id
         refreshWatchlist()
@@ -363,7 +392,7 @@ public final class ProfileStore {
     }
 
     private func save() {
-        guard !invalidList else { return }
+        guard !invalidList, !listProtected else { return }
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(profiles) {
             try? data.write(to: manifest, options: .atomic)

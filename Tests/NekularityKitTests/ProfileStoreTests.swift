@@ -107,6 +107,60 @@ struct ProfileStoreTests {
         #expect(store.credentialNamespace(for: store.activeID, base: base) != base)
     }
 
+    @Test func replayedOrUnprovableDeletionCannotRewriteFiles() throws {
+        for mode in ["stale", "broken", "missing", "empty", "legacy"] {
+            let root = try temporary()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let prefs = defaults()
+            let store = ProfileStore(support: root, defaults: prefs)
+            let a = store.activeID
+            let b = try store.create(name: "B").id
+            let c = try store.create(name: "C").id
+            let journal = root.appending(path: "profile-deletion.json")
+            let ledger = root.appending(path: "credential-revocations.json")
+            let file = root.appending(path: "profiles.json")
+            var captured = Data()
+            store.beforeDeletionStep = { if $0 == "ledger" { captured = try Data(contentsOf: journal) } }
+            try store.remove(b)
+            store.beforeDeletionStep = nil
+            if mode == "stale" { try store.remove(c) }
+            if mode == "broken" { try Data([0]).write(to: ledger) }
+            if mode == "missing" { try FileManager.default.removeItem(at: ledger) }
+            if mode == "empty" { try Data(#"{"confirmed":[],"revoked":[]}"#.utf8).write(to: ledger) }
+            if mode == "legacy" { captured = Data("{}".utf8) }
+            try captured.write(to: journal)
+            let original = try Data(contentsOf: file)
+            let evidence = try? Data(contentsOf: ledger)
+            for _ in 0..<2 {
+                let cold = ProfileStore(support: root, defaults: prefs)
+                #expect(cold.listProtected && cold.activeID == a)
+                #expect(!cold.profiles.contains { $0.id == b })
+                #expect(try Data(contentsOf: file) == original)
+                #expect(try Data(contentsOf: journal) == captured)
+                #expect((try? Data(contentsOf: ledger)) == evidence)
+            }
+        }
+    }
+
+    @Test func safeProfilesCanSwitchInAConflictedManifest() async throws {
+        for ids in [["A", "B", "b", "C"], ["A", "", "C"], ["A", "B", "B", "C"]] {
+            let root = try temporary()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let prefs = defaults()
+            let file = root.appending(path: "profiles.json")
+            let bytes = try JSONEncoder().encode(ids.map { Profile(id: $0, name: $0) })
+            try bytes.write(to: file)
+            for target in ["C", "A"] {
+                let cold = ProfileStore(support: root, defaults: prefs)
+                #expect(cold.profiles.map(\.id) == ["A", "C"])
+                let opened = try await cold.prepareSwitch(to: target, flush: {}, build: { directory, _ in directory })
+                #expect(opened == cold.activeDirectory)
+                #expect(cold.activeID == target)
+                #expect(try Data(contentsOf: file) == bytes)
+            }
+        }
+    }
+
     @Test func conflictingRowsLeaveUnambiguousProfileAndManifestIntact() throws {
         let root = try temporary()
         defer { try? FileManager.default.removeItem(at: root) }

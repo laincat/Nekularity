@@ -153,6 +153,9 @@ final class AppModel {
             let profiles = ProfileStore(support: Self.support)
             profileStore = profiles
             widgets.clear()
+            guard !profiles.recoveryRequired else {
+                throw CoreError("环境清单存在冲突，尚无可安全打开的环境。请恢复有效清单后重试，原文件已保留。")
+            }
             let ready = try await build(profiles, root: profiles.activeDirectory,
                                         service: profiles.keychainService(for: profiles.activeID))
             widgetToken = widgets.attach(ready)
