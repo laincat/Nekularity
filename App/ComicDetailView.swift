@@ -59,7 +59,6 @@ struct ComicDetailView: View {
     @State private var tagCategory: TagCategoryRequest?
     @State private var tagNotice: String?
     @State private var downloadNote: String?
-    @State private var removedFrom: (folder: String, index: Int)?
 
     /// Both notices go through one alert; see the note at the modifier.
     private var note: String? { tagNotice ?? downloadNote }
@@ -212,23 +211,7 @@ struct ComicDetailView: View {
         let comic = ShelfComic(source: route.source, id: route.comic.id,
                                title: detail.title.isEmpty ? route.comic.title : detail.title,
                                author: detail.subtitle, cover: detail.cover ?? route.comic.cover)
-        let folder = shelf.folderHolding(source: comic.source, id: comic.id)
-        return Button {
-            if let folder {
-                let index = shelf.folder(named: folder)?.items.firstIndex { $0.key == comic.key } ?? 0
-                shelf.remove(comic, from: folder)
-                removedFrom = (folder, index)
-            } else if let removedFrom {
-                shelf.add(comic, to: removedFrom.folder, at: removedFrom.index)
-                self.removedFrom = nil
-            } else {
-                shelf.add(comic)
-            }
-            if let error = shelf.lastError { downloadNote = error }
-        } label: {
-            Label(folder != nil ? "移出书架" : removedFrom == nil ? "加入书架" : "撤销移除",
-                  systemImage: folder == nil ? "plus.circle" : "checkmark.circle.fill")
-        }.accessibilityIdentifier("detail.localFavorite")
+        return ComicShelfButton(comic: comic, identifier: "detail.localFavorite")
     }
 
     @ViewBuilder private var sourceFavoriteRow: some View {

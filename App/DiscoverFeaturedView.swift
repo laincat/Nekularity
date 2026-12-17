@@ -6,7 +6,6 @@ struct DiscoverFeaturedView<Resume: View>: View {
     let search: () -> Void
     @ViewBuilder let resume: () -> Resume
     @Environment(SourceLibrary.self) private var library
-    @Environment(ShelfStore.self) private var shelf
     @Environment(NovelShelfStore.self) private var novels
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -106,8 +105,7 @@ struct DiscoverFeaturedView<Resume: View>: View {
     }
 
     private func hero(_ pick: Pick, count: Int) -> some View {
-        let saved = pick.source.isNovel ? novels.contains(source: pick.source.key, novelID: pick.comic.id)
-            : shelf.folderHolding(source: pick.source.key, id: pick.comic.id) != nil
+        let novelSaved = pick.source.isNovel && novels.contains(source: pick.source.key, novelID: pick.comic.id)
         return TideMasthead {
             if pick.comic.cover?.isEmpty == false { artwork(pick, hero: true).id(pick.id) }
             else { coast }
@@ -136,10 +134,15 @@ struct DiscoverFeaturedView<Resume: View>: View {
                             .padding(.horizontal, 16).frame(minHeight: 46).foregroundStyle(.black).background(.white, in: Capsule())
                     }
                     .accessibilityLabel("\(pick.comic.title) 查看详情").accessibilityIdentifier("tide.hero.detail")
-                    Button { toggle(pick, saved: saved) } label: {
-                        Image(systemName: saved ? "checkmark" : "plus").frame(width: 46, height: 46)
-                            .background(.white.opacity(0.22), in: Circle())
-                    }.buttonStyle(.plain).accessibilityLabel(saved ? "移出书架" : "加入书架")
+                    if pick.source.isNovel {
+                        Button { toggleNovel(pick, saved: novelSaved) } label: {
+                            Image(systemName: novelSaved ? "checkmark" : "plus").frame(width: 46, height: 46)
+                                .background(.white.opacity(0.22), in: Circle())
+                        }.buttonStyle(.plain).accessibilityLabel(novelSaved ? "移出书架" : "加入书架")
+                    } else {
+                        ComicShelfButton(comic: pick.saved, iconOnly: true, identifier: "tide.hero.favorite")
+                            .buttonStyle(.plain).id(pick.id)
+                    }
                 }
                 if !stacked { Spacer(minLength: 0) }
                 if count > 1 {
@@ -176,13 +179,10 @@ struct DiscoverFeaturedView<Resume: View>: View {
             .accessibilityIdentifier("tide.hero.title")
     }
 
-    private func toggle(_ pick: Pick, saved: Bool) {
+    private func toggleNovel(_ pick: Pick, saved: Bool) {
         let item = pick.saved
-        if pick.source.isNovel {
-            if saved { novels.remove(source: item.source, novelID: item.id) }
-            else { novels.add(NovelShelfItem(source: item.source, novelID: item.id, title: item.title, author: item.author, cover: item.cover)) }
-        } else if saved { shelf.remove(item) }
-        else { shelf.add(item) }
+        if saved { novels.remove(source: item.source, novelID: item.id) }
+        else { novels.add(NovelShelfItem(source: item.source, novelID: item.id, title: item.title, author: item.author, cover: item.cover)) }
     }
 
     private func link<Label: View>(_ pick: Pick, @ViewBuilder label: () -> Label) -> some View {

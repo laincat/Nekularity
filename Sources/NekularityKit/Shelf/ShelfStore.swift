@@ -468,6 +468,46 @@ public final class ShelfStore {
         save()
     }
 
+    /// One removal receipt preserves the actual entry and its original position
+    /// in every folder, including different metadata for the same work.
+    public struct RemovedFavorite: Sendable {
+        public let folder: String
+        let index: Int
+        let comic: ShelfComic
+    }
+
+    public func removeFromAllFolders(_ comics: [ShelfComic]) throws -> [RemovedFavorite] {
+        let idsBySource = Dictionary(grouping: comics, by: \.source).mapValues { Set($0.map(\.id)) }
+        func selected(_ comic: ShelfComic) -> Bool { idsBySource[comic.source]?.contains(comic.id) == true }
+        var updated = folders
+        var removed: [RemovedFavorite] = []
+        for index in folders.indices {
+            let folder = folders[index]
+            for (position, item) in folder.items.enumerated() where selected(item) {
+                removed.append(RemovedFavorite(folder: folder.name, index: position, comic: item))
+            }
+            updated[index].items.removeAll(where: selected)
+        }
+        if !removed.isEmpty { try replaceFavorites(with: updated) }
+        return removed
+    }
+
+    public func restoreFavorites(_ removed: [RemovedFavorite]) throws {
+        var updated = folders
+        for entry in removed {
+            // Preserve newer additions and other changes made since removal.
+            if folder(named: entry.folder)?.items.contains(where: {
+                $0.source == entry.comic.source && $0.id == entry.comic.id
+            }) == true { continue }
+            if let index = updated.firstIndex(where: { $0.name == entry.folder }) {
+                updated[index].items.insert(entry.comic, at: min(entry.index, updated[index].items.count))
+            } else {
+                updated.append(ShelfFolder(name: entry.folder, items: [entry.comic]))
+            }
+        }
+        if updated != folders { try replaceFavorites(with: updated) }
+    }
+
     /// Moves a comic between folders, reporting whether anything changed.
     @discardableResult
     public func move(_ comic: ShelfComic, to folderName: String) -> Bool {
@@ -599,7 +639,27 @@ public final class ShelfStore {
             return
         }
         do {
-            let file = File(history: history, folders: folders,
+            try persist(folders)
+            dirty = false
+        } catch {
+            // Keep dirty set so the next flush() or mutation retries writing.
+            dirty = true
+        }
+    }
+
+    private func replaceFavorites(with updated: [ShelfFolder]) throws {
+        // Commit on disk before publishing the new shelf or an undo receipt.
+        // On failure neither the existing favorites nor pending progress is lost.
+        if !inMemory { try persist(updated) }
+        folders = updated
+        progressSaveTask?.cancel()
+        progressSaveTask = nil
+        dirty = false
+    }
+
+    private func persist(_ favorites: [ShelfFolder]) throws {
+        do {
+            let file = File(history: history, folders: favorites,
                             pictures: pictures.isEmpty ? nil : pictures)
             let data = try encoder.encode(file)
             if let fileWriter {
@@ -610,12 +670,10 @@ public final class ShelfStore {
                 try data.write(to: url, options: .atomic)
             }
             diskWriteCount += 1
-            dirty = false
             lastError = nil
         } catch {
-            // Keep dirty set so the next flush() or mutation retries writing.
-            dirty = true
             lastError = "writing shelf.json: \(error.localizedDescription)"
+            throw error
         }
     }
 }

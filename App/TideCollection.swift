@@ -24,7 +24,7 @@ struct TideCollection: View {
     }
 
     private struct Removal {
-        let comics: [(String, Int, ShelfComic)]
+        let comics: [ShelfStore.RemovedFavorite]
         let books: [(Int, NovelShelfItem)]
         let films: [(Int, VideoRoute)]
         let count: Int
@@ -45,7 +45,9 @@ struct TideCollection: View {
             TideStatistics(works: works)
             if let removed {
                 HStack {
-                    Text("已移除 \(removed.count) 部").font(.callout)
+                    let folders = Set(removed.comics.map(\.folder)).count
+                    Text(folders > 1 ? "已移除 \(removed.count) 部，涉及 \(folders) 个收藏夹" : "已移除 \(removed.count) 部")
+                        .font(.callout)
                     Spacer()
                     Button("撤销") { restore(removed) }.frame(minHeight: 44).accessibilityIdentifier("tide.undo")
                     Button { self.removed = nil } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
@@ -97,17 +99,12 @@ struct TideCollection: View {
     }
 
     private func removeSelection() {
-        var comics: [(String, Int, ShelfComic)] = []
-        for folder in shelf.folders {
-            for (i, item) in folder.items.enumerated() where selected.contains(TideWork.comic(item).id) {
-                comics.append((folder.name, i, item))
-            }
-        }
+        let comics = shelf.folders.flatMap(\.items).filter { selected.contains(TideWork.comic($0).id) }
+        guard let removedComics = try? shelf.removeFromAllFolders(comics) else { return }
         let books = novels.items.enumerated().filter { selected.contains(TideWork.novel($0.element).id) }
         var current = videos
         let films = current.enumerated().filter { selected.contains(TideWork.video($0.element).id) }
-        removed = Removal(comics: comics, books: books, films: films, count: selected.count)
-        shelf.performBatch { for (folder, _, item) in comics { shelf.remove(item, from: folder) } }
+        removed = Removal(comics: removedComics, books: books, films: films, count: selected.count)
         novels.performBatch { for (_, item) in books { novels.remove(source: item.source, novelID: item.novelID) } }
         if !films.isEmpty {
             current.removeAll { selected.contains(TideWork.video($0).id) }
@@ -118,9 +115,7 @@ struct TideCollection: View {
     }
 
     private func restore(_ removal: Removal) {
-        shelf.performBatch {
-            for (folder, index, item) in removal.comics { shelf.add(item, to: folder, at: index) }
-        }
+        do { try shelf.restoreFavorites(removal.comics) } catch { return }
         novels.performBatch {
             for (index, item) in removal.books where !novels.contains(source: item.source, novelID: item.novelID) {
                 novels.add(item, at: index)

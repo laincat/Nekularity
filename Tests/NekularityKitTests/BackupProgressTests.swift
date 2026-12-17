@@ -27,6 +27,30 @@ struct BackupProgressTests {
         return SourceLibrary(core: core, fetch: { _ in Data() }, cookieJars: jars)
     }
 
+    @Test func importedCopiesInTwoFoldersCanBeRemovedAndRestoredTogether() async throws {
+        let root = URL(filePath: NSTemporaryDirectory()).appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lib = try library(root)
+        let shelf = ShelfStore(directory: root)
+        let plan = try OrderedJSONDecoder.decode(BackupPlan.self, from: #"""
+        {"folders":[
+          {"name":"A","items":[{"id":"other","sourceKey":"mini","name":"Before"},
+             {"id":"x","sourceKey":"mini","name":"A copy","author":"Author A","cover":"a.jpg"}]},
+          {"name":"B","items":[{"id":"x","sourceKey":"mini","name":"B copy","author":"Author B","cover":"b.jpg"},
+             {"id":"other","sourceKey":"mini","name":"After"}]}
+        ]}
+        """#)
+        let result = await BackupImporter().apply(plan, library: lib, shelf: shelf, searches: SearchHistoryStore())
+        #expect(result.favouritesAdded == 4)
+        let original = shelf.folders
+        let comic = ShelfComic(source: "mini", id: "x", title: "Newest metadata")
+        let removed = try shelf.removeFromAllFolders([comic])
+        #expect(removed.map(\.folder) == ["A", "B"])
+        #expect(ShelfStore(directory: root).folders.map { $0.items.map(\.title) } == [["Before"], ["After"]])
+        try shelf.restoreFavorites(removed)
+        #expect(ShelfStore(directory: root).folders == original)
+    }
+
     @Test func theImportNamesTheSourceItIsInstalling() async throws {
         let root = URL(filePath: NSTemporaryDirectory()).appending(path: UUID().uuidString)
         let lib = try library(root)

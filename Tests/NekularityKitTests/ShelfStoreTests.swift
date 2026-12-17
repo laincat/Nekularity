@@ -313,6 +313,67 @@ import Testing
         #expect(reopened.counts.favourites == 25)
     }
 
+    @Test func multiFolderRemovalAndUndoKeepImportedMetadataAndOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "favorites-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // Old desktop/backup format: the same identity can have distinct copies.
+        let data = Data(#"""
+        {"history":[],"folders":[
+          {"name":"A","items":[{"source":"probe","id":"other","title":"Before"},
+             {"source":"probe","id":"x","title":"A copy","author":"Author A","cover":"a.jpg"}]},
+          {"name":"B","items":[{"source":"probe","id":"x","title":"B copy","author":"Author B","cover":"b.jpg"},
+             {"source":"other","id":"x","title":"Other source"}]}
+        ]}
+        """#.utf8)
+        try data.write(to: root.appending(path: "shelf.json"))
+        let store = ShelfStore(directory: root)
+        let original = store.folders
+        let comic = ShelfComic(source: "probe", id: "x", title: "Live metadata")
+        let removed = try store.removeFromAllFolders([comic, comic])
+        #expect(removed.map(\.folder) == ["A", "B"])
+        #expect(store.diskWriteCount == 1)
+        #expect(store.folder(named: "A")?.items.map(\.title) == ["Before"])
+        #expect(store.folder(named: "B")?.items.map(\.title) == ["Other source"])
+        #expect(ShelfStore(directory: root).folders == store.folders)
+        #expect(try store.removeFromAllFolders([comic]).isEmpty)
+        #expect(store.diskWriteCount == 1)
+
+        try store.restoreFavorites(removed)
+        #expect(store.diskWriteCount == 2)
+        #expect(store.folders == original)
+        #expect(ShelfStore(directory: root).folders == original)
+        try store.restoreFavorites(removed)
+        #expect(store.diskWriteCount == 2)
+        store.remove(comic, from: "B")
+        #expect(store.folder(named: "A")?.items == original[0].items)
+        #expect(store.folder(named: "B")?.items.map(\.title) == ["Other source"])
+    }
+
+    @Test func failedMultiFolderWritesKeepTheOriginalDataAndAllowRetry() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "favorites-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ShelfStore(directory: root)
+        let comic = ShelfComic(source: "probe", id: "x", title: "Saved")
+        store.add(comic, to: "A")
+        store.add(comic, to: "B")
+        let original = store.folders
+        store.fileWriter = { _, _ in throw CocoaError(.fileWriteUnknown) }
+        #expect(throws: CocoaError.self) { try store.removeFromAllFolders([comic]) }
+        #expect(store.folders == original)
+        #expect(ShelfStore(directory: root).folders == original)
+        store.fileWriter = nil
+        let removed = try store.removeFromAllFolders([comic])
+        let withoutComic = store.folders
+        store.fileWriter = { _, _ in throw CocoaError(.fileWriteUnknown) }
+        #expect(throws: CocoaError.self) { try store.restoreFavorites(removed) }
+        #expect(store.folders == withoutComic)
+        #expect(ShelfStore(directory: root).folders == withoutComic)
+        store.fileWriter = nil
+        try store.restoreFavorites(removed)
+        #expect(ShelfStore(directory: root).folders == original)
+    }
+
     @Test func failedWriteKeepsDirtyStateAndRetriesOnNextFlush() throws {
         let dir = directory()
         let store = ShelfStore(directory: dir)
