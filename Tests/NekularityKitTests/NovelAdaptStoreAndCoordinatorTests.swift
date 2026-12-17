@@ -81,7 +81,7 @@ struct NovelAdaptStoreAndCoordinatorTests {
         let client = HeldAdapt()
         let coordinator = NovelAdaptCoordinator(projectID: "project", client: client, store: store)
         coordinator.ensureProject(title: "Title", novelSourceKey: "source", novelID: "1")
-        let chapter = NovelChapter(id: "one", title: "One", index: 0)
+        let chapter = NovelChapter(id: "one", title: "One")
         let config = AdaptTextConfig(protocol: .chat, baseURL: "https://fixture.invalid/v1", apiKey: "synthetic", model: "fixture")
         let task = Task { try? await coordinator.adaptChapter(chapter, content: NovelChapterContent(html: "<p>Synthetic</p>"), textConfig: config) }
         for _ in 0..<200 { if await client.isWaiting() { break }; try? await Task.sleep(for: .milliseconds(5)) }
