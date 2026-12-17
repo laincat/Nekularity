@@ -51,7 +51,7 @@ struct DownloadArchiveIsolationTests {
         let root = try archive()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = DownloadStore(root: root)
-        let chapter = try #require(store.chapters["probe|comic-a|chapter-1"])
+        let chapter = try #require(store.chapters[DownloadStore.identifier(sourceKey: "probe", comicID: "comic-a", chapterID: "chapter-1")])
         let file = root.appending(path: chapter.files[0])
         let stamp = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         #expect(store.isComplete(chapter))

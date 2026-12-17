@@ -473,7 +473,7 @@ struct ComicDetailView: View {
             if current {
                 Text("读到").font(.caption).foregroundStyle(.secondary)
             }
-            let key = "\(route.source)|\(route.comic.id)|\(chapter.id)"
+            let key = DownloadStore.identifier(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id)
             if downloads.isDownloaded(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id) {
                 Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary)
             } else if downloads.failures[key] != nil {

@@ -279,8 +279,8 @@ struct ImageIntegrityTests {
         try store.refreshCatalog(source: "s", book: "book", ids: ["a", "b"], confirmedAt: 100)
         #expect(calls == 1)
         let cold = DownloadStore(root: root)
-        #expect(cold.chapters["s|book|a"]?.position?.index == 1)
-        #expect(cold.chapters["s|book|b"]?.position?.index == 0)
+        #expect(cold.chapters[DownloadStore.identifier(sourceKey: "s", comicID: "book", chapterID: "a")]?.position?.index == 1)
+        #expect(cold.chapters[DownloadStore.identifier(sourceKey: "s", comicID: "book", chapterID: "b")]?.position?.index == 0)
     }
 
     @Test func shortListAndCorruptPNGDoNotDestroySevenReadablePages() async throws {

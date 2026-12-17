@@ -45,7 +45,7 @@ public final class DownloadStore {
         var revision: UUID? = nil
         var digests: [Data]? = nil
 
-        public var id: String { "\(sourceKey)|\(comicID)|\(chapterID)" }
+        public var id: String { DownloadStore.identifier(sourceKey: sourceKey, comicID: comicID, chapterID: chapterID) }
         var folder: String { "\(sourceKey)/\(Self.digest(comicID))/\(revision?.uuidString ?? Self.digest(chapterID))" }
 
         func matches(_ entry: ShelfHistory) -> Bool {
@@ -98,7 +98,7 @@ public final class DownloadStore {
 
         /// The same identity the store keys chapters by: queued and finished
         /// chapters must not be able to disagree about which one they are.
-        public var id: String { "\(sourceKey)|\(comicID)|\(chapterID)" }
+        public var id: String { DownloadStore.identifier(sourceKey: sourceKey, comicID: comicID, chapterID: chapterID) }
 
         public init(sourceKey: String, comicID: String, comicTitle: String,
                     chapterID: String, chapterTitle: String, pages: [String], position: ChapterPosition? = nil) {
@@ -184,6 +184,12 @@ public final class DownloadStore {
             }
             if !stale.isEmpty { for id in stale { failures[id] = nil }; saveFailures() }
         }
+    }
+
+    /// Length-prefixed tuple: arbitrary IDs cannot collide by containing a delimiter.
+    public static func identifier(sourceKey: String, comicID: String, chapterID: String) -> String {
+        let parts = [sourceKey, comicID, chapterID]
+        return "v2:" + parts.map { "\($0.utf8.count):" }.joined() + parts.joined()
     }
 
     // MARK: - Reading
@@ -312,7 +318,7 @@ public final class DownloadStore {
     }
 
     public func download(_ request: Request, fetch: @escaping Fetch) {
-        let id = "\(request.sourceKey)|\(request.comicID)|\(request.chapterID)"
+        let id = request.id
         // A chapter on disk is finished, whatever this session remembers: after a
         // restart `progress` is empty, and asking for it again would fetch every
         // page a second time. A failed attempt may be retried, or a chapter that
@@ -342,7 +348,7 @@ public final class DownloadStore {
 
     public func remove(sourceKey: String, comicID: String, chapterID: String) {
         guard !retired else { return }
-        let id = "\(sourceKey)|\(comicID)|\(chapterID)"
+        let id = Self.identifier(sourceKey: sourceKey, comicID: comicID, chapterID: chapterID)
         if let chapter = chapters[id] {
             do { try publish(nil, replacing: chapter) }
             catch { failure = "删除下载清单记录失败，已保留原文件"; return }
@@ -355,7 +361,7 @@ public final class DownloadStore {
         failures[id] = nil
         saveFailures()
         queue.removeAll { item in
-            "\(item.request.sourceKey)|\(item.request.comicID)|\(item.request.chapterID)" == id
+            item.request.id == id
         }
 
     }
@@ -405,7 +411,7 @@ public final class DownloadStore {
     private func pump() {
         while !retired, running < parallel, !queue.isEmpty {
             let (request, fetch, attempt) = queue.removeFirst()
-            active["\(request.sourceKey)|\(request.comicID)|\(request.chapterID)"] = request
+            active[request.id] = request
             running += 1
             onActivity?(request.id, 0, request.pages.count, .running)
             Task {
@@ -484,7 +490,7 @@ public final class DownloadStore {
     }
 
     public func chapter(sourceKey: String, comicID: String, chapterID: String) -> Chapter? {
-        chapters["\(sourceKey)|\(comicID)|\(chapterID)"]
+        chapters[Self.identifier(sourceKey: sourceKey, comicID: comicID, chapterID: chapterID)]
     }
 
     /// Whether every recorded page still exists; a complete archive is reused
@@ -530,7 +536,7 @@ public final class DownloadStore {
     @discardableResult
     public func updateCatalogPosition(sourceKey: String, comicID: String, chapterID: String,
                                       position: ChapterPosition, updatedAt: Int? = nil) -> Bool {
-        let id = "\(sourceKey)|\(comicID)|\(chapterID)"
+        let id = Self.identifier(sourceKey: sourceKey, comicID: comicID, chapterID: chapterID)
         let stamp = updatedAt ?? Int(Date().timeIntervalSince1970)
         guard !retired, let existing = chapters[id], position.index >= 0, position.index < position.total,
               stamp >= (existing.positionUpdatedAt ?? 0),
@@ -627,8 +633,8 @@ public final class DownloadStore {
         let file = root.appending(path: "failures.json")
         guard let data = try? Data(contentsOf: file),
               let stored = try? JSONDecoder().decode([String: StoredFailure].self, from: data) else { return }
-        for (id, item) in stored {
-            failures[id] = Failure(request: item.request, message: item.message, fetch: nil)
+        for (_, item) in stored {
+            failures[item.request.id] = Failure(request: item.request, message: item.message, fetch: nil)
         }
     }
 

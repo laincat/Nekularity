@@ -8,7 +8,7 @@ import Testing
 @MainActor
 @Suite("Download writes, failures and retries")
 struct DownloadWritePathTests {
-    private let id = "probe|comic|ch1"
+    private let id = DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "ch1")
 
     private func root() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "download-write-\(UUID().uuidString)")
@@ -143,7 +143,7 @@ struct DownloadWritePathTests {
             images.continuation.finish()
             errors.continuation.finish()
             try #require(await waitFor { old.running == 0 })
-            old.retry("probe|comic|retry")
+            old.retry(DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "retry"))
             old.removeAll()
             old.download(job, fetch: forbidden)
             #expect(old.active.isEmpty && unexpected.value == 0)
@@ -152,7 +152,7 @@ struct DownloadWritePathTests {
                 let latest = try #require(cold.chapters[id])
                 #expect(cold.firstPageData(of: latest) == Data("fresh".utf8))
                 #expect(cold.chapters.count == 2 && cold.failures.count == 1)
-                #expect(cold.failures["probe|comic|retry"] != nil)
+                #expect(cold.failures[DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "retry")] != nil)
             } else {
                 #expect(!FileManager.default.fileExists(atPath: profiles.directory(for: a).path))
                 #expect(ProfileStore(support: base, defaults: prefs).activeID == b.id)
@@ -236,7 +236,7 @@ struct DownloadWritePathTests {
         // The queued third request starts only after the old callback has exited.
         store.download(request(["other"], chapterID: "ch2")) { _ in Data("other".utf8) }
         first.continuation.finish()
-        try #require(await waitFor { store.chapters["probe|comic|ch2"] != nil })
+        try #require(await waitFor { store.chapters[DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "ch2")] != nil })
         #expect(store.active[id] != nil && store.failures[id] == nil)
         second.continuation.finish()
         try #require(await waitFor { store.chapters[id] != nil })
@@ -266,6 +266,30 @@ struct DownloadWritePathTests {
         store.retire()
         try #require(await waitFor { store.running == 0 })
         #expect(events.last == .cancelled)
+    }
+
+    @Test func arbitraryPipeCharactersCannotCollideTwoDownloads() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        let a = DownloadStore.Request(sourceKey: "s", comicID: "book|part", comicTitle: "A", chapterID: "end", chapterTitle: "A", pages: ["a"])
+        let b = DownloadStore.Request(sourceKey: "s", comicID: "book", comicTitle: "B", chapterID: "part|end", chapterTitle: "B", pages: ["b"])
+        #expect(a.id != b.id)
+        store.download(a) { _ in Data("alpha".utf8) }
+        store.download(b) { _ in Data("beta".utf8) }
+        try #require(await waitFor { store.running == 0 })
+        #expect(store.chapters[a.id]?.pages == ["a"] && store.chapters[b.id]?.pages == ["b"])
+        store.remove(sourceKey: a.sourceKey, comicID: a.comicID, chapterID: a.chapterID)
+        #expect(store.chapters[a.id] == nil && store.chapters[b.id] != nil)
+        let failed = DownloadStore.Request(sourceKey: "s", comicID: "book", comicTitle: "C", chapterID: "retry", chapterTitle: "C", pages: ["c"])
+        store.download(failed) { _ in throw URLError(.timedOut) }
+        try #require(await waitFor { store.running == 0 })
+        let cold = DownloadStore(root: dir)
+        #expect(cold.chapters[b.id] != nil && cold.failures[failed.id] != nil)
+        cold.fallbackFetch = { _ in Data("retry".utf8) }
+        cold.retry(failed.id)
+        try #require(await waitFor { cold.running == 0 })
+        #expect(DownloadStore(root: dir).chapters.count == 2)
     }
 
     @Test func pagesAreWrittenAndIndexed() async throws {
@@ -386,7 +410,7 @@ struct DownloadWritePathTests {
         var requests: [DownloadStore.Request] = []
         for number in 1...4 {
             let request = request(pages, chapterID: "ch\(number)")
-            ids.append("probe|comic|ch\(number)")
+            ids.append(DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "ch\(number)"))
             requests.append(request)
             store.download(request) { key in
                 try await Task.sleep(nanoseconds: 150_000_000)
@@ -594,7 +618,7 @@ struct DownloadWritePathTests {
         store.download(request(pages, chapterID: "ch1")) { key in Data(key.url.utf8) }
         #expect(await waitFor { store.chapters[id] != nil })
         store.download(request(pages, chapterID: "ch2")) { _ in throw CoreError("upstream failed") }
-        let failed = "probe|comic|ch2"
+        let failed = DownloadStore.identifier(sourceKey: "probe", comicID: "comic", chapterID: "ch2")
         #expect(await waitFor { store.failures[failed] != nil })
 
         store.discardFailure(failed)
