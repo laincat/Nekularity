@@ -2,6 +2,13 @@ import Foundation
 import Testing
 @testable import NekularityKit
 
+private final class TideFetchCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func increment() { lock.lock(); value += 1; lock.unlock() }
+    var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+}
+
 @MainActor
 @Suite struct TideShelfTests {
     private func archive(_ index: Int?, total: Int?, id: String = "c1", pages: Int = 8) throws -> DownloadStore.Chapter {
@@ -26,11 +33,82 @@ import Testing
         #expect(ShelfProgress.average([opened.workFraction, 0, 0, 0, 0, 0, 0, 0]) == 2)
         let reopened = try #require(ShelfStore(directory: root).entry(source: "offline", id: "1"))
         #expect(reopened == opened)
-        let second = try archive(1, total: 2)
+        let second = try archive(1, total: 2, id: "c2")
+        #expect(second.resumePage(from: opened) == nil, "Second chapter must not reuse c1's page")
+        #expect(shelf.downloadedPage(for: second) == nil)
         shelf.recordDownloadedPage(second, page: 3, opened: true)
         #expect(ShelfStore(directory: root).entry(source: "offline", id: "1")?.workFraction == 0.6875)
         shelf.recordDownloadedPage(second, page: 5, opened: false)
-        #expect(ShelfStore(directory: root).entry(source: "offline", id: "1")?.page == 5)
+        #expect(shelf.entry(source: "offline", id: "1")?.page == 5)
+        #expect(ShelfStore(directory: root).entry(source: "offline", id: "1")?.page == 3)
+        shelf.flush()
+        let cold = try #require(ShelfStore(directory: root).entry(source: "offline", id: "1"))
+        #expect(cold.chapterID == "c2" && cold.page == 5 && abs(cold.workFraction - 0.6875) < 0.000001)
+    }
+
+    @Test func freshCatalogUpdatesStaleArchiveWithoutDowngradingOnlineProgress() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shelf = ShelfStore(directory: root)
+        shelf.record(ShelfHistory(comic: ShelfComic(source: "offline", id: "1", title: "Offline"),
+                                  chapter: "Chapter c1", chapterID: "c1", chapterIndex: 1,
+                                  page: 3, percent: 38, unitCount: 3, pageCount: 8,
+                                  catalogUpdatedAt: 200, time: 200))
+        let stale = try archive(0, total: 2, id: "c1")
+        shelf.recordDownloadedPage(stale, page: 3, opened: true)
+        let kept = try #require(ShelfStore(directory: root).entry(source: "offline", id: "1"))
+        #expect(kept.chapterIndex == 1 && kept.unitCount == 3 && abs(kept.workFraction - 0.4583333333) < 0.000001)
+        var fresh = try archive(1, total: 3, id: "c1")
+        fresh.positionUpdatedAt = 300
+        shelf.recordDownloadedPage(fresh, page: 3, opened: true)
+        #expect(shelf.entry(source: "offline", id: "1")?.chapterIndex == 1)
+        #expect(shelf.entry(source: "offline", id: "1")?.catalogUpdatedAt != nil)
+        #expect(ShelfStore(directory: root).entry(source: "offline", id: "1")?.unitCount == 3)
+    }
+
+    @Test func protectedLegacyArchiveKeepsItsOwnPageAcrossRestart() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shelf = ShelfStore(directory: root)
+        shelf.record(ShelfHistory(comic: ShelfComic(source: "offline", id: "1", title: "Offline"),
+                                  chapter: "Chapter c1", chapterID: "c1", chapterIndex: 1,
+                                  page: 2, percent: 25, unitCount: 3, pageCount: 8, time: 100))
+        let legacy = try archive(nil, total: nil, id: "c2")
+        shelf.recordDownloadedPage(legacy, page: 1, opened: true)
+        shelf.recordDownloadedPage(legacy, page: 5, opened: false)
+        shelf.flush()
+        let cold = ShelfStore(directory: root)
+        #expect(cold.entry(source: "offline", id: "1")?.chapterIndex == 1)
+        #expect(cold.entry(source: "offline", id: "1")?.page == 2)
+        #expect(cold.downloadedPage(for: legacy) == 5)
+        #expect(cold.entry(source: "offline", id: "1")?.workFraction == (1 + 0.25) / 3)
+    }
+
+    @Test func realBackupImportedIndexResumesOfflineAndOnline() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shelf = ShelfStore(directory: root)
+        let imported = ShelfHistory(comic: ShelfComic(source: "offline", id: "1", title: "Offline"),
+                                    chapter: nil, chapterID: nil, chapterIndex: 0, page: 6, time: 100)
+        shelf.record(imported)
+        let first = try archive(0, total: 2)
+        #expect(first.resumePage(from: imported) == 6)
+        shelf.recordDownloadedPage(first, page: 6, opened: true)
+        shelf.flush()
+        let cold = try #require(ShelfStore(directory: root).entry(source: "offline", id: "1"))
+        #expect(cold.chapterIndex == 0 && cold.unitCount == 2 && cold.page == 6 && cold.pageCount == 8)
+        let online: [ComicDetails.Chapter] = [.init(id: "c1", title: "Chapter c1", group: nil),
+                                             .init(id: "c2", title: "Chapter c2", group: nil)]
+        #expect(cold.resumeChapter(in: online) == 0 && cold.page == 6)
+        #expect(abs(cold.workFraction - 0.375) < 0.000001)
+        // Ambiguous/no-catalog evidence must not be paired by a title guess.
+        let backup = ShelfHistory(comic: imported.comic, chapterIndex: 0, page: 6)
+        #expect(try archive(0, total: 2, id: "c2").resumePage(from: backup) == nil)
+        #expect(try archive(nil, total: nil, id: "c1").resumePage(from: backup) == nil)
+        let conflict = ShelfHistory(comic: imported.comic, chapter: "Chapter c2", chapterID: "c1",
+                                    chapterIndex: 0, page: 6, unitCount: 2)
+        #expect(try archive(0, total: 2, id: "c2").resumePage(from: conflict) == nil)
+        #expect(ShelfHistory(comic: imported.comic, chapterIndex: 0, page: 6).workFraction == 0)
     }
 
     @Test func legacyDownloadDoesNotInventCatalogOrOverwriteAnotherChapter() throws {
@@ -58,6 +136,54 @@ import Testing
         let decoded = try JSONDecoder().decode(DownloadStore.Chapter.self,
                                                from: Data(#"{"sourceKey":"offline","comicID":"1","comicTitle":"Old","chapterID":"c2","chapterTitle":"Old c2","pages":["p1"],"files":[]}"#.utf8))
         #expect(decoded.position == nil)
+    }
+
+    @Test func completeDownloadReusesFilesAndBackfillsMissingPosition() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = DownloadStore(root: root)
+        let first = DownloadStore.Request(sourceKey: "offline", comicID: "1", comicTitle: "Offline",
+                                         chapterID: "c1", chapterTitle: "Chapter c1", pages: ["p1", "p2"],
+                                         position: try #require(DownloadStore.ChapterPosition(index: 0, total: 2)))
+        let fetched = TideFetchCount()
+        store.download(first) { _ in
+            fetched.increment()
+            return Data("same-page".utf8)
+        }
+        var wrote: DownloadStore.Chapter?
+        for _ in 0..<200 {
+            wrote = store.chapter(sourceKey: "offline", comicID: "1", chapterID: "c1")
+            if let wrote, store.isComplete(wrote) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let complete = try #require(wrote)
+        #expect(fetched.count == 2 && store.isComplete(complete) && complete.position?.index == 0)
+        let pageBefore = store.firstPageData(of: complete)
+        let manifest = root.appending(path: "manifest.json")
+        var rows = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [[String: Any]])
+        rows[0].removeValue(forKey: "position"); rows[0].removeValue(forKey: "positionUpdatedAt")
+        try JSONSerialization.data(withJSONObject: rows).write(to: manifest, options: .atomic)
+        let reloaded = DownloadStore(root: root)
+        let legacy = try #require(reloaded.chapter(sourceKey: "offline", comicID: "1", chapterID: "c1"))
+        #expect(legacy.position == nil && reloaded.isComplete(legacy))
+        let refreshed = DownloadStore.Request(sourceKey: "offline", comicID: "1", comicTitle: "Offline",
+                                             chapterID: "c1", chapterTitle: "Chapter c1", pages: ["other-url"],
+                                             position: try #require(DownloadStore.ChapterPosition(index: 1, total: 3)))
+        let refetched = TideFetchCount()
+        reloaded.download(refreshed) { _ in
+            refetched.increment()
+            return Data("must-not-download".utf8)
+        }
+        let updated = try #require(reloaded.chapter(sourceKey: "offline", comicID: "1", chapterID: "c1"))
+        #expect(refetched.count == 0 && updated.position?.index == 1 && updated.position?.total == 3)
+        #expect(updated.pages == legacy.pages && updated.files == legacy.files && updated.positionUpdatedAt != nil)
+        #expect(reloaded.firstPageData(of: updated) == pageBefore)
+        let afterRestart = try #require(DownloadStore(root: root).chapter(sourceKey: "offline", comicID: "1", chapterID: "c1"))
+        #expect(afterRestart.position?.index == 1 && afterRestart.position?.total == 3)
+        #expect(afterRestart.files == legacy.files)
+        // A missing stored page is not complete and must not be reported ready.
+        try FileManager.default.removeItem(at: root.appending(path: legacy.files[0]))
+        #expect(!reloaded.isComplete(updated))
     }
 
     @Test func skippedUnitsAndUnstartedWorks() {

@@ -93,6 +93,18 @@ struct ComicDetailView: View {
         }
         .themedPage()
         .navigationTitle(route.comic.title.isEmpty ? details?.title ?? "作品详情" : route.comic.title)
+        .onChange(of: details?.chapters.map(\.id)) {
+            // Renew a downloaded chapter's catalog even when it is already complete.
+            guard let details else { return }
+            for chapter in details.chapters {
+                guard let existing = downloads.chapter(sourceKey: route.source, comicID: route.comic.id,
+                                                      chapterID: chapter.id), downloads.isComplete(existing),
+                      let index = details.chapters.firstIndex(where: { $0.id == chapter.id }),
+                      let position = DownloadStore.ChapterPosition(index: index, total: details.chapters.count) else { continue }
+                downloads.updateCatalogPosition(sourceKey: route.source, comicID: route.comic.id,
+                                               chapterID: chapter.id, position: position)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $tagSearch) { request in
             SourceSearchSheet(source: route.source, keyword: request.keyword)
@@ -407,16 +419,30 @@ struct ComicDetailView: View {
     /// Keeps one chapter, using the page list the reader would have loaded.
     private func download(_ chapter: ComicDetails.Chapter) async {
         guard let images, let comicInfo = details else { return }
+        let position = comicInfo.chapters.firstIndex { $0.id == chapter.id }.flatMap {
+            DownloadStore.ChapterPosition(index: $0, total: comicInfo.chapters.count)
+        }
+        if let existing = downloads.chapter(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id) {
+            if downloads.isComplete(existing) {
+                if let position {
+                    let changed = downloads.updateCatalogPosition(sourceKey: route.source, comicID: route.comic.id,
+                                                                 chapterID: chapter.id, position: position)
+                    downloadNote = changed ? "已下载，已更新章节位置" : "已下载，无需重复下载"
+                } else {
+                    downloadNote = "已下载，无需重复下载"
+                }
+                return
+            }
+            // Retain retry for an archive missing pages; do not report it ready.
+            downloads.remove(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id)
+        }
         do {
             let pages = try await library.core.chapterImages(key: route.source, comicID: route.comic.id,
                                                              chapterID: chapter.id)
             guard !pages.isEmpty else { downloadNote = "这一章没有图片"; return }
             downloads.download(.init(sourceKey: route.source, comicID: route.comic.id,
                                      comicTitle: comicInfo.title, chapterID: chapter.id,
-                                     chapterTitle: chapter.title, pages: pages,
-                                     position: comicInfo.chapters.firstIndex { $0.id == chapter.id }.flatMap {
-                                         DownloadStore.ChapterPosition(index: $0, total: comicInfo.chapters.count)
-                                     }),
+                                     chapterTitle: chapter.title, pages: pages, position: position),
                               fetch: { try await images.raw($0) })
             downloadNote = "已加入下载"
         } catch {

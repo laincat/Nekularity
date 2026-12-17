@@ -51,6 +51,34 @@ struct BackupProgressTests {
         #expect(ShelfStore(directory: root).folders == original)
     }
 
+    @Test func backupIndexPageSurvivesOfflineOpenFlushRestartAndOnlineResume() async throws {
+        let root = URL(filePath: NSTemporaryDirectory()).appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let lib = try library(root)
+        let shelf = ShelfStore(directory: root.appending(path: "Shelf"))
+        let plan = try OrderedJSONDecoder.decode(BackupPlan.self, from: #"""
+        {"history":[{"sourceKey":"mini","id":"1","title":"Offline","time":1000,"ep":0,"page":6}]}
+        """#)
+        _ = await BackupImporter().apply(plan, library: lib, shelf: shelf, searches: SearchHistoryStore())
+        let imported = try #require(shelf.entry(source: "mini", id: "1"))
+        #expect(imported.chapterID == nil && imported.chapter == nil && imported.page == 6)
+        var archive = DownloadStore.Chapter(sourceKey: "mini", comicID: "1", comicTitle: "Offline",
+                                            chapterID: "ch0", chapterTitle: "First",
+                                            pages: (1...8).map { "p\($0)" }, files: [])
+        archive.position = try #require(DownloadStore.ChapterPosition(index: 0, total: 2))
+        #expect(archive.resumePage(from: imported) == 6)
+        shelf.recordDownloadedPage(archive, page: 6, opened: true)
+        shelf.flush()
+        let cold = try #require(ShelfStore(directory: root.appending(path: "Shelf")).entry(source: "mini", id: "1"))
+        #expect(cold.chapterID == "ch0" && cold.chapterIndex == 0 && cold.unitCount == 2)
+        #expect(cold.page == 6 && cold.pageCount == 8)
+        let online: [ComicDetails.Chapter] = [.init(id: "ch0", title: "First", group: nil),
+                                             .init(id: "ch1", title: "Second", group: nil)]
+        #expect(cold.resumeChapter(in: online) == 0 && cold.page == 6)
+        #expect(abs(cold.workFraction - 0.375) < 0.000001)
+    }
+
     @Test func importedLinksNeverReturnInRestartedHistoryOrExport() async throws {
         let root = URL(filePath: NSTemporaryDirectory()).appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -38,6 +38,8 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
     public var pageCount: Int? = nil
     /// True when a legacy download supplied pages but no catalog position.
     public var chapterPositionUnknown: Bool? = nil
+    /// When the catalog fields above were last confirmed by the source.
+    public var catalogUpdatedAt: Int? = nil
     /// The page last seen, nil when unknown.
     public var page: Int?
     /// How far into the chapter reading stopped, 0–100.
@@ -75,6 +77,7 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
         percent: Int? = nil,
         unitCount: Int? = nil,
         pageCount: Int? = nil,
+        catalogUpdatedAt: Int? = nil,
         time: Int = Int(Date().timeIntervalSince1970)
     ) {
         self.source = comic.source
@@ -87,6 +90,7 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
         self.chapterIndex = chapterIndex
         self.unitCount = unitCount
         self.pageCount = pageCount
+        self.catalogUpdatedAt = catalogUpdatedAt
         self.page = page
         self.percent = percent
         self.time = time
@@ -235,6 +239,9 @@ public final class ShelfStore {
     public private(set) var folders: [ShelfFolder] = []
     /// Pages kept from a chapter, newest first.
     public private(set) var pictures: [KeptPage] = []
+    /// Reading page for an individual downloaded chapter whose catalog cannot
+    /// safely replace the work's current progress (for example a legacy archive).
+    public private(set) var downloadPages: [String: DownloadedProgress] = []
     public private(set) var lastError: String?
 
     private let url: URL
@@ -246,6 +253,13 @@ public final class ShelfStore {
     @ObservationIgnored var progressSaveDelay: Duration = .milliseconds(800)
     @ObservationIgnored private(set) var diskWriteCount = 0
     @ObservationIgnored var fileWriter: ((Data, URL) throws -> Void)?
+
+    public struct DownloadedProgress: Codable, Hashable, Sendable {
+        public var chapterID: String
+        public var page: Int
+        public var pageCount: Int
+        public var time: Int
+    }
 
     /// Opens the shelf in a directory, creating the file on first write.
     ///
@@ -441,6 +455,10 @@ public final class ShelfStore {
     /// Opening a download must not substitute its locally readable chapter for
     /// the catalog. A legacy archive can reuse the known position of the same
     /// chapter; an unrelated legacy chapter must not erase known progress.
+    public func downloadedPage(for chapter: DownloadStore.Chapter) -> Int? {
+        downloadPages[chapter.id]?.page
+    }
+
     public func recordDownloadedPage(_ chapter: DownloadStore.Chapter, page: Int, opened: Bool) {
         guard !chapter.pages.isEmpty else { return }
         let existing = entry(source: chapter.sourceKey, id: chapter.comicID)
@@ -448,22 +466,60 @@ public final class ShelfStore {
         let previous = existing
         let sameChapter = previous.map { chapter.matches($0) } ?? false
         let position = chapter.position.flatMap { DownloadStore.ChapterPosition(index: $0.index, total: $0.total) }
-        guard position != nil || sameChapter || previous == nil || previous?.chapterPositionUnknown == true else { return }
         let count = chapter.pages.count
         let page = min(count, max(1, page))
+        let now = Int(Date().timeIntervalSince1970)
+        downloadPages[chapter.id] = DownloadedProgress(chapterID: chapter.chapterID, page: page, pageCount: count, time: now)
+        guard position != nil || sameChapter || previous == nil || previous?.chapterPositionUnknown == true else {
+            if opened { save() } else { scheduleProgressSave() }
+            return
+        }
+        let priorStamp = previous?.catalogUpdatedAt ?? previous?.time ?? 0
+        let archiveStamp = chapter.positionUpdatedAt ?? 0
+        let trustedCatalog: Bool = {
+            guard let position else { return false }
+            guard let previous else { return true }
+            if previous.chapterPositionUnknown == true || previous.unitCount == nil { return true }
+            if previous.unitCount == position.total { return true }
+            return archiveStamp > priorStamp
+        }()
         let comic = previous?.comic ?? ShelfComic(source: chapter.sourceKey, id: chapter.comicID, title: chapter.comicTitle)
-        var updated = ShelfHistory(comic: comic, chapter: chapter.chapterTitle, chapterID: chapter.chapterID,
-                                   chapterIndex: position?.index ?? (sameChapter ? previous?.chapterIndex ?? 0 : 0),
-                                   page: page, percent: Int((100 * Double(page) / Double(count)).rounded()),
-                                   unitCount: position?.total ?? (sameChapter ? previous?.unitCount : nil), pageCount: count)
-        if position == nil { updated.chapterPositionUnknown = sameChapter ? previous?.chapterPositionUnknown : true }
-        if opened || !sameChapter || previous == nil {
+        var updated = previous ?? ShelfHistory(comic: comic)
+        updated.chapter = chapter.chapterTitle
+        updated.chapterID = chapter.chapterID
+        updated.page = page
+        updated.percent = Int((100 * Double(page) / Double(count)).rounded())
+        updated.pageCount = count
+        if let position, trustedCatalog {
+            updated.chapterIndex = position.index
+            updated.unitCount = position.total
+            updated.chapterPositionUnknown = nil
+            updated.catalogUpdatedAt = now
+        } else if position == nil && previous == nil {
+            updated.chapterPositionUnknown = true
+            updated.unitCount = nil
+        } else if position == nil && previous?.chapterPositionUnknown == true {
+            updated.chapterIndex = 0
+            updated.chapterPositionUnknown = true
+        }
+        if sameChapter {
+            updated.time = opened ? now : (previous?.time ?? now)
+            if let previous, let index = history.firstIndex(of: previous) {
+                guard updated != previous else {
+                    if opened { save() }
+                    return
+                }
+                history[index] = updated
+            } else {
+                history.insert(updated, at: 0)
+            }
+            if opened { save() } else { scheduleProgressSave() }
+        } else if previous == nil || previous?.chapterPositionUnknown == true || (position != nil && trustedCatalog) {
+            updated.time = now
             record(updated)
-        } else if let previous, let index = history.firstIndex(of: previous) {
-            updated.time = previous.time
-            guard updated != previous else { return }
-            updated.time = Int(Date().timeIntervalSince1970)
-            history[index] = updated
+        } else if opened {
+            save()
+        } else {
             scheduleProgressSave()
         }
     }
@@ -620,6 +676,7 @@ public final class ShelfStore {
         /// Omitted when empty, so an older desktop build reads this file as
         /// before.
         var pictures: [KeptPage]?
+        var downloadPages: [String: DownloadedProgress]?
     }
 
     private func load() {
@@ -629,6 +686,7 @@ public final class ShelfStore {
             history = file.history
             folders = file.folders
             pictures = file.pictures ?? []
+            downloadPages = file.downloadPages ?? [:]
         } catch {
             // A broken file is reported, not silently replaced: the reader can
             // still see the error and the file stays for repair. It is also copied
@@ -692,7 +750,8 @@ public final class ShelfStore {
     private func persist(_ favorites: [ShelfFolder]) throws {
         do {
             let file = File(history: history, folders: favorites,
-                            pictures: pictures.isEmpty ? nil : pictures)
+                            pictures: pictures.isEmpty ? nil : pictures,
+                            downloadPages: downloadPages.isEmpty ? nil : downloadPages)
             let data = try encoder.encode(file)
             if let fileWriter {
                 try fileWriter(data, url)

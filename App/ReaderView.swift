@@ -240,9 +240,10 @@ struct ReaderView: View {
         guard images.indices.contains(number - 1) else { return }
         // A single-chapter comic has no chapter id; the shelf stores "" for
         // it, the same way an empty chapter name is stored.
+        let catalogIndex = route.archive?.position?.index ?? route.index
         let page = KeptPage(source: route.source, comicID: route.comicID,
                             comicTitle: route.comicTitle.isEmpty ? route.title : route.comicTitle,
-                            chapterID: route.chapterID ?? "", chapterIndex: route.index,
+                            chapterID: route.chapterID ?? "", chapterIndex: catalogIndex,
                             chapterName: route.title, page: number, url: images[number - 1])
         let added = shelf.keepPage(page)
         keptNote = added ? "已收藏" : "已经收藏过"
@@ -278,7 +279,7 @@ struct ReaderView: View {
                             + " ms=\(SourceProbe.since(started))")
             let saved = shelf.entry(source: route.source, id: route.comicID)
             let wanted = route.archive != nil
-                ? route.archive?.resumePage(from: saved)
+                ? (route.archive.flatMap { shelf.downloadedPage(for: $0) } ?? route.archive?.resumePage(from: saved))
                 : (saved?.resumeChapter(in: route.chapters) == route.index ? saved?.page : nil)
             let page = min(max(1, wanted ?? 1), pages.count)
             images = pages
@@ -295,7 +296,8 @@ struct ReaderView: View {
                                       author: route.author, cover: route.cover),
                     chapter: route.title, chapterID: route.chapterID, chapterIndex: route.index,
                     page: page, percent: Int((100 * Double(page) / Double(pages.count)).rounded()),
-                    unitCount: route.chapters.count, pageCount: pages.count))
+                    unitCount: route.chapters.count, pageCount: pages.count,
+                    catalogUpdatedAt: Int(Date().timeIntervalSince1970)))
             }
         } catch {
             if !Task.isCancelled, route == requested, (error as? CoreError)?.isCancelled != true {

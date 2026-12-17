@@ -40,15 +40,28 @@ public final class DownloadStore {
         public var files: [String]
         /// Old archives have no catalog position.
         public var position: ChapterPosition? = nil
+        public var positionUpdatedAt: Int? = nil
 
         public var id: String { "\(sourceKey)|\(comicID)|\(chapterID)" }
         var folder: String { "\(sourceKey)/\(Self.digest(comicID))/\(Self.digest(chapterID))" }
 
         func matches(_ entry: ShelfHistory) -> Bool {
             guard !entry.isVideo, entry.source == sourceKey, entry.id == comicID else { return false }
-            if let saved = entry.chapterID { return saved == chapterID }
-            if let position, position.index != entry.chapterIndex { return false }
-            return !chapterTitle.isEmpty && entry.chapter == chapterTitle
+            if let saved = entry.chapterID, !saved.isEmpty {
+                guard saved == chapterID else { return false }
+                if let title = entry.chapter, !title.isEmpty, title != chapterTitle { return false }
+                return true
+            }
+            if let title = entry.chapter, !title.isEmpty {
+                guard title == chapterTitle else { return false }
+                if let position { return position.index == entry.chapterIndex }
+                return entry.chapterIndex >= 0
+            }
+            // A real backup carries only the chapter index. It can match the
+            // downloaded chapter only when a valid catalog position exists,
+            // never by a guessed title or an unknown index.
+            guard let position else { return false }
+            return entry.chapterIndex >= 0 && position.index == entry.chapterIndex
         }
 
         public func resumePage(from entry: ShelfHistory?) -> Int? {
@@ -78,6 +91,7 @@ public final class DownloadStore {
         public var chapterTitle: String
         public var pages: [String]
         public var position: ChapterPosition?
+        public var positionUpdatedAt: Int?
 
         /// The same identity the store keys chapters by: queued and finished
         /// chapters must not be able to disagree about which one they are.
@@ -92,6 +106,7 @@ public final class DownloadStore {
             self.chapterTitle = chapterTitle
             self.pages = pages
             self.position = position
+            self.positionUpdatedAt = position == nil ? nil : Int(Date().timeIntervalSince1970)
         }
     }
 
@@ -226,7 +241,16 @@ public final class DownloadStore {
         // restart `progress` is empty, and asking for it again would fetch every
         // page a second time. A failed attempt may be retried, or a chapter that
         // never downloaded could never be asked for again.
-        if chapters[id] != nil { return }
+        if let existing = chapters[id] {
+            // Reuse a complete archive. A renewed catalog is allowed to update
+            // its position without touching page files or fetching images.
+            if let position = request.position {
+                _ = updateCatalogPosition(sourceKey: request.sourceKey, comicID: request.comicID,
+                                          chapterID: request.chapterID, position: position,
+                                          updatedAt: request.positionUpdatedAt ?? Int(Date().timeIntervalSince1970))
+            }
+            return
+        }
         if let existing = progress[id], existing.failure == nil { return }
         failures[id] = nil
         saveFailures()
@@ -340,7 +364,8 @@ public final class DownloadStore {
             if generation[id] != attempt { throw AttemptReplaced() }
             let chapter = Chapter(sourceKey: request.sourceKey, comicID: request.comicID,
                                   comicTitle: request.comicTitle, chapterID: request.chapterID,
-                                  chapterTitle: request.chapterTitle, pages: saved, files: files, position: request.position)
+                                  chapterTitle: request.chapterTitle, pages: saved, files: files, position: request.position,
+                                  positionUpdatedAt: request.positionUpdatedAt)
             chapters[id] = chapter
             for (page, file) in zip(saved, files) {
                 index[Self.indexKey(source: request.sourceKey, comicID: request.comicID,
@@ -371,6 +396,36 @@ public final class DownloadStore {
                                     failure: CoreError.readable(error.localizedDescription))
             active[id] = nil
         }
+    }
+
+    public func chapter(sourceKey: String, comicID: String, chapterID: String) -> Chapter? {
+        chapters["\(sourceKey)|\(comicID)|\(chapterID)"]
+    }
+
+    /// Whether every recorded page still exists; a complete archive is reused
+    /// without downloading images again.
+    public func isComplete(_ chapter: Chapter) -> Bool {
+        guard !chapter.pages.isEmpty, chapter.files.count == chapter.pages.count else { return false }
+        return chapter.files.allSatisfy { FileManager.default.fileExists(atPath: root.appending(path: $0).path) }
+    }
+
+    /// Persist a catalog position for an already downloaded chapter. The
+    /// manifest is rolled back if its atomic write fails; files and pages stay put.
+    @discardableResult
+    public func updateCatalogPosition(sourceKey: String, comicID: String, chapterID: String,
+                                      position: ChapterPosition, updatedAt: Int? = nil) -> Bool {
+        let id = "\(sourceKey)|\(comicID)|\(chapterID)"
+        guard let existing = chapters[id], existing.position != position
+            || (updatedAt ?? Int(Date().timeIntervalSince1970)) > (existing.positionUpdatedAt ?? 0) else { return false }
+        var next = existing
+        next.position = position
+        next.positionUpdatedAt = updatedAt ?? Int(Date().timeIntervalSince1970)
+        chapters[id] = next
+        guard save() else {
+            chapters[id] = existing
+            return false
+        }
+        return true
     }
 
     // MARK: - Persistence
@@ -455,10 +510,16 @@ public final class DownloadStore {
         }
     }
 
-    private func save() {
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let list = chapters.values.sorted { $0.id < $1.id }
-        guard let data = try? JSONEncoder().encode(list) else { return }
-        try? data.write(to: root.appending(path: "manifest.json"), options: .atomic)
+    @discardableResult
+    private func save() -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let list = chapters.values.sorted { $0.id < $1.id }
+            let data = try JSONEncoder().encode(list)
+            try data.write(to: root.appending(path: "manifest.json"), options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 }
