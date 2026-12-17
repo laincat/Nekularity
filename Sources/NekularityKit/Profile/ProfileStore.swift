@@ -54,6 +54,23 @@ public final class ProfileStore {
     private var invalidList = false
     @ObservationIgnored var beforeDeletionStep: ((String) throws -> Void)?
     private var ownership = Ownership()
+    private struct Ledger: Codable {
+        var confirmed: Set<String> = []
+        var revoked: Set<String> = []
+    }
+    private var ledger = Ledger()
+    private var ledgerURL: URL { support.appending(path: "credential-revocations.json") }
+    private func saveLedger(_ value: Ledger) throws {
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try JSONEncoder().encode(value).write(to: ledgerURL, options: .atomic)
+        ledger = value
+    }
+    private func confirmNewID(_ id: String) throws {
+        guard ownershipReadable else { return }
+        var next = ledger
+        next.confirmed.insert(id)
+        try saveLedger(next)
+    }
     private var ownershipReadable = true
     public private(set) var mayNeedSignIn = false
 
@@ -69,6 +86,10 @@ public final class ProfileStore {
         self.support = support
         self.defaults = defaults
         manifest = support.appending(path: "profiles.json")
+        if FileManager.default.fileExists(atPath: ledgerURL.path) {
+            do { ledger = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: ledgerURL)) }
+            catch { ownershipReadable = false }
+        }
         do { try recoverDeletion() } catch { invalidList = true; ownershipReadable = false }
         let knownInstallation = FileManager.default.fileExists(atPath: ownershipURL.path)
         if knownInstallation {
@@ -84,7 +105,7 @@ public final class ProfileStore {
             ownership.signInNotice = mayNeedSignIn
             // Missing receipts cannot distinguish a pre-upgrade list from a
             // restored list containing a deleted account. Allocate fresh scopes.
-            for profile in profiles { ownership.replacements[profile.id] = UUID() }
+            for profile in profiles where !ledger.confirmed.contains(profile.id) { ownership.replacements[profile.id] = UUID() }
             do { try persist(ownership) } catch { ownershipReadable = false }
         }
         let replacements = ownership.replacements.values.map { $0.uuidString.lowercased() }
@@ -93,6 +114,18 @@ public final class ProfileStore {
             || (ownership.owner == nil) != (ownership.binding == nil)
             || ownership.owner.map({ ownership.replacements[$0] != nil }) == true {
             ownershipReadable = false
+        }
+        if ownershipReadable {
+            var next = ownership
+            for item in profiles where next.replacements[item.id] == nil {
+                if ledger.revoked.contains(item.id) || (!ledger.confirmed.contains(item.id) && !ownsLegacy(item)) {
+                    if next.owner == item.id { next.owner = nil; next.binding = nil }
+                    next.replacements[item.id] = UUID()
+                }
+            }
+            if next.replacements != ownership.replacements {
+                do { try persist(next) } catch { ownershipReadable = false }
+            }
         }
         if profiles.contains(where: { ownership.replacements[$0.id] != nil || ownership.revoked?.contains($0.id) == true }) { mayNeedSignIn = true }
         if ownership.signInNotice == true || !ownershipReadable || (ownership.owner != nil && !profiles.contains(where: { ownsLegacy($0) })) {
@@ -111,6 +144,7 @@ public final class ProfileStore {
             let first = Profile(name: "默认环境")
             profiles = [first]
             activeID = first.id
+            do { try confirmNewID(first.id) } catch { ownershipReadable = false; mayNeedSignIn = true }
             save()
         }
         if !profiles.contains(where: { $0.id == activeID }) {
@@ -138,7 +172,7 @@ public final class ProfileStore {
     }
 
     private func ownsLegacy(_ profile: Profile) -> Bool {
-        ownershipReadable && ownership.owner == profile.id && ownership.binding != nil
+        ownershipReadable && !ledger.revoked.contains(profile.id) && ownership.owner == profile.id && ownership.binding != nil
             && ownership.binding == profile.legacyCredentialBinding
     }
 
@@ -146,9 +180,13 @@ public final class ProfileStore {
         guard ownershipReadable, Self.validID(id), profiles.contains(where: { $0.id == id }) else {
             return base + ".isolated." + quarantine + "." + Data(id.utf8).base64EncodedString()
         }
-        if let replacement = ownership.replacements[id] { return base + ".isolated." + replacement.uuidString }
-        if ownership.revoked?.contains(id) == true { return base + ".isolated." + quarantine + "." + id }
+        if let replacement = ownership.replacements[id], !ledger.revoked.contains(replacement.uuidString) {
+            return base + ".isolated." + replacement.uuidString
+        }
         if profiles.contains(where: { $0.id == id && ownsLegacy($0) }) { return base }
+        guard ledger.confirmed.contains(id), !ledger.revoked.contains(id), ownership.revoked?.contains(id) != true else {
+            return base + ".isolated." + quarantine + "." + id
+        }
         return base + "." + id
     }
 
@@ -167,6 +205,11 @@ public final class ProfileStore {
             if fm.fileExists(atPath: staged.path) { try fm.moveItem(at: staged, to: directory(for: transaction.id)) }
             try persist(transaction.previous)
         } else {
+            var updated = ledger
+            updated.confirmed.remove(transaction.id)
+            updated.revoked.insert(transaction.id)
+            if let previous = transaction.previous.replacements[transaction.id] { updated.revoked.insert(previous.uuidString) }
+            try saveLedger(updated)
             defaults.removeObject(forKey: "videoWatchlist." + transaction.id)
             if fm.fileExists(atPath: staged.path) { try fm.removeItem(at: staged) }
         }
@@ -186,6 +229,7 @@ public final class ProfileStore {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let profile = Profile(name: trimmed.isEmpty ? "新环境" : trimmed)
         try FileManager.default.createDirectory(at: directory(for: profile.id), withIntermediateDirectories: true)
+        try confirmNewID(profile.id)
         profiles.append(profile)
         save()
         return profile

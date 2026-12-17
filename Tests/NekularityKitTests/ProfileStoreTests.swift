@@ -140,6 +140,37 @@ struct ProfileStoreTests {
         #expect(restarted.credentialNamespace(for: old.id, base: base) == isolated)
     }
 
+    @Test func revokedIDStaysRetiredAfterTwoFileRollbackAndDelayedRestore() throws {
+        for mode in ["empty", "rollback", "delayed"] {
+            let root = try temporary()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let prefs = defaults()
+            let store = ProfileStore(support: root, defaults: prefs)
+            let a = store.activeID
+            let b = try store.create(name: "B").id
+            let base = "synthetic." + UUID().uuidString
+            let file = root.appending(path: "profiles.json")
+            let receipt = root.appending(path: "credential-ownership.json")
+            let original = try Data(contentsOf: file)
+            let previous = try Data(contentsOf: receipt)
+            try store.remove(b)
+            if mode == "delayed" {
+                try FileManager.default.removeItem(at: receipt)
+                let onlyA = ProfileStore(support: root, defaults: prefs)
+                #expect(onlyA.activeID == a && onlyA.profiles.count == 1)
+            } else if mode == "empty" {
+                try Data(#"{"replacements":{}}"#.utf8).write(to: receipt)
+            } else { try previous.write(to: receipt) }
+            try original.write(to: file)
+            for _ in 0..<2 {
+                let cold = ProfileStore(support: root, defaults: prefs)
+                #expect(cold.credentialNamespace(for: a, base: base) == base + "." + a)
+                let service = cold.credentialNamespace(for: b, base: base)
+                #expect(service != base && service != base + "." + b && cold.mayNeedSignIn)
+            }
+        }
+    }
+
     @Test func missingOrConflictingReceiptsNeverRegrantDeletedServices() throws {
         for mode in ["missing", "broken", "live", "duplicate", "revoked"] {
             let root = try temporary()
