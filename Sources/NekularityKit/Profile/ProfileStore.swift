@@ -53,7 +53,10 @@ public final class ProfileStore {
         let candidateManifest: Data?
     }
     private var journal: URL { support.appending(path: "profile-deletion.json") }
-    private let quarantine = UUID().uuidString
+    private func isolated(_ id: String) -> String {
+        let digest = SHA256.hash(data: Data((support.path + "\0" + id).utf8))
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
     private var invalidList = false
     private var unresolvedDeletion: String?
     public private(set) var recoveryRequired = false
@@ -149,6 +152,29 @@ public final class ProfileStore {
             // Scopes are allocated below and bound to a ledger generation.
             do { try persist(ownership) } catch { ownershipReadable = false }
         }
+        if ownershipReadable && ledger.currentScopes == nil && ownership.replacements.values.isEmpty == false {
+            var scopes: [String: UUID] = [:]
+            var evidence = ledger
+            var next = ownership
+            for item in profiles {
+                guard let prior = ownership.replacements[item.id] else { continue }
+                guard ledger.confirmed.contains(item.id), !ledger.revoked.contains(item.id),
+                      !ledger.revoked.contains(prior.uuidString), prior.uuidString.lowercased() != item.id.lowercased() else {
+                    ownershipReadable = false
+                    break
+                }
+                let fresh = UUID()
+                evidence.revoked.insert(prior.uuidString)
+                evidence.confirmed.remove(item.id)
+                scopes[item.id] = fresh
+                next.replacements[item.id] = fresh
+            }
+            if ownershipReadable {
+                evidence.currentScopes = scopes
+                do { try saveLedger(evidence); try persist(next) }
+                catch { ownershipReadable = false }
+            }
+        }
         if ownershipReadable {
             var next = ownership
             var evidence = ledger
@@ -242,17 +268,17 @@ public final class ProfileStore {
 
     func credentialNamespace(for id: String, base: String) -> String {
         guard ownershipReadable, Self.validID(id), profiles.contains(where: { $0.id == id }) else {
-            return base + ".isolated." + quarantine + "." + Data(id.utf8).base64EncodedString()
+            return base + ".isolated.untagged." + isolated(id)
         }
         if let replacement = ledger.currentScopes?[id] {
             guard ownership.replacements[id] == replacement, !ledger.revoked.contains(replacement.uuidString) else {
-                return base + ".isolated." + quarantine + "." + id
+                return base + ".isolated.untagged." + isolated(id)
             }
             return base + ".isolated." + replacement.uuidString
         }
         if profiles.contains(where: { $0.id == id && ownsLegacy($0) }) { return base }
         guard ledger.confirmed.contains(id), !ledger.revoked.contains(id), ownership.revoked?.contains(id) != true else {
-            return base + ".isolated." + quarantine + "." + id
+            return base + ".isolated.untagged." + isolated(id)
         }
         return base + "." + id
     }
