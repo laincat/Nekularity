@@ -318,7 +318,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/package/Payload"
           cp -R "$RUNNER_TEMP/nekularity-derived/Build/Products/Release-iphoneos/Nekularity.app" "$RUNNER_TEMP/package/Payload/"
           cd "$RUNNER_TEMP/package"
+          extension=Payload/Nekularity.app/PlugIns/TideWidgets.appex
+          test -x "$extension/TideWidgets"
+          test "$(plutil -extract CFBundleIdentifier raw "$extension/Info.plist")" = com.laincat.nekularity.widgets
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$extension/Info.plist")" = com.apple.widgetkit-extension
           zip -qry "$GITHUB_WORKSPACE/Nekularity.ipa" Payload
+          unzip -Z1 "$GITHUB_WORKSPACE/Nekularity.ipa" | grep -Fx "$extension/TideWidgets"
       - uses: actions/upload-artifact@v7
         with:
           name: Nekularity-unsigned-ipa
