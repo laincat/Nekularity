@@ -37,6 +37,38 @@ struct SourceLibraryTests {
 
     /// Removing a source leaves the list empty rather than a record Core no longer
     /// knows: the app renders this list directly.
+    @Test func anUnrelatedSaveOrRefreshCannotConsumePreparedCookieRemoval() throws {
+        for commit in [false, true] {
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let file = root.appending(path: "cookies.json")
+            let url = try #require(URL(string: "https://fixture.invalid/"))
+            let initial = CookieJars(file: file)
+            initial.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=a; Max-Age=3600; Path=/"])
+            let jars = CookieJars(file: file, writer: { bytes, target in
+                if commit, let text = String(data: bytes, encoding: .utf8), !text.contains("comic:A") {
+                    throw CocoaError(.fileWriteOutOfSpace)
+                }
+                try bytes.write(to: target, options: .atomic)
+            })
+            let generation = jars.generation("comic:A")
+            try jars.beginRemoval("comic:A")
+            jars.availability(true, partition: "comic:A")
+            #expect(jars.header(partition: "comic:A", url: url) == nil)
+            jars.store(partition: "comic:B", url: url, setCookieHeaders: ["sid=b; Max-Age=3600; Path=/"])
+            #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == nil)
+            if commit { #expect(throws: CocoaError.self) { try jars.finishRemoval("comic:A", commit: true) } }
+            else { try jars.finishRemoval("comic:A", commit: false) }
+            jars.availability(true, partition: "comic:A")
+            let late = try #require(HTTPCookie(properties: [.domain: "fixture.invalid", .path: "/", .name: "sid", .value: "late"]))
+            #expect(!jars.importCookies(partition: "comic:A", [late], generation: generation))
+            let cold = CookieJars(file: file)
+            #expect(cold.header(partition: "comic:A", url: url) == (commit ? nil : "sid=a"))
+            #expect(cold.header(partition: "comic:B", url: url) == "sid=b")
+        }
+    }
+
     @Test func removalWithFailedCookieWriteRejectsLateBrowserAndColdSession() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

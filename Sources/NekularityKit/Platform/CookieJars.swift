@@ -75,7 +75,7 @@ public final class CookieJars: @unchecked Sendable {
     }
     func availability(_ enabled: Bool, partition: String, clear: Bool = false) {
         lock.withLock {
-            guard clear || suspended.contains(partition) == enabled else { return }
+            guard !preparing.contains(partition), clear || suspended.contains(partition) == enabled else { return }
             generations[partition, default: 0] += 1
             if enabled { suspended.remove(partition) } else { suspended.insert(partition) }
             if clear, let old = jars.removeValue(forKey: partition), !persistentCookies(in: old).isEmpty { persist() }
@@ -85,6 +85,7 @@ public final class CookieJars: @unchecked Sendable {
     private let now: @Sendable () -> Date
     private var persistCount = 0
     private var pendingRemoval: Set<String> = []
+    private var preparing: Set<String> = []
     private var unsafeReceipt = false
     private let writeCookies: @Sendable (Data, URL) throws -> Void
 
@@ -125,12 +126,14 @@ public final class CookieJars: @unchecked Sendable {
             }
             generations[partition, default: 0] += 1
             suspended.insert(partition)
+            preparing.insert(partition)
         }
     }
 
     func finishRemoval(_ partition: String, commit: Bool) throws {
         try lock.withLock {
             if commit {
+                preparing.remove(partition)
                 jars[partition] = nil
                 try persistChecked()
             } else if let file, pendingRemoval.contains(partition) {
@@ -139,6 +142,7 @@ public final class CookieJars: @unchecked Sendable {
                 try JSONEncoder().encode(remaining).write(to: file.appendingPathExtension("revoked"), options: .atomic)
                 pendingRemoval = remaining
             }
+            preparing.remove(partition)
         }
     }
 
@@ -366,11 +370,12 @@ public final class CookieJars: @unchecked Sendable {
     private func persistChecked() throws {
         guard let file else { return }
         guard !unsafeReceipt else { throw CocoaError(.fileReadCorruptFile) }
-        let persistent = jars.filter { !pendingRemoval.contains($0.key) || !suspended.contains($0.key) }
-            .mapValues { $0.filter { $0.expiresAt != nil } }.filter { !$0.value.isEmpty }
+        // Keep prepared rows on disk for rollback. The independent marker
+        // hides them on restart until the removal has a definite result.
+        let persistent = jars.mapValues { $0.filter { $0.expiresAt != nil } }.filter { !$0.value.isEmpty }
         try writeCookies(JSONEncoder().encode(persistent), file)
         persistCount += 1
-        let completed = pendingRemoval.filter { jars[$0] == nil || !suspended.contains($0) }
+        let completed = pendingRemoval.subtracting(preparing)
         if !completed.isEmpty {
             let remaining = pendingRemoval.subtracting(completed)
             try JSONEncoder().encode(remaining).write(to: file.appendingPathExtension("revoked"), options: .atomic)
