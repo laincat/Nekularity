@@ -358,13 +358,16 @@ struct VideoPlayerView: View {
     private var playbackClock: Double { scrubTime ?? model.time }
 
     private func primaryTransport(_ engine: AetherEngine, duration: Double) -> some View {
-        HStack(spacing: 10) {
+        let canSeek = duration.isFinite && duration > 0
+        return HStack(spacing: 10) {
             Button {
-                let target = max(0, model.time - 15)
+                guard canSeek,
+                      let target = PlaybackProgress.seekTarget(current: model.time, delta: -15, duration: duration) else { return }
                 Task { await engine.seek(to: target) }
             } label: {
                 Image(systemName: "gobackward.15").font(.title2).frame(width: 48, height: 48)
             }
+            .disabled(!canSeek)
             .accessibilityLabel("后退 15 秒").accessibilityIdentifier("video.back15")
             Button {
                 engine.togglePlayPause()
@@ -377,11 +380,13 @@ struct VideoPlayerView: View {
             .accessibilityIdentifier("video.playPause")
             .accessibilityValue(model.phase)
             Button {
-                let target = min(duration, model.time + 15)
+                guard canSeek,
+                      let target = PlaybackProgress.seekTarget(current: model.time, delta: 15, duration: duration) else { return }
                 Task { await engine.seek(to: target) }
             } label: {
                 Image(systemName: "goforward.15").font(.title2).frame(width: 48, height: 48)
             }
+            .disabled(!canSeek)
             .accessibilityLabel("快进 15 秒").accessibilityIdentifier("video.forward15")
             if let nextEpisode {
                 Spacer(minLength: 4)
