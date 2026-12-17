@@ -37,6 +37,34 @@ struct SourceLibraryTests {
 
     /// Removing a source leaves the list empty rather than a record Core no longer
     /// knows: the app renders this list directly.
+    @Test func failedOrSessionOnlyReloginNeverRevivesRevokedPersistentCookie() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appending(path: "cookies.json")
+        let url = try #require(URL(string: "https://fixture.invalid/"))
+        let first = CookieJars(file: file)
+        first.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=old; Max-Age=3600; Path=/"])
+        try first.beginRemoval("comic:A")
+        try first.finishRemoval("comic:A", commit: true)
+        #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == nil)
+        let failed = CookieJars(file: file, writer: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
+        failed.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=new; Max-Age=3600; Path=/"])
+        #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == nil)
+        let session = CookieJars(file: file, writer: { bytes, target in
+            if let text = String(data: bytes, encoding: .utf8), text.contains("sid") {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try bytes.write(to: target, options: .atomic)
+        })
+        session.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=session; Path=/"])
+        #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == nil)
+        let renewed = CookieJars(file: file)
+        renewed.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=new; Max-Age=3600; Path=/"])
+        for _ in 0..<2 { #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == "sid=new") }
+        #expect(renewed.restore(source: "A", cookies: []) == 0)
+    }
+
     @Test func previousJarOwnerCannotOverwriteCurrentSessionAfterSwitchBack() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -52,6 +80,13 @@ struct SourceLibraryTests {
         let late = try #require(HTTPCookie(properties: [.domain: "fixture.invalid", .path: "/", .name: "sid", .value: "late"]))
         #expect(!old.importCookies(partition: "comic:A", [late], generation: token))
         old.availability(false, partition: "comic:A", clear: true)
+        old.delete(partition: "comic:A", url: url)
+        old.clear(partition: "comic:A")
+        let backup = WireCookie(name: "sid", value: "old", domain: "fixture.invalid", path: "/")
+        #expect(old.restore(source: "A", cookies: [backup]) == 0)
+        #expect(throws: CocoaError.self) { try old.beginRemoval("comic:A") }
+        #expect(throws: CocoaError.self) { try old.finishRemoval("comic:A", commit: true) }
+        old.reconcilePrepared(installed: [])
         let latest = CookieJars(file: file)
         #expect(latest.header(partition: "comic:A", url: url) == "sid=current")
     }

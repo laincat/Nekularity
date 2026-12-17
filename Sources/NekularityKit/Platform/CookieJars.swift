@@ -88,9 +88,10 @@ public final class CookieJars: @unchecked Sendable {
     private struct Removals: Codable { var prepared: Set<String> = []; var committed: Set<String> = [] }
     private var removals = Removals()
     private var preparing: Set<String> = []
-    private func saveRemovals() throws {
+    private func saveRemovals(_ value: Removals? = nil) throws {
+        guard ownsFile() else { throw CocoaError(.fileWriteNoPermission) }
         guard let marker = file?.appendingPathExtension("revoked") else { return }
-        try JSONEncoder().encode(removals).write(to: marker, options: .atomic)
+        try JSONEncoder().encode(value ?? removals).write(to: marker, options: .atomic)
     }
     private var unsafeReceipt = false
     private var ownerToken: String?
@@ -117,8 +118,8 @@ public final class CookieJars: @unchecked Sendable {
          writer: @escaping @Sendable (Data, URL) throws -> Void) {
         self.writeCookies = writer
         self.file = file
-        if let file { claimFile(file) }
         self.now = now
+        if let file { claimFile(file) }
         if let file, let data = try? Data(contentsOf: file),
            let saved = try? JSONDecoder().decode([String: [Stored]].self, from: data) {
             jars = saved
@@ -127,7 +128,14 @@ public final class CookieJars: @unchecked Sendable {
             let marker = file.appendingPathExtension("revoked")
             if FileManager.default.fileExists(atPath: marker.path) {
                 do {
-                    removals = try JSONDecoder().decode(Removals.self, from: Data(contentsOf: marker))
+                    let data = try Data(contentsOf: marker)
+                    if let current = try? JSONDecoder().decode(Removals.self, from: data) {
+                        removals = current
+                    } else if let old = try? JSONDecoder().decode(Set<String>.self, from: data) {
+                        _ = StoreRescue.keepCopy(of: marker)
+                        removals = Removals(committed: old)
+                        try? saveRemovals()
+                    } else { unsafeReceipt = true; jars = [:] }
                     for partition in removals.committed { jars[partition] = nil }
                 } catch { unsafeReceipt = true; jars = [:] }
             }
@@ -136,12 +144,13 @@ public final class CookieJars: @unchecked Sendable {
 
     func beginRemoval(_ partition: String) throws {
         try lock.withLock {
+            guard ownsFile() else { throw CocoaError(.fileWriteNoPermission) }
             guard !unsafeReceipt else { throw CocoaError(.fileReadCorruptFile) }
             var next = removals
             next.prepared.insert(partition)
             next.committed.remove(partition)
+            try saveRemovals(next)
             removals = next
-            try saveRemovals()
             generations[partition, default: 0] += 1
             suspended.insert(partition)
             preparing.insert(partition)
@@ -150,9 +159,12 @@ public final class CookieJars: @unchecked Sendable {
 
     func finishRemoval(_ partition: String, commit: Bool) throws {
         try lock.withLock {
+            guard ownsFile() else { throw CocoaError(.fileWriteNoPermission) }
             if commit {
+                let previous = removals
                 removals.prepared.remove(partition)
                 removals.committed.insert(partition)
+                do { try saveRemovals() } catch { removals = previous; throw error }
                 preparing.remove(partition)
                 jars[partition] = nil
                 try persistChecked()
@@ -163,15 +175,15 @@ public final class CookieJars: @unchecked Sendable {
                 var next = removals
                 next.prepared.remove(partition)
                 next.committed.remove(partition)
+                try saveRemovals(next)
                 removals = next
-                try saveRemovals()
             }
         }
     }
 
     func reconcilePrepared(installed: Set<String>) {
         lock.withLock {
-            guard !unsafeReceipt else { return }
+            guard ownsFile(), !unsafeReceipt else { return }
             for partition in removals.prepared where !preparing.contains(partition) {
                 removals.prepared.remove(partition)
                 if installed.contains(partition) { continue }
@@ -213,15 +225,13 @@ public final class CookieJars: @unchecked Sendable {
             upsert(row, expired: expired, into: &jar)
         }
         guard jar != before else { return }
-        jars[partition] = jar.isEmpty ? nil : jar
-        if persistentCookies(in: jar) != beforePersistent {
-            persist()
-        }
+        update(partition, jar: jar, receipt: removals.prepared.contains(partition) || removals.committed.contains(partition), beforePersistent: beforePersistent)
     }
 
     /// Removes every cookie that would be sent to url.
     public func delete(partition: String, url: URL) {
         lock.lock(); defer { lock.unlock() }
+        guard ownsFile() else { return }
         let before = jars[partition] ?? []
         let beforePersistent = persistentCookies(in: before)
         let doomed = Set(matching(partition, url, ignoreSecure: true))
@@ -237,6 +247,7 @@ public final class CookieJars: @unchecked Sendable {
     /// Removes a whole partition (on uninstall or logout).
     public func clear(partition: String) {
         lock.lock(); defer { lock.unlock() }
+        guard ownsFile() else { return }
         guard let removed = jars.removeValue(forKey: partition) else { return }
         if !persistentCookies(in: removed).isEmpty {
             persist()
@@ -278,6 +289,7 @@ public final class CookieJars: @unchecked Sendable {
         let partition = CookiePartition.comic(key)
         var stored = 0
         lock.lock(); defer { lock.unlock() }
+        guard ownsFile(), !removals.prepared.contains(partition), !removals.committed.contains(partition) else { return 0 }
         let before = jars[partition] ?? []
         let beforePersistent = persistentCookies(in: before)
         var jar = before
@@ -326,7 +338,6 @@ public final class CookieJars: @unchecked Sendable {
     func importCookies(partition: String, _ cookies: [HTTPCookie], generation: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard ownsFile(), !suspended.contains(partition), generation == (generations[partition] ?? 0) else { return false }
-        if removals.prepared.contains(partition) || removals.committed.contains(partition), !clearMarkerForNewSession(partition) { return false }
         let before = jars[partition] ?? []
         let beforePersistent = persistentCookies(in: before)
         var jar = before
@@ -340,9 +351,7 @@ public final class CookieJars: @unchecked Sendable {
             upsert(s, expired: expired, into: &jar)
         }
         guard jar != before else { return true }
-        jars[partition] = jar.isEmpty ? nil : jar
-        if persistentCookies(in: jar) != beforePersistent { persist() }
-        return true
+        return update(partition, jar: jar, receipt: removals.prepared.contains(partition) || removals.committed.contains(partition), beforePersistent: beforePersistent)
     }
 
     // MARK: Internals; callers hold the lock.
@@ -403,16 +412,34 @@ public final class CookieJars: @unchecked Sendable {
         .sorted { $0.path.count > $1.path.count }
     }
 
-    private func clearMarkerForNewSession(_ partition: String) -> Bool {
-        guard let file else { return true }
-        var next = removals
-        next.prepared.remove(partition)
-        next.committed.remove(partition)
+    @discardableResult
+    private func update(_ partition: String, jar: [Stored], receipt: Bool, beforePersistent: [Stored]) -> Bool {
+        let before = jars[partition]
+        let nextJar: [Stored]? = jar.isEmpty ? nil : jar
+        guard before != nextJar else { return true }
+        let candidate = nextJar ?? []
+        let persistent = persistentCookies(in: candidate)
         do {
-            try JSONEncoder().encode(next).write(to: file.appendingPathExtension("revoked"), options: .atomic)
-            removals = next
+            if receipt || persistent != persistentCookies(in: before ?? []) {
+                // Replace persisted bytes (including removing old persistent rows)
+                // before clearing the revocation that hides them from restart.
+                jars[partition] = nextJar
+                if receipt { preparing.insert(partition) }
+                defer { preparing.remove(partition) }
+                try persistChecked()
+            } else { jars[partition] = nextJar }
+            if receipt {
+                var next = removals
+                next.prepared.remove(partition)
+                next.committed.remove(partition)
+                try saveRemovals(next)
+                removals = next
+            }
             return true
-        } catch { return false }
+        } catch {
+            jars[partition] = before
+            return false
+        }
     }
 
     private func persist() { try? persistChecked() }
