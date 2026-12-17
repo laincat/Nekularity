@@ -348,6 +348,7 @@ import Testing
         let writes = store.diskWriteCount
         #expect(!store.move(b, from: "B", to: "A"))
         #expect(store.folders == before && store.diskWriteCount == writes)
+        #expect(store.lastError != nil && !store.hasPendingWrites)
         var attempts = 0
         store.fileWriter = { _, _ in attempts += 1; throw CocoaError(.fileWriteOutOfSpace) }
         #expect(!store.move(b, from: "B", to: "C"))

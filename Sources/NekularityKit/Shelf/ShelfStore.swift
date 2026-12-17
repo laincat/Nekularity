@@ -249,6 +249,7 @@ public final class ShelfStore {
     private let decoder = JSONDecoder()
     @ObservationIgnored private var batchDepth = 0
     @ObservationIgnored private var dirty = false
+    public var hasPendingWrites: Bool { dirty }
     @ObservationIgnored private var progressSaveTask: Task<Void, Never>?
     @ObservationIgnored var progressSaveDelay: Duration = .milliseconds(800)
     @ObservationIgnored private(set) var diskWriteCount = 0

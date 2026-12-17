@@ -180,6 +180,7 @@ public final class NovelAdaptStore {
     @ObservationIgnored private var memoryBlobs: [String: Data] = [:]
     @ObservationIgnored private var batchDepth = 0
     @ObservationIgnored private var dirty = false
+    public var hasPendingWrites: Bool { dirty }
     @ObservationIgnored private(set) var diskWriteCount = 0
     @ObservationIgnored var fileWriter: ((Data, URL) throws -> Void)?
 

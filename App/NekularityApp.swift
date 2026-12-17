@@ -277,8 +277,8 @@ final class AppModel {
                 env.shelf.flush()
                 env.novelShelf.flush()
                 env.novelAdapt.store.flush()
-                if let message = env.shelf.lastError ?? env.novelShelf.lastError ?? env.novelAdapt.store.lastError {
-                    throw CoreError(message)
+                if env.shelf.hasPendingWrites || env.novelShelf.hasPendingWrites || env.novelAdapt.store.hasPendingWrites {
+                    throw CoreError("当前环境仍有内容未能保存，请重试。")
                 }
             }, build: { root, service in
                 let candidate = try await self.build(profiles, root: root, service: service)
