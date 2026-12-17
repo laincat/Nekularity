@@ -303,8 +303,9 @@ struct ProfileStoreTests {
             let prefs = defaults()
             var list = [Profile(id: "A", name: "A")]
             if mode == "duplicate" { list.append(Profile(id: "a", name: "A2")) }
-            let manifest = try JSONEncoder().encode(list)
-            try manifest.write(to: root.appending(path: "profiles.json"))
+            let manifestURL = root.appending(path: "profiles.json")
+            let manifestBytes = try JSONEncoder().encode(list)
+            try manifestBytes.write(to: manifestURL)
             let ledgerURL = root.appending(path: "credential-revocations.json")
             let ownershipURL = root.appending(path: "credential-ownership.json")
             let journal = root.appending(path: "credential-migration.json")
@@ -317,7 +318,7 @@ struct ProfileStoreTests {
                                                       nextLedger: ledger, nextOwnership: ownership)
             try JSONEncoder().encode(tx).write(to: journal)
             _ = ProfileStore(support: root, defaults: prefs)
-            #expect(try Data(contentsOf: manifest) == manifest)
+            #expect(try Data(contentsOf: manifestURL) == manifestBytes)
             #expect(try Data(contentsOf: ledgerURL) == ledger)
             #expect(try Data(contentsOf: ownershipURL) == ownership)
             #expect(FileManager.default.fileExists(atPath: journal.path))
