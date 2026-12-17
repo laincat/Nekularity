@@ -659,16 +659,20 @@ public final class ShelfStore {
 
     /// Moves a comic between folders, reporting whether anything changed.
     @discardableResult
-    public func move(_ comic: ShelfComic, to folderName: String) -> Bool {
+    public func move(_ comic: ShelfComic, from origin: String? = nil, to folderName: String) -> Bool {
         let name = folderName.isEmpty ? Self.defaultFolder : folderName
-        if folderHolding(source: comic.source, id: comic.id) == name { return false }
+        guard let sourceName = origin ?? folderHolding(source: comic.source, id: comic.id), sourceName != name,
+              let source = folders.firstIndex(where: { $0.name == sourceName }),
+              let offset = folders[source].items.firstIndex(where: { $0.source == comic.source && $0.id == comic.id }) else { return false }
         var updated = folders
-        if let source = updated.firstIndex(where: { $0.items.contains { $0.key == comic.key } }) {
-            updated[source].items.removeAll { $0.key == comic.key }
-        }
+        let stored = updated[source].items.remove(at: offset)
         if let target = updated.firstIndex(where: { $0.name == name }) {
-            if !updated[target].items.contains(where: { $0.key == comic.key }) { updated[target].items.append(comic) }
-        } else { updated.append(ShelfFolder(name: name, items: [comic])) }
+            guard !updated[target].items.contains(where: { $0.source == stored.source && $0.id == stored.id }) else {
+                lastError = "目标收藏夹已有这部作品，已保留两边的收藏。"
+                return false
+            }
+            updated[target].items.append(stored)
+        } else { updated.append(ShelfFolder(name: name, items: [stored])) }
         do { try replaceFavorites(with: updated); return true }
         catch { lastError = error.localizedDescription; return false }
     }

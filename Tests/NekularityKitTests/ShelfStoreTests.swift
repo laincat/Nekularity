@@ -335,6 +335,33 @@ import Testing
         #expect(NovelShelfStore(directory: dir).items == restored)
     }
 
+    @Test func moveUsesExactSourceFolderAndKeepsBothCopiesOnConflict() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ShelfStore(directory: dir)
+        let a = ShelfComic(source: "s", id: "1", title: "A", author: "author A")
+        let b = ShelfComic(source: "s", id: "1", title: "B", author: "author B")
+        store.add(a, to: "A")
+        store.add(b, to: "B")
+        store.createFolder("C")
+        let before = store.folders
+        let writes = store.diskWriteCount
+        #expect(!store.move(b, from: "B", to: "A"))
+        #expect(store.folders == before && store.diskWriteCount == writes)
+        var attempts = 0
+        store.fileWriter = { _, _ in attempts += 1; throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(!store.move(b, from: "B", to: "C"))
+        #expect(attempts == 1 && store.folders == before)
+        #expect(ShelfStore(directory: dir).folders == before)
+        store.fileWriter = nil
+        #expect(store.move(a, from: "B", to: "C"))
+        #expect(store.diskWriteCount == writes + 1)
+        let cold = ShelfStore(directory: dir)
+        #expect(cold.folder(named: "A")?.items == [a])
+        #expect(cold.folder(named: "B")?.items.isEmpty == true)
+        #expect(cold.folder(named: "C")?.items == [b])
+    }
+
     @Test func moveCommitsOnceAndTailUndoKeepsOrder() throws {
         let dir = directory()
         defer { try? FileManager.default.removeItem(at: dir) }
