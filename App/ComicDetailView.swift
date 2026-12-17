@@ -425,7 +425,7 @@ struct ComicDetailView: View {
             DownloadStore.ChapterPosition(index: $0, total: comicInfo.chapters.count)
         }
         if let existing = downloads.chapter(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id) {
-            if downloads.isComplete(existing) {
+            if await downloads.verifyArchive(existing) {
                 if let position {
                     let changed = downloads.updateCatalogPosition(sourceKey: route.source, comicID: route.comic.id,
                                                                  chapterID: chapter.id, position: position, updatedAt: catalogTime)
@@ -488,6 +488,11 @@ struct ComicDetailView: View {
                 Task { await download(chapter) }
             } label: {
                 Label("下载这一话", systemImage: "arrow.down.circle")
+            }
+        }
+        .task(id: key) {
+            if let saved = downloads.chapter(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id) {
+                await downloads.verifyArchive(saved)
             }
         }
     }

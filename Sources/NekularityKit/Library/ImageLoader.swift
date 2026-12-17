@@ -344,7 +344,7 @@ public actor ImageLoader {
     /// Whether the body can produce a picture. A thumbnail decode is enough to
     /// reject HTML, empty bodies and corrupt bytes without allocating the full
     /// page; valid bytes are returned unchanged by `raw`.
-    static func isImage(_ data: Data) -> Bool {
+    nonisolated static func isImage(_ data: Data) -> Bool {
         decode(data, limit: .longerSide(64)) != nil
     }
 
@@ -401,7 +401,7 @@ public actor ImageLoader {
     }
 
     /// Decodes and downsamples without decoding the full-size bitmap first.
-    static func decode(_ data: Data, limit: Limit) -> CGImage? {
+    nonisolated static func decode(_ data: Data, limit: Limit) -> CGImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let maxPixel: Int
         switch limit {

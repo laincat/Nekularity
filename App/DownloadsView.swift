@@ -122,7 +122,7 @@ struct DownloadsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(chapter.chapterTitle).font(.system(.headline, design: .serif))
                 HStack(spacing: 6) {
-                    if downloads.active[id] == nil && !downloads.isComplete(chapter) {
+                    if downloads.active[id] == nil && !downloads.displayComplete(chapter) {
                         Text("缺少页图，请在详情页重新下载").foregroundStyle(.orange)
                     } else if let progress, progress.done < progress.total || progress.failure != nil {
                         if let failure = progress.failure {
@@ -141,6 +141,7 @@ struct DownloadsView: View {
             }
             Spacer(minLength: 0)
         }
+        .task(id: chapter.id) { await downloads.verifyArchive(chapter) }
         .swipeActions {
             Button("删除", role: .destructive) {
                 downloads.remove(sourceKey: chapter.sourceKey, comicID: chapter.comicID,

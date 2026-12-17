@@ -629,4 +629,26 @@ struct DownloadWritePathTests {
         #expect(reopened.failures[failed] == nil)
         #expect(reopened.chapters[id] != nil)
     }
+    @Test func archivedHealthIsCachedOffMainAndInvalidatedWhenReplaced() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        let pages = ["https://fixture.invalid/1.jpg"]
+        store.download(request(pages)) { Data($0.url.utf8) }
+        try #require(await waitFor { store.running == 0 })
+        let first = try #require(store.chapters[id])
+        #expect(store.displayComplete(first))
+        #expect(await store.verifyArchive(first))
+        #expect(store.displayComplete(first))
+        try Data("broken".utf8).write(to: dir.appending(path: first.files[0]))
+        #expect(await store.verifyArchive(first) == false)
+        #expect(!store.displayComplete(first))
+        store.remove(sourceKey: "probe", comicID: "comic", chapterID: "ch1")
+        store.download(request(pages)) { Data("fresh".utf8) }
+        try #require(await waitFor { store.running == 0 })
+        let second = try #require(store.chapters[id])
+        #expect(second.revision != first.revision)
+        #expect(await store.verifyArchive(second))
+        #expect(store.displayComplete(second))
+    }
 }

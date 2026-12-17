@@ -196,7 +196,47 @@ public final class DownloadStore {
 
     public func isDownloaded(sourceKey: String, comicID: String, chapterID: String) -> Bool {
         guard let saved = chapter(sourceKey: sourceKey, comicID: comicID, chapterID: chapterID) else { return false }
-        return isComplete(saved)
+        return displayComplete(saved)
+    }
+
+    /// Cached integrity result, or a cheap file-presence check before the
+    /// background validation finishes. Never hashes pages during view rendering.
+    public func displayComplete(_ chapter: Chapter) -> Bool {
+        if let known = archiveHealth[chapter.id] { return known }
+        guard !chapter.pages.isEmpty, chapter.files.count == chapter.pages.count else { return false }
+        return chapter.files.allSatisfy { file in
+            let url = root.appending(path: file)
+            guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) else { return false }
+            return info.isRegularFile == true && (info.fileSize ?? 0) > 0
+        }
+    }
+
+    /// Hash and decode off the main actor, then publish the cached result only
+    /// if this exact archive revision is still current.
+    @discardableResult
+    public func verifyArchive(_ chapter: Chapter) async -> Bool {
+        guard chapters[chapter.id] == chapter else { return false }
+        let root = self.root
+        let result = await Task.detached(priority: .utility) {
+            Self.completeOnDisk(chapter, root: root)
+        }.value
+        guard chapters[chapter.id] == chapter else { return false }
+        archiveHealth[chapter.id] = result
+        return result
+    }
+
+    nonisolated private static func completeOnDisk(_ chapter: Chapter, root: URL) -> Bool {
+        guard !chapter.pages.isEmpty, chapter.files.count == chapter.pages.count else { return false }
+        for (offset, file) in chapter.files.enumerated() {
+            let url = root.appending(path: file)
+            guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  info.isRegularFile == true, (info.fileSize ?? 0) > 0,
+                  let bytes = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
+            if let hashes = chapter.digests {
+                guard hashes.indices.contains(offset), Data(SHA256.hash(data: bytes)) == hashes[offset] else { return false }
+            } else if !ImageLoader.isImage(bytes) { return false }
+        }
+        return true
     }
 
     /// The downloaded copy of an image, or nil when it has never been kept.
@@ -258,6 +298,7 @@ public final class DownloadStore {
     private var clearRevision = 0
     private var listRequests: [String: UUID] = [:]
     @ObservationIgnored private var legacyValidation: [String: (digest: Data, valid: Bool)] = [:]
+    private var archiveHealth: [String: Bool] = [:]
     @ObservationIgnored var failureWriter: ((Data, URL) throws -> Void)?
     private var deletions: [String: Int] = [:]
     private var unreadableManifest = false
@@ -663,6 +704,10 @@ public final class DownloadStore {
             for (page, file) in zip(next.pages, next.files) {
                 index[Self.indexKey(source: next.sourceKey, comicID: next.comicID, chapterID: next.chapterID, url: page)] = file
             }
+        }
+        if old?.revision != next?.revision {
+            if let old { archiveHealth[old.id] = nil }
+            if let next, next.id != old?.id { archiveHealth[next.id] = nil }
         }
         chapters = candidate
         failure = nil
