@@ -15,6 +15,7 @@ public enum ShelfProgress {
 
 extension ShelfHistory {
     public var workFraction: Double {
+        if chapterPositionUnknown == true { return 0 }
         let part: Double
         if isVideo {
             part = (duration ?? 0) > 0 ? Double(seconds ?? 0) / Double(max(1, duration ?? 0)) : 0

@@ -12,6 +12,19 @@ import Observation
 @MainActor
 @Observable
 public final class DownloadStore {
+    /// Zero-based position in the source catalog at download time, independent
+    /// of the pages that happen to be stored on this device.
+    public struct ChapterPosition: Codable, Hashable, Sendable {
+        public let index: Int
+        public let total: Int
+
+        public init?(index: Int, total: Int) {
+            guard index >= 0, index < total else { return nil }
+            self.index = index
+            self.total = total
+        }
+    }
+
     /// One chapter on disk. `pages` keeps the remote addresses so a downloaded
     /// chapter can be opened again by the reader, which thinks in addresses.
     public struct Chapter: Codable, Sendable, Identifiable, Hashable {
@@ -25,9 +38,23 @@ public final class DownloadStore {
         /// app's container UUID, which changes on reinstall and between devices,
         /// so a manifest written that way points at a file that no longer exists.
         public var files: [String]
+        /// Old archives have no catalog position.
+        public var position: ChapterPosition? = nil
 
         public var id: String { "\(sourceKey)|\(comicID)|\(chapterID)" }
         var folder: String { "\(sourceKey)/\(Self.digest(comicID))/\(Self.digest(chapterID))" }
+
+        func matches(_ entry: ShelfHistory) -> Bool {
+            guard !entry.isVideo, entry.source == sourceKey, entry.id == comicID else { return false }
+            if let saved = entry.chapterID { return saved == chapterID }
+            if let position, position.index != entry.chapterIndex { return false }
+            return !chapterTitle.isEmpty && entry.chapter == chapterTitle
+        }
+
+        public func resumePage(from entry: ShelfHistory?) -> Int? {
+            guard let entry, matches(entry) else { return nil }
+            return entry.page
+        }
 
         static func digest(_ text: String) -> String {
             // The ids a source issues are arbitrary — they can contain slashes,
@@ -50,19 +77,21 @@ public final class DownloadStore {
         public var chapterID: String
         public var chapterTitle: String
         public var pages: [String]
+        public var position: ChapterPosition?
 
         /// The same identity the store keys chapters by: queued and finished
         /// chapters must not be able to disagree about which one they are.
         public var id: String { "\(sourceKey)|\(comicID)|\(chapterID)" }
 
         public init(sourceKey: String, comicID: String, comicTitle: String,
-                    chapterID: String, chapterTitle: String, pages: [String]) {
+                    chapterID: String, chapterTitle: String, pages: [String], position: ChapterPosition? = nil) {
             self.sourceKey = sourceKey
             self.comicID = comicID
             self.comicTitle = comicTitle
             self.chapterID = chapterID
             self.chapterTitle = chapterTitle
             self.pages = pages
+            self.position = position
         }
     }
 
@@ -311,7 +340,7 @@ public final class DownloadStore {
             if generation[id] != attempt { throw AttemptReplaced() }
             let chapter = Chapter(sourceKey: request.sourceKey, comicID: request.comicID,
                                   comicTitle: request.comicTitle, chapterID: request.chapterID,
-                                  chapterTitle: request.chapterTitle, pages: saved, files: files)
+                                  chapterTitle: request.chapterTitle, pages: saved, files: files, position: request.position)
             chapters[id] = chapter
             for (page, file) in zip(saved, files) {
                 index[Self.indexKey(source: request.sourceKey, comicID: request.comicID,

@@ -180,7 +180,8 @@ struct ReaderView: View {
         }
     }
 
-    private var chapterFooter: some View {
+    @ViewBuilder private var chapterFooter: some View {
+        if route.archive == nil {
         HStack {
             if ReaderNavigation.canGoPrevious(index: route.index) {
                 Button { route.index -= 1 } label: { Label("上一章", systemImage: "chevron.left") }
@@ -198,6 +199,7 @@ struct ReaderView: View {
         }
         .controlSize(.large)
         .padding(.horizontal, 20).padding(.vertical, 10)
+        }
     }
 
     /// Opens the next chapter once the reader has scrolled to the end of this
@@ -215,6 +217,10 @@ struct ReaderView: View {
     private func recordPage(_ number: Int) {
         guard !images.isEmpty else { return }
         lastPage = min(max(1, number), images.count)
+        if let archive = route.archive {
+            shelf.recordDownloadedPage(archive, page: lastPage, opened: false)
+            return
+        }
         let percent = min(100, max(0, Int((Double(lastPage) / Double(images.count) * 100).rounded())))
         let comic = ShelfComic(source: route.source, id: route.comicID,
                                title: route.comicTitle.isEmpty ? route.title : route.comicTitle,
@@ -261,8 +267,8 @@ struct ReaderView: View {
             // the manifest, and asking the source for it would turn "offline"
             // into "failed" the moment there is no network.
             let pages: [String]
-            if let offline = route.offlinePages, !offline.isEmpty {
-                pages = offline
+            if let archive = route.archive {
+                pages = archive.pages
             } else {
                 pages = try await library.core.chapterImages(key: route.source, comicID: route.comicID, chapterID: route.chapterID)
             }
@@ -271,20 +277,26 @@ struct ReaderView: View {
                             + " chapter=\(route.chapterID ?? "null") pages=\(pages.count)"
                             + " ms=\(SourceProbe.since(started))")
             let saved = shelf.entry(source: route.source, id: route.comicID)
-            let wanted = saved?.resumeChapter(in: route.chapters) == route.index ? saved?.page : nil
+            let wanted = route.archive != nil
+                ? route.archive?.resumePage(from: saved)
+                : (saved?.resumeChapter(in: route.chapters) == route.index ? saved?.page : nil)
             let page = min(max(1, wanted ?? 1), pages.count)
             images = pages
             verticalPage = page - 1
             pagedNumber = page
             lastPage = page
-            // Opening a chapter is what the shelf remembers.
-            shelf.record(ShelfHistory(
-                comic: ShelfComic(source: route.source, id: route.comicID,
-                                  title: route.comicTitle.isEmpty ? route.title : route.comicTitle,
-                                  author: route.author, cover: route.cover),
-                chapter: route.title, chapterID: route.chapterID, chapterIndex: route.index,
-                page: page, percent: Int((100 * Double(page) / Double(pages.count)).rounded()),
-                unitCount: route.chapters.count, pageCount: pages.count))
+            if let archive = route.archive {
+                shelf.recordDownloadedPage(archive, page: page, opened: true)
+            } else {
+                // Opening a chapter is what the shelf remembers.
+                shelf.record(ShelfHistory(
+                    comic: ShelfComic(source: route.source, id: route.comicID,
+                                      title: route.comicTitle.isEmpty ? route.title : route.comicTitle,
+                                      author: route.author, cover: route.cover),
+                    chapter: route.title, chapterID: route.chapterID, chapterIndex: route.index,
+                    page: page, percent: Int((100 * Double(page) / Double(pages.count)).rounded()),
+                    unitCount: route.chapters.count, pageCount: pages.count))
+            }
         } catch {
             if !Task.isCancelled, route == requested, (error as? CoreError)?.isCancelled != true {
                 SourceProbe.failed("chapter", source: route.source, error: error)

@@ -36,6 +36,8 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
     public var chapterIndex: Int
     public var unitCount: Int? = nil
     public var pageCount: Int? = nil
+    /// True when a legacy download supplied pages but no catalog position.
+    public var chapterPositionUnknown: Bool? = nil
     /// The page last seen, nil when unknown.
     public var page: Int?
     /// How far into the chapter reading stopped, 0–100.
@@ -434,6 +436,36 @@ public final class ShelfStore {
         }
         record(entry)
         return true
+    }
+
+    /// Opening a download must not substitute its locally readable chapter for
+    /// the catalog. A legacy archive can reuse the known position of the same
+    /// chapter; an unrelated legacy chapter must not erase known progress.
+    public func recordDownloadedPage(_ chapter: DownloadStore.Chapter, page: Int, opened: Bool) {
+        guard !chapter.pages.isEmpty else { return }
+        let existing = entry(source: chapter.sourceKey, id: chapter.comicID)
+        guard existing?.isVideo != true else { return }
+        let previous = existing
+        let sameChapter = previous.map { chapter.matches($0) } ?? false
+        let position = chapter.position.flatMap { DownloadStore.ChapterPosition(index: $0.index, total: $0.total) }
+        guard position != nil || sameChapter || previous == nil || previous?.chapterPositionUnknown == true else { return }
+        let count = chapter.pages.count
+        let page = min(count, max(1, page))
+        let comic = previous?.comic ?? ShelfComic(source: chapter.sourceKey, id: chapter.comicID, title: chapter.comicTitle)
+        var updated = ShelfHistory(comic: comic, chapter: chapter.chapterTitle, chapterID: chapter.chapterID,
+                                   chapterIndex: position?.index ?? (sameChapter ? previous?.chapterIndex ?? 0 : 0),
+                                   page: page, percent: Int((100 * Double(page) / Double(count)).rounded()),
+                                   unitCount: position?.total ?? (sameChapter ? previous?.unitCount : nil), pageCount: count)
+        if position == nil { updated.chapterPositionUnknown = sameChapter ? previous?.chapterPositionUnknown : true }
+        if opened || !sameChapter || previous == nil {
+            record(updated)
+        } else if let previous, let index = history.firstIndex(of: previous) {
+            updated.time = previous.time
+            guard updated != previous else { return }
+            updated.time = Int(Date().timeIntervalSince1970)
+            history[index] = updated
+            scheduleProgressSave()
+        }
     }
 
     public func forgetHistory(source: String, id: String) {

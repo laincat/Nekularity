@@ -413,7 +413,10 @@ struct ComicDetailView: View {
             guard !pages.isEmpty else { downloadNote = "这一章没有图片"; return }
             downloads.download(.init(sourceKey: route.source, comicID: route.comic.id,
                                      comicTitle: comicInfo.title, chapterID: chapter.id,
-                                     chapterTitle: chapter.title, pages: pages),
+                                     chapterTitle: chapter.title, pages: pages,
+                                     position: comicInfo.chapters.firstIndex { $0.id == chapter.id }.flatMap {
+                                         DownloadStore.ChapterPosition(index: $0, total: comicInfo.chapters.count)
+                                     }),
                               fetch: { try await images.raw($0) })
             downloadNote = "已加入下载"
         } catch {
@@ -492,15 +495,14 @@ struct ReaderRoute: Hashable {
     /// Empty for a single-chapter comic.
     let chapters: [ComicDetails.Chapter]
     var index: Int
-    /// Pages already on this device. When set, the chapter is read from the
-    /// archive and the source is never asked: that is what "downloaded" means,
-    /// and a plane or a dead site must not turn it into a spinner.
-    var offlinePages: [String]? = nil
+    /// The archive carries its own pages and optional catalog position.
+    /// `chapters` and `index` describe online navigation only.
+    var archive: DownloadStore.Chapter? = nil
 
-    var isOffline: Bool { !(offlinePages ?? []).isEmpty }
+    var isOffline: Bool { archive != nil }
 
-    var chapterID: String? { chapters.indices.contains(index) ? chapters[index].id : nil }
-    var title: String { chapters.indices.contains(index) ? chapters[index].title : "阅读" }
+    var chapterID: String? { archive?.chapterID ?? (chapters.indices.contains(index) ? chapters[index].id : nil) }
+    var title: String { archive?.chapterTitle ?? (chapters.indices.contains(index) ? chapters[index].title : "阅读") }
 }
 
 /// The source's own favorites for the comic on screen: whether it keeps them,

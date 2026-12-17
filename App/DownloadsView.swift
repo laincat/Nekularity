@@ -193,10 +193,8 @@ private struct DownloadThumb: View {
 
 /// A downloaded chapter opened on its own.
 ///
-/// The route carries one chapter, so the reader's "next chapter" has nothing to
-/// go to — which is honest: the others are not on this device. It also carries
-/// the archived page list, so opening it never asks the source for pages it
-/// already has.
+/// The archive supplies the current chapter and its pages, without an online
+/// navigation catalog. Its original chapter position is recorded separately.
 private struct ReaderRouteView: View {
     let chapter: DownloadStore.Chapter
 
@@ -204,10 +202,6 @@ private struct ReaderRouteView: View {
         ReaderView(route: ReaderRoute(source: chapter.sourceKey,
                                      comicID: chapter.comicID,
                                      comicTitle: chapter.comicTitle,
-                                     chapters: [ComicDetails.Chapter(id: chapter.chapterID,
-                                                                     title: chapter.chapterTitle,
-                                                                     group: nil)],
-                                     index: 0,
-                                     offlinePages: chapter.pages))
+                                     chapters: [], index: 0, archive: chapter))
     }
 }
