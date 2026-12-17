@@ -58,6 +58,8 @@ public final class SourceLibrary {
         refreshID = id
         let records = (try? await core.plugins()) ?? []
         guard refreshID == id else { return }
+        let installed = Set(records.map { $0.isVideo ? CookiePartition.video($0.key) : CookiePartition.comic($0.key) })
+        core.host.cookies.reconcilePrepared(installed: installed)
         for record in records { availability(record, enabled: record.enabled) }
         sources = records
     }
