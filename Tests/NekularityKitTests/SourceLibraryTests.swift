@@ -73,18 +73,31 @@ struct SourceLibraryTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let file = root.appending(path: "cookies.json")
         let url = try #require(URL(string: "https://fixture.invalid/"))
-        let jars = CookieJars(file: file)
+        final class Faults: @unchecked Sendable { var cookieFailures = 0; var markerFailures = 0 }
+        let faults = Faults()
+        let jars = CookieJars(file: file, writer: { data, target in
+            if faults.cookieFailures > 0 { faults.cookieFailures -= 1; throw CocoaError(.fileWriteOutOfSpace) }
+            try data.write(to: target, options: .atomic)
+        })
         jars.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=old; Max-Age=3600; Path=/"])
-        var failures = 2
+        try jars.beginRemoval("comic:A")
+        faults.cookieFailures = 1; faults.markerFailures = 2
         jars.markerWriter = { data, target in
-            if failures > 0 { failures -= 1; throw CocoaError(.fileWriteOutOfSpace) }
+            if faults.markerFailures > 0 { faults.markerFailures -= 1; throw CocoaError(.fileWriteOutOfSpace) }
             try data.write(to: target, options: .atomic)
         }
-        try jars.beginRemoval("comic:A")
         #expect(throws: CocoaError.self) { try jars.finishRemoval("comic:A", commit: true) }
+        #expect(try Data(contentsOf: file).range(of: Data("old".utf8)) != nil)
+        #expect(throws: CocoaError.self) { try jars.finishRemoval("comic:A", commit: false) }
         jars.availability(true, partition: "comic:A")
         jars.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=new; Max-Age=3600; Path=/"])
-        for _ in 0..<2 { #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == "sid=new") }
+        faults.markerFailures = 0
+        jars.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=newer; Max-Age=3600; Path=/"])
+        #expect(jars.header(partition: "comic:A", url: url) == "sid=newer")
+        let cold = CookieJars(file: file)
+        cold.reconcilePrepared(installed: [])
+        #expect(cold.header(partition: "comic:A", url: url) == "sid=newer")
+        #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == "sid=newer")
     }
 
     @Test func previousJarOwnerCannotOverwriteCurrentSessionAfterSwitchBack() throws {

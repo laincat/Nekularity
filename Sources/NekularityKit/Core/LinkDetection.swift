@@ -44,7 +44,8 @@ public enum LinkDetection {
             let pieces = inside.split(separator: "%", maxSplits: 1)
             let zone = pieces.count == 2 ? pieces[1] : nil
             if let zone {
-                guard !zone.isEmpty, zone.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == "%") } else { return false }
+                let validZone = !zone.isEmpty && zone.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == "%") })
+                guard validZone else { return false }
             }
             let address = zone == nil ? inside[...] : inside[..<inside.firstIndex(of: "%")!]
             let rest = host[host.index(after: close)...]

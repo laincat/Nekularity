@@ -29,10 +29,30 @@ public struct Profile: Codable, Sendable, Hashable, Identifiable {
 /// `cookies.json`, `shelf.json`, `searches.json`, `Magpie/`, `Downloads/`,
 /// `Media/`. Themes are app-wide on purpose — a look is not an account.
 struct ProfileCredentialMigration: Codable {
+    let identity: UUID
     let previousLedger: Data?
     let previousOwnership: Data?
     let nextLedger: Data
     let nextOwnership: Data
+    let digest: Data
+
+    static func make(identity: UUID = UUID(), previousLedger: Data?, previousOwnership: Data?, nextLedger: Data, nextOwnership: Data) -> Self {
+        var content = Data()
+        for part in [previousLedger ?? Data(), previousOwnership ?? Data(), nextLedger, nextOwnership] + [
+            Data(identity.uuidString.utf8), Data(previousLedger == nil ? "0" : "1".utf8), Data(previousOwnership == nil ? "0" : "1".utf8)
+        ] {
+            var length = UInt64(part.count).bigEndian
+            withUnsafeBytes(of: &length) { content.append(contentsOf: $0) }
+            content.append(part)
+        }
+        return Self(identity: identity, previousLedger: previousLedger, previousOwnership: previousOwnership,
+                    nextLedger: nextLedger, nextOwnership: nextOwnership, digest: Data(SHA256.hash(data: content)))
+    }
+
+    func isValid() -> Bool {
+        Self.make(identity: identity, previousLedger: previousLedger, previousOwnership: previousOwnership,
+                  nextLedger: nextLedger, nextOwnership: nextOwnership).digest == digest
+    }
 }
 
 @MainActor
@@ -152,7 +172,8 @@ public final class ProfileStore {
         }
         if knownInstallation && ownershipReadable && ledger.currentScopes == nil
             && ownership.replacements.values.isEmpty == false {
-            try migrateLegacyReplacements()
+            do { try migrateLegacyReplacements() }
+            catch { ownershipReadable = false }
         }
         if !knownInstallation && ownershipReadable {
             mayNeedSignIn = existingManifest || existingProfiles || !profiles.isEmpty
@@ -310,12 +331,35 @@ public final class ProfileStore {
         }
     }
 
+    private func readSnapshot(_ url: URL) throws -> Data? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try Data(contentsOf: url)
+    }
+
+    private func recoveryIsProtected() -> Bool {
+        // Never rewrite a conflicted/protected manifest or a deletion in progress.
+        if FileManager.default.fileExists(atPath: support.appending(path: "profile-deletion.json").path) { return true }
+        guard let bytes = try? Data(contentsOf: manifest), let list = try? JSONDecoder().decode([Profile].self, from: bytes) else { return true }
+        let counts = Dictionary(grouping: list, by: { $0.id.lowercased() }).mapValues { $0.count }
+        if list.contains(where: { !Self.validID($0.id) || counts[$0.id.lowercased()] != 1 }) { return true }
+        let dirs = (try? FileManager.default.contentsOfDirectory(at: support, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        return dirs.contains { $0.lastPathComponent.hasPrefix("retired-") && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+    }
+
     private func recoverCredentialMigration() throws {
         let journal = support.appending(path: "credential-migration.json")
         guard FileManager.default.fileExists(atPath: journal.path) else { return }
+        if recoveryIsProtected() { throw CocoaError(.fileReadCorruptFile) }
         let transaction = try JSONDecoder().decode(ProfileCredentialMigration.self, from: Data(contentsOf: journal))
-        let current = try? Data(contentsOf: ownershipURL)
-        if current != transaction.nextOwnership {
+        guard transaction.isValid() else { throw CocoaError(.fileReadCorruptFile) }
+        let ledger = try readSnapshot(ledgerURL)
+        let ownership = try readSnapshot(ownershipURL)
+        let isPrevious = ledger == transaction.previousLedger && ownership == transaction.previousOwnership
+        let isNext = ledger == transaction.nextLedger && ownership == transaction.nextOwnership
+        if !isPrevious && !isNext {
+            let mixedPreviousLedger = ledger == transaction.previousLedger && ownership == transaction.nextOwnership
+            let mixedNextLedger = ledger == transaction.nextLedger && ownership == transaction.previousOwnership
+            guard mixedPreviousLedger || mixedNextLedger else { throw CocoaError(.fileReadCorruptFile) }
             try writeRaw(transaction.previousLedger, to: ledgerURL)
             try writeRaw(transaction.previousOwnership, to: ownershipURL)
         }
@@ -340,13 +384,13 @@ public final class ProfileStore {
             next.replacements[item.id] = fresh
         }
         evidence.currentScopes = scopes
-        let previousLedger = try? Data(contentsOf: ledgerURL)
-        let previousOwnership = try? Data(contentsOf: ownershipURL)
+        let previousLedger = try readSnapshot(ledgerURL)
+        let previousOwnership = try readSnapshot(ownershipURL)
         let nextLedger = try JSONEncoder().encode(evidence)
         let nextOwnership = try JSONEncoder().encode(next)
         let journal = support.appending(path: "credential-migration.json")
-        let transaction = ProfileCredentialMigration(previousLedger: previousLedger, previousOwnership: previousOwnership,
-                                                     nextLedger: nextLedger, nextOwnership: nextOwnership)
+        let transaction = ProfileCredentialMigration.make(previousLedger: previousLedger, previousOwnership: previousOwnership,
+                                                          nextLedger: nextLedger, nextOwnership: nextOwnership)
         do {
             try JSONEncoder().encode(transaction).write(to: journal, options: .atomic)
             try writeRaw(nextLedger, to: ledgerURL)
