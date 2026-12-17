@@ -64,6 +64,9 @@ struct ProfilesView: View {
                     }
                 } footer: {
                     Text("每个环境有自己的漫画源、登录状态、书架和下载。要删除当前环境，请先切换到其他环境。")
+                    if profiles.mayNeedSignIn {
+                        Text("升级后部分旧登录无法确认所属环境，请在对应环境重新登录。书架和本地文件仍然保留。")
+                    }
                 }
 
                 Section {

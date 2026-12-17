@@ -13,6 +13,7 @@ public struct Profile: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var name: String
     public var created: Date
+    var legacyCredentialBinding: UUID?
 
     public init(id: String = UUID().uuidString, name: String, created: Date = Date()) {
         self.id = id
@@ -35,6 +36,16 @@ public final class ProfileStore {
     private let support: URL
     private let defaults: UserDefaults
     private let manifest: URL
+    private var ownershipURL: URL { support.appending(path: "credential-ownership.json") }
+    private struct Ownership: Codable {
+        var signInNotice: Bool?
+        var owner: String?
+        var binding: UUID?
+        var replacements: [String: UUID] = [:]
+    }
+    private var ownership = Ownership()
+    private var ownershipReadable = true
+    public private(set) var mayNeedSignIn = false
 
     /// Files that used to live directly under the support directory, before
     /// there were environments. They belong to the first one.
@@ -48,8 +59,23 @@ public final class ProfileStore {
         self.support = support
         self.defaults = defaults
         manifest = support.appending(path: "profiles.json")
+        let knownInstallation = FileManager.default.fileExists(atPath: ownershipURL.path)
+        if knownInstallation {
+            do { ownership = try JSONDecoder().decode(Ownership.self, from: Data(contentsOf: ownershipURL)) }
+            catch { ownershipReadable = false }
+        }
+        let existingManifest = FileManager.default.fileExists(atPath: manifest.path)
+        let existingProfiles = FileManager.default.fileExists(atPath: support.appending(path: "Profiles").path)
         load()
         migrateLegacyIfNeeded()
+        if !knownInstallation && ownership.binding == nil {
+            mayNeedSignIn = existingManifest || existingProfiles || !profiles.isEmpty
+            ownership.signInNotice = mayNeedSignIn
+            try? persist(ownership)
+        }
+        if ownership.signInNotice == true || !ownershipReadable || (ownership.owner != nil && !profiles.contains(where: { ownsLegacy($0) })) {
+            mayNeedSignIn = true
+        }
         if profiles.isEmpty {
             let first = Profile(name: "默认环境")
             profiles = [first]
@@ -75,12 +101,27 @@ public final class ProfileStore {
 
     /// The Keychain service for an environment's AI sign-ins.
     ///
-    /// The first environment keeps the original service name so an existing
-    /// sign-in survives this change; the others get their own, because a token
-    /// that two environments shared would sign one account into the other.
+    /// A legacy service requires matching migration receipts in both files.
     public func keychainService(for id: String) -> String {
-        let base = "com.laincat.nekularity.magpie"
-        return id == profiles.first?.id ? base : base + "." + id
+        credentialNamespace(for: id, base: "com.laincat.nekularity.magpie")
+    }
+
+    private func ownsLegacy(_ profile: Profile) -> Bool {
+        ownershipReadable && ownership.owner == profile.id && ownership.binding != nil
+            && ownership.binding == profile.legacyCredentialBinding
+    }
+
+    func credentialNamespace(for id: String, base: String) -> String {
+        if let replacement = ownership.replacements[id] { return base + "." + replacement.uuidString }
+        if profiles.contains(where: { $0.id == id && ownsLegacy($0) }) { return base }
+        return base + "." + id
+    }
+
+    private func persist(_ value: Ownership) throws {
+        guard ownershipReadable else { throw CoreError("登录归属记录损坏，无法安全删除环境。") }
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try JSONEncoder().encode(value).write(to: ownershipURL, options: .atomic)
+        ownership = value
     }
 
     @discardableResult
@@ -106,6 +147,11 @@ public final class ProfileStore {
     public func remove(_ id: String) throws {
         guard profiles.count > 1, profiles.contains(where: { $0.id == id }) else { return }
         guard activeID != id else { throw CoreError("请先切换到其他环境再删除当前环境。") }
+        var next = ownership
+        if next.owner == id { next.owner = nil; next.binding = nil }
+        // A restored profile list must not reconnect a deleted identity.
+        next.replacements[id] = UUID()
+        try persist(next)
         let directory = directory(for: id)
         if FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.removeItem(at: directory)
@@ -159,6 +205,8 @@ public final class ProfileStore {
             FileManager.default.fileExists(atPath: support.appending(path: $0).path)
         }
         guard !present.isEmpty else { return }
+        // Legacy files prove that there is local data to move. They do not
+        // identify the owner of credentials left on this device.
         let first = Profile(name: "默认环境")
         let root = directory(for: first.id)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

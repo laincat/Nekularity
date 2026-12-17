@@ -26,7 +26,7 @@ struct ProfileStoreTests {
         #expect(store.activeID == store.profiles[0].id)
     }
 
-    @Test("each environment has its own directory, and the first keeps the original Keychain service")
+    @Test("each environment has its own directory and credential namespace")
     func separation() throws {
         let root = try temporary()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -35,10 +35,71 @@ struct ProfileStoreTests {
         let second = try store.create(name: "小号")
 
         #expect(store.directory(for: first.id) != store.directory(for: second.id))
-        // The first environment must keep the name an existing sign-in is stored
-        // under, or upgrading would silently sign the user out.
-        #expect(store.keychainService(for: first.id) == "com.laincat.nekularity.magpie")
-        #expect(store.keychainService(for: second.id) != store.keychainService(for: first.id))
+        let base = "synthetic." + UUID().uuidString
+        #expect(store.credentialNamespace(for: first.id, base: base) == base + "." + first.id)
+        #expect(store.credentialNamespace(for: second.id, base: base) == base + "." + second.id)
+    }
+
+    @Test func credentialOwnershipSurvivesReorderingAndCannotTransferAfterDeletion() throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let prefs = defaults()
+        let base = "synthetic." + UUID().uuidString
+        let manifest = root.appending(path: "profiles.json")
+        let binding = UUID()
+        var owner = Profile(name: "A")
+        owner.legacyCredentialBinding = binding
+        let a = owner.id
+        try JSONEncoder().encode([owner]).write(to: manifest)
+        let receipt = #"{"owner":"\#(a)","binding":"\#(binding.uuidString)","replacements":{}}"#
+        try Data(receipt.utf8).write(to: root.appending(path: "credential-ownership.json"))
+        let initial = ProfileStore(support: root, defaults: prefs)
+        let b = try initial.create(name: "B").id
+        let reversed = try JSONEncoder().encode(Array(initial.profiles.reversed()))
+        try reversed.write(to: manifest, options: .atomic)
+        let again = ProfileStore(support: root, defaults: prefs)
+        #expect(again.credentialNamespace(for: a, base: base) == base)
+        #expect(again.credentialNamespace(for: b, base: base) == base + "." + b)
+        again.activate(b)
+        try again.remove(a)
+        let next = try again.create(name: "A")
+        #expect(again.credentialNamespace(for: next.id, base: base) == base + "." + next.id)
+        try reversed.write(to: manifest, options: .atomic)
+        let restored = ProfileStore(support: root, defaults: prefs)
+        for suffix in ["", ".services", ".adapt", ".media", ".tmdb", ".bangumi"] {
+            let retired = restored.credentialNamespace(for: a, base: base) + suffix
+            #expect(retired != base + suffix && retired != base + "." + a + suffix)
+            #expect(restored.credentialNamespace(for: b, base: base) + suffix == base + "." + b + suffix)
+        }
+    }
+
+    @Test func unreadableReceiptBlocksDeletionAndLegacyAccess() throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let base = "synthetic." + UUID().uuidString
+        let receipt = root.appending(path: "credential-ownership.json")
+        try FileManager.default.createDirectory(at: receipt, withIntermediateDirectories: true)
+        let store = ProfileStore(support: root, defaults: defaults())
+        let a = store.activeID
+        let b = try store.create(name: "B")
+        store.activate(b.id)
+        #expect(throws: CoreError.self) { try store.remove(a) }
+        #expect(store.profiles.count == 2 && store.mayNeedSignIn)
+        #expect(store.credentialNamespace(for: a, base: base) != base)
+    }
+
+    @Test func unmarkedProfileArrayNeverClaimsLegacyCredentials() throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let prefs = defaults()
+        let base = "synthetic." + UUID().uuidString
+        let old = Profile(name: "默认环境")
+        try JSONEncoder().encode([old]).write(to: root.appending(path: "profiles.json"))
+        let store = ProfileStore(support: root, defaults: prefs)
+        #expect(store.mayNeedSignIn)
+        #expect(store.credentialNamespace(for: old.id, base: base) == base + "." + old.id)
+        let restarted = ProfileStore(support: root, defaults: prefs)
+        #expect(restarted.credentialNamespace(for: old.id, base: base) == base + "." + old.id)
     }
 
     @Test("opening a profile restores only its own sources and cookies")
