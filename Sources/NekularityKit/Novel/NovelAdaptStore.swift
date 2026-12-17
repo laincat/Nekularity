@@ -172,8 +172,6 @@ public final class NovelAdaptStore {
     public func retire() {
         retired = true
         dirty = false
-        progressSaveTask?.cancel()
-        progressSaveTask = nil
     }
     func requireWritable() throws { if retired { throw CancellationError() } }
 
