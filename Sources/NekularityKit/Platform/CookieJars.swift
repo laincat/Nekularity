@@ -105,8 +105,10 @@ public final class CookieJars: @unchecked Sendable {
     }
     private func claimFile(_ file: URL) {
         ownerToken = UUID().uuidString
-        do { try ownerToken?.write(to: file.appendingPathExtension("owner"), atomically: true, encoding: .utf8) }
-        catch { ownerFenced = true }
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try ownerToken?.write(to: file.appendingPathExtension("owner"), atomically: true, encoding: .utf8)
+        } catch { ownerFenced = true }
     }
     private let writeCookies: @Sendable (Data, URL) throws -> Void
     var markerWriter: ((Data, URL) throws -> Void)?

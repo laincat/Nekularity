@@ -233,6 +233,7 @@ struct ProfileStoreTests {
         #expect(scopeA != scopeB && scopeA != base + ".isolated." + oldA.uuidString)
         #expect(scopeA.contains(".isolated."))
         first.activate(b.id)
+        first.activate(a.id)
         try first.remove(b.id)
         let next = ProfileStore(support: root, defaults: prefs)
         #expect(next.activeID == a.id && next.profiles.map(\.id) == [a.id])
