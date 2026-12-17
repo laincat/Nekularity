@@ -98,16 +98,13 @@ public final class ProfileStore {
         if ownership.signInNotice == true || !ownershipReadable || (ownership.owner != nil && !profiles.contains(where: { ownsLegacy($0) })) {
             mayNeedSignIn = true
         }
-        guard !invalidList, profiles.allSatisfy({ Self.validID($0.id) }),
-              Set(profiles.map { $0.id.lowercased() }).count == profiles.count else {
-            profiles = []
-            activeID = ""
-            mayNeedSignIn = true
-            let first = Profile(name: "默认环境")
-            profiles = [first]
-            activeID = first.id
-            ownershipReadable = false
+        let counts = Dictionary(grouping: profiles, by: { $0.id.lowercased() }).mapValues { $0.count }
+        let safe = profiles.filter { Self.validID($0.id) && counts[$0.id.lowercased()] == 1 }
+        if invalidList || safe.count != profiles.count {
             invalidList = true
+            mayNeedSignIn = true
+            profiles = safe.isEmpty ? [Profile(name: "临时环境")] : safe
+            if !profiles.contains(where: { $0.id == activeID }) { activeID = profiles[0].id }
             return
         }
         if profiles.isEmpty {
@@ -195,6 +192,7 @@ public final class ProfileStore {
     }
 
     public func rename(_ id: String, to name: String) {
+        guard !invalidList else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let index = profiles.firstIndex(where: { $0.id == id }) else { return }
         profiles[index].name = trimmed

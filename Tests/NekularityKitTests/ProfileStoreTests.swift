@@ -107,6 +107,24 @@ struct ProfileStoreTests {
         #expect(store.credentialNamespace(for: store.activeID, base: base) != base)
     }
 
+    @Test func conflictingRowsLeaveUnambiguousProfileAndManifestIntact() throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let prefs = defaults()
+        let a = Profile(name: "A")
+        let b = Profile(name: "B")
+        let file = root.appending(path: "profiles.json")
+        let bytes = try JSONEncoder().encode([a, b, b])
+        try bytes.write(to: file)
+        prefs.set(a.id, forKey: "activeProfile")
+        let store = ProfileStore(support: root, defaults: prefs)
+        #expect(store.profiles.map(\.id) == [a.id] && store.activeID == a.id)
+        store.rename(a.id, to: "C")
+        #expect(throws: CoreError.self) { _ = try store.create(name: "D") }
+        #expect(try Data(contentsOf: file) == bytes)
+        #expect(ProfileStore(support: root, defaults: prefs).activeID == a.id)
+    }
+
     @Test func unmarkedProfileArrayNeverClaimsLegacyCredentials() throws {
         let root = try temporary()
         defer { try? FileManager.default.removeItem(at: root) }
