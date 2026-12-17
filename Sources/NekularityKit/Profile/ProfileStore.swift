@@ -48,6 +48,7 @@ public final class ProfileStore {
         let id: String
         let stage: UUID
         let previous: Ownership
+        let originalManifest: Data?
     }
     private var journal: URL { support.appending(path: "profile-deletion.json") }
     private let quarantine = UUID().uuidString
@@ -56,6 +57,8 @@ public final class ProfileStore {
     private var ownership = Ownership()
     private struct Ledger: Codable {
         var confirmed: Set<String> = []
+        var currentScopes: [String: UUID]?
+        var committedDeletion: UUID?
         var revoked: Set<String> = []
     }
     private var ledger = Ledger()
@@ -105,7 +108,7 @@ public final class ProfileStore {
             ownership.signInNotice = mayNeedSignIn
             // Missing receipts cannot distinguish a pre-upgrade list from a
             // restored list containing a deleted account. Allocate fresh scopes.
-            for profile in profiles where !ledger.confirmed.contains(profile.id) { ownership.replacements[profile.id] = UUID() }
+            // Scopes are allocated below and bound to a ledger generation.
             do { try persist(ownership) } catch { ownershipReadable = false }
         }
         let replacements = ownership.replacements.values.map { $0.uuidString.lowercased() }
@@ -117,14 +120,27 @@ public final class ProfileStore {
         }
         if ownershipReadable {
             var next = ownership
-            for item in profiles where next.replacements[item.id] == nil {
-                if ledger.revoked.contains(item.id) || (!ledger.confirmed.contains(item.id) && !ownsLegacy(item)) {
-                    if next.owner == item.id { next.owner = nil; next.binding = nil }
-                    next.replacements[item.id] = UUID()
-                }
+            var evidence = ledger
+            var scopes = ledger.currentScopes ?? [:]
+            for item in profiles {
+                let id = item.id
+                if let scope = next.replacements[id], scopes[id] == scope,
+                   !evidence.revoked.contains(scope.uuidString) { continue }
+                if scopes[id] == nil, next.replacements[id] == nil, !ledger.revoked.contains(id),
+                   ledger.confirmed.contains(id) || ownsLegacy(item) { continue }
+                if next.owner == id { next.owner = nil; next.binding = nil }
+                if let prior = scopes[id] { evidence.revoked.insert(prior.uuidString) }
+                let fresh = UUID()
+                scopes[id] = fresh
+                evidence.confirmed.remove(id)
+                next.replacements[id] = fresh
             }
             if next.replacements != ownership.replacements {
-                do { try persist(next) } catch { ownershipReadable = false }
+                evidence.currentScopes = scopes
+                do {
+                    try saveLedger(evidence)
+                    try persist(next)
+                } catch { ownershipReadable = false }
             }
         }
         if profiles.contains(where: { ownership.replacements[$0.id] != nil || ownership.revoked?.contains($0.id) == true }) { mayNeedSignIn = true }
@@ -180,7 +196,8 @@ public final class ProfileStore {
         guard ownershipReadable, Self.validID(id), profiles.contains(where: { $0.id == id }) else {
             return base + ".isolated." + quarantine + "." + Data(id.utf8).base64EncodedString()
         }
-        if let replacement = ownership.replacements[id], !ledger.revoked.contains(replacement.uuidString) {
+        if let replacement = ownership.replacements[id], ledger.currentScopes?[id] == replacement,
+           !ledger.revoked.contains(replacement.uuidString) {
             return base + ".isolated." + replacement.uuidString
         }
         if profiles.contains(where: { $0.id == id && ownsLegacy($0) }) { return base }
@@ -199,17 +216,13 @@ public final class ProfileStore {
         guard fm.fileExists(atPath: journal.path) else { return }
         let transaction = try JSONDecoder().decode(Deletion.self, from: Data(contentsOf: journal))
         guard Self.validID(transaction.id) else { throw CocoaError(.fileReadCorruptFile) }
-        let saved = try JSONDecoder().decode([Profile].self, from: Data(contentsOf: manifest))
+        guard ownershipReadable, let original = transaction.originalManifest else { throw CocoaError(.fileReadCorruptFile) }
         let staged = support.appending(path: "retired-" + transaction.stage.uuidString)
-        if saved.contains(where: { $0.id == transaction.id }) {
+        if ledger.committedDeletion != transaction.stage {
+            try original.write(to: manifest, options: .atomic)
             if fm.fileExists(atPath: staged.path) { try fm.moveItem(at: staged, to: directory(for: transaction.id)) }
             try persist(transaction.previous)
         } else {
-            var updated = ledger
-            updated.confirmed.remove(transaction.id)
-            updated.revoked.insert(transaction.id)
-            if let previous = transaction.previous.replacements[transaction.id] { updated.revoked.insert(previous.uuidString) }
-            try saveLedger(updated)
             defaults.removeObject(forKey: "videoWatchlist." + transaction.id)
             if fm.fileExists(atPath: staged.path) { try fm.removeItem(at: staged) }
         }
@@ -259,7 +272,7 @@ public final class ProfileStore {
         if let prior = next.replacements[id] { revoked.insert(prior.uuidString) }
         next.revoked = revoked
         next.replacements[id] = UUID()
-        let transaction = Deletion(id: id, stage: UUID(), previous: ownership)
+        let transaction = Deletion(id: id, stage: UUID(), previous: ownership, originalManifest: try Data(contentsOf: manifest))
         let remaining = profiles.filter { $0.id != id }
         try JSONEncoder().encode(transaction).write(to: journal, options: .atomic)
         do {
@@ -272,6 +285,13 @@ public final class ProfileStore {
             try persist(next)
             try beforeDeletionStep?("manifest")
             try JSONEncoder().encode(remaining).write(to: manifest, options: .atomic)
+            var decision = ledger
+            decision.committedDeletion = transaction.stage
+            decision.confirmed.remove(id)
+            decision.revoked.insert(id)
+            if let scope = decision.currentScopes?.removeValue(forKey: id) { decision.revoked.insert(scope.uuidString) }
+            try beforeDeletionStep?("ledger")
+            try saveLedger(decision)
         } catch {
             ownership = transaction.previous
             do { try recoverDeletion() } catch { invalidList = true }
@@ -279,7 +299,7 @@ public final class ProfileStore {
         }
         profiles = remaining
         defaults.removeObject(forKey: "videoWatchlist." + id)
-        try? recoverDeletion() // Retry cleanup at next launch if the volume is busy.
+        do { try recoverDeletion() } catch { mayNeedSignIn = true } // Commit is durable. Retry only cleanup at launch.
     }
 
     private var switching = false

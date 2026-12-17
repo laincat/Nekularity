@@ -239,8 +239,43 @@ struct ProfileStoreTests {
         #expect(ProfileStore(support: root, defaults: prefs).activeID == b)
     }
 
+    @Test func oldReplacementCannotAuthorizeItselfAfterRotationAndDeletion() throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let prefs = defaults()
+        let base = "synthetic." + UUID().uuidString
+        let b = Profile(name: "B")
+        let file = root.appending(path: "profiles.json")
+        let receipt = root.appending(path: "credential-ownership.json")
+        try JSONEncoder().encode([b]).write(to: file)
+        let first = ProfileStore(support: root, defaults: prefs)
+        let a = try first.create(name: "A").id
+        let c = try first.create(name: "C").id
+        first.activate(a)
+        let original = try Data(contentsOf: file)
+        let r1 = first.credentialNamespace(for: b.id, base: base)
+        let oldReceipt = try Data(contentsOf: receipt)
+        try FileManager.default.removeItem(at: receipt)
+        let second = ProfileStore(support: root, defaults: prefs)
+        let r2 = second.credentialNamespace(for: b.id, base: base)
+        #expect(r1 != r2)
+        second.beforeDeletionStep = { if $0 == "ledger" { throw CocoaError(.fileWriteOutOfSpace) } }
+        #expect(throws: CocoaError.self) { try second.remove(b.id) }
+        let rolledBack = ProfileStore(support: root, defaults: prefs)
+        #expect(rolledBack.credentialNamespace(for: b.id, base: base) == r2)
+        try rolledBack.remove(b.id)
+        try original.write(to: file)
+        try oldReceipt.write(to: receipt)
+        for _ in 0..<3 {
+            let cold = ProfileStore(support: root, defaults: prefs)
+            let current = cold.credentialNamespace(for: b.id, base: base)
+            #expect(![base, base + "." + b.id, r1, r2].contains(current))
+            for id in [a, c] { #expect(cold.credentialNamespace(for: id, base: base) == base + "." + id) }
+        }
+    }
+
     @Test func failedProfileDeletionRestoresFilesAndOwnership() throws {
-        for step in ["directory", "ownership", "manifest"] {
+        for step in ["directory", "ownership", "manifest", "ledger"] {
             let root = try temporary()
             defer { try? FileManager.default.removeItem(at: root) }
             let prefs = defaults()
