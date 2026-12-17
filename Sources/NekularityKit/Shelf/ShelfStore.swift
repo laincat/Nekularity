@@ -582,7 +582,10 @@ public final class ShelfStore {
         let index: Int
         let comic: ShelfComic
         let originalKeys: [String]
+        let owner: UUID
     }
+
+    private let receiptOwner = UUID()
 
     public func removeFromAllFolders(_ comics: [ShelfComic]) throws -> [RemovedFavorite] {
         let idsBySource = Dictionary(grouping: comics, by: \.source).mapValues { Set($0.map(\.id)) }
@@ -591,9 +594,10 @@ public final class ShelfStore {
         var removed: [RemovedFavorite] = []
         for index in folders.indices {
             let folder = folders[index]
+            let keys = folder.items.map(\.key)
             for (position, item) in folder.items.enumerated() where selected(item) {
                 removed.append(RemovedFavorite(folder: folder.name, index: position, comic: item,
-                                                originalKeys: folder.items.map(\.key)))
+                                                originalKeys: keys, owner: receiptOwner))
             }
             updated[index].items.removeAll(where: selected)
         }
@@ -603,6 +607,7 @@ public final class ShelfStore {
 
     public func restoreFavorites(_ removed: [RemovedFavorite]) throws {
         guard !removed.isEmpty else { return }
+        guard removed.allSatisfy({ $0.owner == receiptOwner }) else { throw CoreError("无法跨环境撤销收藏。") }
         var updated = folders
         let folderNames = Set(removed.map(\.folder))
         for name in folderNames {
@@ -621,7 +626,7 @@ public final class ShelfStore {
                 if updated[folderIndex].items.contains(where: { $0.key == entry.comic.key }) { continue }
                 let rank = originalKeys.firstIndex(of: entry.comic.key) ?? entry.index
                 let survivors = updated[folderIndex].items.enumerated().filter { _, item in
-                    !removedKeys.contains(item.key) && originalKeys.contains(item.key)
+                    restoredKeys.contains(item.key) || (!removedKeys.contains(item.key) && originalKeys.contains(item.key))
                 }
                 let insertion: Int
                 if let next = survivors.first(where: { (originalKeys.firstIndex(of: $0.element.key) ?? -1) > rank }) {
@@ -645,12 +650,15 @@ public final class ShelfStore {
     public func move(_ comic: ShelfComic, to folderName: String) -> Bool {
         let name = folderName.isEmpty ? Self.defaultFolder : folderName
         if folderHolding(source: comic.source, id: comic.id) == name { return false }
-        var added = false
-        performBatch {
-            remove(comic)
-            added = add(comic, to: name)
+        var updated = folders
+        if let source = updated.firstIndex(where: { $0.items.contains { $0.key == comic.key } }) {
+            updated[source].items.removeAll { $0.key == comic.key }
         }
-        return added
+        if let target = updated.firstIndex(where: { $0.name == name }) {
+            if !updated[target].items.contains(where: { $0.key == comic.key }) { updated[target].items.append(comic) }
+        } else { updated.append(ShelfFolder(name: name, items: [comic])) }
+        do { try replaceFavorites(with: updated); return true }
+        catch { lastError = error.localizedDescription; return false }
     }
 
     public func createFolder(_ name: String) {
@@ -782,6 +790,11 @@ public final class ShelfStore {
     }
 
     private func replaceFavorites(with updated: [ShelfFolder]) throws {
+        if batchDepth > 0 {
+            folders = updated
+            dirty = true
+            return
+        }
         // Commit on disk before publishing the new shelf or an undo receipt.
         // On failure neither the existing favorites nor pending progress is lost.
         if !inMemory { try persist(updated) }

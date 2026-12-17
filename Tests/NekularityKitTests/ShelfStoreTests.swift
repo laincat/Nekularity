@@ -292,6 +292,31 @@ import Testing
         #expect(reopened.entry(source: "copy_manga", id: "1")?.percent == 75)
     }
 
+    @Test func moveCommitsOnceAndTailUndoKeepsOrder() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ShelfStore(directory: dir)
+        let original = [comic("X"), comic("Y"), comic("Z")]
+        store.performBatch { for item in original { store.add(item, to: "A") } }
+        #expect(store.diskWriteCount == 1)
+        let tail = try store.removeFromAllFolders(Array(original.dropFirst()))
+        try store.restoreFavorites(tail)
+        #expect(store.folder(named: "A")?.items == original)
+        let other = ShelfStore(directory: dir.appending(path: "other"))
+        other.createFolder("A")
+        #expect(throws: CoreError.self) { try other.restoreFavorites(tail) }
+        var calls = 0
+        store.fileWriter = { _, _ in calls += 1; throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(!store.move(original[1], to: "B"))
+        #expect(calls == 1 && store.folder(named: "A")?.items == original)
+        #expect(ShelfStore(directory: dir).folders == store.folders)
+        store.fileWriter = nil
+        let before = store.diskWriteCount
+        #expect(store.move(original[1], to: "B"))
+        #expect(store.diskWriteCount == before + 1)
+        #expect(ShelfStore(directory: dir).folder(named: "B")?.items == [original[1]])
+    }
+
     @Test func performBatchWritesOnceAndPreservesNewerEntries() {
         let dir = directory()
         let store = ShelfStore(directory: dir)
