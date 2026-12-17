@@ -47,6 +47,20 @@ struct DownloadArchiveIsolationTests {
         #expect(store.bytes(for: .init(source: "probe", url: page, comicID: "comic-a", chapterID: "chapter-1", isThumbnail: true)) == nil)
     }
 
+    @Test func legacyCorruptionCannotHideBehindIdenticalModificationDate() throws {
+        let root = try archive()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = DownloadStore(root: root)
+        let chapter = try #require(store.chapters["probe|comic-a|chapter-1"])
+        let file = root.appending(path: chapter.files[0])
+        let stamp = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        #expect(store.isComplete(chapter))
+        try Data(repeating: 0, count: fixture("comic-a").count).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: try #require(stamp)], ofItemAtPath: file.path)
+        #expect(!store.isComplete(chapter))
+        #expect(!DownloadStore(root: root).isComplete(chapter))
+    }
+
     @Test func deletingOneComicDoesNotRemoveTheOtherIndexEntry() throws {
         let root = try archive()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -78,6 +78,9 @@ struct DownloadsView: View {
             }
         }
         .themedPage()
+        .safeAreaInset(edge: .top) {
+            if let failure = downloads.failure { Text(failure).font(.callout).foregroundStyle(.red).padding(8) }
+        }
         .navigationTitle("下载")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

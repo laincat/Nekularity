@@ -160,6 +160,34 @@ struct DownloadWritePathTests {
         }
     }
 
+    @Test func deletingOneFutureChapterLeavesCurrentAndLaterListsRunning() async throws {
+        let dir = try root()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = DownloadStore(root: dir)
+        let gate = AsyncStream<Void>.makeStream()
+        let calls = Fetches()
+        let jobs = ["B", "A", "C"].map { request([], chapterID: $0) }
+        let batch = Task { @MainActor in
+            await store.forEachInBatch(jobs, id: { $0.id }) { job in
+                _ = try? await store.enqueue(job, pages: {
+                    if calls.next() == 1 { for await _ in gate.stream { break } }
+                    return [job.chapterID]
+                }, fetch: { Data($0.url.utf8) })
+            }
+        }
+        try #require(await waitFor { calls.value == 1 })
+        store.remove(sourceKey: "probe", comicID: "comic", chapterID: "A")
+        gate.continuation.finish()
+        await batch.value
+        try #require(await waitFor { store.running == 0 })
+        let cold = DownloadStore(root: dir)
+        #expect(calls.value == 2 && Set(cold.chapters.keys) == [jobs[0].id, jobs[2].id])
+        store.failureWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        store.download(request(["bad"])) { _ in throw URLError(.badServerResponse) }
+        try #require(await waitFor { store.running == 0 })
+        #expect(store.failure != nil && store.failures[id] != nil)
+    }
+
     @Test func clearingDuringPageListStopsEntireBatch() async throws {
         let dir = try root()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -168,7 +196,7 @@ struct DownloadWritePathTests {
         let started = Fetches()
         let jobs = (1...4).map { request([], chapterID: "ch\($0)") }
         let batch = Task { @MainActor in
-            await store.forEachInBatch(jobs) { job in
+            await store.forEachInBatch(jobs, id: { $0.id }) { job in
                 _ = try? await store.enqueue(job, pages: {
                     _ = started.next()
                     for await _ in lists.stream { break }

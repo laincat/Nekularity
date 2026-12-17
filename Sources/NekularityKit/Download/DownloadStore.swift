@@ -251,8 +251,9 @@ public final class DownloadStore {
 
     private var clearRevision = 0
     private var listRequests: [String: UUID] = [:]
-    @ObservationIgnored private var verified: [String: Date] = [:]
-    @ObservationIgnored private var corrupt: [String: Date] = [:]
+    @ObservationIgnored private var legacyValidation: [String: (digest: Data, valid: Bool)] = [:]
+    @ObservationIgnored var failureWriter: ((Data, URL) throws -> Void)?
+    private var deletions: [String: Int] = [:]
     private var unreadableManifest = false
 
     /// Permanently disconnect this profile's writers before another store can
@@ -272,10 +273,14 @@ public final class DownloadStore {
         fallbackFetch = nil
     }
 
-    public func forEachInBatch<Element>(_ items: [Element], _ operation: @MainActor (Element) async -> Void) async {
+    public func forEachInBatch<Element>(_ items: [Element], id: (Element) -> String,
+                                        _ operation: @MainActor (Element) async -> Void) async {
         let revision = clearRevision
+        let initial = deletions
         for item in items {
             guard !retired, revision == clearRevision, !Task.isCancelled else { break }
+            let key = id(item)
+            guard initial[key] == deletions[key] else { continue }
             await operation(item)
         }
     }
@@ -342,7 +347,7 @@ public final class DownloadStore {
             do { try publish(nil, replacing: chapter) }
             catch { failure = "删除下载清单记录失败，已保留原文件"; return }
         }
-        clearRevision += 1
+        deletions[id, default: 0] += 1
         generation[id, default: 0] += 1
         onActivity?(id, 0, 1, .cancelled)
         progress[id] = nil
@@ -490,20 +495,14 @@ public final class DownloadStore {
             let url = root.appending(path: file)
             guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
                   info.isRegularFile == true, (info.fileSize ?? 0) > 0 else { return false }
-            if let stamp = info.contentModificationDate {
-                if verified[file] == stamp { continue }
-                if corrupt[file] == stamp { return false }
-            }
             guard let bytes = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
-            let valid: Bool
+            let digest = Data(SHA256.hash(data: bytes))
             if let hashes = chapter.digests {
-                valid = hashes.indices.contains(offset) && Data(SHA256.hash(data: bytes)) == hashes[offset]
+                guard hashes.indices.contains(offset), digest == hashes[offset] else { return false }
             } else {
-                valid = ImageLoader.isImage(bytes)
+                if legacyValidation[file]?.digest != digest { legacyValidation[file] = (digest, ImageLoader.isImage(bytes)) }
+                guard legacyValidation[file]?.valid == true else { return false }
             }
-            guard valid else { corrupt[file] = info.contentModificationDate; return false }
-            verified[file] = info.contentModificationDate
-            corrupt[file] = nil
         }
         return true
     }
@@ -613,9 +612,13 @@ public final class DownloadStore {
     private func saveFailures() {
         guard !retired else { return }
         let stored = failures.mapValues { StoredFailure(request: $0.request, message: $0.message) }
-        guard let data = try? JSONEncoder().encode(stored) else { return }
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try? data.write(to: root.appending(path: "failures.json"), options: .atomic)
+        do {
+            let data = try JSONEncoder().encode(stored)
+            let file = root.appending(path: "failures.json")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            if let failureWriter { try failureWriter(data, file) }
+            else { try data.write(to: file, options: .atomic) }
+        } catch { failure = "下载失败记录未能保存，重新启动后可能无法重试。" }
     }
 
     /// A failure the user can no longer see is a chapter that silently never
