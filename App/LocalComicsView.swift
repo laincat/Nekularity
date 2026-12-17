@@ -117,7 +117,7 @@ struct LocalComicReaderView: View {
         }
         .navigationTitle(comic.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .tideImmersive()
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Text("\(page + 1)/\(comic.pages.count)")
