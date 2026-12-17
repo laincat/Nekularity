@@ -18,7 +18,7 @@ final class LegacyBaselineTests: XCTestCase {
     }
 
     @MainActor func testFeatured() throws {
-        try capture("discover.featured", anchor: "tide.hero.detail")
+        try capture("discover.featured", anchor: "discover.featured")
     }
 
     @MainActor func testHomeEditor() throws {
@@ -298,6 +298,10 @@ final class LegacyBaselineTests: XCTestCase {
             button.tap()
         case "discover.featured":
             _ = try visible("tide.hero.detail", in: app)
+            _ = try visible("discover.featured", in: app)
+            let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'discover.featured.item.'")).firstMatch
+            guard first.waitForExistence(timeout: 20) else { throw Missing("精选作品列表为空") }
+            _ = try visible(first.identifier, in: app)
         case "search":
             try visible("discover.search", in: app).tap()
             let field = try visible("search.field", in: app)

@@ -190,14 +190,10 @@ jobs:
           counts = {label: summary[label + "Tests"] for label in ("passed", "failed", "skipped")}
           for label, count in counts.items():
               print(f"- {label.capitalize()} {count}")
-          shared_cases = sum(
-              len(re.findall(r"\bfunc test\w+\(", source.read_text(encoding="utf-8")))
-              for source in Path("UITests").glob("*.swift") if source.stem != "LegacyBaselineTests"
-          ) - 1  # testVisualComparison runs with its own simulator seed.
-          expected = shared_cases
-          if sum(counts.values()) < expected or counts["passed"] == 0:
-              sys.exit(f"Incomplete UI results: expected at least {expected} cases and a passing case")
+          if counts["failed"] or not counts["passed"]:
+              sys.exit("Shared UI results contain failures or no passing case")
           PY
+          python3 scripts/check-shared-ui.py "$RUNNER_TEMP/shared-ui/cases.json" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep logs and result bundles
         if: always() && !inputs.drag_base

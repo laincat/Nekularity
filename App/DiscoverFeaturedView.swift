@@ -73,6 +73,7 @@ struct DiscoverFeaturedView<Resume: View>: View {
                                     TidePoster(title: pick.comic.title, subtitle: pick.source.name) { artwork(pick) }
                                         .frame(width: typeSize.isAccessibilitySize ? 220 : widthClass == .regular ? 156 : 116)
                                 }
+                                .accessibilityIdentifier("discover.featured.item.\(pick.id)")
                             }
                         }.scrollTargetLayout()
                     }.scrollTargetBehavior(.viewAligned)
