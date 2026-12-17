@@ -10,11 +10,11 @@ private struct Entry: TimelineEntry {
 private struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> Entry { Entry(date: .now, snapshot: nil) }
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
-        completion(Entry(date: .now, snapshot: TideSnapshot.load(at: TideSnapshot.location)))
+        completion(Entry(date: .now, snapshot: context.isPreview ? nil : TideSnapshot.load(at: TideSnapshot.location)))
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         let now = Date()
-        let value = TideSnapshot.load(at: TideSnapshot.location, now: now)
+        let value = context.isPreview ? nil : TideSnapshot.load(at: TideSnapshot.location, now: now)
         var entries = [Entry(date: now, snapshot: value)]
         if let value { entries.append(Entry(date: value.created.addingTimeInterval(86400), snapshot: nil)) }
         completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(3600))))
@@ -112,18 +112,33 @@ private struct Panel: View {
     }
 }
 
-private struct ProgressWidget: Widget {
+@MainActor private struct ProgressConfiguration {
     let action: TideShortcut
-    var body: some WidgetConfiguration {
+    private func validated(_ entry: Entry) -> Entry {
+        guard let token = entry.snapshot?.token else { return entry }
+        let latest = TideSnapshot.load(at: TideSnapshot.location)
+        return Entry(date: entry.date, snapshot: latest?.token == token ? latest : nil)
+    }
+    var configuration: some WidgetConfiguration {
         StaticConfiguration(kind: "Tide." + action.rawValue, provider: Provider()) { entry in
-            let latest = TideSnapshot.load(at: TideSnapshot.location)
-            Panel(action: action, entry: Entry(date: entry.date,
-                snapshot: latest?.token == entry.snapshot?.token ? latest : nil))
+            Panel(action: action, entry: validated(entry))
         }
             .configurationDisplayName(Text(action.label))
             .description("查看当前环境的进度，轻点返回汐页。")
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryInline, .accessoryCircular, .accessoryRectangular])
     }
+}
+
+private struct ReadingWidget: Widget {
+    var body: some WidgetConfiguration { ProgressConfiguration(action: .read).configuration }
+}
+
+private struct WatchingWidget: Widget {
+    var body: some WidgetConfiguration { ProgressConfiguration(action: .watch).configuration }
+}
+
+private struct ShelfWidget: Widget {
+    var body: some WidgetConfiguration { ProgressConfiguration(action: .shelf).configuration }
 }
 
 private extension TideDownloadAttributes.ContentState {
@@ -177,9 +192,9 @@ private struct DownloadWidget: Widget {
 
 @main struct TideWidgets: WidgetBundle {
     var body: some Widget {
-        ProgressWidget(action: .read)
-        ProgressWidget(action: .watch)
-        ProgressWidget(action: .shelf)
+        ReadingWidget()
+        WatchingWidget()
+        ShelfWidget()
         DownloadWidget()
     }
 }
