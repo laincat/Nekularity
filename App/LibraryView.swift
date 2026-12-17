@@ -176,7 +176,10 @@ struct LibraryView: View {
     }
 
     private var novelPoster: Poster? {
-        novels.items.lazy.compactMap { Poster.cover(source: $0.source, url: $0.cover) }.first
+        novels.items.lazy.compactMap { item -> Poster? in
+            guard let cover = item.cover, !cover.isEmpty else { return nil }
+            return .source(.init(novelSource: item.source, url: cover))
+        }.first
     }
 
     private var localPoster: Poster? {

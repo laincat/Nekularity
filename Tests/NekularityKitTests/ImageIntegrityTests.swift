@@ -278,6 +278,11 @@ struct ImageIntegrityTests {
                                        origin: nil, indexUrl: nil, enabled: true, attribution: nil, warnings: nil)
         #expect(comic.permitsNetwork(in: [comicRecord]) && !novel.permitsNetwork(in: [comicRecord]))
         #expect(novel.permitsNetwork(in: [novelRecord]))
+        #expect(!comic.permitsNetwork(in: [novelRecord]))
+        var disabledNovel = novelRecord
+        disabledNovel.enabled = false
+        #expect(!novel.permitsNetwork(in: [disabledNovel, comicRecord]))
+        #expect(!novel.permitsNetwork(in: []))
         #expect(!novel.permitsNetwork(in: [PluginRecord(type: novelRecord.type, key: "shared",
             name: "N", version: "1", origin: nil, indexUrl: nil, enabled: false, attribution: nil, warnings: nil)]))
         #expect(!video.permitsNetwork(in: [novelRecord]) && !server.permitsNetwork(in: [comicRecord]))

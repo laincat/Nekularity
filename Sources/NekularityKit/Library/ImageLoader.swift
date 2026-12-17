@@ -18,7 +18,7 @@ public actor ImageLoader {
         public var isThumbnail: Bool
         private enum Artwork: String, Sendable { case comic, novel, video, server }
         private var artwork: Artwork = .comic
-        fileprivate var cachePartition: String { artwork.rawValue + ":" + partition }
+        var cachePartition: String { artwork.rawValue + ":" + partition }
         public var serverID: String? { artwork == .server ? source : nil }
 
         public init(novelSource source: String, url: String) {

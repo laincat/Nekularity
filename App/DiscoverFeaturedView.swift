@@ -197,8 +197,8 @@ struct DiscoverFeaturedView<Resume: View>: View {
 
     private func artwork(_ pick: Pick, hero: Bool = false) -> some View {
         DiscoverArtwork(comicSource: pick.source.isComic ? pick.source.key : nil, cover: pick.comic.cover,
-                        novelSource: pick.source.isNovel ? pick.source.key : nil,
-                        symbol: pick.source.isNovel ? "text.book.closed" : "book.closed", maxPixel: 1400,
+                        symbol: pick.source.isNovel ? "text.book.closed" : "book.closed",
+                        novelSource: pick.source.isNovel ? pick.source.key : nil, maxPixel: 1400,
                         heroWindow: hero && !window.hasRail ? window : nil)
     }
 

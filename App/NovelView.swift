@@ -234,9 +234,9 @@ struct NovelDetailView: View {
                 let saved = shelf.readingProgress(source: sourceKey, novelID: detail.id)
                 let savedIndex = detail.chapters.firstIndex { $0.id == saved?.chapterID }
                 Section {
-                    MediaDetailHeader(source: sourceKey, cover: detail.cover, isNovel: true,
+                    MediaDetailHeader(source: sourceKey, cover: detail.cover,
                                       title: detail.title.isEmpty ? title : detail.title,
-                                      titleFont: .system(.largeTitle, design: .serif, weight: .semibold)) {
+                                      titleFont: .system(.largeTitle, design: .serif, weight: .semibold), isNovel: true) {
                         if let author = detail.author, !author.isEmpty { Text("作者：\(author)") }
                         if let status = detail.status, !status.isEmpty {
                             Text("状态：\(status)").font(.caption).foregroundStyle(.secondary)

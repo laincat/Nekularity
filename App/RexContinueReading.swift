@@ -31,10 +31,10 @@ struct RexContinueReading: View {
                 } label: {
                     ResumeCard(style: featured ? .reading : .compact, title: entry.title, sourceName: source?.name ?? entry.sourceKey,
                                comicSource: source?.isComic == true ? entry.sourceKey : nil,
-                               novelSource: novelSource,
                                cover: reason == nil ? entry.cover : nil, symbol: entry.symbol,
                                position: entry.position, percent: entry.percent, badge: entry.badge,
-                               action: reason ?? "继续阅读", actionSymbol: reason == nil ? "book.fill" : "exclamationmark.circle")
+                               action: reason ?? "继续阅读", actionSymbol: reason == nil ? "book.fill" : "exclamationmark.circle",
+                               novelSource: novelSource)
                 }
                 .buttonStyle(.plain)
                 .disabled(reason != nil)
