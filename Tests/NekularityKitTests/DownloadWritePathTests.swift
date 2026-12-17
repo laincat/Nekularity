@@ -644,7 +644,7 @@ struct DownloadWritePathTests {
         #expect(await store.verifyArchive(first) == false)
         #expect(!store.displayComplete(first))
         store.remove(sourceKey: "probe", comicID: "comic", chapterID: "ch1")
-        store.download(request(pages)) { Data("fresh".utf8) }
+        store.download(request(pages)) { _ in Data("fresh".utf8) }
         try #require(await waitFor { store.running == 0 })
         let second = try #require(store.chapters[id])
         #expect(second.revision != first.revision)

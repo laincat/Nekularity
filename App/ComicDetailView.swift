@@ -467,13 +467,13 @@ struct ComicDetailView: View {
     }
 
     private func chapterRow(_ chapter: ComicDetails.Chapter, current: Bool) -> some View {
-        HStack {
+        let key = DownloadStore.identifier(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id)
+        return HStack {
             Text(chapter.title)
             Spacer()
             if current {
                 Text("读到").font(.caption).foregroundStyle(.secondary)
             }
-            let key = DownloadStore.identifier(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id)
             if downloads.isDownloaded(sourceKey: route.source, comicID: route.comic.id, chapterID: chapter.id) {
                 Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary)
             } else if downloads.failures[key] != nil {
