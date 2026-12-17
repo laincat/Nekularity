@@ -59,6 +59,21 @@ struct NekularityApp: App {
 /// Builds the Core environment once at launch.
 @MainActor @Observable
 final class AppModel {
+    /// UI tests may isolate their history file in Debug; shipping always uses
+    /// the profile's own searches.json regardless of process environment.
+    static var searchHistoryFile: String {
+#if DEBUG
+        guard let name = ProcessInfo.processInfo.environment["NK_SEARCH_HISTORY_FILE"],
+              name.hasSuffix(".json") else { return "searches.json" }
+        let stem = name.dropLast(5)
+        guard !stem.isEmpty, stem.count <= 80,
+              stem.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+        else { return "searches.json" }
+        return name
+#else
+        return "searches.json"
+#endif
+    }
     enum State {
         case starting
         case failed(String)
@@ -198,8 +213,7 @@ final class AppModel {
                     settings: NovelAdaptSettingsStore(directory: root),
                     keys: KeychainNovelAdaptKeyStore(
                         service: profiles.keychainService(for: profiles.activeID) + ".adapt")),
-                searches: SearchHistoryStore(directory: root,
-                                             filename: ProcessInfo.processInfo.environment["NK_SEARCH_HISTORY_FILE"] ?? "searches.json"),
+                searches: SearchHistoryStore(directory: root, filename: Self.searchHistoryFile),
                 magpie: magpie,
                 downloads: downloads,
                 media: VideoLibraryStore(directory: root.appending(path: "Media", directoryHint: .isDirectory)),

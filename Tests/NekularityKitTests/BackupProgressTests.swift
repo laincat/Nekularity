@@ -51,6 +51,29 @@ struct BackupProgressTests {
         #expect(ShelfStore(directory: root).folders == original)
     }
 
+    @Test func importedLinksNeverReturnInRestartedHistoryOrExport() async throws {
+        let root = URL(filePath: NSTemporaryDirectory()).appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let lib = try library(root)
+        let store = SearchHistoryStore(directory: root)
+        var plan = BackupPlan()
+        plan.searchHistory = ["Dr.STONE", "海贼王", "https://nk-owned.example/x?token=secret",
+                              "nk-owned.example./x?tag=secret", "[::1]:18731/p?token=secret", "localhost:18731/p"]
+        let imported = await BackupImporter().apply(plan, library: lib, shelf: ShelfStore(directory: root.appending(path: "Shelf")), searches: store)
+        #expect(imported.searchesAdded == 2)
+        #expect(store.queries == ["Dr.STONE", "海贼王"])
+        let restarted = SearchHistoryStore(directory: root)
+        #expect(restarted.queries == ["Dr.STONE", "海贼王"])
+        let archive = try await lib.core.exportBackup(searchHistory: restarted.queries.reversed())
+        let file = root.appending(path: "export.venera")
+        try archive.write(to: file)
+        let unwind = root.appending(path: "unwind", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: unwind, withIntermediateDirectories: true)
+        let plan = try await lib.core.readBackup(path: file.path, tempDir: unwind.path, knownKeys: [])
+        #expect(plan.searchHistory == ["Dr.STONE", "海贼王"])
+    }
+
     @Test func theImportNamesTheSourceItIsInstalling() async throws {
         let root = URL(filePath: NSTemporaryDirectory()).appending(path: UUID().uuidString)
         let lib = try library(root)

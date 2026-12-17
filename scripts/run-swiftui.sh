@@ -44,7 +44,7 @@ xcrun simctl bootstatus "$NK_UI_DEVICE" -b
 # Start each suite with an independent app container.
 xcrun simctl uninstall "$NK_UI_DEVICE" "$bundle" 2>/dev/null || true
 xcrun simctl install "$NK_UI_DEVICE" "$app"
-for key in callback_probe video_probe novel_probe; do
+for key in callback_probe video_probe novel_probe privacy_probe; do
     sh scripts/check-seed.sh UITests/Fixtures/seed/plugins.json "UITests/Fixtures/$key.js" "$key"
 done
 sh scripts/seed-simulator.sh UITests/Fixtures/seed/plugins.json "$bundle" "$NK_UI_DEVICE"

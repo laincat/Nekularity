@@ -1532,8 +1532,24 @@ final class NekularityUITests: XCTestCase {
         let allMedia = app.buttons["tide.search.全部"].firstMatch
         let comics = app.buttons["tide.search.漫画"].firstMatch
         let linkNotice = app.staticTexts["search.linkNotice"].firstMatch
-        func clear() {
-            app.buttons["search.clear"].firstMatch.tap()
+        let callbackHit = app.buttons["tide.hit.comic.callback_probe/1"].firstMatch
+        func clear() { app.buttons["search.clear"].firstMatch.tap() }
+        func counts() -> [String: Int] {
+            Dictionary(grouping: server.searchPrivacyEvents(), by: { $0 }).mapValues(\.count)
+        }
+        func eventCount(_ name: String) -> Int { counts()[name] ?? 0 }
+        func waitFor(_ condition: @escaping () -> Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(8)
+            repeat {
+                if condition() { return true }
+                Thread.sleep(forTimeInterval: 0.1)
+            } while Date() < deadline
+            return condition()
+        }
+        func notice(_ text: String) {
+            XCTAssertTrue(linkNotice.waitForExistence(timeout: 20))
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", text), object: linkNotice)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed)
         }
 
         type("nk-privacy-draft", into: field, in: app)
@@ -1541,21 +1557,24 @@ final class NekularityUITests: XCTestCase {
         allMedia.tap()
         XCTAssertTrue(allMedia.isSelected)
         XCTAssertEqual(field.value as? String, "nk-privacy-draft")
-        XCTAssertFalse(app.buttons["tide.hit.comic.callback_probe/1"].exists)
+        XCTAssertFalse(callbackHit.exists)
+        XCTAssertTrue(server.searchPrivacyEvents().isEmpty, "Draft was sent before submission")
         clear()
 
         type("https://nk-foreign.example/comic/1?token=nk-privacy-unowned\n", into: field, in: app)
-        XCTAssertTrue(linkNotice.waitForExistence(timeout: 20))
-        let noOwner = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "无法打开此链接"), object: linkNotice)
-        XCTAssertEqual(XCTWaiter.wait(for: [noOwner], timeout: 20), .completed)
+        notice("无法打开此链接")
+        XCTAssertTrue(server.searchPrivacyEvents().isEmpty, "An unowned link became a keyword search")
         comics.tap()
         XCTAssertTrue(comics.isSelected)
         XCTAssertTrue(linkNotice.waitForNonExistence(timeout: 10))
         clear()
 
         type("https://nk-owned.example/not-a-comic?token=nk-privacy-unrecognised\n", into: field, in: app)
-        let unrecognised = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "无法打开此链接"), object: linkNotice)
-        XCTAssertEqual(XCTWaiter.wait(for: [unrecognised], timeout: 20), .completed)
+        notice("无法打开此链接")
+        clear()
+        type("https://nk-owned.example/throw?tag=nk-privacy-parse-error\n", into: field, in: app)
+        notice("无法打开此链接")
+        XCTAssertTrue(waitFor { eventCount("owner") == 2 }, "Parser failure did not stay on the owner lookup")
         clear()
         type("https://nk-owned.example/comic/owned?token=nk-privacy-owned\n", into: field, in: app)
         let owned = app.navigationBars["Owned Probe Comic"].firstMatch
@@ -1564,20 +1583,66 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         clear()
         XCTAssertFalse(app.staticTexts["最近搜索"].exists, "Links or drafts were saved as search history")
+        XCTAssertEqual(counts(), ["owner": 3])
 
         allMedia.tap()
         type("nk-privacy-keyword\n", into: field, in: app)
-        XCTAssertTrue(app.buttons["tide.hit.comic.callback_probe/1"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(callbackHit.waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["tide.hit.novel.novel_probe/n1"].firstMatch.waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["tide.hit.video.video_probe/clip"].firstMatch.waitForExistence(timeout: 30))
-        let events = server.searchPrivacyEvents()
-        XCTAssertEqual(events.filter { $0 == "owner" }.count, 2)
-        XCTAssertEqual(Set(events), ["owner", "comic/keyword", "novel/keyword", "video/keyword"])
+        XCTAssertTrue(waitFor { eventCount("second/keyword") == 1 })
+        XCTAssertEqual(counts(), ["owner": 3, "comic/keyword": 1, "novel/keyword": 1,
+                                  "video/keyword": 1, "second/keyword": 1])
         clear()
         let recent = app.buttons["nk-privacy-keyword"].firstMatch
         XCTAssertTrue(scrollToHittable(app, recent))
         recent.tap()
+        XCTAssertTrue(callbackHit.waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["tide.hit.novel.novel_probe/n1"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["tide.hit.video.video_probe/clip"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(waitFor { eventCount("second/keyword") == 2 })
+        XCTAssertTrue(callbackHit.exists)
+        XCTAssertEqual(counts(), ["owner": 3, "comic/keyword": 2, "novel/keyword": 2,
+                                  "video/keyword": 2, "second/keyword": 2])
+        clear()
+
+        app.buttons["当前源"].firstMatch.tap()
+        try chooseSource(app, "Callback Probe")
+        type("nk-privacy-delay\n", into: field, in: app)
+        XCTAssertTrue(waitFor { eventCount("comic/delay") == 1 })
+        clear()
+        type("nk-privacy-draft-after", into: field, in: app)
+        Thread.sleep(forTimeInterval: 1.3)
+        XCTAssertFalse(callbackHit.exists, "A cancelled delayed response populated the screen")
+        XCTAssertEqual(eventCount("comic/delay"), 1)
+        XCTAssertEqual(eventCount("owner"), 3)
+        clear()
+
+        type("nk-privacy-delay\n", into: field, in: app)
+        XCTAssertTrue(waitFor { eventCount("comic/delay") == 2 })
+        try chooseSource(app, "Privacy Probe")
+        XCTAssertTrue(waitFor { eventCount("second/delay") == 1 })
+        Thread.sleep(forTimeInterval: 1.3)
+        XCTAssertFalse(callbackHit.exists, "Old source response leaked after switching source")
+        XCTAssertEqual(eventCount("comic/delay"), 2)
+        XCTAssertEqual(eventCount("second/delay"), 1)
+        XCTAssertEqual(eventCount("owner"), 3)
+
+        try chooseSource(app, "Callback Probe")
+        XCTAssertTrue(waitFor { eventCount("comic/delay") == 3 })
+        tab(app, "我的")
+        Thread.sleep(forTimeInterval: 1.3)
+        tab(app, "搜索")
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertFalse(callbackHit.exists, "Response arrived after leaving the search tab")
+        XCTAssertEqual(eventCount("comic/delay"), 3)
+
+        clear()
+        XCTAssertTrue(scrollToHittable(app, recent))
+        XCTAssertFalse(app.buttons["nk-privacy-draft-after"].exists, "Draft entered history")
+        for label in app.buttons.allElementsBoundByIndex.map(\.label) {
+            XCTAssertFalse(label.contains("token") || label.contains("[::1]") || label.contains("nk-owned"), "Link entered history: \(label)")
+        }
     }
 
     func testTideSearchSizeAndNovelTimeline() throws {
