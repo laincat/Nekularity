@@ -42,7 +42,17 @@ public final class ProfileStore {
         var owner: String?
         var binding: UUID?
         var replacements: [String: UUID] = [:]
+        var revoked: Set<String>?
     }
+    private struct Deletion: Codable {
+        let id: String
+        let stage: UUID
+        let previous: Ownership
+    }
+    private var journal: URL { support.appending(path: "profile-deletion.json") }
+    private let quarantine = UUID().uuidString
+    private var invalidList = false
+    @ObservationIgnored var beforeDeletionStep: ((String) throws -> Void)?
     private var ownership = Ownership()
     private var ownershipReadable = true
     public private(set) var mayNeedSignIn = false
@@ -59,6 +69,7 @@ public final class ProfileStore {
         self.support = support
         self.defaults = defaults
         manifest = support.appending(path: "profiles.json")
+        do { try recoverDeletion() } catch { invalidList = true; ownershipReadable = false }
         let knownInstallation = FileManager.default.fileExists(atPath: ownershipURL.path)
         if knownInstallation {
             do { ownership = try JSONDecoder().decode(Ownership.self, from: Data(contentsOf: ownershipURL)) }
@@ -68,15 +79,27 @@ public final class ProfileStore {
         let existingProfiles = FileManager.default.fileExists(atPath: support.appending(path: "Profiles").path)
         load()
         migrateLegacyIfNeeded()
-        if !knownInstallation && ownership.binding == nil {
+        if !knownInstallation && ownershipReadable {
             mayNeedSignIn = existingManifest || existingProfiles || !profiles.isEmpty
             ownership.signInNotice = mayNeedSignIn
-            try? persist(ownership)
+            // Missing receipts cannot distinguish a pre-upgrade list from a
+            // restored list containing a deleted account. Allocate fresh scopes.
+            for profile in profiles { ownership.replacements[profile.id] = UUID() }
+            do { try persist(ownership) } catch { ownershipReadable = false }
         }
+        let replacements = ownership.replacements.values.map { $0.uuidString.lowercased() }
+        let reserved = Set((profiles.map(\.id) + Array(ownership.replacements.keys) + Array(ownership.revoked ?? [])).map { $0.lowercased() })
+        if Set(replacements).count != replacements.count || !reserved.isDisjoint(with: replacements)
+            || (ownership.owner == nil) != (ownership.binding == nil)
+            || ownership.owner.map({ ownership.replacements[$0] != nil }) == true {
+            ownershipReadable = false
+        }
+        if profiles.contains(where: { ownership.replacements[$0.id] != nil || ownership.revoked?.contains($0.id) == true }) { mayNeedSignIn = true }
         if ownership.signInNotice == true || !ownershipReadable || (ownership.owner != nil && !profiles.contains(where: { ownsLegacy($0) })) {
             mayNeedSignIn = true
         }
-        guard profiles.allSatisfy({ !$0.id.isEmpty }), Set(profiles.map(\.id)).count == profiles.count else {
+        guard !invalidList, profiles.allSatisfy({ Self.validID($0.id) }),
+              Set(profiles.map { $0.id.lowercased() }).count == profiles.count else {
             profiles = []
             activeID = ""
             mayNeedSignIn = true
@@ -84,7 +107,7 @@ public final class ProfileStore {
             profiles = [first]
             activeID = first.id
             ownershipReadable = false
-            save()
+            invalidList = true
             return
         }
         if profiles.isEmpty {
@@ -123,9 +146,34 @@ public final class ProfileStore {
     }
 
     func credentialNamespace(for id: String, base: String) -> String {
-        if let replacement = ownership.replacements[id] { return base + "." + replacement.uuidString }
+        guard ownershipReadable, Self.validID(id), profiles.contains(where: { $0.id == id }) else {
+            return base + ".isolated." + quarantine + "." + Data(id.utf8).base64EncodedString()
+        }
+        if let replacement = ownership.replacements[id] { return base + ".isolated." + replacement.uuidString }
+        if ownership.revoked?.contains(id) == true { return base + ".isolated." + quarantine + "." + id }
         if profiles.contains(where: { $0.id == id && ownsLegacy($0) }) { return base }
         return base + "." + id
+    }
+
+    private static func validID(_ id: String) -> Bool {
+        !id.isEmpty && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+
+    private func recoverDeletion() throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: journal.path) else { return }
+        let transaction = try JSONDecoder().decode(Deletion.self, from: Data(contentsOf: journal))
+        guard Self.validID(transaction.id) else { throw CocoaError(.fileReadCorruptFile) }
+        let saved = try JSONDecoder().decode([Profile].self, from: Data(contentsOf: manifest))
+        let staged = support.appending(path: "retired-" + transaction.stage.uuidString)
+        if saved.contains(where: { $0.id == transaction.id }) {
+            if fm.fileExists(atPath: staged.path) { try fm.moveItem(at: staged, to: directory(for: transaction.id)) }
+            try persist(transaction.previous)
+        } else {
+            defaults.removeObject(forKey: "videoWatchlist." + transaction.id)
+            if fm.fileExists(atPath: staged.path) { try fm.removeItem(at: staged) }
+        }
+        try fm.removeItem(at: journal)
     }
 
     private func persist(_ value: Ownership) throws {
@@ -137,6 +185,7 @@ public final class ProfileStore {
 
     @discardableResult
     public func create(name: String) throws -> Profile {
+        guard !invalidList else { throw CoreError("环境清单需要修复") }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let profile = Profile(name: trimmed.isEmpty ? "新环境" : trimmed)
         try FileManager.default.createDirectory(at: directory(for: profile.id), withIntermediateDirectories: true)
@@ -158,17 +207,37 @@ public final class ProfileStore {
     public func remove(_ id: String) throws {
         guard profiles.count > 1, profiles.contains(where: { $0.id == id }) else { return }
         guard activeID != id else { throw CoreError("请先切换到其他环境再删除当前环境。") }
+        guard ownershipReadable, !invalidList, !FileManager.default.fileExists(atPath: journal.path) else {
+            throw CoreError("登录归属记录或环境清单需要修复，未删除环境。")
+        }
         var next = ownership
         if next.owner == id { next.owner = nil; next.binding = nil }
-        // A restored profile list must not reconnect a deleted identity.
+        var revoked = next.revoked ?? []
+        revoked.insert(id)
+        if let prior = next.replacements[id] { revoked.insert(prior.uuidString) }
+        next.revoked = revoked
         next.replacements[id] = UUID()
-        try persist(next)
-        let directory = directory(for: id)
-        if FileManager.default.fileExists(atPath: directory.path) {
-            try FileManager.default.removeItem(at: directory)
+        let transaction = Deletion(id: id, stage: UUID(), previous: ownership)
+        let remaining = profiles.filter { $0.id != id }
+        try JSONEncoder().encode(transaction).write(to: journal, options: .atomic)
+        do {
+            let directory = directory(for: id)
+            try beforeDeletionStep?("directory")
+            if FileManager.default.fileExists(atPath: directory.path) {
+                try FileManager.default.moveItem(at: directory, to: support.appending(path: "retired-" + transaction.stage.uuidString))
+            }
+            try beforeDeletionStep?("ownership")
+            try persist(next)
+            try beforeDeletionStep?("manifest")
+            try JSONEncoder().encode(remaining).write(to: manifest, options: .atomic)
+        } catch {
+            ownership = transaction.previous
+            do { try recoverDeletion() } catch { invalidList = true }
+            throw error
         }
-        profiles.removeAll { $0.id == id }
-        save()
+        profiles = remaining
+        defaults.removeObject(forKey: "videoWatchlist." + id)
+        try? recoverDeletion() // Retry cleanup at next launch if the volume is busy.
     }
 
     public func activate(_ id: String) {
@@ -181,12 +250,16 @@ public final class ProfileStore {
 
     private func load() {
         guard let data = try? Data(contentsOf: manifest),
-              let saved = try? JSONDecoder().decode([Profile].self, from: data) else { return }
+              let saved = try? JSONDecoder().decode([Profile].self, from: data) else {
+            if FileManager.default.fileExists(atPath: manifest.path) { invalidList = true }
+            return
+        }
         profiles = saved
         activeID = defaults.string(forKey: "activeProfile") ?? saved.first?.id ?? ""
     }
 
     private func save() {
+        guard !invalidList else { return }
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(profiles) {
             try? data.write(to: manifest, options: .atomic)

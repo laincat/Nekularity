@@ -116,9 +116,65 @@ struct ProfileStoreTests {
         try JSONEncoder().encode([old]).write(to: root.appending(path: "profiles.json"))
         let store = ProfileStore(support: root, defaults: prefs)
         #expect(store.mayNeedSignIn)
-        #expect(store.credentialNamespace(for: old.id, base: base) == base + "." + old.id)
+        let isolated = store.credentialNamespace(for: old.id, base: base)
+        #expect(isolated != base && isolated != base + "." + old.id)
         let restarted = ProfileStore(support: root, defaults: prefs)
-        #expect(restarted.credentialNamespace(for: old.id, base: base) == base + "." + old.id)
+        #expect(restarted.credentialNamespace(for: old.id, base: base) == isolated)
+    }
+
+    @Test func missingOrConflictingReceiptsNeverRegrantDeletedServices() throws {
+        for mode in ["missing", "broken", "live", "duplicate", "revoked"] {
+            let root = try temporary()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let prefs = defaults()
+            let store = ProfileStore(support: root, defaults: prefs)
+            let a = store.activeID
+            let b = try store.create(name: "B").id
+            let c = try store.create(name: "C").id
+            let manifest = root.appending(path: "profiles.json")
+            let original = try Data(contentsOf: manifest)
+            let base = "synthetic." + UUID().uuidString
+            try store.remove(b)
+            try original.write(to: manifest)
+            let receipt = root.appending(path: "credential-ownership.json")
+            let shared = UUID().uuidString
+            switch mode {
+            case "missing": try FileManager.default.removeItem(at: receipt)
+            case "broken": try Data([0]).write(to: receipt)
+            default:
+                let map = mode == "duplicate" ? [b: shared, c: shared] : [b: mode == "live" ? a : b]
+                try JSONEncoder().encode(["replacements": map]).write(to: receipt)
+            }
+            let cold = ProfileStore(support: root, defaults: prefs)
+            let service = cold.credentialNamespace(for: b, base: base)
+            #expect(cold.mayNeedSignIn && service != base && service != base + "." + b)
+            #expect(service != cold.credentialNamespace(for: a, base: base))
+            #expect(service != cold.credentialNamespace(for: c, base: base))
+        }
+    }
+
+    @Test func failedProfileDeletionRestoresFilesAndOwnership() throws {
+        for step in ["directory", "ownership", "manifest"] {
+            let root = try temporary()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let prefs = defaults()
+            let store = ProfileStore(support: root, defaults: prefs)
+            let b = try store.create(name: "B").id
+            let file = store.directory(for: b).appending(path: "synthetic")
+            try Data([7]).write(to: file)
+            let base = "synthetic." + UUID().uuidString
+            let prior = store.credentialNamespace(for: b, base: base)
+            prefs.set(Data([1]), forKey: "videoWatchlist." + b)
+            store.beforeDeletionStep = { if $0 == step { throw CocoaError(.fileWriteOutOfSpace) } }
+            #expect(throws: CocoaError.self) { try store.remove(b) }
+            #expect(store.credentialNamespace(for: b, base: base) == prior)
+            let cold = ProfileStore(support: root, defaults: prefs)
+            #expect(cold.profiles.count == 2 && cold.credentialNamespace(for: b, base: base) == prior)
+            #expect(try Data(contentsOf: file) == Data([7]))
+            #expect(prefs.data(forKey: "videoWatchlist." + b) == Data([1]))
+            try cold.remove(b)
+            #expect(prefs.data(forKey: "videoWatchlist." + b) == nil)
+        }
     }
 
     @Test("opening a profile restores only its own sources and cookies")
