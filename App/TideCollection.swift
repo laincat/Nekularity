@@ -14,6 +14,7 @@ struct TideCollection: View {
     @State private var selecting = false
     @State private var selected = Set<String>()
     @State private var removed: Removal?
+    @State private var issue: String?
 
     init(profile: String) {
         _watchlist = AppStorage(wrappedValue: Data(), "videoWatchlist.\(profile)")
@@ -24,10 +25,12 @@ struct TideCollection: View {
     }
 
     private struct Removal {
-        let comics: [ShelfStore.RemovedFavorite]
-        let books: [(Int, NovelShelfItem)]
-        let films: [(Int, VideoRoute)]
-        let count: Int
+        var comics: [ShelfStore.RemovedFavorite]
+        var books: [NovelShelfItem]
+        var films: [VideoRoute]
+        let bookOrder: [String]
+        let filmOrder: [String]
+        var count: Int { Set(comics.map(\.workKey)).count + books.count + films.count }
     }
 
     var body: some View {
@@ -54,7 +57,7 @@ struct TideCollection: View {
                         .accessibilityLabel("关闭提示")
                 }
             }
-            if let error = shelf.lastError ?? novels.lastError { Text(error).foregroundStyle(Design.danger) }
+            if let error = issue ?? shelf.lastError ?? novels.lastError { Text(error).foregroundStyle(Design.danger) }
             if selecting {
                 let ids = Set(works.map(\.id))
                 HStack {
@@ -100,35 +103,49 @@ struct TideCollection: View {
 
     private func removeSelection() {
         let comics = shelf.folders.flatMap(\.items).filter { selected.contains(TideWork.comic($0).id) }
-        guard let removedComics = try? shelf.removeFromAllFolders(comics) else { return }
-        let books = novels.items.enumerated().filter { selected.contains(TideWork.novel($0.element).id) }
-        var current = videos
-        let films = current.enumerated().filter { selected.contains(TideWork.video($0.element).id) }
-        removed = Removal(comics: removedComics, books: books, films: films, count: selected.count)
-        novels.performBatch { for (_, item) in books { novels.remove(source: item.source, novelID: item.novelID) } }
-        if !films.isEmpty {
-            current.removeAll { selected.contains(TideWork.video($0).id) }
-            if let data = try? JSONEncoder().encode(current) { watchlist = data }
-        }
+        let books = novels.items.filter { selected.contains(TideWork.novel($0).id) }
+        let current = videos
+        let films = current.filter { selected.contains(TideWork.video($0).id) }
+        var receipt = Removal(comics: [], books: [], films: [], bookOrder: novels.items.map(\.key),
+                              filmOrder: current.map { TideWork.video($0).id })
+        do {
+            receipt.comics = try shelf.removeFromAllFolders(comics)
+            if !books.isEmpty {
+                try novels.replaceSelection(with: novels.items.filter { !selected.contains(TideWork.novel($0).id) })
+                receipt.books = books
+            }
+            if !films.isEmpty {
+                watchlist = try JSONEncoder().encode(current.filter { !selected.contains(TideWork.video($0).id) })
+                receipt.films = films
+            }
+            issue = nil
+        } catch { issue = "已移除 \(receipt.count) 部，其余未保存，请重试。" }
+        if receipt.count > 0 { removed = receipt }
         selecting = false
         selected.removeAll()
     }
 
     private func restore(_ removal: Removal) {
-        do { try shelf.restoreFavorites(removal.comics) } catch { return }
-        novels.performBatch {
-            for (index, item) in removal.books where !novels.contains(source: item.source, novelID: item.novelID) {
-                novels.add(item, at: index)
+        var pending = removal
+        do {
+            try shelf.restoreFavorites(pending.comics)
+            pending.comics = []
+            if !pending.books.isEmpty {
+                try novels.replaceSelection(with: ShelfUndo.restore(original: pending.bookOrder, removed: pending.books,
+                    current: novels.items, additionsAtFront: true, key: { $0.key }))
+                pending.books = []
             }
-        }
-        if !removal.films.isEmpty {
-            var current = videos
-            for (index, item) in removal.films where !current.contains(where: { $0.key == item.key && $0.id == item.id }) {
-                current.insert(item, at: min(index, current.count))
+            if !pending.films.isEmpty {
+                let restored = ShelfUndo.restore(original: pending.filmOrder, removed: pending.films,
+                    current: videos, additionsAtFront: true, key: { TideWork.video($0).id })
+                watchlist = try JSONEncoder().encode(restored)
             }
-            if let data = try? JSONEncoder().encode(current) { watchlist = data }
+            removed = nil
+            issue = nil
+        } catch {
+            removed = pending
+            issue = "已恢复 \(removal.count - pending.count) 部，剩余 \(pending.count) 部可重试。\(error.localizedDescription)"
         }
-        removed = nil
         selected.removeAll()
     }
 }

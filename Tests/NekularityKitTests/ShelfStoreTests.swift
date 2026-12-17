@@ -292,6 +292,49 @@ import Testing
         #expect(reopened.entry(source: "copy_manga", id: "1")?.percent == 75)
     }
 
+    @Test func everySelectionRestoresOriginalOrder() throws {
+        var checked = 0
+        for size in 1...12 {
+            let store = ShelfStore()
+            let original = (0..<size).map { comic(String($0)) }
+            for item in original { store.add(item) }
+            for mask in 0..<(1 << size) {
+                let selected = original.indices.filter { mask & (1 << $0) != 0 }.map { original[$0] }
+                let receipt = try store.removeFromAllFolders(selected)
+                try store.restoreFavorites(receipt)
+                guard store.folders.first?.items == original else {
+                    Issue.record("Undo order mismatch at size \(size), mask \(mask)")
+                    return
+                }
+                checked += 1
+            }
+        }
+        #expect(checked == 8190)
+    }
+
+    @Test func novelSelectionFailureAndRetryPreserveNewerFrontAddition() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let novels = NovelShelfStore(directory: dir)
+        let original = ["X", "Y", "Z"].map { NovelShelfItem(source: "s", novelID: $0, title: $0) }
+        try novels.replaceSelection(with: original)
+        novels.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(throws: CocoaError.self) { try novels.replaceSelection(with: [original[2]]) }
+        #expect(novels.items == original && NovelShelfStore(directory: dir).items == original)
+        novels.fileWriter = nil
+        let newer = NovelShelfItem(source: "s", novelID: "X", title: "New X")
+        try novels.replaceSelection(with: [newer, original[2]])
+        let restored = ShelfUndo.restore(original: original.map(\.key), removed: Array(original.prefix(2)),
+                                         current: novels.items, additionsAtFront: true, key: { $0.key })
+        #expect(restored == [newer, original[1], original[2]])
+        novels.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(throws: CocoaError.self) { try novels.replaceSelection(with: restored) }
+        #expect(novels.items == [newer, original[2]])
+        novels.fileWriter = nil
+        try novels.replaceSelection(with: restored)
+        #expect(NovelShelfStore(directory: dir).items == restored)
+    }
+
     @Test func moveCommitsOnceAndTailUndoKeepsOrder() throws {
         let dir = directory()
         defer { try? FileManager.default.removeItem(at: dir) }

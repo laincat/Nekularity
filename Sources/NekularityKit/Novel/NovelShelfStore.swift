@@ -200,6 +200,20 @@ public final class NovelShelfStore {
         return true
     }
 
+    /// Publish a selection only after the same file as reading progress commits.
+    public func replaceSelection(with candidate: [NovelShelfItem]) throws {
+        guard candidate != items else { return }
+        if !inMemory {
+            do { try persist(candidate) }
+            catch { lastError = "小说书架保存失败，请重试。"; throw error }
+        }
+        items = candidate
+        progressSaveTask?.cancel()
+        progressSaveTask = nil
+        dirty = false
+        lastError = nil
+    }
+
     // MARK: Reading progress
 
     public func recentProgress(limit: Int = 40) -> [NovelReadingProgress] {
@@ -339,6 +353,16 @@ public final class NovelShelfStore {
         }
     }
 
+    private func persist(_ candidate: [NovelShelfItem]) throws {
+        let data = try encoder.encode(File(items: candidate, progress: progress))
+        if let fileWriter { try fileWriter(data, url) }
+        else {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        }
+        diskWriteCount += 1
+    }
+
     private func writeNow() {
         progressSaveTask?.cancel()
         progressSaveTask = nil
@@ -347,16 +371,7 @@ public final class NovelShelfStore {
             return
         }
         do {
-            let file = File(items: items, progress: progress)
-            let data = try encoder.encode(file)
-            if let fileWriter {
-                try fileWriter(data, url)
-            } else {
-                try FileManager.default.createDirectory(
-                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
-            }
-            diskWriteCount += 1
+            try persist(items)
             dirty = false
             lastError = nil
         } catch {

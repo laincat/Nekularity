@@ -610,6 +610,7 @@ public final class ShelfStore {
     /// in every folder, including different metadata for the same work.
     public struct RemovedFavorite: Sendable {
         public let folder: String
+        public var workKey: String { comic.key }
         let index: Int
         let comic: ShelfComic
         let originalKeys: [String]
@@ -648,30 +649,10 @@ public final class ShelfStore {
         }
         for name in folderNames {
             let receipts = removed.filter { $0.folder == name }.sorted { $0.index < $1.index }
-            let removedKeys = Set(receipts.map(\.comic.key))
-            let originalKeys = receipts[0].originalKeys
             guard let folderIndex = updated.firstIndex(where: { $0.name == name }) else { continue }
-            var restoredKeys = Set<String>()
-            for entry in receipts {
-                // A newer copy already in the folder wins over older metadata.
-                if updated[folderIndex].items.contains(where: { $0.key == entry.comic.key }) { continue }
-                let rank = originalKeys.firstIndex(of: entry.comic.key) ?? entry.index
-                let survivors = updated[folderIndex].items.enumerated().filter { _, item in
-                    restoredKeys.contains(item.key) || (!removedKeys.contains(item.key) && originalKeys.contains(item.key))
-                }
-                let insertion: Int
-                if let next = survivors.first(where: { (originalKeys.firstIndex(of: $0.element.key) ?? -1) > rank }) {
-                    insertion = next.offset
-                } else if let previous = survivors.last(where: { (originalKeys.firstIndex(of: $0.element.key) ?? Int.max) < rank }) {
-                    insertion = previous.offset + 1
-                } else if let lastRestored = updated[folderIndex].items.lastIndex(where: { restoredKeys.contains($0.key) }) {
-                    insertion = lastRestored + 1
-                } else {
-                    insertion = 0
-                }
-                updated[folderIndex].items.insert(entry.comic, at: insertion)
-                restoredKeys.insert(entry.comic.key)
-            }
+            updated[folderIndex].items = ShelfUndo.restore(original: receipts[0].originalKeys,
+                removed: receipts.map(\.comic), current: updated[folderIndex].items,
+                additionsAtFront: false, key: { $0.key })
         }
         if updated != folders { try replaceFavorites(with: updated) }
     }
