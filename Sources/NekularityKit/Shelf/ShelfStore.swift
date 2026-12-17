@@ -241,7 +241,7 @@ public final class ShelfStore {
     public private(set) var pictures: [KeptPage] = []
     /// Reading page for an individual downloaded chapter whose catalog cannot
     /// safely replace the work's current progress (for example a legacy archive).
-    public private(set) var downloadPages: [String: DownloadedProgress] = []
+    public private(set) var downloadPages: [String: DownloadedProgress] = [:]
     public private(set) var lastError: String?
 
     private let url: URL
@@ -384,6 +384,7 @@ public final class ShelfStore {
         }
         history.removeAll { $0.source == entry.source && $0.id == entry.id }
         history.insert(entry, at: 0)
+        synchronizeDownloadedPage(entry)
         if history.count > Self.historyLimit {
             history.removeLast(history.count - Self.historyLimit)
         }
@@ -437,6 +438,7 @@ public final class ShelfStore {
         }
         updated.time = Int(Date().timeIntervalSince1970)
         history[index] = updated
+        synchronizeDownloadedPage(updated)
         scheduleProgressSave()
         return true
     }
@@ -456,7 +458,21 @@ public final class ShelfStore {
     /// the catalog. A legacy archive can reuse the known position of the same
     /// chapter; an unrelated legacy chapter must not erase known progress.
     public func downloadedPage(for chapter: DownloadStore.Chapter) -> Int? {
-        downloadPages[chapter.id]?.page
+        if let page = chapter.resumePage(from: entry(source: chapter.sourceKey, id: chapter.comicID)), page > 0 {
+            return page
+        }
+        return downloadPages[chapter.id]?.page
+    }
+
+    // Writes are serialized on the main actor. Mirror them in order even if
+    // two reads share a timestamp or the reader deliberately turns back.
+    private func synchronizeDownloadedPage(_ entry: ShelfHistory) {
+        guard !entry.isVideo, let id = entry.chapterID, let page = entry.page, page > 0 else { return }
+        let key = "\(entry.source)|\(entry.id)|\(id)"
+        guard var saved = downloadPages[key] else { return }
+        saved.page = page
+        saved.time = entry.time
+        downloadPages[key] = saved
     }
 
     public func recordDownloadedPage(_ chapter: DownloadStore.Chapter, page: Int, opened: Bool) {
@@ -480,7 +496,7 @@ public final class ShelfStore {
             guard let position else { return false }
             guard let previous else { return true }
             if previous.chapterPositionUnknown == true || previous.unitCount == nil { return true }
-            if previous.unitCount == position.total { return true }
+            if previous.unitCount == position.total && (!sameChapter || previous.chapterIndex == position.index) { return true }
             return archiveStamp > priorStamp
         }()
         let comic = previous?.comic ?? ShelfComic(source: chapter.sourceKey, id: chapter.comicID, title: chapter.comicTitle)
@@ -494,7 +510,7 @@ public final class ShelfStore {
             updated.chapterIndex = position.index
             updated.unitCount = position.total
             updated.chapterPositionUnknown = nil
-            updated.catalogUpdatedAt = now
+            updated.catalogUpdatedAt = max(archiveStamp, priorStamp)
         } else if position == nil && previous == nil {
             updated.chapterPositionUnknown = true
             updated.unitCount = nil

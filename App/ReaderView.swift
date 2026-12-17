@@ -279,7 +279,7 @@ struct ReaderView: View {
                             + " ms=\(SourceProbe.since(started))")
             let saved = shelf.entry(source: route.source, id: route.comicID)
             let wanted = route.archive != nil
-                ? (route.archive.flatMap { shelf.downloadedPage(for: $0) } ?? route.archive?.resumePage(from: saved))
+                ? route.archive.flatMap { shelf.downloadedPage(for: $0) }
                 : (saved?.resumeChapter(in: route.chapters) == route.index ? saved?.page : nil)
             let page = min(max(1, wanted ?? 1), pages.count)
             images = pages

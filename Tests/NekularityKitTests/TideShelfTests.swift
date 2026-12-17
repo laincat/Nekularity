@@ -43,7 +43,33 @@ private final class TideFetchCount: @unchecked Sendable {
         #expect(ShelfStore(directory: root).entry(source: "offline", id: "1")?.page == 3)
         shelf.flush()
         let cold = try #require(ShelfStore(directory: root).entry(source: "offline", id: "1"))
-        #expect(cold.chapterID == "c2" && cold.page == 5 && abs(cold.workFraction - 0.6875) < 0.000001)
+        #expect(cold.chapterID == "c2" && cold.page == 5 && abs(cold.workFraction - 0.8125) < 0.000001)
+        #expect(cold.chapterIndex == 1 && cold.unitCount == 2 && cold.pageCount == 8)
+    }
+
+    @Test func sameSecondReadingOrderSurvivesChapterSwitchAndRestart() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shelf = ShelfStore(directory: root)
+        let first = try archive(0, total: 2)
+        let second = try archive(1, total: 2, id: "c2")
+        shelf.recordDownloadedPage(first, page: 3, opened: true)
+        var online = try #require(shelf.entry(source: "offline", id: "1"))
+        online.page = 6
+        shelf.record(online)
+        #expect(shelf.downloadedPage(for: first) == 6)
+        shelf.recordDownloadedPage(first, page: 6, opened: true)
+        shelf.recordDownloadedPage(first, page: 2, opened: false)
+        shelf.flush()
+        let cold = ShelfStore(directory: root)
+        let saved = try #require(cold.entry(source: "offline", id: "1"))
+        #expect(saved.resumeChapter(in: [.init(id: "c1", title: "Chapter c1")]) == 0 && saved.page == 2)
+        #expect(cold.updateProgress(source: "offline", id: "1", page: 1))
+        cold.recordDownloadedPage(second, page: 4, opened: true)
+        cold.flush()
+        let reopened = ShelfStore(directory: root)
+        #expect(reopened.downloadedPage(for: first) == 1)
+        #expect(reopened.downloadedPage(for: second) == 4)
     }
 
     @Test func freshCatalogUpdatesStaleArchiveWithoutDowngradingOnlineProgress() throws {
@@ -103,7 +129,7 @@ private final class TideFetchCount: @unchecked Sendable {
         #expect(abs(cold.workFraction - 0.375) < 0.000001)
         // Ambiguous/no-catalog evidence must not be paired by a title guess.
         let backup = ShelfHistory(comic: imported.comic, chapterIndex: 0, page: 6)
-        #expect(try archive(0, total: 2, id: "c2").resumePage(from: backup) == nil)
+        #expect(try archive(1, total: 2, id: "c2").resumePage(from: backup) == nil)
         #expect(try archive(nil, total: nil, id: "c1").resumePage(from: backup) == nil)
         let conflict = ShelfHistory(comic: imported.comic, chapter: "Chapter c2", chapterID: "c1",
                                     chapterIndex: 0, page: 6, unitCount: 2)
