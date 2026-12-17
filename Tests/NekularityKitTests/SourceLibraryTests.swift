@@ -149,7 +149,8 @@ struct SourceLibraryTests {
             #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == "sid=a")
             let coldDuring = CookieJars(file: file)
             coldDuring.store(partition: "comic:C", url: url, setCookieHeaders: ["sid=c; Max-Age=3600; Path=/"])
-            #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == "sid=a")
+            #expect(coldDuring.header(partition: "comic:A", url: url) == "sid=a")
+            #expect(coldDuring.header(partition: "comic:C", url: url) == "sid=c")
             #expect(throws: CocoaError.self) { try jars.finishRemoval("comic:A", commit: commit) }
             #expect(throws: CocoaError.self) { try jars.finishRemoval("comic:A", commit: !commit) }
             try coldDuring.finishRemoval("comic:A", commit: commit)
