@@ -6,7 +6,8 @@ import WidgetKit
 @MainActor final class TideWidgetBridge {
     private typealias Live = Activity<TideDownloadAttributes>
     private typealias State = TideDownloadAttributes.ContentState
-    private var sessions: [String: Live] = [:]
+    private var sessions: [String: String] = [:]
+    private var operations: [String: Task<Void, Never>] = [:]
     private var last: [String: State] = [:]
     private var current: UUID?
     private var previous: TideSnapshot?
@@ -16,7 +17,7 @@ import WidgetKit
 
     init() {
         storage = TideSnapshot.location.map { TideSnapshotStore(file: $0) }
-        for activity in Live.activities { Task { await activity.end(nil, dismissalPolicy: .immediate) } }
+        for id in Live.activities.map({ $0.id }) { enqueueActivity(id, state: nil, end: true) }
     }
 
     func attach(_ env: AppModel.Environment) -> UUID {
@@ -51,7 +52,7 @@ import WidgetKit
     func clear() {
         current = nil
         previous = nil
-        for session in sessions.values { Task { await session.end(nil, dismissalPolicy: .immediate) } }
+        for id in sessions.values { enqueueActivity(id, state: nil, end: true) }
         sessions.removeAll(); last.removeAll()
         try? TideSnapshotStore.revokeForSwitch(storage: storage, marker: marker)
         WidgetCenter.shared.reloadAllTimelines()
@@ -75,16 +76,33 @@ import WidgetKit
         if state.status != .running {
             last[id] = nil
             if let session = sessions.removeValue(forKey: id) {
-                Task { await session.end(content, dismissalPolicy: .immediate) }
+                enqueueActivity(session, state: state, end: true)
             }
         } else if let session = sessions[id] {
             guard last[id] != state else { return }
             last[id] = state
-            Task { await session.update(content) }
+            enqueueActivity(session, state: state, end: false)
         } else if ActivityAuthorizationInfo().areActivitiesEnabled {
-            sessions[id] = try? Live.request(attributes: TideDownloadAttributes(token: token), content: content, pushType: nil)
+            sessions[id] = try? Live.request(attributes: TideDownloadAttributes(token: token), content: content, pushType: nil).id
             last[id] = state
         }
+    }
+    private func enqueueActivity(_ id: String, state: State?, end: Bool) {
+        let prior = operations[id]
+        operations[id] = Task { [weak self] in
+            await prior?.value
+            await Self.deliverActivity(id, state: state, end: end)
+            if end { self?.operations[id] = nil }
+        }
+    }
+
+    @concurrent private static func deliverActivity(_ id: String, state: State?, end: Bool) async {
+        // ActivityKit handles stay local to the operation. Only the immutable
+        // ID and content cross from the app's main actor.
+        guard let activity = Activity<TideDownloadAttributes>.activities.first(where: { $0.id == id }) else { return }
+        let content = state.map { ActivityContent(state: $0, staleDate: Date().addingTimeInterval(120)) }
+        if end { await activity.end(content, dismissalPolicy: .immediate) }
+        else if let content { await activity.update(content) }
     }
 }
 
