@@ -179,8 +179,9 @@ struct ProfileStoreTests {
         let parked = root.appending(path: "retired-\(UUID())")
         try FileManager.default.moveItem(at: initial.directory(for: b), to: parked)
         let journal = root.appending(path: "profile-deletion.json")
-        for bytes in [Data([0]), Data("{}".utf8)] {
-            try bytes.write(to: journal)
+        let wrong = Data(#"{"id":"\#(c)","stage":"\#(UUID())","previous":{"replacements":{}}}"#.utf8)
+        for bytes in [nil, Data([0]), Data("{}".utf8), wrong] {
+            if let bytes { try bytes.write(to: journal) }
             let cold = ProfileStore(support: root, defaults: prefs)
             #expect(cold.profiles.map(\.id) == [a, c])
             cold.activate(b)
@@ -188,7 +189,7 @@ struct ProfileStoreTests {
             let opened = try await cold.prepareSwitch(to: cold.activeID == a ? c : a, flush: {}, build: { root, _ in root })
             #expect(opened == cold.activeDirectory)
             #expect(!FileManager.default.fileExists(atPath: initial.directory(for: b).path))
-            #expect(try Data(contentsOf: journal) == bytes)
+            #expect((try? Data(contentsOf: journal)) == bytes)
         }
     }
 

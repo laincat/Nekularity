@@ -116,17 +116,17 @@ public final class ProfileStore {
         let existingManifest = FileManager.default.fileExists(atPath: manifest.path)
         let existingProfiles = FileManager.default.fileExists(atPath: support.appending(path: "Profiles").path)
         load()
+        let stagedDirectories = ((try? FileManager.default.contentsOfDirectory(at: support, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+            .contains { $0.lastPathComponent.hasPrefix("retired-") && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        if stagedDirectories { listProtected = true }
         if !listProtected && !invalidList { migrateLegacyIfNeeded() }
         let counts = Dictionary(grouping: profiles, by: { $0.id.lowercased() }).mapValues { $0.count }
-        let stagedDirectories = listProtected && ((try? FileManager.default.contentsOfDirectory(atPath: support.path)) ?? [])
-            .contains { $0.hasPrefix("retired-") }
         let safe = profiles.filter { item in
             guard Self.validID(item.id), counts[item.id.lowercased()] == 1, !ledger.revoked.contains(item.id),
-                  item.id.lowercased() != unresolvedDeletion?.lowercased() else { return false }
+                  stagedDirectories || item.id.lowercased() != unresolvedDeletion?.lowercased() else { return false }
             // An unreadable journal cannot identify the staged environment.
             // Open only intact directories so startup cannot recreate it.
-            return !stagedDirectories || unresolvedDeletion != nil
-                || ((try? directory(for: item.id).resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true)
+            return !stagedDirectories || ((try? directory(for: item.id).resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true)
         }
         if knownInstallation && !mappingIsValid { ownershipReadable = false }
         if invalidList || safe.count != profiles.count || listProtected {
