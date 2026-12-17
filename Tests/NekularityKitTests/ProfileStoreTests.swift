@@ -87,18 +87,35 @@ struct ProfileStoreTests {
         #expect(again.profiles.count == 2)
     }
 
-    @Test("deleting the open environment switches away first, and the last one cannot be deleted")
+    @Test("active environment deletion requires an explicit switch, and the last one cannot be deleted")
     func removal() throws {
         let root = try temporary()
         defer { try? FileManager.default.removeItem(at: root) }
-        let store = ProfileStore(support: root, defaults: defaults())
+        let preferences = defaults()
+        let store = ProfileStore(support: root, defaults: preferences)
         let first = store.profiles[0]
         let second = try store.create(name: "小号")
         store.activate(second.id)
         let secondDir = store.directory(for: second.id)
         try Data("x".utf8).write(to: secondDir.appending(path: "cookies.json"))
 
+        #expect(throws: CoreError.self) { try store.remove(second.id) }
+        #expect(store.activeID == second.id && store.profiles.count == 2)
+        #expect(try Data(contentsOf: secondDir.appending(path: "cookies.json")) == Data("x".utf8))
+        let live = ShelfStore(directory: store.activeDirectory)
+        let comic = ShelfComic(source: "test", id: "B", title: "B")
+        live.record(ShelfHistory(comic: comic, page: 3))
+        #expect(live.updateProgress(source: "test", id: "B", page: 5))
+        live.flush()
+        let restarted = ProfileStore(support: root, defaults: preferences)
+        #expect(restarted.activeID == second.id)
+        #expect(ShelfStore(directory: restarted.activeDirectory).entry(source: "test", id: "B")?.page == 5)
+        store.activate(first.id)
+        #expect(ShelfStore(directory: store.activeDirectory).entry(source: "test", id: "B") == nil)
         try store.remove(second.id)
+        live.flush()
+        let cold = ProfileStore(support: root, defaults: preferences)
+        #expect(cold.activeID == first.id && cold.profiles.count == 1)
         #expect(store.profiles.count == 1)
         #expect(store.activeID == first.id)
         #expect(!FileManager.default.fileExists(atPath: secondDir.path), "deleting an environment must delete its files")

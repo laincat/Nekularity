@@ -18,6 +18,7 @@ struct ProfilesView: View {
     @State private var renaming: Profile?
     @State private var renameText = ""
     @State private var busy = false
+    @State private var deletionError: String?
 
     var body: some View {
         NavigationStack {
@@ -52,13 +53,17 @@ struct ProfilesView: View {
                         .accessibilityIdentifier("profile.\(profile.name)")
                         .swipeActions {
                             Button("重命名") { renaming = profile; renameText = profile.name }
-                            if profiles.profiles.count > 1 {
-                                Button("删除", role: .destructive) { try? profiles.remove(profile.id) }
+                            if !busy && profile.id != profiles.activeID && profiles.profiles.count > 1 {
+                                Button("删除", role: .destructive) {
+                                    guard !busy else { return }
+                                    do { try profiles.remove(profile.id) }
+                                    catch { deletionError = error.localizedDescription }
+                                }
                             }
                         }
                     }
                 } footer: {
-                    Text("每个环境有自己的漫画源、登录状态、书架和下载。切换环境会重新加载 Core，因为它就是按这个环境的源与 Cookie 建起来的。")
+                    Text("每个环境有自己的漫画源、登录状态、书架和下载。要删除当前环境，请先切换到其他环境。")
                 }
 
                 Section {
@@ -71,6 +76,11 @@ struct ProfilesView: View {
                     .accessibilityIdentifier("profile.create")
                 }
             }
+            .disabled(busy)
+            .interactiveDismissDisabled(busy)
+            .alert("无法删除环境", isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } })) {
+                Button("好") { deletionError = nil }
+            } message: { Text(deletionError ?? "") }
             .alert("重命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("名称", text: $renameText)
                 Button("取消", role: .cancel) { renaming = nil }
@@ -91,8 +101,8 @@ struct ProfilesView: View {
                 Button("取消", role: .cancel) {}
                 Button("创建") {
                     if let profile = try? profiles.create(name: newName) {
+                        busy = true
                         Task {
-                            busy = true
                             await switchTo(profile.id)
                             busy = false
                             dismiss()

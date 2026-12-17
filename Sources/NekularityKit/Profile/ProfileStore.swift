@@ -102,18 +102,15 @@ public final class ProfileStore {
 
     /// Deletes an environment and everything it owned.
     ///
-    /// The last one cannot be removed: an app with no environment has nowhere to
-    /// put a source. Deleting the open one switches to another first, so the
-    /// caller never holds a directory that is being removed.
+    /// Only the app can switch environments and rebuild every live store.
     public func remove(_ id: String) throws {
-        guard profiles.count > 1, let index = profiles.firstIndex(where: { $0.id == id }) else { return }
-        if activeID == id {
-            let survivor = profiles[index == 0 ? 1 : 0]
-            activate(survivor.id)
+        guard profiles.count > 1, profiles.contains(where: { $0.id == id }) else { return }
+        guard activeID != id else { throw CoreError("请先切换到其他环境再删除当前环境。") }
+        let directory = directory(for: id)
+        if FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
         }
-        try? FileManager.default.removeItem(at: directory(for: id))
         profiles.removeAll { $0.id == id }
-        if !profiles.contains(where: { $0.id == activeID }) { activeID = profiles[0].id }
         save()
     }
 
