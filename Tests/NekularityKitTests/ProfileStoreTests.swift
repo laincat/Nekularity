@@ -88,6 +88,25 @@ struct ProfileStoreTests {
         #expect(store.credentialNamespace(for: a, base: base) != base)
     }
 
+    @Test func duplicateRestoredIDsNeverClaimCredentials() throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let prefs = defaults()
+        let base = "synthetic." + UUID().uuidString
+        let binding = UUID()
+        var first = Profile(name: "A")
+        first.legacyCredentialBinding = binding
+        let duplicate = Profile(id: first.id, name: "B")
+        let manifest = root.appending(path: "profiles.json")
+        try JSONEncoder().encode([first, duplicate]).write(to: manifest)
+        let receipt = #"{"owner":"\#(first.id)","binding":"\#(binding.uuidString)","replacements":{}}"#
+        try Data(receipt.utf8).write(to: root.appending(path: "credential-ownership.json"))
+        let store = ProfileStore(support: root, defaults: prefs)
+        #expect(store.profiles.count == 1 && store.activeID != first.id && store.mayNeedSignIn)
+        #expect(store.credentialNamespace(for: first.id, base: base) != base)
+        #expect(store.credentialNamespace(for: store.activeID, base: base) != base)
+    }
+
     @Test func unmarkedProfileArrayNeverClaimsLegacyCredentials() throws {
         let root = try temporary()
         defer { try? FileManager.default.removeItem(at: root) }

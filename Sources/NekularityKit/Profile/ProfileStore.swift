@@ -76,6 +76,17 @@ public final class ProfileStore {
         if ownership.signInNotice == true || !ownershipReadable || (ownership.owner != nil && !profiles.contains(where: { ownsLegacy($0) })) {
             mayNeedSignIn = true
         }
+        guard profiles.allSatisfy({ !$0.id.isEmpty }), Set(profiles.map(\.id)).count == profiles.count else {
+            profiles = []
+            activeID = ""
+            mayNeedSignIn = true
+            let first = Profile(name: "默认环境")
+            profiles = [first]
+            activeID = first.id
+            ownershipReadable = false
+            save()
+            return
+        }
         if profiles.isEmpty {
             let first = Profile(name: "默认环境")
             profiles = [first]
