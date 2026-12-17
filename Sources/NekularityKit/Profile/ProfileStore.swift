@@ -167,6 +167,22 @@ public final class ProfileStore {
             activeID = profiles[0].id
             save()
         }
+        refreshWatchlist()
+    }
+
+    @ObservationIgnored var watchlistWriter: ((Data, URL) throws -> Void)?
+    private func refreshWatchlist() {
+        let file = activeDirectory.appending(path: "video-watchlist.json")
+        if let data = try? Data(contentsOf: file) { defaults.set(data, forKey: "videoWatchlist." + activeID) }
+    }
+
+    public func commitWatchlist(_ data: Data, profile: String) throws {
+        guard !switching, profile == activeID, !invalidList else { throw CoreError("环境已切换，待看列表未更改。") }
+        let file = activeDirectory.appending(path: "video-watchlist.json")
+        try FileManager.default.createDirectory(at: activeDirectory, withIntermediateDirectories: true)
+        if let watchlistWriter { try watchlistWriter(data, file) }
+        else { try data.write(to: file, options: .atomic) }
+        defaults.set(data, forKey: "videoWatchlist." + profile)
     }
 
     public var active: Profile {
@@ -243,8 +259,9 @@ public final class ProfileStore {
         let profile = Profile(name: trimmed.isEmpty ? "新环境" : trimmed)
         try FileManager.default.createDirectory(at: directory(for: profile.id), withIntermediateDirectories: true)
         try confirmNewID(profile.id)
-        profiles.append(profile)
-        save()
+        let candidate = profiles + [profile]
+        try JSONEncoder().encode(candidate).write(to: manifest, options: .atomic)
+        profiles = candidate
         return profile
     }
 
@@ -322,12 +339,14 @@ public final class ProfileStore {
         try JSONEncoder().encode(profiles).write(to: manifest, options: .atomic)
         defaults.set(id, forKey: "activeProfile")
         activeID = id
+        refreshWatchlist()
         return ready
     }
 
     public func activate(_ id: String) {
         guard !switching, profiles.contains(where: { $0.id == id }) else { return }
         activeID = id
+        refreshWatchlist()
         save()
     }
 

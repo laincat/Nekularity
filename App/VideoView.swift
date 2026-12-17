@@ -66,11 +66,15 @@ final class VideoSearchModel {
 }
 
 private struct VideoWatchlist: View {
+    @Environment(ProfileStore.self) private var profiles
+    @State private var error: String?
+    private let profile: String
     @AppStorage private var data: Data
     let route: VideoRoute?
     let sources: [PluginRecord]
 
     init(profile: String, route: VideoRoute? = nil, sources: [PluginRecord]) {
+        self.profile = profile
         _data = AppStorage(wrappedValue: Data(), "videoWatchlist.\(profile)")
         self.route = route
         self.sources = sources
@@ -78,6 +82,7 @@ private struct VideoWatchlist: View {
 
     var body: some View {
         let items = (try? JSONDecoder().decode([VideoRoute].self, from: data)) ?? []
+        if let error { Text(error).foregroundStyle(Design.danger) }
         if let route {
             let contains = items.contains { $0.key == route.key && $0.id == route.id }
             Button {
@@ -108,7 +113,10 @@ private struct VideoWatchlist: View {
     }
 
     private func save(_ updated: [VideoRoute]) {
-        if let encoded = try? JSONEncoder().encode(updated) { data = encoded }
+        do {
+            try profiles.commitWatchlist(JSONEncoder().encode(updated), profile: profile)
+            error = nil
+        } catch { self.error = "待看列表未能保存，请重试。" }
     }
 }
 

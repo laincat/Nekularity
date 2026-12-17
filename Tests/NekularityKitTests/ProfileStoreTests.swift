@@ -202,6 +202,66 @@ struct ProfileStoreTests {
         }
     }
 
+    @Test func mixedFailureRetryAndConflictDoNotBlockOtherStores() throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let prefs = defaults()
+        let store = ProfileStore(support: root, defaults: prefs)
+        let dir = store.activeDirectory
+        let shelf = ShelfStore(directory: dir)
+        let novels = NovelShelfStore(directory: dir)
+        let x = ShelfComic(source: "fixture", id: "x", title: "X")
+        let n = NovelShelfItem(source: "fixture", novelID: "n", title: "N")
+        let video = Data(#"[{"id":"v"}]"#.utf8)
+        let empty = Data("[]".utf8)
+        try store.commitWatchlist(video, profile: store.activeID)
+        shelf.add(x, to: "Original")
+        try novels.replaceSelection(with: [n])
+        let receipt = try shelf.removeFromAllFolders([x])
+        novels.fileWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        store.watchlistWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(throws: CocoaError.self) { try novels.replaceSelection(with: []) }
+        #expect(throws: CocoaError.self) { try store.commitWatchlist(empty, profile: store.activeID) }
+        #expect(novels.items == [n] && receipt.count == 1)
+        novels.fileWriter = nil; store.watchlistWriter = nil
+        try novels.replaceSelection(with: [])
+        try store.commitWatchlist(empty, profile: store.activeID)
+        shelf.renameFolder("Original", to: "Changed")
+        #expect(throws: CoreError.self) { try shelf.restoreFavorites(receipt) }
+        try novels.replaceSelection(with: [n])
+        try store.commitWatchlist(video, profile: store.activeID)
+        shelf.renameFolder("Changed", to: "Original")
+        try shelf.restoreFavorites(receipt)
+        let cold = ProfileStore(support: root, defaults: prefs)
+        #expect(ShelfStore(directory: dir).folder(named: "Original")?.items == [x])
+        #expect(NovelShelfStore(directory: dir).items == [n])
+        #expect(prefs.data(forKey: "videoWatchlist." + cold.activeID) == video)
+    }
+
+    @Test func watchlistFailureDoesNotPublishAndRestartUsesAtomicFile() throws {
+        let root = try temporary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let prefs = defaults()
+        let store = ProfileStore(support: root, defaults: prefs)
+        let a = store.activeID
+        let key = "videoWatchlist." + a
+        let first = Data(#"[{"id":"v"}]"#.utf8)
+        let empty = Data("[]".utf8)
+        try store.commitWatchlist(first, profile: a)
+        store.watchlistWriter = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(throws: CocoaError.self) { try store.commitWatchlist(empty, profile: a) }
+        #expect(prefs.data(forKey: key) == first)
+        prefs.removeObject(forKey: key)
+        let cold = ProfileStore(support: root, defaults: prefs)
+        #expect(prefs.data(forKey: key) == first)
+        try cold.commitWatchlist(empty, profile: a)
+        let b = try cold.create(name: "B")
+        cold.activate(b.id)
+        #expect(throws: CoreError.self) { try cold.commitWatchlist(first, profile: a) }
+        cold.activate(a)
+        #expect(prefs.data(forKey: key) == empty)
+    }
+
     @Test func switchRejectsReentryAndRetainsDirtyStateOnFailure() async throws {
         let root = try temporary()
         defer { try? FileManager.default.removeItem(at: root) }

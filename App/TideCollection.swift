@@ -13,10 +13,14 @@ struct TideCollection: View {
     }
     @State private var selecting = false
     @State private var selected = Set<String>()
-    @State private var removed: Removal?
+    @Environment(ProfileStore.self) private var profiles
+    private let profile: String
+    @State private var receipts: [Removal] = []
+    @State private var retryIDs = Set<String>()
     @State private var issue: String?
 
     init(profile: String) {
+        self.profile = profile
         _watchlist = AppStorage(wrappedValue: Data(), "videoWatchlist.\(profile)")
     }
 
@@ -46,18 +50,23 @@ struct TideCollection: View {
                 }
             }
             TideStatistics(works: works)
-            if let removed {
+            if !receipts.isEmpty {
                 HStack {
-                    let folders = Set(removed.comics.map(\.folder)).count
-                    Text(folders > 1 ? "已移除 \(removed.count) 部，涉及 \(folders) 个收藏夹" : "已移除 \(removed.count) 部")
+                    let folders = Set(receipts.flatMap { $0.comics.map(\.folder) }).count
+                    let count = receipts.reduce(0) { $0 + $1.count }
+                    Text(folders > 1 ? "已移除 \(count) 部，涉及 \(folders) 个收藏夹" : "已移除 \(count) 部")
                         .font(.callout)
                     Spacer()
-                    Button("撤销") { restore(removed) }.frame(minHeight: 44).accessibilityIdentifier("tide.undo")
-                    Button { self.removed = nil } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                    Button("撤销") { restore() }.frame(minHeight: 44).accessibilityIdentifier("tide.undo")
+                    Button { receipts = []; issue = nil } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
                         .accessibilityLabel("关闭提示")
                 }
             }
             if let error = issue ?? shelf.lastError ?? novels.lastError { Text(error).foregroundStyle(Design.danger) }
+            if !retryIDs.isEmpty {
+                Button("重试未移除的作品") { selected = retryIDs; removeSelection() }
+                    .accessibilityIdentifier("tide.retryRemoval")
+            }
             if selecting {
                 let ids = Set(works.map(\.id))
                 HStack {
@@ -108,45 +117,61 @@ struct TideCollection: View {
         let films = current.filter { selected.contains(TideWork.video($0).id) }
         var receipt = Removal(comics: [], books: [], films: [], bookOrder: novels.items.map(\.key),
                               filmOrder: current.map { TideWork.video($0).id })
-        do {
-            receipt.comics = try shelf.removeFromAllFolders(comics)
-            if !books.isEmpty {
+        guard profiles.activeID == profile else { return }
+        retryIDs.subtract(selected)
+        do { receipt.comics = try shelf.removeFromAllFolders(comics) }
+        catch { retryIDs.formUnion(comics.map { TideWork.comic($0).id }) }
+        if !books.isEmpty {
+            do {
                 try novels.replaceSelection(with: novels.items.filter { !selected.contains(TideWork.novel($0).id) })
                 receipt.books = books
-            }
-            if !films.isEmpty {
-                watchlist = try JSONEncoder().encode(current.filter { !selected.contains(TideWork.video($0).id) })
+            } catch { retryIDs.formUnion(books.map { TideWork.novel($0).id }) }
+        }
+        if !films.isEmpty {
+            do {
+                let data = try JSONEncoder().encode(current.filter { !selected.contains(TideWork.video($0).id) })
+                try profiles.commitWatchlist(data, profile: profile)
                 receipt.films = films
-            }
-            issue = nil
-        } catch { issue = "已移除 \(receipt.count) 部，其余未保存，请重试。" }
-        if receipt.count > 0 { removed = receipt }
+            } catch { retryIDs.formUnion(films.map { TideWork.video($0).id }) }
+        }
+        issue = retryIDs.isEmpty ? nil : "本次已移除 \(receipt.count) 部，仍有 \(retryIDs.count) 部未保存。"
+        if receipt.count > 0 { receipts.append(receipt) }
         selecting = false
         selected.removeAll()
     }
 
-    private func restore(_ removal: Removal) {
-        var pending = removal
-        do {
-            try shelf.restoreFavorites(pending.comics)
-            pending.comics = []
-            if !pending.books.isEmpty {
-                try novels.replaceSelection(with: ShelfUndo.restore(original: pending.bookOrder, removed: pending.books,
-                    current: novels.items, additionsAtFront: true, key: { $0.key }))
-                pending.books = []
+    private func restore() {
+        guard profiles.activeID == profile else { return }
+        let count = receipts.reduce(0) { $0 + $1.count }
+        var pending: [Removal] = []
+        var current = videos
+        var errors = Set<String>()
+        for var item in receipts.reversed() {
+            do { try shelf.restoreFavorites(item.comics); item.comics = [] }
+            catch { errors.insert(error.localizedDescription) }
+            if !item.books.isEmpty {
+                do {
+                    try novels.replaceSelection(with: ShelfUndo.restore(original: item.bookOrder, removed: item.books,
+                        current: novels.items, additionsAtFront: true, key: { $0.key }))
+                    item.books = []
+                } catch { errors.insert("小说书架未能保存") }
             }
-            if !pending.films.isEmpty {
-                let restored = ShelfUndo.restore(original: pending.filmOrder, removed: pending.films,
-                    current: videos, additionsAtFront: true, key: { TideWork.video($0).id })
-                watchlist = try JSONEncoder().encode(restored)
+            if !item.films.isEmpty {
+                do {
+                    let restored = ShelfUndo.restore(original: item.filmOrder, removed: item.films,
+                        current: current, additionsAtFront: true, key: { TideWork.video($0).id })
+                    try profiles.commitWatchlist(JSONEncoder().encode(restored), profile: profile)
+                    current = restored
+                    item.films = []
+                } catch { errors.insert("待看列表未能保存") }
             }
-            removed = nil
-            issue = nil
-        } catch {
-            removed = pending
-            issue = "已恢复 \(removal.count - pending.count) 部，剩余 \(pending.count) 部可重试。\(error.localizedDescription)"
+            if item.count > 0 { pending.append(item) }
         }
+        receipts = Array(pending.reversed())
+        let remaining = receipts.reduce(0) { $0 + $1.count }
+        issue = remaining == 0 ? nil : "已恢复 \(count - remaining) 部，剩余 \(remaining) 部可重试。" + errors.sorted().joined(separator: "、")
         selected.removeAll()
+        retryIDs.removeAll()
     }
 }
 

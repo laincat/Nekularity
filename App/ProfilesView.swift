@@ -19,6 +19,7 @@ struct ProfilesView: View {
     @State private var renameText = ""
     @State private var busy = false
     @State private var deletionError: String?
+    @State private var creationError: String?
 
     var body: some View {
         NavigationStack {
@@ -99,21 +100,30 @@ struct ProfilesView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
             .overlay { if busy { ProgressView("正在切换…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
+            .alert("未能创建环境", isPresented: Binding(get: { creationError != nil }, set: { if !$0 { creationError = nil } })) {
+                Button("重试") { createProfile() }
+                Button("取消", role: .cancel) { creationError = nil }
+            } message: { Text(creationError ?? "") }
             .alert("新环境名称", isPresented: $creating) {
                 TextField("名称", text: $newName)
                 Button("取消", role: .cancel) {}
-                Button("创建") {
-                    if let profile = try? profiles.create(name: newName) {
-                        busy = true
-                        Task {
-                            await switchTo(profile.id)
-                            busy = false
-                            dismiss()
-                        }
-                    }
-                }
+                Button("创建") { createProfile() }
             }
         }
+    }
+
+    private func createProfile() {
+        guard !busy else { return }
+        creationError = nil
+        do {
+            let profile = try profiles.create(name: newName)
+            busy = true
+            Task {
+                await switchTo(profile.id)
+                busy = false
+                if profiles.activeID == profile.id { dismiss() }
+            }
+        } catch { creationError = error.localizedDescription }
     }
 
     private static func date(_ value: Date) -> String {
