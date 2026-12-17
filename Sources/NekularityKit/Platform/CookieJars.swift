@@ -91,7 +91,9 @@ public final class CookieJars: @unchecked Sendable {
     private func saveRemovals(_ value: Removals? = nil) throws {
         guard ownsFile() else { throw CocoaError(.fileWriteNoPermission) }
         guard let marker = file?.appendingPathExtension("revoked") else { return }
-        try JSONEncoder().encode(value ?? removals).write(to: marker, options: .atomic)
+        let data = try JSONEncoder().encode(value ?? removals)
+        if let markerWriter { try markerWriter(data, marker) }
+        else { try data.write(to: marker, options: .atomic) }
     }
     private var unsafeReceipt = false
     private var ownerToken: String?
@@ -107,6 +109,7 @@ public final class CookieJars: @unchecked Sendable {
         catch { ownerFenced = true }
     }
     private let writeCookies: @Sendable (Data, URL) throws -> Void
+    var markerWriter: ((Data, URL) throws -> Void)?
 
     var diskWriteCount: Int { lock.withLock { persistCount } }
 
@@ -161,12 +164,17 @@ public final class CookieJars: @unchecked Sendable {
         try lock.withLock {
             guard ownsFile() else { throw CocoaError(.fileWriteNoPermission) }
             if commit {
-                let previous = removals
                 removals.prepared.remove(partition)
                 removals.committed.insert(partition)
-                do { try saveRemovals() } catch { removals = previous; throw error }
                 preparing.remove(partition)
                 jars[partition] = nil
+                do { try saveRemovals() }
+                catch {
+                    // Old bytes may already be removed by this write; keep
+                    // committed in memory either way so re-login must replace them.
+                    _ = try? persistChecked()
+                    throw error
+                }
                 try persistChecked()
             } else {
                 preparing.remove(partition)

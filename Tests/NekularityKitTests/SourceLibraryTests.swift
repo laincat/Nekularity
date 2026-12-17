@@ -43,10 +43,12 @@ struct SourceLibraryTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let file = root.appending(path: "cookies.json")
         let url = try #require(URL(string: "https://fixture.invalid/"))
-        let first = CookieJars(file: file)
-        first.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=old; Max-Age=3600; Path=/"])
+        let seed = CookieJars(file: file)
+        seed.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=old; Max-Age=3600; Path=/"])
+        let first = CookieJars(file: file, writer: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
         try first.beginRemoval("comic:A")
-        try first.finishRemoval("comic:A", commit: true)
+        #expect(throws: CocoaError.self) { try first.finishRemoval("comic:A", commit: true) }
+        #expect(try Data(contentsOf: file).range(of: Data("old".utf8)) != nil)
         #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == nil)
         let failed = CookieJars(file: file, writer: { _, _ in throw CocoaError(.fileWriteOutOfSpace) })
         failed.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=new; Max-Age=3600; Path=/"])
@@ -63,6 +65,26 @@ struct SourceLibraryTests {
         renewed.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=new; Max-Age=3600; Path=/"])
         for _ in 0..<2 { #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == "sid=new") }
         #expect(renewed.restore(source: "A", cookies: []) == 0)
+    }
+
+    @Test func failedCommitMarkerStillReleasesPreparingForSameProcessReinstall() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appending(path: "cookies.json")
+        let url = try #require(URL(string: "https://fixture.invalid/"))
+        let jars = CookieJars(file: file)
+        jars.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=old; Max-Age=3600; Path=/"])
+        var failures = 2
+        jars.markerWriter = { data, target in
+            if failures > 0 { failures -= 1; throw CocoaError(.fileWriteOutOfSpace) }
+            try data.write(to: target, options: .atomic)
+        }
+        try jars.beginRemoval("comic:A")
+        #expect(throws: CocoaError.self) { try jars.finishRemoval("comic:A", commit: true) }
+        jars.availability(true, partition: "comic:A")
+        jars.store(partition: "comic:A", url: url, setCookieHeaders: ["sid=new; Max-Age=3600; Path=/"])
+        for _ in 0..<2 { #expect(CookieJars(file: file).header(partition: "comic:A", url: url) == "sid=new") }
     }
 
     @Test func previousJarOwnerCannotOverwriteCurrentSessionAfterSwitchBack() throws {
