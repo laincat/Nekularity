@@ -453,7 +453,7 @@ struct ComicDetailView: View {
     }
 
     private func downloadAll(_ comic: ComicDetails) async {
-        await downloads.forEachInBatch(comic.chapters, id: { "\(route.source)|\(route.comic.id)|\($0.id)" }) { chapter in
+        await downloads.forEachInBatch(comic.chapters, id: { DownloadStore.identifier(sourceKey: route.source, comicID: route.comic.id, chapterID: $0.id) }) { chapter in
             await download(chapter)
         }
     }
