@@ -25,7 +25,7 @@ GENERATED_ROOT = "CaptureBaselineRoot.swift"
 # Keep the shipping App entry untouched. The temporary target excludes it by
 # basename and compiles BaselineApp.swift instead, so an exclude can never also
 # remove the generated entry.
-spec = substitute("project.yml", "          - Info.plist\n      - path: Vendor/CoreRevision.txt", '''          - Info.plist
+spec = substitute("project.yml", "          - Widgets/**\n      - path: Vendor/CoreRevision.txt", '''          - Widgets/**
           - NekularityApp.swift
       - path: Capture
       - path: Vendor/CoreRevision.txt''')
@@ -45,15 +45,16 @@ if len(lines) < 3 or lines[0].strip() != "#if DEBUG" or lines[-1].strip() != "#e
 root_support = source
 
 CAPTURE.mkdir(parents=True, exist_ok=True)
-(CAPTURE / GENERATED_ENTRY).write_text(entry, encoding="utf-8", newline="\n")
-(CAPTURE / GENERATED_ROOT).write_text(root_support, encoding="utf-8", newline="\n")
+(CAPTURE / GENERATED_ENTRY).write_bytes(entry.encode("utf-8"))
+(CAPTURE / GENERATED_ROOT).write_bytes(root_support.encode("utf-8"))
 (ROOT / "build/capture").mkdir(parents=True, exist_ok=True)
-(ROOT / "build/capture/project.yml").write_text(spec, encoding="utf-8", newline="\n")
+(ROOT / "build/capture/project.yml").write_bytes(spec.encode("utf-8"))
 
 
 def validate_prepared():
     """Checks possible on every OS before XcodeGen is available."""
     assert "- path: Capture\n" in spec
+    assert "- Widgets/**" in spec and "- target: TideWidgets" in spec
     assert "- path: build/capture/" not in spec
     assert "- path: scripts/LegacyBaselineRoot.swift" not in spec
     for name in (GENERATED_ENTRY, GENERATED_ROOT):
