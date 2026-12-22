@@ -8,18 +8,27 @@ import XCTest
 private final class ReaderPageGate: @unchecked Sendable {
     private let lock = NSLock()
     private let release = DispatchSemaphore(value: 0)
-    private let started = DispatchSemaphore(value: 0)
-    private let finished = DispatchSemaphore(value: 0)
-    private var requests = 0
+    private let started = XCTestExpectation(description: "First B/1 arrived")
+    private let finished = XCTestExpectation(description: "Held B/1 worker finished")
+    private var pageCounts = [Int](repeating: 0, count: 6)
+    private var requests: Int { pageCounts[3] }
     private var expired = false
     private var reopening = false
     private var duplicateBeforeReopen = false
 
     var count: Int { lock.withLock { requests } }
+    var counts: String {
+        lock.withLock {
+            "A1=\(pageCounts[0]) A2=\(pageCounts[1]) A3=\(pageCounts[2]) "
+                + "B1=\(pageCounts[3]) B2=\(pageCounts[4]) B3=\(pageCounts[5]) expired=\(expired)"
+        }
+    }
     func open() { release.signal() }
 
+    // Let XCTest service the runner's run loop. Only the HTTP worker should
+    // block on the semaphore that withholds the first response.
     func waitForRequest() throws {
-        guard started.wait(timeout: .now() + 12) == .success else {
+        guard XCTWaiter.wait(for: [started], timeout: 12) == .completed else {
             throw BehaviorFailure("B/1 never reached the fixture")
         }
     }
@@ -33,7 +42,7 @@ private final class ReaderPageGate: @unchecked Sendable {
 
     func finish(expecting count: Int) throws {
         open()
-        guard finished.wait(timeout: .now() + 5) == .success else { throw BehaviorFailure("B/1 worker did not finish") }
+        guard XCTWaiter.wait(for: [finished], timeout: 5) == .completed else { throw BehaviorFailure("B/1 worker did not finish") }
         try lock.withLock {
             guard !expired, !duplicateBeforeReopen, requests == count else {
                 throw BehaviorFailure("B/1 expired=\(expired) earlyDuplicate=\(duplicateBeforeReopen) requests=\(requests), expected \(count)")
@@ -61,25 +70,23 @@ private final class ReaderPageGate: @unchecked Sendable {
             let prefix = "/reader/\(key)/"
             guard route.hasPrefix(prefix) else { return reply(0) }
             let path = String(route.dropFirst(prefix.count))
-            if path == "b/1" {
-                let first = lock.withLock {
-                    requests += 1
-                    if requests > 1 && !reopening { duplicateBeforeReopen = true }
-                    return requests == 1
-                }
-                if first {
-                    started.signal()
-                    // Fail before the app's 30-second URLSession request timeout.
-                    if release.wait(timeout: .now() + 25) == .timedOut { lock.withLock { expired = true } }
-                    // 7 is never a valid page in either chapter. Cancellation
-                    // may close the socket before this write is attempted.
-                    reply(staleFirst ? 7 : 4)
-                    finished.signal()
-                    return
-                }
-            }
             let pages = ["a/1": 1, "a/2": 2, "a/3": 3, "b/1": 4, "b/2": 5, "b/3": 6]
-            reply(pages[path] ?? 0)
+            guard let number = pages[path] else { return reply(0) }
+            let hold = lock.withLock {
+                pageCounts[number - 1] += 1
+                guard path == "b/1" else { return false }
+                if requests > 1 && !reopening { duplicateBeforeReopen = true }
+                return requests == 1
+            }
+            if hold {
+                started.fulfill()
+                // Fail before the app's 30-second URLSession request timeout.
+                if release.wait(timeout: .now() + 25) == .timedOut { lock.withLock { expired = true } }
+                // 7 is never a valid page in either chapter. Cancellation
+                // may close the socket before this write is attempted.
+                reply(staleFirst ? 7 : number)
+                finished.fulfill()
+            } else { reply(number) }
         }
     }
 }
@@ -352,7 +359,10 @@ final class ZZReaderIsolationTests: XCTestCase {
             report.name = "Reader failure"
             report.lifetime = .keepAlways
             add(report)
-            if stage == .reading, let failure = error as? BehaviorFailure { throw failure }
+            if stage == .reading {
+                chapterEvidence(app, gate: gate)
+                if let failure = error as? BehaviorFailure { throw failure }
+            }
             throw BehaviorFailure("Reader check failed (\(summary))")
         }
     }
@@ -417,11 +427,61 @@ final class ZZReaderIsolationTests: XCTestCase {
         throw BehaviorFailure("Expected two visible samples of \(chapter)/\(page), strip \(strip)")
     }
 
+    @MainActor private func chapterEvidence(_ app: XCUIApplication, gate: ReaderPageGate) {
+        let counter = app.staticTexts["reader.pages"].firstMatch
+        let first = app.images["reader.page.1"].firstMatch
+        let loading = app.descendants(matching: .any).matching(NSPredicate(format: "label == '正在加载章节'")).firstMatch
+        let chapterError = app.descendants(matching: .any).matching(NSPredicate(format: "label == '加载失败'")).firstMatch
+        let empty = app.descendants(matching: .any).matching(NSPredicate(format: "label == '这一话没有可读的页面'")).firstMatch
+        let pageError = app.buttons["第 1 页加载失败,点按重试"].firstMatch
+        let evidence = """
+        \(gate.counts)
+        chapterA=\(app.navigationBars["Chapter A"].exists) chapterB=\(app.navigationBars["Chapter B"].exists)
+        loading=\(loading.exists) progress=\(app.progressIndicators.firstMatch.exists)
+        chapterError=\(chapterError.exists) empty=\(empty.exists) pageError=\(pageError.exists)
+        next=\(app.buttons["下一章"].firstMatch.exists) previous=\(app.buttons["上一章"].firstMatch.exists)
+        firstPage=\(counter.exists && counter.label == "第 1 / 3 页") counter=\(counter.exists ? counter.frame : .zero)
+        decodedFirst=\(first.exists) image=\(first.exists ? first.frame : .zero)
+        """
+        let report = XCTAttachment(string: evidence)
+        report.name = "Reader chapter state"
+        report.lifetime = .keepAlways
+        add(report)
+    }
+
     @MainActor private func switchChapter(_ app: XCUIApplication, _ title: String) throws {
+        let next = title == "下一章"
+        let bar = app.navigationBars[next ? "Chapter A" : "Chapter B"]
+        let counter = app.staticTexts["reader.pages"]
+        guard bar.exists, counter.exists else { throw BehaviorFailure("Chapter controls are hidden") }
+        // Each preloaded TabView page owns another footer. Target only the
+        // visible button, above the page counter's eight-point top padding.
+        let bounds = app.frame
+        let top = max(bounds.minY, bar.frame.maxY)
+        let bottom = min(bounds.maxY, counter.frame.minY - 8)
+        let viewport = CGRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
         let visible = app.buttons.matching(NSPredicate(format: "label == %@", title)).allElementsBoundByIndex
-            .filter { $0.isHittable && app.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
-        guard visible.count == 1 else { throw BehaviorFailure("Expected one visible \(title) button, found \(visible.count)") }
-        visible[0].tap()
+            .filter { $0.exists && $0.isHittable && bounds.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+        guard visible.count == 1, let button = visible.first, button.isEnabled else {
+            throw BehaviorFailure("Expected one enabled chapter button, found \(visible.count)")
+        }
+        let frame = button.frame
+        let target = frame.intersection(viewport)
+        let layout = "next=\(next) button=\(frame) viewport=\(viewport) counter=\(counter.frame)"
+        guard !target.isEmpty, target.width > 4, target.height > 4 else {
+            throw BehaviorFailure("Chapter button is outside the reading viewport. \(layout)")
+        }
+        let offset = CGVector(dx: (target.midX - frame.minX) / frame.width,
+                              dy: (target.midY - frame.minY) / frame.height)
+        let point = button.coordinate(withNormalizedOffset: offset)
+        guard target.contains(point.screenPoint), button.frame == frame, button.isHittable else {
+            throw BehaviorFailure("Chapter button moved before the tap. \(layout)")
+        }
+        let geometry = XCTAttachment(string: "\(layout) tap=\(point.screenPoint)")
+        geometry.name = "Reader chapter tap"
+        geometry.lifetime = .keepAlways
+        add(geometry)
+        point.tap()
     }
 
     @MainActor private func turn(_ app: XCUIApplication, forward: Bool = true) {
