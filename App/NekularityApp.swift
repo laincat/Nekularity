@@ -54,6 +54,7 @@ struct NekularityApp: App {
                         .environment(env.interfaces)
                         .environment(env.profiles)
                         .environment(env.bangumi)
+                        .environment(env.reminders)
                         .environment(env.services)
                         .environment(\.switchProfile, env.switchProfile)
                         .environment(\.imageLoader, env.images)
@@ -141,6 +142,8 @@ final class AppModel {
         /// Bangumi: the account's collections, and the air dates the reminder
         /// planner reads. The token is per environment, like every other account.
         let bangumi: BangumiStore
+        let reminders: AiringReminderSync
+        let reminderSource: @MainActor () -> BangumiStore
         /// Service packages Core holds for this environment. They live beside
         /// the sources so a profile switch takes them along.
         let services: ServiceStore
@@ -157,6 +160,7 @@ final class AppModel {
     private var started = false
     var switchError: String?
     let widgets = TideWidgetBridge()
+    private let reminderOwner = AiringReminderCoordinator(center: AiringReminders())
     var widgetToken = UUID()
     var incoming: URL?
     /// Kept so a switch can rebuild the graph; the environment hands it to the
@@ -177,6 +181,7 @@ final class AppModel {
             let ready = try await build(profiles, root: profiles.activeDirectory,
                                         service: profiles.keychainService(for: profiles.activeID))
             await widgets.finishAll()
+            activateReminders(ready)
             widgetToken = widgets.attach(ready)
             state = .ready(ready)
         } catch {
@@ -260,7 +265,18 @@ final class AppModel {
                     tokens: KeychainBangumiTokenStore(
                         service: service + ".bangumi"),
                     serviceBridge: serviceBridge),
+                reminders: reminderOwner.prepare(directory: root),
+                reminderSource: {
+                    BangumiStore(tokens: KeychainBangumiTokenStore(service: service + ".bangumi"),
+                                 serviceBridge: serviceBridge)
+                },
                 services: services)
+    }
+
+    private func activateReminders(_ env: Environment) {
+        reminderOwner.activate(env.reminders) { [metadata = env.metadata, source = env.reminderSource] in
+            try await AiringReminders.plan(metadata: metadata, bangumi: source())
+        }
     }
 
     /// Open fresh runtime handles even on rollback. Preserve the original
@@ -321,6 +337,7 @@ final class AppModel {
             }, build: { root, service in
                 try await self.build(profiles, root: root, service: service)
             })
+            activateReminders(ready)
             env.downloads.retire()
             env.novelAdapt.store.retire()
             widgets.clear()

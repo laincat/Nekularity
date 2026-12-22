@@ -28,11 +28,9 @@ struct SettingsView: View {
     @Environment(VideoLibraryStore.self) private var media
     @Environment(ProfileStore.self) private var profiles
     @Environment(MetadataStore.self) private var metadata
-    @Environment(BangumiStore.self) private var bangumi
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var tmdbKey = ""
-    @State private var reminders = AiringReminderSync(center: AiringReminders())
-    @State private var remindersOn = false
+    @Environment(AiringReminderSync.self) private var reminders
     @State private var metadataNote: String?
     @Environment(\.switchProfile) private var switchProfile
     @State private var showingProfiles = false
@@ -201,17 +199,16 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Toggle("追剧提醒", isOn: $remindersOn)
-                        .accessibilityIdentifier("settings.reminders")
-                        .onChange(of: remindersOn) { _, on in
-                            updateReminders(on ? .enable : .cancelAll)
-                        }
+                    Toggle("追剧提醒", isOn: Binding(get: { reminders.enabled }, set: { on in
+                        reminders.update(on ? .enable : .cancelAll)
+                    }))
+                    .accessibilityIdentifier("settings.reminders")
                     Button {
-                        updateReminders(.sync)
+                        reminders.update(.sync)
                     } label: {
                         Label("立即同步提醒", systemImage: "bell.badge")
                     }
-                    .disabled(!reminders.authorised)
+                    .disabled(!reminders.enabled || !reminders.authorised)
                     .accessibilityIdentifier("settings.reminders.sync")
                     if reminders.authorised {
                         Text("已安排 \(reminders.pending) 条").font(.caption).foregroundStyle(.secondary)
@@ -417,20 +414,6 @@ struct SettingsView: View {
             } catch {
                 metadataNote = error.localizedDescription
             }
-        }
-    }
-
-
-    private func updateReminders(_ action: AiringReminderSync.Action) {
-        let profile = profiles.activeID
-        // AppModel retires this opening before switching, even if it later
-        // rebuilds the same profile on rollback. Leaving Settings does not.
-        reminders.start(action, valid: { [weak profiles, weak magpie] in
-            profiles?.activeID == profile && magpie?.isActive == true
-        }) { [metadata, bangumi] in
-            var shows = metadata.upcoming(within: 30, from: Date()).map(\.info)
-            if bangumi.hasToken { shows += await bangumi.airingShows() }
-            return AiringPlan.plan(shows, days: 30)
         }
     }
 
