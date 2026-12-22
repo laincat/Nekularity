@@ -107,6 +107,70 @@ struct SourcePromptQueueTests {
         #expect(fixture.completed.count == 5 && queue.current == nil)
     }
 
+    @Test(arguments: [false, true])
+    func duplicateDismissalsAndLateBindingWritesStayWithTheOriginalSheet(_ callbackFirst: Bool) async throws {
+        let fixture = Fixture()
+        let queue = fixture.queue
+        let choice = await fixture.enqueue("choice")
+        let text = await fixture.enqueue("text")
+        let follow = await fixture.enqueue("follow")
+        let first = try #require(queue.presentation())
+        first.item.kind.reply("second")
+        first.hide()
+        first.didDismiss()
+        #expect(first.finish())
+        let note = try #require(queue.presentation())
+        first.hide()
+        #expect(!first.finish())
+        #expect(note.isPresented && queue.current?.id == note.item.id)
+
+        // Exercise both callback orders, including duplicates before and
+        // after the host for the following request has mounted.
+        if callbackFirst { note.didDismiss() } else { note.hide() }
+        #expect(!note.finish() && queue.current?.id == note.item.id)
+        note.hide()
+        note.didDismiss()
+        #expect(queue.current?.id == note.item.id && !note.isPresented)
+        #expect(note.finish())
+        let next = try #require(queue.presentation())
+        #expect(next.item.kind.name == "follow" && next.isPresented)
+        #expect(!next.finish(), "A visible host has no pending dismissal to acknowledge")
+        note.hide()
+        note.didDismiss()
+        #expect(!note.finish())
+        note.item.kind.reply("late")
+        queue.cancel(id: note.item.id)
+        #expect(next.isPresented && queue.current?.id == next.item.id)
+        next.item.kind.reply("continue")
+        next.hide()
+        next.didDismiss()
+        #expect(next.finish())
+        let results = await [choice.value, text.value, follow.value]
+        #expect(results == ["second", nil, "continue"])
+        #expect(fixture.cancelled == ["text"] && fixture.completed.count == 3)
+        #expect(queue.current == nil)
+    }
+
+    @Test func oldPresentationCannotDismissANewRequestAfterRollback() async throws {
+        let fixture = Fixture()
+        let queue = fixture.queue
+        let verify = await fixture.enqueue("verify")
+        let old = try #require(queue.presentation())
+        queue.suspend()
+        queue.resumeAfterFailedSwitch()
+        let retry = await fixture.enqueue("retry")
+        old.hide()
+        old.didDismiss()
+        #expect(old.finish())
+        let fresh = try #require(queue.presentation())
+        #expect(!old.finish() && fresh.isPresented)
+        old.item.kind.reply("late")
+        fresh.item.kind.reply("verified")
+        let results = await [verify.value, retry.value]
+        #expect(results == [nil, "verified"] && fixture.cancelled == ["verify"])
+        #expect(fixture.completed.count == 2 && queue.current == nil)
+    }
+
     @Test func cancellationBeforeVerificationStartsNeverPresentsIt() async throws {
         let fixture = Fixture()
         let active = await fixture.enqueue("choice")

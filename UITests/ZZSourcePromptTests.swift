@@ -32,10 +32,14 @@ final class ZZSourcePromptTests: XCTestCase {
         // Drag the real presentation surface, not its cancel button.
         text.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
-        XCTAssertTrue(app.navigationBars["下一步"].waitForExistence(timeout: 10), app.debugDescription)
+        let receipt = app.staticTexts["prompt.fixture.receipt"]
+        XCTAssertTrue(app.navigationBars["下一步"].waitForExistence(timeout: 10),
+                      receipt.exists ? (receipt.value as? String ?? "No queue diagnostics") : "No completed queue receipt")
         XCTAssertFalse(text.exists)
+        XCTAssertTrue(app.buttons["继续阅读"].isHittable)
         app.buttons["继续阅读"].tap()
         assertReceipt(app, "choice=1,follow=0,text=nil")
+        XCTAssertEqual(receipt.value as? String, "queued=true,oldIgnored=true,taskCancelled=false,accepting=true")
     }
 
     @MainActor func testVerificationInvalidationRejectsLateCookieAndRollbackAcceptsFreshSession() throws {

@@ -38,6 +38,8 @@ private final class PromptRun {
     private var restored = false
     private var failure: String?
     private(set) var diagnostics = ""
+    @ObservationIgnored private var sawFollow = false
+    @ObservationIgnored private var ignoredOldReply = false
     @ObservationIgnored private var expiredGeneration: Int?
     @ObservationIgnored private var previous: PromptCenter.Prompt?
     @ObservationIgnored private var observation: NSKeyValueObservation?
@@ -98,6 +100,7 @@ private final class PromptRun {
             }
             center.queue.cancel(id: prior.id)
             guard center.queue.current?.id == item.id else { failure = "Stale callback advanced the queue"; return }
+            if case .text = prior.kind { ignoredOldReply = true }
         }
         previous = item
         switch item.kind {
@@ -108,6 +111,8 @@ private final class PromptRun {
             }
         case .text:
             Task { @MainActor in await follow() }
+        case .choice(let title, _, _, _) where title == "下一步":
+            sawFollow = true
         case .verify(let session, _):
             if !restored {
                 Task { @MainActor in
@@ -125,6 +130,9 @@ private final class PromptRun {
 
     private func follow() async {
         let result = await center.askChoice(title: "下一步", options: ["继续阅读"], initialIndex: nil)
+        if SourcePromptFixture.mode == "queue" {
+            diagnostics = "queued=\(sawFollow),oldIgnored=\(ignoredOldReply),taskCancelled=\(Task.isCancelled),accepting=\(center.queue.accepting)"
+        }
         answer("follow", result)
         if restored { await verify(fresh: true) }
     }

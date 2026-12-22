@@ -69,44 +69,10 @@ extension View {
 
 private struct PromptPresenter: ViewModifier {
     let center: PromptCenter
-    @State private var presented: PromptCenter.Prompt?
-    @State private var dismissing: UUID?
-
-    // SwiftUI may write nil after the disappearing content has gone away.
-    // Keep that entire dismissal bound to one ID, even if a reply has already
-    // advanced the queue or a suspended session has been rolled back.
-    private func beginDismissal(_ id: UUID) {
-        guard presented?.id == id, dismissing == nil else { return }
-        dismissing = id
-        presented = nil
-    }
-
-    private func reconcile() {
-        guard dismissing == nil else { return }
-        if let presented {
-            if presented.id != center.queue.current?.id { beginDismissal(presented.id) }
-        } else {
-            presented = center.queue.current
-        }
-    }
-
-    private func dismissed(_ id: UUID?) {
-        guard let id, id == dismissing || id == presented?.id else { return }
-        presented = nil
-        // A swipe still owns the current item. A completed reply, cancellation
-        // or switch already detached it, so the ID check makes this a no-op.
-        center.queue.cancel(id: id)
-        dismissing = nil
-        reconcile()
-    }
+    @State private var presentation: SourcePromptQueue<PromptCenter.Kind>.Presentation?
 
     func body(content: Content) -> some View {
         let queue = center.queue
-        let shown = presented
-        let sheetID = shown?.id ?? dismissing
-        let sheet = Binding<PromptCenter.Prompt?>(get: { shown }, set: { value in
-            if value == nil, let shown { beginDismissal(shown.id) }
-        })
         return content
             .overlay(alignment: .bottom) {
                 if let toast = queue.toast {
@@ -126,14 +92,37 @@ private struct PromptPresenter: ViewModifier {
                 }
             }
             .animation(.default, value: queue.toast)
-            .onChange(of: queue.current?.id, initial: true) { _, _ in reconcile() }
-            .sheet(item: sheet, onDismiss: { dismissed(sheetID) }) { prompt in
-                PromptSheet(prompt: prompt, center: center)
-                    .interactiveDismissDisabled(isVerify(prompt))
+            .background {
+                if let active = presentation {
+                    // Keep the old sheet modifier and its binding together.
+                    // Never bind the next item inside the dismissal callback.
+                    Color.clear
+                        .sheet(isPresented: Binding(get: { active.isPresented }, set: { shown in
+                            if !shown { active.hide() }
+                        }), onDismiss: { active.didDismiss() }) {
+                            PromptSheet(prompt: active.item, center: center)
+                                .interactiveDismissDisabled(isVerify(active.item))
+                        }
+                        .onChange(of: queue.current?.id, initial: true) { _, id in
+                            if id != active.item.id { active.hide() }
+                        }
+                        .onChange(of: active.readyToFinish) { _, ready in
+                            guard ready, presentation === active, active.finish() else { return }
+                            presentation = nil
+                        }
+                        .id(active.item.id)
+                } else {
+                    // Mount an empty host first, so SwiftUI has dismantled the
+                    // prior presentation before it can receive another item.
+                    Color.clear.task(id: queue.current?.id) {
+                        guard !Task.isCancelled, presentation == nil else { return }
+                        presentation = queue.presentation()
+                    }
+                }
             }
     }
 
-    func isVerify(_ p: PromptCenter.Prompt) -> Bool { if case .verify = p.kind { true } else { false } }
+    private func isVerify(_ p: PromptCenter.Prompt) -> Bool { if case .verify = p.kind { true } else { false } }
 }
 
 private struct PromptSheet: View {

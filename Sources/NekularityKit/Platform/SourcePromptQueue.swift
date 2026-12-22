@@ -11,6 +11,45 @@ public final class SourcePromptQueue<Content: Sendable> {
         fileprivate let dismiss: @MainActor () -> Void
     }
 
+    /// A presentation owns one immutable item for its entire lifetime. A
+    /// delayed binding write can only hide that item. A dismissal can only
+    /// complete it once, even if a reply has already advanced the queue.
+    @MainActor @Observable
+    public final class Presentation {
+        public let item: Item
+        public private(set) var isPresented = true
+        private var dismissed = false
+        private var finished = false
+        public var readyToFinish: Bool { !isPresented && dismissed && !finished }
+        @ObservationIgnored private weak var queue: SourcePromptQueue<Content>?
+
+        fileprivate init(item: Item, queue: SourcePromptQueue<Content>) {
+            self.item = item
+            self.queue = queue
+        }
+
+        public func hide() {
+            if isPresented { isPresented = false }
+        }
+
+        /// A swipe can deliver its binding write and completion in either
+        /// order. Neither signal alone may acknowledge a visible sheet.
+        public func didDismiss() { dismissed = true }
+
+        @discardableResult
+        public func finish() -> Bool {
+            guard readyToFinish else { return false }
+            finished = true
+            if queue?.current?.id == item.id { queue?.cancel(id: item.id) }
+            return true
+        }
+    }
+
+    public func presentation() -> Presentation? {
+        guard let current else { return nil }
+        return Presentation(item: current, queue: self)
+    }
+
     public private(set) var accepting = true
     public private(set) var current: Item?
     public private(set) var toast: String?
