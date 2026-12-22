@@ -149,7 +149,10 @@ struct MediaHubView: View {
                         ProgressView(value: entry.progress)
                     }
                 }
+                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("mediaHub.entry.\(entry.id)")
