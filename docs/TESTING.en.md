@@ -76,6 +76,24 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
 
 [LocalImageServer](../UITests/LocalImageServer.swift) listens on 18731 in the test runner. Substitute `testDownloadedChapterReadsWithNoServer` to verify the page remains visible after shutdown, and `testDownloadedChapterBadImageFailsThenRetries` for bad bytes, retry and another offline read. Clean up chapters per case. HTTP 200, chapter titles and favorite controls do not prove an image is visible.
 
+### Navigation and window thresholds
+
+Use the dedicated simulator and shell variables above. Start on the original home with `discover.edit` visible. [TideLayoutTests](../Tests/NekularityKitTests/TideLayoutTests.swift) checks size boundaries. The [two UI cases](../UITests/NekularityUITests.swift) request `.large` and `.accessibilityExtraLarge` respectively at app launch.
+
+```sh
+swift test --filter TideLayoutTests
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/navigation" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/NekularityUITests/testResponsiveNavigationHasOneOwner \
+  -only-testing:NekularityUITests/NekularityUITests/testResponsiveNavigationHasOneOwnerAtAccessibilitySize test
+```
+
+- Rotate to landscape and back to portrait. In each orientation wait for the foreground home window to settle. Read `content` in `NK_NAV`, the intersection of the home window and the visible app frame. On Featured, Library and return to Featured, check that a single navigation surface is active and all five destinations are tappable. The tests derive expectations from the launch request logged as `requestedCategory`. Verify the effective Dynamic Type size in the app separately. [RootView](../App/RootView.swift) uses that effective size.
+- Use measured window dimensions. At widths of at least 620 pt, the rail starts at 500 pt high for regular type and 640 pt for accessibility type. At those widths and heights of 500–639 pt, expect a rail for regular type and the system tab bar for accessibility type. Below 620 pt wide or 500 pt high, both use the system tab bar.
+- Rotation covers only the sizes actually reached. Manually resize an iPad split view or short floating window. Compare both type categories at the same dimensions and record the window size, effective type and visible navigation. `testVisualComparison` uses a fixed 500 pt height threshold and cannot establish accessibility behavior in a short floating window. Independently verify the system Reduce Motion setting and compare the same interaction with it off and on.
+
 ## Source preflight and right-to-left paging
 
 Use only dedicated disposable Debug simulators on Mac. With Core ready, run the entire block in Bash from the repository root. Enter the full identifier of an installed compatible iOS 26 or newer runtime. If needed, first set `device_type` to a compatible iPhone type from `xcrun simctl list devicetypes`. Keep default signing. Reserve 18741 for Batch and run media loopback separately. Run the two reader cases serially with exclusive use of 18757. The cases start their own servers and need no external site.
@@ -145,7 +163,12 @@ Each invocation has its own result bundle. Stop on failure, a skip or a missing 
 
 [ZZReaderIsolationTests](../UITests/ZZReaderIsolationTests.swift) uses launch arguments for paged right-to-left reading and current-source search. Select the reader fixture after installation and verify that only its result appears. For the four-source baseline, restore the prior comic selection at cleanup, then relaunch to check inventory and selection. For the empty baseline, check the empty search screen after relaunch.
 
-During installation, check that the script URL survives Return unchanged. The reader tests limit the manual `Reader installation controls` attachment to installation stage, visible form bounds, keyboard visibility, input match, control geometry and whether controls are enabled and hittable. `Reader failure` records only the stage, preflight failure flag and B/1 request count. Manual screenshots cover only synthetic reader pages and the waiting state. XCTest captures failures independently of these limits. Review and redact `.xcresult` and attachments before sharing.
+During installation, check that the script URL survives Return unchanged. The reader tests limit the manual `Reader installation controls` attachment to installation stage, visible form bounds, keyboard visibility, input match, control geometry and whether controls are enabled and hittable. `Reader failure` records only the stage, preflight failure flag and B/1 request count.
+
+- `Reader chapter tap` is attached after verifying a unique visible, hittable, enabled chapter button and immediately before the tap. Check chapter direction, button and counter frames, usable viewport and tap coordinates. The tap should target the center of the button’s intersection with the reading viewport, clear of the navigation bar and page counter. This identifies the target without proving a chapter change or a request.
+- `Reader chapter state` is added only when the test catches an error thrown during the `reading` stage. It records loopback counts for the fixed pages A1–A3 and B1–B3, local frames for the counter and first image, and flags for gate expiry, chapter, loading, errors, empty state, chapter controls and first-image presence. A zero B/1 count means only that the fixture had not received that request when sampled. Check tap geometry and chapter state before assigning a cause.
+
+XCTest waits separately for the first B/1 request to arrive and for the worker handling that request to finish after release. Worker completion confirms only that the loopback response attempt ended. Manual screenshots cover only synthetic reader pages and the waiting state. XCTest captures failures independently of these limits. Review and redact `.xcresult` and attachments before sharing.
 
 1. **Right-to-left paging.** Hold the first request for chapter B page 1. Check that old pixels disappear and no early duplicate arrives. Release it and verify paging, chapter changes and restoration of B page 3 and A page 2 after relaunch. Check chapter, counter and an image covering the viewport center, then compare actual screenshot colors at left and right sample points twice in succession.
 2. **Exit and reopen during loading.** Hold the first B/1 request, leave the reader and reopen the same page. The second request must display the correct image before the old request is released. Recheck pixels and chapter positions after release. The loopback server must see exactly two B/1 requests, with no duplicate before reopening and no gate timeout. The old connection may already be cancelled, so releasing it cannot prove the app received a late reply. Run `swift test --filter ReaderPageIsolationTests` separately to verify directly that stale or closed-page results cannot publish.

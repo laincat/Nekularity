@@ -76,6 +76,24 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
 
 [LocalImageServer](../UITests/LocalImageServer.swift) 在测试进程监听 18731。换用 `testDownloadedChapterReadsWithNoServer` 验证停服后仍显示实际页图，`testDownloadedChapterBadImageFailsThenRetries` 验证坏字节、重试和再次离线。清理本例章节，防止旧下载误过。HTTP 200、章节名和收藏按钮都不能证明页图可见。
 
+### 导航与窗口边界
+
+沿用上文的专用模拟器和终端变量，确保启动时显示带 `discover.edit` 的原首页。[TideLayoutTests](../Tests/NekularityKitTests/TideLayoutTests.swift) 检查尺寸边界，[两个界面用例](../UITests/NekularityUITests.swift) 分别向 App 请求普通字号 `.large` 和辅助字号 `.accessibilityExtraLarge`。
+
+```sh
+swift test --filter TideLayoutTests
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/navigation" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/NekularityUITests/testResponsiveNavigationHasOneOwner \
+  -only-testing:NekularityUITests/NekularityUITests/testResponsiveNavigationHasOneOwnerAtAccessibilitySize test
+```
+
+- 旋转到横屏再回到竖屏。每次等前台首页窗口稳定，查看 `NK_NAV` 中的 `content`（首页窗口与 App 可见区域的交集）。在精选、书架和返回精选后，核对只有一套可操作的导航，五个入口都可点。`requestedCategory` 记录启动请求，用例据此计算预期。另核 App 实际生效的动态字号，[RootView](../App/RootView.swift) 按实际字号布局。
+- 按实测窗口尺寸判定。宽度至少 620 pt 时，普通字号从高度 500 pt 起显示侧栏，辅助字号从 640 pt 起显示侧栏。在上述宽度下，高度 500–639 pt 时，普通字号应显示侧栏，辅助字号应显示系统标签栏。宽不足 620 pt 或高不足 500 pt 时，两档均用系统标签栏。
+- 旋转只覆盖实际到达的尺寸。手动调整 iPad 分屏或短浮窗，在相同尺寸下分别核对两档字号，记录窗口尺寸、实际字号和可见导航。`testVisualComparison` 固定用 500 pt 高度门槛，不能作为辅助字号短浮窗的验收证据。减弱动态效果需独立确认系统开关，并对照开关前后的同一操作。
+
 ## 测试源预检与逆向翻页
 
 仅在 Mac 上用可丢弃的专用 Debug 模拟器。准备好 Core 后，从仓库根目录在 Bash 中整段运行。输入已安装且兼容的 iOS 26 或更高版本的完整运行时标识。需要时先将 `device_type` 换为 `xcrun simctl list devicetypes` 中兼容的 iPhone 类型。保留默认签名。Batch 独占 18741，与媒体回环错开。两条阅读用例串行独占 18757。服务由用例启动，无需外部站点。
@@ -145,7 +163,12 @@ if (s["passedTests"], s["failedTests"], s["skippedTests"]) != (1, 0, 0):
 
 [ZZReaderIsolationTests](../UITests/ZZReaderIsolationTests.swift) 通过启动参数选择分页、从右向左和仅搜索当前源。安装后选中本次阅读源，确认只有该源的结果。四源组清理时恢复原漫画源选择，重启再核清单和选择。空白组重启核对空搜索页。
 
-安装时核对回车前后的脚本地址。阅读用例的手工附件 `Reader installation controls` 只记录安装阶段、表单可视范围、键盘是否可见、输入匹配状态及控件位置、启用和可点状态。`Reader failure` 只记录阶段、预检失败标志和 B/1 请求数。手工截图限于合成阅读页和等待画面。XCTest 的自动失败采集独立于这些限制，分享 `.xcresult` 或附件前仍需检查并脱敏。
+安装时核对回车前后的脚本地址。阅读用例的手工附件 `Reader installation controls` 只记录安装阶段、表单可视范围、键盘是否可见、输入匹配状态及控件位置、启用和可点状态。`Reader failure` 只记录阶段、预检失败标志和 B/1 请求数。
+
+- `Reader chapter tap` 在确认唯一可见、可点且已启用的切章按钮后、实际点击前添加。检查翻章方向、按钮和页码框的位置，以及可用视口和点击坐标。点击点应位于按钮与阅读视口的交集中心，避开导航栏和页码区。附件只定位点击目标，不能证明已切章或已发出请求。
+- `Reader chapter state` 仅在捕获到 `reading` 阶段抛出的错误时追加。它记录固定页 A1–A3、B1–B3 的回环请求计数、页码和首图的局部几何，以及等待超时、章节、加载、错误、空页、切章控件和首图存在等布尔状态。B/1 计数为零只表示采样时夹具尚未收到该请求，需结合点击位置和章节状态排查。
+
+XCTest 分别等待首个 B/1 请求到达和放行后该请求的处理任务完成。后者只确认回环端已尝试响应。手工截图限于合成阅读页和等待画面。XCTest 的自动失败采集独立于这些限制，分享 `.xcresult` 或附件前仍需检查并脱敏。
 
 1. **逆向翻页**　挂起 B 章第 1 页的首个请求，核对旧图消失并排除提前重复请求。放行后检查翻页、往返切章及重启后 B 章第 3 页和 A 章第 2 页的位置。结合章节名、页码和覆盖视口中心的图片，连续两次核对截图左右采样点的实际颜色。
 2. **加载中退出再开**　保持首次 B/1 请求挂起，退出阅读器并重开同页。第二次请求须先显示正确页图，再释放旧请求并复查像素和切章位置。回环端应恰好收到两次 B/1 请求，重开前不得重复请求，等待不得超时。旧连接可能已取消，释放旧请求不能证明旧响应到达 App。另跑 `swift test --filter ReaderPageIsolationTests`，直接验证过期请求和关闭后的结果不能发布。
