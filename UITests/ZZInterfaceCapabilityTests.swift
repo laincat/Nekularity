@@ -153,7 +153,7 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         XCTAssertTrue(degraded.waitForExistence(timeout: 15), "预览中应展示降级提示")
         attachScreenshot("after-deny-degraded")
 
-        // 同时回归编辑器无效文本保护：输入无效文本后点存为草稿与应用均被拒绝，恢复后可继续。
+        // 同时回归编辑器无效文本保护：输入无效文本后点存为草稿与应用均被拒绝，原首页和草稿不变。
         let source = element("interface.source")
         XCTAssertTrue(source.waitForExistence(timeout: 10))
         source.tap()
@@ -163,14 +163,19 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         saveDraft.tap()
         let msg = element("interface.message")
         XCTAssertTrue(msg.waitForExistence(timeout: 10), "无效文本保存草稿应给出明确提示")
-        XCTAssertTrue(msg.label.contains("未通过校验"), "不应误存旧内容：\(msg.label)")
+        XCTAssertTrue(msg.label.contains("未保存草稿"), "应明确提示未保存草稿：\(msg.label)")
         let saveApply = scrollTo("interface.saveApply")
         saveApply.tap()
-        XCTAssertTrue(msg.label.contains("未通过校验"), "无效文本应用应被拒绝：\(msg.label)")
+        XCTAssertTrue(msg.label.contains("未应用"), "应明确提示未应用：\(msg.label)")
 
         let closeEditor = app.buttons["关闭"].firstMatch
         XCTAssertTrue(closeEditor.waitForExistence(timeout: 10))
         closeEditor.tap()
+
+        app.swipeDown()
+        app.swipeDown()
+        XCTAssertTrue(element("interface.current").label.contains("原首页"), "无效文本操作后原首页不应改变")
+        XCTAssertFalse(element("interface.continueDraft").exists, "无效文本保存草稿后不应写入新草稿")
 
         // 回到设置 → 权限与记录，确认已记录拒绝结果与审计事件。
         backToSettings()

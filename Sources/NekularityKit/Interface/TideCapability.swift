@@ -348,6 +348,55 @@ public final class TideAuthorizationStore {
     }
 }
 
+/// Pure decision-batching rules shared by `TideCapabilityPrompt` and unit tests.
+/// Decisions are staged per prompt so cancelling writes nothing, `denyAll`
+/// denies every pending item in the prompt (never leaving an earlier staged
+/// allow active), and `allowAll` never silently upgrades a staged `.once`
+/// decision to `.always`.
+public struct TideCapabilityDecisionBatch: Sendable, Hashable {
+    public let pendingIDs: [String]
+    public private(set) var staged: [String: TideAuthorizationDecision]
+
+    public init(pendingIDs: [String], staged: [String: TideAuthorizationDecision] = [:]) {
+        self.pendingIDs = pendingIDs
+        self.staged = staged
+    }
+
+    public mutating func set(_ decision: TideAuthorizationDecision, for capabilityID: String) {
+        guard pendingIDs.contains(capabilityID) else { return }
+        staged[capabilityID] = decision
+    }
+
+    public var isComplete: Bool {
+        !pendingIDs.isEmpty && pendingIDs.allSatisfy { staged[$0] != nil }
+    }
+
+    public var allApproved: Bool {
+        isComplete && pendingIDs.allSatisfy { staged[$0] == .once || staged[$0] == .always }
+    }
+
+    /// Resolves `allowAll`: keeps any staged `.once` decision as `.once` and
+    /// sets all other pending items to `.always`.
+    public func resolvedAllowAll() -> [String: TideAuthorizationDecision] {
+        var result: [String: TideAuthorizationDecision] = [:]
+        for id in pendingIDs {
+            result[id] = staged[id] == .once ? .once : .always
+        }
+        return result
+    }
+
+    /// Resolves `denyAll`: denies every pending item in this prompt, overriding
+    /// any staged allow in the same prompt without touching pre-existing grants
+    /// outside `pendingIDs`.
+    public func resolvedDenyAll() -> [String: TideAuthorizationDecision] {
+        var result: [String: TideAuthorizationDecision] = [:]
+        for id in pendingIDs {
+            result[id] = .denied
+        }
+        return result
+    }
+}
+
 /// Credential-free, per-domain network gate for interface texts.
 /// Only domains explicitly declared in `text.network` and authorized for this
 /// exact content hash may be requested. Denied or unauthorized domains,

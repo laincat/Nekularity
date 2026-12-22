@@ -849,4 +849,81 @@ struct TideInterfaceStoreTests {
         #expect(reopened.draft == nil)
         #expect(TideInterfaceStore(directory: root).draft == nil)
     }
+
+    @Test("capability prompt batch rules keep mixed orders consistent, preserve once grants on allowAll, and deny all staged items on denyAll")
+    func capabilityPromptBatchAndRenderCountIsolation() throws {
+        let root = directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TideInterfaceStore(directory: root)
+
+        var doc = try TideInterfaceCodec.migrate(TidePageCodec.official())
+        doc.id = "user.multicap"
+        doc.name = "双能力文本"
+        doc.main.capabilities = [
+            TideCapabilityRequest(id: "capA", kind: .data, purpose: "能力甲"),
+            TideCapabilityRequest(id: "capB", kind: .data, purpose: "能力乙")
+        ]
+        let hash = TideAuthorizationStore.contentHash(doc)
+
+        // 1. Mixed order: deny A then allow B vs allow B then deny A produce identical staged results.
+        var denyThenAllow = TideCapabilityDecisionBatch(pendingIDs: ["capA", "capB"])
+        denyThenAllow.set(.denied, for: "capA")
+        denyThenAllow.set(.always, for: "capB")
+        var allowThenDeny = TideCapabilityDecisionBatch(pendingIDs: ["capA", "capB"])
+        allowThenDeny.set(.always, for: "capB")
+        allowThenDeny.set(.denied, for: "capA")
+        #expect(denyThenAllow.isComplete && allowThenDeny.isComplete)
+        #expect(!denyThenAllow.allApproved && !allowThenDeny.allApproved)
+        #expect(denyThenAllow.staged == allowThenDeny.staged)
+
+        // 2. Staging allow on A then tapping denyAll must deny BOTH A and B (A does NOT stay allowed).
+        var stagedThenDenyAll = TideCapabilityDecisionBatch(pendingIDs: ["capA", "capB"])
+        stagedThenDenyAll.set(.always, for: "capA")
+        for (id, decision) in stagedThenDenyAll.resolvedDenyAll() {
+            store.authorize(doc, capabilityID: id, decision: decision, detail: "全部拒绝")
+        }
+        #expect(store.authorization.decision(textID: doc.id, contentHash: hash, capabilityID: "capA") == .denied)
+        #expect(store.authorization.decision(textID: doc.id, contentHash: hash, capabilityID: "capB") == .denied)
+        #expect(throws: TidePageFailure.self) { try store.apply(doc) }
+
+        // 3. Staging `.once` on A then tapping allowAll must NOT silently upgrade A to `.always`.
+        var stagedOnceThenAllowAll = TideCapabilityDecisionBatch(pendingIDs: ["capA", "capB"])
+        stagedOnceThenAllowAll.set(.once, for: "capA")
+        let resolvedAllow = stagedOnceThenAllowAll.resolvedAllowAll()
+        #expect(resolvedAllow["capA"] == .once)
+        #expect(resolvedAllow["capB"] == .always)
+        for (id, decision) in resolvedAllow {
+            store.authorize(doc, capabilityID: id, decision: decision, detail: "批量允许")
+        }
+        #expect(store.authorization.decision(textID: doc.id, contentHash: hash, capabilityID: "capA") == .once)
+        #expect(store.authorization.decision(textID: doc.id, contentHash: hash, capabilityID: "capB") == .always)
+        try store.apply(doc)
+        #expect(store.active?.id == doc.id)
+        // Because capA was `.once`, it was consumed on apply while capB remains `.always`.
+        #expect(store.authorization.decision(textID: doc.id, contentHash: hash, capabilityID: "capA") == nil)
+        #expect(store.authorization.decision(textID: doc.id, contentHash: hash, capabilityID: "capB") == .always)
+
+        // 4. Scoped render-count evidence: mutating text B never bumps text A's render count, while revoking A does.
+        var docB = try TideInterfaceCodec.migrate(TidePageCodec.official())
+        docB.id = "user.other"
+        docB.main.capabilities = [TideCapabilityRequest(id: "capA", kind: .data, purpose: "乙能力")]
+        var lastSigA = store.authorization.records(for: doc)
+        var renderCountA = 1
+        func observeA() {
+            let current = store.authorization.records(for: doc)
+            if current != lastSigA {
+                lastSigA = current
+                renderCountA += 1
+            }
+        }
+        store.authorize(docB, capabilityID: "capA", decision: .always, detail: "允许乙")
+        observeA()
+        store.revoke(textID: docB.id, capabilityID: "capA")
+        observeA()
+        #expect(renderCountA == 1)
+
+        store.revoke(textID: doc.id, capabilityID: "capB")
+        observeA()
+        #expect(renderCountA == 2)
+    }
 }

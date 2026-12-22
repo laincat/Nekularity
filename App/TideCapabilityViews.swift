@@ -10,6 +10,7 @@ struct TideCapabilityPrompt: View {
     @Environment(TideInterfaceStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var diagnostics: [TideDiagnostic] = []
+    @State private var batch = TideCapabilityDecisionBatch(pendingIDs: [])
 
     var body: some View {
         NavigationStack {
@@ -26,11 +27,10 @@ struct TideCapabilityPrompt: View {
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                             if let capabilityID = diagnostic.capabilityID {
-                                let current = currentDecision(for: capabilityID)
-                                if current == .denied {
-                                    Text("当前选择：已拒绝")
+                                if let chosen = batch.staged[capabilityID] {
+                                    Text("当前选择：\(decisionTitle(chosen))")
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(Design.danger)
+                                        .foregroundStyle(chosen == .denied ? Design.danger : .accentColor)
                                 }
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack(spacing: 8) {
@@ -63,54 +63,54 @@ struct TideCapabilityPrompt: View {
                 }
             }
             .navigationTitle("权限确认")
-            .task { diagnostics = store.pendingDiagnostics(text) }
+            .task {
+                let pending = store.pendingDiagnostics(text)
+                diagnostics = pending
+                batch = TideCapabilityDecisionBatch(pendingIDs: pending.compactMap(\.capabilityID))
+            }
         }
     }
 
-    private func currentDecision(for capabilityID: String) -> TideAuthorizationDecision? {
-        store.authorization.decision(textID: text.id,
-                                     contentHash: TideAuthorizationStore.contentHash(text),
-                                     capabilityID: capabilityID)
+    private func decisionTitle(_ decision: TideAuthorizationDecision) -> String {
+        switch decision {
+        case .once: "允许这一次"
+        case .always: "始终允许"
+        case .denied: "已拒绝"
+        }
     }
 
     private func decide(_ diagnostic: TideDiagnostic, _ decision: TideAuthorizationDecision,
                         _ capabilityID: String) {
-        store.authorize(text, capabilityID: capabilityID, decision: decision,
-                        detail: diagnostic.message)
-        diagnostics = store.pendingDiagnostics(text)
-        if diagnostics.isEmpty {
+        batch.set(decision, for: capabilityID)
+        guard batch.isComplete else { return }
+        commitDecisions(batch.staged, detailPrefix: "")
+        if batch.allApproved {
             dismiss()
             retry()
-            return
-        }
-        // Regardless of whether the user denied first then allowed another
-        // capability, or allowed first then denied, once every remaining
-        // unauthorized item has been explicitly denied, finish consistently
-        // without applying the text.
-        let allRemainingDenied = diagnostics.allSatisfy { item in
-            guard let id = item.capabilityID else { return true }
-            return currentDecision(for: id) == .denied
-        }
-        if allRemainingDenied {
+        } else {
             onDenied?("部分或全部能力被拒绝，原界面与草稿保持不变")
             dismiss()
         }
     }
 
     private func allowAll() {
-        store.authorizeAll(text, decision: .always, detail: "用户在弹窗中允许这份文本的全部能力")
+        commitDecisions(batch.resolvedAllowAll(), detailPrefix: "批量允许：")
         dismiss()
         retry()
     }
 
     private func denyAll() {
-        for diagnostic in diagnostics {
-            guard let capabilityID = diagnostic.capabilityID else { continue }
-            store.authorize(text, capabilityID: capabilityID, decision: .denied,
-                            detail: "全部拒绝：" + diagnostic.message)
-        }
-        onDenied?("已拒绝全部请求的能力，原界面保持不变")
+        commitDecisions(batch.resolvedDenyAll(), detailPrefix: "全部拒绝：")
+        onDenied?("已拒绝本次请求的全部能力，原界面与草稿保持不变")
         dismiss()
+    }
+
+    private func commitDecisions(_ decisions: [String: TideAuthorizationDecision], detailPrefix: String) {
+        for diagnostic in diagnostics {
+            guard let id = diagnostic.capabilityID, let decision = decisions[id] else { continue }
+            store.authorize(text, capabilityID: id, decision: decision,
+                            detail: detailPrefix + diagnostic.message)
+        }
     }
 }
 
