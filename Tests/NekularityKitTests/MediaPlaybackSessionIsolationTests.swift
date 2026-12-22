@@ -45,7 +45,7 @@ struct MediaPlaybackSessionIsolationTests {
     /// Mirrors the App consumer callback: gate shelf write on `isCurrentPlayback`
     /// and forward progress through `reportProgress`.
     private func consumeProgress(servers: MediaServerStore, shelf: ShelfStore,
-                                 playback: MediaServerPlayback, seconds: Double) async -> MediaServerStore.ProgressReport {
+                                 playback: MediaServerStore.Playback, seconds: Double) async -> MediaServerStore.ProgressResult {
         let report = await servers.reportProgress(playback, seconds: seconds).value
         if servers.isCurrentPlayback(playback) {
             shelf.record(source: playback.server.id, id: playback.itemID,
