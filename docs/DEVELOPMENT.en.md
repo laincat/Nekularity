@@ -18,6 +18,29 @@ Add the reading, watching and shelf widgets in small, medium and large sizes. Ch
 | `docs/` | Architecture and status |
 | `scripts/` | Building Core, documentation checks, Swift syntax check |
 
+## Module boundaries and dependency direction
+
+For each new feature, identify who owns the data, who may change it and who performs external operations. Views depend on feature services, which depend on the contracts, models and adapter interfaces they use. Supply concrete implementations at the app entry point. Coordinate features through explicit operations and results. Avoid mutual references to mutable stores.
+
+| Boundary | Responsibilities and dependency limits |
+|---|---|
+| VeneraCat Core | Owns cross-platform business rules, source scripts, subscriptions and parsing. Requests host capabilities through `host` interfaces and stays independent of SwiftUI and the iOS lifecycle. |
+| Core adapters and platform services | `CoreClient` wraps gomobile calls. The host provides network I/O, cookie partitions, verification, playback and system storage. Keep platform types and `Mobile*` within their respective adapters. |
+| Client features | The shelf, search, reader and downloads each own their operations, state and cancellation. Pass only required data, identifiers or operation interfaces across features. Isolate outstanding results when switching profiles. |
+| Interface formats and transformations | Keep text, manifests, migration, validation, diffs and render model conversion pure. Return structured errors. Avoid dependencies on views, the file system or the script engine. |
+| Editing and persistence | The editor owns unconfirmed input and previews. The storage service manages drafts, applied versions and history separately. Only an explicit commit or discard of the matching draft may clear it. |
+| Authorization and execution | Scope access to the document identity, content and capability. Check permission immediately before the protected operation. Claim single-use grants atomically before the first suspension. Keep unsupported capabilities disabled. |
+| SwiftUI and themes | Views display relevant state, handle interaction and call feature interfaces. Separate appearance from behavior. Redraws must never trigger protected operations. Revocation invalidates affected results. |
+
+Start with logical boundaries inside existing targets. Extract a SwiftPM target when dependency enforcement, independent reuse or measured build behavior justifies it. Check access levels, concurrency isolation, XcodeGen and test dependencies first.
+
+### Acceptance criteria
+
+1. Identify changed interfaces, state scopes and side effects. For persistence or schema changes, load, save and restore older data and document migration and rollback.
+2. Add tests for the intended behavior and isolation. In Tide, applying B must preserve draft A across a restart. Denying or cancelling B leaves the home screen and draft unchanged. Revoking B must preserve A's view identity and navigation position without rerunning A's scripts.
+3. For permissions, verify UI feedback and execution counts separately. Use an offline test double to show that authorized operations work, denial or revocation results in zero sends, and concurrent attempts with a single-use grant execute at most once. State whether the product actually calls the tested path.
+4. Record the tested revision, commands, devices, passes, failures and skips. Run the applicable builds and tests below. For UI changes, also verify real interactions, narrow and wide screens and accessibility. Syntax checks alone cannot establish build or interaction success.
+
 ## Building
 
 Needs macOS, Xcode 26, Go (the version in Core's `go.mod`) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).

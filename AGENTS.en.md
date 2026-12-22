@@ -6,7 +6,7 @@ For people and AI assistants working on the code. Read before changing it.
 
 ## Principles
 
-- Logic belongs in VeneraCat Core. The client provides the interface, networking, WebViews, the player and storage; new logic goes into Core first.
+- VeneraCat Core owns shared business rules, source script execution, request construction and response parsing. Implement new shared logic in Core first. Nekularity owns the UI, client state and platform capabilities. The host performs network I/O, WebView verification and playback.
 - Screens only call `CoreClient` and never use the `Mobile*` types gomobile generates.
 - Never call Core on the main thread. gomobile methods block; `CoreClient` runs them in the background.
 - Each source's cookies and login state are isolated: cookies are kept per `partition` given by Core, never in `HTTPCookieStorage.shared`, and human verification uses a non-persistent WebView data store.
@@ -14,6 +14,15 @@ For people and AI assistants working on the code. Read before changing it.
 - Build the shared iPhone and iPad interface in SwiftUI under `App/` in the `Nekularity` target. Keep platform bridges for playback and WebView. Check narrow and wide layouts, Dynamic Type, Reduce Motion and scroll restoration after navigation changes.
 - Licence: **LGPL-3.0-or-later with the App Store / DRM Exception** (see `LICENSE`; the GPL-3.0 text is in `COPYING`). New files carry the same licence, and a new dependency is checked for a compatible licence first - if it is not compatible, rewrite the behaviour instead.
 - Do not copy code from AGPL projects (Animeko, AnimeFlow) or unlicensed ones (AniCh). Do not add third-party credentials, accounts or site keys.
+
+## Modular development and acceptance
+
+All new features and changes follow the module boundaries in the [development guide](docs/DEVELOPMENT.en.md). When changing existing features, isolate the shared state and side effects touched by the change first.
+
+- Before implementation, identify the owning module, public contract, dependency direction and sole writer for each mutable state. Exchange inputs and results through explicit interfaces. Avoid dependency cycles. Never mutate another module's internal state or private files directly.
+- Assemble dependencies at the app entry point. Views present state and submit user actions. Dedicated services control authorization, script execution, networking and persistence. Previews and redraws must never implicitly write to disk, issue requests or consume grants.
+- Scope state to the relevant profile, source and interface. Refresh only affected content. Inject fixtures and test doubles from test or debug entry points and exercise production validation.
+- Verify both the intended effect and the absence of changes to unrelated state. Describe affected modules, compatibility, actual results and untested cases in the change description. Commit structural and functional changes separately so each can be reverted independently.
 
 ## Scope problems do not show up locally
 
