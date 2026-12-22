@@ -41,7 +41,7 @@ public final class TideScriptSandbox {
 
         public var text: String {
             switch self {
-            case .value(let value): return TideScriptSandbox.describe(value)
+            case .value(let value): return Outcome.text(of: value)
             case .refused(let reason): return reason
             }
         }
