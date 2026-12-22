@@ -392,7 +392,7 @@ struct TidePageCanvas: View {
 
     private func render(_ component: TideComponent) -> AnyView {
         if component.visible == false { return AnyView(EmptyView()) }
-        let look = component.id.flatMap { document.look.nodes[$0] }
+        let look = component.look
         switch component.kind {
         case .header:
             return AnyView(TidePageHeaderView(component: component, document: document,

@@ -311,6 +311,9 @@ public struct TideComponent: Codable, Sendable, Hashable {
     public var cardScript: String?
     public var script: String?
     public var scriptBridges: [String]?
+    /// Per-node appearance carried from the look layer. It never changes
+    /// behaviour and never grants a capability.
+    public var look: TideNodeLook?
 
     public init(kind: Kind, id: String? = nil, title: String? = nil,
                 subtitle: String? = nil, text: String? = nil, icon: String? = nil,
@@ -322,7 +325,7 @@ public struct TideComponent: Codable, Sendable, Hashable {
                 sort: TideSort? = nil, fields: [TideField]? = nil,
                 visible: Bool? = nil, showFavorite: Bool? = nil,
                 cardScript: String? = nil, script: String? = nil,
-                scriptBridges: [String]? = nil) {
+                scriptBridges: [String]? = nil, look: TideNodeLook? = nil) {
         self.kind = kind
         self.id = id
         self.title = title
@@ -346,6 +349,7 @@ public struct TideComponent: Codable, Sendable, Hashable {
         self.cardScript = cardScript
         self.script = script
         self.scriptBridges = scriptBridges
+        self.look = look
     }
 }
 

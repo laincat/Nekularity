@@ -96,7 +96,7 @@ private final class Resolver {
                              card: data?.layout, sort: data?.sort, fields: data?.fields,
                              visible: data?.visible, showFavorite: node.showFavorite,
                              cardScript: node.cardScript, script: node.script,
-                             scriptBridges: node.scriptBridges)
+                             scriptBridges: node.scriptBridges, look: look)
     }
 
     private func resolvedAction(_ action: TideAction?) -> TideAction? {
