@@ -55,4 +55,18 @@
 
 [工坊存储约定](INTERFACE-PAGES.md) 说明 `DraftRevision`、按记录撤权、旧版本读取和应用恢复。旧客户端可能读不懂新的授权快照，回退必须保留拒绝边界。在旧程序写入前先用副本检查同名服务器去重和草稿保留。
 
-`video-watchlist.json` 是环境内待看副本的写入起点。订阅地址 `lastIndexURL`、搜索选择 `searchSource`、小说选择 `novelSource` 及部分展示偏好仍用应用级 defaults。测试时同时检查根目录、凭据和界面选择，不要据此承诺所有偏好按环境隔离。
+### 书架收藏与视频待看
+
+在主 actor 上保留生成当前选择的快照。提交时将这份快照传给 `expecting:`，避免在写入前重新取值而跳过冲突检查。漫画和小说的 `setFavorite(_:kept:expecting:)` 明确设置收藏状态，校验所属实例与收藏版本。仅更新阅读进度会改变目录快照，仍允许提交原收藏意图并保留新进度。收藏版本已变时先刷新并重新确认选择。
+
+| 快照与内容 | 移除命令和回执 | 撤销命令 |
+|---|---|---|
+| [ShelfStore.catalogSnapshot](../Sources/NekularityKit/Shelf/ShelfStore.swift) 含历史与收藏夹 | `removeFromAllFolders(_:expecting:)` 返回各收藏夹实际移除的 `[RemovedFavorite]` | `restoreFavorites(_:)` |
+| [NovelShelfStore.catalogSnapshot](../Sources/NekularityKit/Novel/NovelShelfStore.swift) 含小说条目与进度 | `removeSelection(_:expecting:)` 返回 `SelectionRemoval` | `restoreSelection(_:)` |
+| [ProfileStore.watchlistSnapshot](../Sources/NekularityKit/Profile/ProfileStore.swift) 含环境、数据与读取错误 | `removeWatchlist(_:expecting:)` 按来源键和作品 ID 组成的 `key/id` 移除，返回 `WatchlistRemoval` | `restoreWatchlist(_:)` |
+
+视频待看优先读当前环境的 `video-watchlist.json`。仅当文件不存在时才读取 defaults 中的 `videoWatchlist.<activeID>`，读取旧值不会创建文件。若读取或解析失败，检查快照的 `error`，保留原件，修复后重新打开环境。不要用空表覆盖，也不要回退到旧镜像。`commitWatchlist(_:expecting:)` 核对环境、本次打开、修订和存储内容，写入成功后才发布新快照并更新镜像。成功切换或重新打开后丢弃旧快照和回执，即使 A → B → A 后数据相同也不能复用。切换失败时原环境的待看快照仍有效。
+
+三个存储分别提交。只按写入确认后返回的实际移除回执提供撤销，空回执不计为移除。部分失败时保留已成功项的回执，只重试失败部分。撤销写入失败可保留相应回执再试。撤销只补回仍缺失的条目，保留后来新增的条目和更新后的元数据。同一条目重新加入后再次移除，只能用最近一次移除的回执。拒绝跨实例或已过期的撤销。用 `swift test --filter 'ShelfCatalogTests|NovelShelfCatalogTests|WatchlistCatalogTests'` 核对写失败、过期回执与重开行为。
+
+订阅地址 `lastIndexURL`、搜索选择 `searchSource`、小说选择 `novelSource` 及部分展示偏好仍用应用级 defaults。测试时同时检查根目录、凭据和界面选择，不要据此承诺所有偏好按环境隔离。

@@ -55,4 +55,18 @@ Use `swift test --filter ServiceProfileSwitchTests` to check waiting, automatic 
 
 The [Studio storage contract](INTERFACE-PAGES.en.md) covers `DraftRevision`, record-specific revocation, legacy reads and recovery. Older clients may not understand the grant snapshot. Preserve denials across rollback. Test same-name server deduplication and draft retention on a copy before allowing an older writer.
 
-`video-watchlist.json` is written before the watchlist mirror. Subscription address `lastIndexURL`, search selection `searchSource`, novel selection `novelSource` and some presentation preferences still use app defaults. Check directories, credentials and displayed selections independently. Profile isolation does not cover every preference.
+### Shelf favorites and video watchlist
+
+On the main actor, retain the snapshot behind the current selection. Pass that snapshot to `expecting:` at submission. Reading a fresh one just before writing would bypass conflict detection. For comics and novels, `setFavorite(_:kept:expecting:)` sets membership explicitly and checks the owning instance and membership revision. Progress alone changes the catalog snapshot but still allows the original membership command while preserving newer progress. If membership changed, refresh and confirm the selection again.
+
+| Snapshot and contents | Removal command and receipt | Undo command |
+|---|---|---|
+| [ShelfStore.catalogSnapshot](../Sources/NekularityKit/Shelf/ShelfStore.swift) includes history and folders | `removeFromAllFolders(_:expecting:)` returns `[RemovedFavorite]` for entries actually removed from each folder | `restoreFavorites(_:)` |
+| [NovelShelfStore.catalogSnapshot](../Sources/NekularityKit/Novel/NovelShelfStore.swift) includes novels and progress | `removeSelection(_:expecting:)` returns `SelectionRemoval` | `restoreSelection(_:)` |
+| [ProfileStore.watchlistSnapshot](../Sources/NekularityKit/Profile/ProfileStore.swift) includes profile, data and read error | `removeWatchlist(_:expecting:)` takes source and item IDs as `key/id` and returns `WatchlistRemoval` | `restoreWatchlist(_:)` |
+
+Read the current profile’s `video-watchlist.json` first. Only a missing file permits reading `videoWatchlist.<activeID>` from defaults. Reading the legacy value creates no file. On read or parse failure, check the snapshot’s `error`, preserve the original and reopen the profile after repair. Never overwrite it with an empty list or fall back to a stale mirror. `commitWatchlist(_:expecting:)` checks the profile, opening, revision and stored contents. It publishes a new snapshot and updates the mirror only after a successful write. Discard old snapshots and receipts after a successful switch or reopening, even if A → B → A yields identical data. A failed switch preserves the original watchlist snapshot.
+
+The three stores commit independently. Offer undo only for actual removals confirmed by returned receipts. Empty receipts count as no removal. On partial failure keep successful receipts and retry only the failed part. If an undo write fails, retain that receipt for retry. Undo restores only missing entries, preserving additions and newer metadata. When an item is added back and removed again, only the latest removal receipt applies. Reject foreign or stale undo attempts. Use `swift test --filter 'ShelfCatalogTests|NovelShelfCatalogTests|WatchlistCatalogTests'` to check failed writes, stale receipts and reopening.
+
+Subscription address `lastIndexURL`, search selection `searchSource`, novel selection `novelSource` and some presentation preferences still use app defaults. Check directories, credentials and displayed selections independently. Profile isolation does not cover every preference.

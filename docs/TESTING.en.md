@@ -57,6 +57,24 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
 
 [LocalImageServer](../UITests/LocalImageServer.swift) listens on 18731 in the test runner. Substitute `testDownloadedChapterReadsWithNoServer` to verify the page remains visible after shutdown, and `testDownloadedChapterBadImageFailsThenRetries` for bad bytes, retry and another offline read. Clean up chapters per case. HTTP 200, chapter titles and favorite controls do not prove an image is visible.
 
+## Run profile switching during service package writes in isolation
+
+Run [ZZServiceProfileSwitchTests](../UITests/ZZServiceProfileSwitchTests.swift) on the disposable simulator selected above. Keep `NK_UI_DEVICE` and `RUNNER_TEMP` in the same terminal. This command builds and runs the Debug cases directly without a source seed or loopback servers.
+
+```sh
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/service-switch" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZServiceProfileSwitchTests test
+```
+
+The [launch entry](../App/NekularityApp.swift) checks `NK_SERVICE_SWITCH_TEST` only under `DEBUG && targetEnvironment(simulator)`. Each case sets `install`, `remove` or `reject` through `XCUIApplication.launchEnvironment` automatically. The [isolated scene](../App/ServiceProfileSwitchFixture.swift) uses a temporary directory, separate defaults and the real `ProfilesView`, `ServiceStore` and `ProfileStore`. It controls write timing on a background worker and uses Core to validate and process the fixture package. Check the displayed target, exactly one switch after installation or removal, continued work after cancellation, selection of a newly created profile after cancellation, and a visible reason with the original profile retained after rejection. Verify case execution and cleanup. The scene bypasses the full production `AppModel` switch and does not exercise the system file picker or physical devices.
+
+### Studio launch restrictions
+
+Studio [launch overrides](../Sources/NekularityKit/Interface/TideInterfaceLaunch.swift) are independent of this scene. Only Debug accepts `NK_INTERFACE_DIR`, `NK_INTERFACE_SEED_TEXT` and `NK_INTERFACE_MANIFEST_DATA`. Text and manifest inputs use Base64. A text seed requires a directory name beginning with `interface-`, at most 80 characters total, using only letters, digits, hyphens and underscores. The [store](../Sources/NekularityKit/Interface/TideInterfaceStore.swift) also checks the actual directory’s final component prefix and recovery state. After normal validation a seed writes user text without applying it. A missing or invalid directory name falls back to `Interface` and refuses seed writes. Tapping Import manifest opens the injected manifest in preview. Importing it as a draft still requires confirmation. Release ignores these overrides, including seed and manifest inputs passed directly to the launch initializer.
+
 ## Shared tests and UI evidence
 
 Run after the preceding `build-for-testing` succeeds. Use a fresh output directory per run and keep simulator signing enabled for Keychain coverage.

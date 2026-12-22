@@ -57,6 +57,24 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
 
 [LocalImageServer](../UITests/LocalImageServer.swift) 在测试进程监听 18731。换用 `testDownloadedChapterReadsWithNoServer` 验证停服后仍显示实际页图，`testDownloadedChapterBadImageFailsThenRetries` 验证坏字节、重试和再次离线。清理本例章节，防止旧下载误过。HTTP 200、章节名和收藏按钮都不能证明页图可见。
 
+## 独立复跑服务包写入期间的环境切换
+
+在上文选定的独立模拟器上运行 [ZZServiceProfileSwitchTests](../UITests/ZZServiceProfileSwitchTests.swift)。沿用同一终端中的 `NK_UI_DEVICE` 和 `RUNNER_TEMP`。以下命令自行构建并运行 Debug 用例，无需注入源种子或启动回环服务。
+
+```sh
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/service-switch" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZServiceProfileSwitchTests test
+```
+
+[启动入口](../App/NekularityApp.swift) 仅在 `DEBUG && targetEnvironment(simulator)` 下检查 `NK_SERVICE_SWITCH_TEST`。用例通过 `XCUIApplication.launchEnvironment` 分别设置 `install`、`remove` 或 `reject`，无需手动设置。[独立场景](../App/ServiceProfileSwitchFixture.swift) 使用临时目录、独立 defaults 和真实的 `ProfilesView`、`ServiceStore`、`ProfileStore`，在后台控制写入时机并调用 Core 校验和处理夹具包。核对等待目标、安装或移除完成后只切换一次、取消后原操作继续、新建环境仍可选，以及无效包被拒后显示原因并留在原环境。检查用例实际执行及清理结果。该场景绕过生产 `AppModel` 的完整切换流程，不覆盖系统文件选择器或真机行为。
+
+### 工坊启动注入的限制
+
+工坊的[启动注入](../Sources/NekularityKit/Interface/TideInterfaceLaunch.swift) 与上述场景独立。仅 Debug 接受 `NK_INTERFACE_DIR`、`NK_INTERFACE_SEED_TEXT` 和 `NK_INTERFACE_MANIFEST_DATA`。文本和清单输入使用 Base64。文本种子要求目录名以 `interface-` 开头、总长不超过 80 个字符，仅含字母、数字、短横线和下划线。[存储层](../Sources/NekularityKit/Interface/TideInterfaceStore.swift) 还会检查实际目录末段前缀和恢复状态。种子通过正式校验后只写用户文本，不自动应用。缺少或无效的目录名回退到 `Interface` 并拒绝种子写入。点按导入清单时，调试输入进入清单预览，仍需确认才能导入草稿。Release 忽略这些启动覆盖，即使直接构造启动配置也不会注入种子或清单。
+
 ## 共享套件和界面取证
 
 在上述 `build-for-testing` 成功后运行。每轮用新的输出目录，保留模拟器签名以覆盖 Keychain。
