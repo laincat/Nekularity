@@ -204,6 +204,37 @@ final class ZZTideVersionRevocationTests: XCTestCase {
         }
     }
 
+    /// Applying a user text leaves the List on its row. The receipt and the
+    /// active home both live in the first section, which may be unloaded.
+    @MainActor private func verifyRetainedApplication(_ copy: EditorText, in app: XCUIApplication) {
+        let prompt = app.navigationBars["权限确认"]
+        let error = app.staticTexts["interface.error"]
+        let status = app.staticTexts["interface.status"]
+        let rows = app.descendants(matching: .any).matching(identifier: "interface.current")
+        let current = rows.firstMatch
+        let maxSwipes = 6
+        for swipes in 0...maxSwipes {
+            // Never scroll a permission sheet away or grant the capability again.
+            guard !prompt.exists else { return XCTFail("副本已有持久授权，应用时却再次要求权限确认") }
+            if error.exists { return XCTFail("应用副本时报错：\(error.label)") }
+            if current.exists, current.frame.intersects(app.frame), current.isHittable { break }
+            guard swipes < maxSwipes else {
+                let receipt = status.exists ? status.label : "未见回执"
+                return XCTFail("下滑 \(swipes) 次仍未回到可见的当前首页行（\(receipt)）")
+            }
+            app.swipeDown(velocity: .slow)
+        }
+
+        let hasStatus = status.waitForExistence(timeout: 10)
+        XCTAssertFalse(prompt.exists, "应用副本时再次要求权限确认")
+        if error.exists { return XCTFail("应用副本时报错：\(error.label)") }
+        XCTAssertTrue(hasStatus, "已回到列表顶部但没有应用回执，当前首页为 \(current.label)")
+        XCTAssertEqual(status.label, "已应用「\(copy.name)」")
+        let selected = rows.matching(NSPredicate(format: "label CONTAINS %@ OR value == %@", copy.name, copy.name)).firstMatch
+        XCTAssertTrue(selected.exists && selected.isHittable,
+                      "回执显示已应用副本，当前首页却为 \(current.label) / \(String(describing: current.value))")
+    }
+
     @MainActor func testRevokeOneDisplayedVersionKeepsTheOtherTextAcrossRelaunch() throws {
         let app = launch()
         defer { app.terminate() }
@@ -252,11 +283,13 @@ final class ZZTideVersionRevocationTests: XCTestCase {
         let applyOther = app.buttons["interface.apply." + copy.id]
         reach(applyOther, in: app)
         applyOther.tap()
-        XCTAssertTrue(app.staticTexts["interface.status"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.staticTexts["interface.status"].label, "已应用「\(copy.name)」")
+        verifyRetainedApplication(copy, in: app)
         XCTAssertFalse(app.navigationBars["权限确认"].exists)
         tab(app, "发现")
+        XCTAssertTrue(app.buttons["interface.openStudio"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.staticTexts[oldTitle].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts[oldTitle].isHittable)
+        XCTAssertFalse(app.staticTexts[newTitle].exists)
         XCTAssertFalse(app.descendants(matching: .any)["interface.degraded"].exists)
     }
 }
