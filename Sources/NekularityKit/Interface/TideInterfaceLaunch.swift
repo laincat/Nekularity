@@ -4,8 +4,9 @@ import Foundation
 /// `TideInterfaceStudioView`. Keeps `ProcessInfo.environment` and
 /// `NK_INTERFACE_*` parsing out of the domain store and UI views.
 ///
-/// In Release builds, all environment overrides are ignored: `directoryName`
-/// is always `"Interface"`, and seed/manifest inputs are always `nil`.
+/// In Release builds, both `fromEnvironment` and direct `init(...)` force
+/// `directoryName = "Interface"`, `seedText = nil`, and `manifestData = nil`,
+/// so no caller can inject seeds or bypass the normal file importer.
 public struct TideInterfaceLaunch: Sendable, Hashable {
     public enum SeedInput: Sendable, Hashable {
         case data(Data)
@@ -19,8 +20,30 @@ public struct TideInterfaceLaunch: Sendable, Hashable {
     public init(directoryName: String = "Interface",
                 seedText: SeedInput? = nil,
                 manifestData: SeedInput? = nil) {
-        self.directoryName = directoryName
-        self.seedText = seedText
+#if DEBUG
+        self.init(directoryName: directoryName, seedText: seedText,
+                  manifestData: manifestData, allowDebugOverrides: true)
+#else
+        self.init(directoryName: directoryName, seedText: seedText,
+                  manifestData: manifestData, allowDebugOverrides: false)
+#endif
+    }
+
+    init(directoryName: String, seedText: SeedInput?, manifestData: SeedInput?,
+         allowDebugOverrides: Bool) {
+        guard allowDebugOverrides else {
+            self.directoryName = "Interface"
+            self.seedText = nil
+            self.manifestData = nil
+            return
+        }
+        let validated = Self.validatedDirectoryName(directoryName)
+        self.directoryName = validated
+        if let seedText, !validated.hasPrefix("interface-") {
+            self.seedText = .invalid("测试种子只能在有效的隔离目录（interface-*）中写入，未写入正式目录")
+        } else {
+            self.seedText = seedText
+        }
         self.manifestData = manifestData
     }
 
@@ -34,19 +57,24 @@ public struct TideInterfaceLaunch: Sendable, Hashable {
 #endif
     }
 
+    static func validatedDirectoryName(_ candidate: String?) -> String {
+        guard let name = candidate, name.hasPrefix("interface-"),
+              name.count <= 80,
+              name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else {
+            return "Interface"
+        }
+        return name
+    }
+
     /// Pure resolver exposed internally so tests can verify both Debug and
     /// Release behaviour deterministically.
     static func resolve(environment: [String: String],
                         allowDebugOverrides: Bool) -> TideInterfaceLaunch {
-        guard allowDebugOverrides else { return TideInterfaceLaunch() }
-        let directory: String
-        if let name = environment["NK_INTERFACE_DIR"], name.hasPrefix("interface-"),
-           name.count <= 80,
-           name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) {
-            directory = name
-        } else {
-            directory = "Interface"
+        guard allowDebugOverrides else {
+            return TideInterfaceLaunch(directoryName: "Interface", seedText: nil,
+                                       manifestData: nil, allowDebugOverrides: false)
         }
+        let directory = validatedDirectoryName(environment["NK_INTERFACE_DIR"])
         let seed: SeedInput? = environment["NK_INTERFACE_SEED_TEXT"].map { encoded in
             if let data = Data(base64Encoded: encoded) { return .data(data) }
             return .invalid("测试种子不是有效的 Base64 数据")
@@ -55,6 +83,7 @@ public struct TideInterfaceLaunch: Sendable, Hashable {
             if let data = Data(base64Encoded: encoded) { return .data(data) }
             return .invalid("清单测试数据不是有效的 Base64 数据")
         }
-        return TideInterfaceLaunch(directoryName: directory, seedText: seed, manifestData: manifest)
+        return TideInterfaceLaunch(directoryName: directory, seedText: seed,
+                                   manifestData: manifest, allowDebugOverrides: true)
     }
 }

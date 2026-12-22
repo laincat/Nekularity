@@ -107,20 +107,30 @@ public final class TideInterfaceStore {
                 launch: TideInterfaceLaunch = TideInterfaceLaunch()) {
         self.directory = directory
         self.now = now
+#if DEBUG
         self.debugManifestInput = launch.manifestData
+#else
+        self.debugManifestInput = nil
+#endif
         authorization = TideAuthorizationStore(
             directory: directory.appending(path: "authorizations", directoryHint: .isDirectory),
             now: now)
         load()
+#if DEBUG
         if !recoveryRequired, let seed = launch.seedText {
             applyLaunchSeed(seed)
         }
+#endif
     }
 
     /// Installs a launch-injected test text through the formal codec without
-    /// applying it. Invalid Base64 or invalid JSON reports `lastError` and
-    /// writes nothing.
+    /// applying it. Refuses to write into the production `"Interface"` directory;
+    /// invalid Base64 or invalid JSON reports `lastError` and writes nothing.
     private func applyLaunchSeed(_ seed: TideInterfaceLaunch.SeedInput) {
+        guard directory.lastPathComponent.hasPrefix("interface-") else {
+            lastError = "测试种子只能在隔离目录（interface-*）中写入，未写入正式目录"
+            return
+        }
         switch seed {
         case .invalid(let reason):
             lastError = reason

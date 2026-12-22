@@ -1136,33 +1136,56 @@ struct TideInterfaceStoreTests {
             Issue.record("expected invalid manifest Base64 error")
         }
 
-        // Unsafe directory names fall back to default "Interface".
+        // Unsafe or missing directory names fall back to default "Interface" and refuse to write seeds into it.
         let unsafeDir = TideInterfaceLaunch.resolve(
-            environment: ["NK_INTERFACE_DIR": "../escape"], allowDebugOverrides: true)
+            environment: ["NK_INTERFACE_DIR": "../escape", "NK_INTERFACE_SEED_TEXT": validB64],
+            allowDebugOverrides: true)
         #expect(unsafeDir.directoryName == "Interface")
+        if case .invalid(let reason) = unsafeDir.seedText {
+            #expect(reason.contains("隔离目录"))
+        } else {
+            Issue.record("expected seed refusal when NK_INTERFACE_DIR is invalid")
+        }
 
-        // 4. Store with bad Base64 seed reports lastError and writes nothing; valid seed installs without applying.
-        let badRoot = directory()
-        defer { try? FileManager.default.removeItem(at: badRoot) }
+        // Direct construction in Release mode (allowDebugOverrides: false) drops all overrides.
+        let releaseDirect = TideInterfaceLaunch(directoryName: "interface-direct",
+                                                seedText: .data(try TideInterfaceCodec.encode(seededDoc)),
+                                                manifestData: .data(Data("{}".utf8)),
+                                                allowDebugOverrides: false)
+        #expect(releaseDirect.directoryName == "Interface")
+        #expect(releaseDirect.seedText == nil)
+        #expect(releaseDirect.manifestData == nil)
+
+        // 4. Store enforces isolated directory at consumption boundary too: refuses writing into production "Interface".
+        let prodDir = directory().appending(path: "Interface", directoryHint: .isDirectory)
+        let prodStore = TideInterfaceStore(directory: prodDir, launch: debugLaunch)
+        #expect(prodStore.lastError?.contains("隔离目录") == true)
+        #expect(prodStore.userTexts.isEmpty)
+        #expect(prodStore.active == nil)
+
+        let badRoot = directory().appending(path: "interface-bad", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: badRoot.deletingLastPathComponent()) }
         let badSeedLaunch = TideInterfaceLaunch.resolve(
-            environment: ["NK_INTERFACE_SEED_TEXT": "!!!bad!!!"], allowDebugOverrides: true)
+            environment: ["NK_INTERFACE_DIR": "interface-bad", "NK_INTERFACE_SEED_TEXT": "!!!bad!!!"],
+            allowDebugOverrides: true)
         let badStore = TideInterfaceStore(directory: badRoot, launch: badSeedLaunch)
         #expect(badStore.lastError?.contains("Base64") == true)
         #expect(badStore.userTexts.isEmpty)
         #expect(badStore.active == nil)
 
-        let badJSONRoot = directory()
-        defer { try? FileManager.default.removeItem(at: badJSONRoot) }
+        let badJSONRoot = directory().appending(path: "interface-badjson", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: badJSONRoot.deletingLastPathComponent()) }
         let badJSONLaunch = TideInterfaceLaunch.resolve(
-            environment: ["NK_INTERFACE_SEED_TEXT": Data("{broken".utf8).base64EncodedString()],
+            environment: ["NK_INTERFACE_DIR": "interface-badjson",
+                          "NK_INTERFACE_SEED_TEXT": Data("{broken".utf8).base64EncodedString()],
             allowDebugOverrides: true)
         let badJSONStore = TideInterfaceStore(directory: badJSONRoot, launch: badJSONLaunch)
         #expect(badJSONStore.lastError?.contains("测试种子解码失败") == true)
         #expect(badJSONStore.userTexts.isEmpty)
         #expect(badJSONStore.active == nil)
 
-        let okRoot = directory()
-        defer { try? FileManager.default.removeItem(at: okRoot) }
+        let okRoot = directory().appending(path: "interface-ok", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: okRoot.deletingLastPathComponent()) }
         let okStore = TideInterfaceStore(directory: okRoot, launch: debugLaunch)
         #expect(okStore.lastError == nil)
         #expect(okStore.userTexts.contains { $0.id == "user.launchseed" })
