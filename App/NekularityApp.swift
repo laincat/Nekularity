@@ -222,8 +222,7 @@ final class AppModel {
                 library: library,
                 images: images,
                 prompts: prompts,
-                shelf: ShelfStore(directory: root,
-                                  filename: ProcessInfo.processInfo.environment["NK_SHELF_FILE"] ?? "shelf.json"),
+                shelf: ShelfStore(directory: root, filename: ShelfLaunch.filename()),
                 novelShelf: NovelShelfStore(directory: root),
                 novelAdapt: NovelAdaptContext(
                     store: NovelAdaptStore(directory: root.appending(path: "NovelAdapt", directoryHint: .isDirectory)),
