@@ -76,6 +76,79 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
 
 [LocalImageServer](../UITests/LocalImageServer.swift) 在测试进程监听 18731。换用 `testDownloadedChapterReadsWithNoServer` 验证停服后仍显示实际页图，`testDownloadedChapterBadImageFailsThenRetries` 验证坏字节、重试和再次离线。清理本例章节，防止旧下载误过。HTTP 200、章节名和收藏按钮都不能证明页图可见。
 
+## 测试源预检与逆向翻页
+
+仅在 Mac 上用可丢弃的专用 Debug 模拟器。准备好 Core 后，从仓库根目录在 Bash 中整段运行。输入已安装且兼容的 iOS 26 或更高版本的完整运行时标识。需要时先将 `device_type` 换为 `xcrun simctl list devicetypes` 中兼容的 iPhone 类型。保留默认签名。Batch 独占 18741，与媒体回环错开。两条阅读用例串行独占 18757。服务由用例启动，无需外部站点。
+
+命令新建两台模拟器。先在空白设备上单独运行 [ZZSourceFixtureCheckTests](../UITests/ZZSourceFixtureCheckTests.swift)，它只在内存检查允许与拒绝条件，不打开资料库、不启动 Core、不执行脚本。随后分别以空白和仓内四源为起点，每组先跑 Batch，再逐条跑阅读用例。四源组只在第一次启动前播种一次，最后在同一容器运行 `testSeededSourcesAppear`。组内不卸载、不重置、不补种，不用会重装 App 的 `run-swiftui.sh`。
+
+```sh
+(
+  set -euo pipefail
+  xcrun simctl list runtimes
+  printf 'Installed iOS runtime identifier > '
+  read -r runtime
+  device_type=com.apple.CoreSimulator.SimDeviceType.iPhone-16
+  work=$(mktemp -d)
+  printf 'Results: %s\n' "$work"
+  xcodegen generate
+  xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$work/dd" build-for-testing
+  app="$work/dd/Build/Products/Debug-iphonesimulator/Nekularity.app"
+  seed=UITests/Fixtures/seed/plugins.json
+  run_source_case() {
+    local result="$work/$1.xcresult"
+    xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+      -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$work/dd" \
+      -parallel-testing-enabled NO -testLanguage zh-Hans -testRegion CN \
+      -resultBundlePath "$result" "-only-testing:$2" test-without-building
+    xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+if (s["passedTests"], s["failedTests"], s["skippedTests"]) != (1, 0, 0):
+    sys.exit("Expected exactly one passing case. Inspect the result bundle.")'
+  }
+  for base in empty seed; do
+    device=$(xcrun simctl create "Source-$base-$(uuidgen)" "$device_type" "${runtime:?}")
+    printf '%s UDID: %s\n' "$base" "$device"
+    xcrun simctl bootstatus "$device" -b
+    xcrun simctl install "$device" "$app"
+    if [ "$base" = empty ]; then
+      run_source_case self-test NekularityUITests/ZZSourceFixtureCheckTests/testOnlyKnownScriptsAndOwnedLoopbackInstallationsAreAccepted
+    else
+      for key in callback_probe privacy_probe video_probe novel_probe; do
+        sh scripts/check-seed.sh "$seed" "UITests/Fixtures/$key.js" "$key"
+      done
+      sh scripts/seed-simulator.sh "$seed" com.laincat.nekularity "$device"
+    fi
+    run_source_case "$base-batch" NekularityUITests/NekularityUITests/testUpdateAllReportsCurrentRatherThanFailing
+    run_source_case "$base-reverse" NekularityUITests/ZZReaderIsolationTests/testReversePagingKeepsChapterPixelsAndRestoresBothPositions
+    run_source_case "$base-reopen" NekularityUITests/ZZReaderIsolationTests/testExitDuringLoadAndReopenSamePageBeforeOldReply
+    if [ "$base" = seed ]; then
+      run_source_case seed-final NekularityUITests/NekularityUITests/testSeededSourcesAppear
+    fi
+    xcrun simctl shutdown "$device"
+  done
+)
+```
+
+每次调用使用独立结果包。失败、跳过或没有执行目标用例时停下，检查对应 `.xcresult` 和清理结果。保留证据后只处置本次创建并记录的设备。不要在已有资料库上重试。
+
+### 区分预检与清理
+
+- [SourceFixtureSession](../UITests/SourceFixtureSession.swift) 只为 Batch、这两条阅读用例及其清理启动自动设置 `NK_SOURCE_FIXTURE` 的模式、本次 UUID 和预置类型，并用 `NK_SHELF_FILE`、`NK_SEARCH_HISTORY_FILE` 隔离书架和搜索历史。内存自检自行设置 `NK_SOURCE_FIXTURE=self-test`。这些参数不会自动播种，也不会为其他用例或普通启动启用预检。
+- [应用端预检](../App/SourceFixtureCheck.swift) 在 Core 恢复源之前核对当前环境的 `plugins.json`。初始只接受空清单或与仓内四源完全匹配的清单，包括类型、来源、版本、启用状态和按脚本正文重算的摘要。非空时只把已核对的字节交给 Core 恢复，再比对磁盘、Core 记录、插件列表和 `SourceLibrary`。在漫画源页检查 `sources.add` 的辅助功能值，空白应为 `empty`，四源或已确认的本次安装应为 `matched`。若显示 `rejected`、缺少有效回执、有恢复错误或来源不明，立即停止。不要更新、覆盖、删除未知源或强制重播种。
+- 已有 `localbatch` 时停止，不替换或删除它。测试在点按安装前登记清理操作。安装后须核对唯一新增行、本次名称和键、脚本内容、回环地址及原有行，再点“更新全部”或搜索。Batch 期望摘要为“已是最新”或“已更新”，无失败。清理时重新启动并复核归属，只删除本次安装且唯一可确认的行，再核原始清单。四源最后的页面断言只核漫画列表中两条漫画源各出现一次，视频与小说源不出现，不能替代全量检查。
+
+### 阅读画面和请求时序
+
+[ZZReaderIsolationTests](../UITests/ZZReaderIsolationTests.swift) 通过启动参数选择分页、从右向左和仅搜索当前源。安装后选中本次阅读源，确认只有该源的结果。四源组清理时恢复原漫画源选择，重启再核清单和选择。空白组重启核对空搜索页。若安装失败，查 `Reader installation controls` 附件中的表单可视范围、键盘遮挡、安装按钮是否启用及可点，核对回车前后脚本地址一致。
+
+1. **逆向翻页**　挂起 B 章第 1 页的首个请求，核对旧图消失并排除提前重复请求。放行后检查翻页、往返切章及重启后 B 章第 3 页和 A 章第 2 页的位置。结合章节名、页码和覆盖视口中心的图片，连续两次核对截图左右采样点的实际颜色。
+2. **加载中退出再开**　保持首次 B/1 请求挂起，退出阅读器并重开同页。第二次请求须先显示正确页图，再释放旧请求并复查像素和切章位置。回环端应恰好收到两次 B/1 请求，重开前不得重复请求，等待不得超时。旧连接可能已取消，释放旧请求不能证明旧响应到达 App。另跑 `swift test --filter ReaderPageIsolationTests`，直接验证过期请求和关闭后的结果不能发布。
+
+这组用例不替代竖向恢复 `testVerticalReaderRestoresDecodedPageInViewport`、停服离线阅读 `testDownloadedChapterReadsWithNoServer`、坏图重试 `testDownloadedChapterBadImageFailsThenRetries` 和下载列表重试 `testAFailedDownloadCanBeRetriedFromTheDownloadsScreen`。
+
 ## 串行复跑源提示与 Magpie 交互
 
 准备好 Core 后，按上文选择一台专用的空白 iPhone 模拟器，沿用 `NK_UI_DEVICE` 和 `RUNNER_TEMP`。两组用例可共用这台模拟器，无需源种子或真实账号。重新生成工程后用两个完整类选择器，勿用 `NK_UI_ONLY`。确保回环端口 18731 空闲，运行期间不要并发执行阅读用例或 `LegacyBaselineTests`。

@@ -76,6 +76,79 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
 
 [LocalImageServer](../UITests/LocalImageServer.swift) listens on 18731 in the test runner. Substitute `testDownloadedChapterReadsWithNoServer` to verify the page remains visible after shutdown, and `testDownloadedChapterBadImageFailsThenRetries` for bad bytes, retry and another offline read. Clean up chapters per case. HTTP 200, chapter titles and favorite controls do not prove an image is visible.
 
+## Source preflight and right-to-left paging
+
+Use only dedicated disposable Debug simulators on Mac. With Core ready, run the entire block in Bash from the repository root. Enter the full identifier of an installed compatible iOS 26 or newer runtime. If needed, first set `device_type` to a compatible iPhone type from `xcrun simctl list devicetypes`. Keep default signing. Reserve 18741 for Batch and run media loopback separately. Run the two reader cases serially with exclusive use of 18757. The cases start their own servers and need no external site.
+
+The block creates two simulators. Run [ZZSourceFixtureCheckTests](../UITests/ZZSourceFixtureCheckTests.swift) alone first on the blank device. It checks acceptance and rejection in memory without opening a profile, starting Core or executing scripts. Then use separate empty and four-source baselines. Run Batch first on each, followed by the reader cases one at a time. Seed the four-source device once before its first launch and finish with `testSeededSourcesAppear` in that same container. Within each group avoid uninstalling, resetting, reseeding or running `run-swiftui.sh`, which reinstalls the app.
+
+```sh
+(
+  set -euo pipefail
+  xcrun simctl list runtimes
+  printf 'Installed iOS runtime identifier > '
+  read -r runtime
+  device_type=com.apple.CoreSimulator.SimDeviceType.iPhone-16
+  work=$(mktemp -d)
+  printf 'Results: %s\n' "$work"
+  xcodegen generate
+  xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$work/dd" build-for-testing
+  app="$work/dd/Build/Products/Debug-iphonesimulator/Nekularity.app"
+  seed=UITests/Fixtures/seed/plugins.json
+  run_source_case() {
+    local result="$work/$1.xcresult"
+    xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+      -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$work/dd" \
+      -parallel-testing-enabled NO -testLanguage zh-Hans -testRegion CN \
+      -resultBundlePath "$result" "-only-testing:$2" test-without-building
+    xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+if (s["passedTests"], s["failedTests"], s["skippedTests"]) != (1, 0, 0):
+    sys.exit("Expected exactly one passing case. Inspect the result bundle.")'
+  }
+  for base in empty seed; do
+    device=$(xcrun simctl create "Source-$base-$(uuidgen)" "$device_type" "${runtime:?}")
+    printf '%s UDID: %s\n' "$base" "$device"
+    xcrun simctl bootstatus "$device" -b
+    xcrun simctl install "$device" "$app"
+    if [ "$base" = empty ]; then
+      run_source_case self-test NekularityUITests/ZZSourceFixtureCheckTests/testOnlyKnownScriptsAndOwnedLoopbackInstallationsAreAccepted
+    else
+      for key in callback_probe privacy_probe video_probe novel_probe; do
+        sh scripts/check-seed.sh "$seed" "UITests/Fixtures/$key.js" "$key"
+      done
+      sh scripts/seed-simulator.sh "$seed" com.laincat.nekularity "$device"
+    fi
+    run_source_case "$base-batch" NekularityUITests/NekularityUITests/testUpdateAllReportsCurrentRatherThanFailing
+    run_source_case "$base-reverse" NekularityUITests/ZZReaderIsolationTests/testReversePagingKeepsChapterPixelsAndRestoresBothPositions
+    run_source_case "$base-reopen" NekularityUITests/ZZReaderIsolationTests/testExitDuringLoadAndReopenSamePageBeforeOldReply
+    if [ "$base" = seed ]; then
+      run_source_case seed-final NekularityUITests/NekularityUITests/testSeededSourcesAppear
+    fi
+    xcrun simctl shutdown "$device"
+  done
+)
+```
+
+Each invocation has its own result bundle. Stop on failure, a skip or a missing target case. Inspect its `.xcresult` and cleanup outcome. After preserving evidence, dispose only of the devices created and recorded for this run. Never retry against an existing user library.
+
+### Preflight and cleanup are separate checks
+
+- [SourceFixtureSession](../UITests/SourceFixtureSession.swift) automatically supplies the mode, per-run UUID and baseline via `NK_SOURCE_FIXTURE` only for Batch, these two reader cases and their cleanup launches. It isolates shelf and search history with `NK_SHELF_FILE` and `NK_SEARCH_HISTORY_FILE`. The in-memory check sets `NK_SOURCE_FIXTURE=self-test` itself. These parameters neither seed the container nor enable preflight for other cases or regular launches.
+- [App preflight](../App/SourceFixtureCheck.swift) checks the active profile’s `plugins.json` before Core restores sources. Initially accept only an empty inventory or the exact four repository fixtures, including type, origin, version, enabled state and digests recomputed from script bodies. For a nonempty inventory restore only the checked bytes through Core. Compare disk, Core records, plugin list and `SourceLibrary`. On the comics source screen, check the accessibility value of `sources.add`. Expect `empty` for a blank inventory and `matched` for the four sources or a verified installation from this run. Stop immediately on `rejected`, a missing verification result, restore errors or uncertain ownership. Never update, overwrite or delete unknown sources or force reseeding.
+- Stop if `localbatch` already exists and leave it untouched. The tests register cleanup before tapping Install. Verify the single new row, session name and key, script contents, loopback URL and original rows before updating all or searching. Batch expects “already current” or “updated” without failure. Cleanup relaunches, rechecks ownership, deletes only a uniquely verified installation from this run and checks the original inventory again. The final four-source UI check expects each comic fixture once and neither video nor novel fixtures on the comics screen. It cannot replace full inventory verification.
+
+### Reader pixels and request order
+
+[ZZReaderIsolationTests](../UITests/ZZReaderIsolationTests.swift) uses launch arguments for paged right-to-left reading and current-source search. Select the reader fixture after installation and verify that only its result appears. For the four-source baseline, restore the prior comic selection at cleanup, then relaunch to check inventory and selection. For the empty baseline, check the empty search screen after relaunch. If installation fails, inspect the `Reader installation controls` attachment for the visible form area, keyboard obstruction and whether the install button is enabled and hittable. Check that the script URL survives Return unchanged.
+
+1. **Right-to-left paging.** Hold the first request for chapter B page 1. Check that old pixels disappear and no early duplicate arrives. Release it and verify paging, chapter changes and restoration of B page 3 and A page 2 after relaunch. Check chapter, counter and an image covering the viewport center, then compare actual screenshot colors at left and right sample points twice in succession.
+2. **Exit and reopen during loading.** Hold the first B/1 request, leave the reader and reopen the same page. The second request must display the correct image before the old request is released. Recheck pixels and chapter positions after release. The loopback server must see exactly two B/1 requests, with no duplicate before reopening and no gate timeout. The old connection may already be cancelled, so releasing it cannot prove the app received a late reply. Run `swift test --filter ReaderPageIsolationTests` separately to verify directly that stale or closed-page results cannot publish.
+
+Keep the separate regressions for vertical restoration `testVerticalReaderRestoresDecodedPageInViewport`, offline reading after shutdown `testDownloadedChapterReadsWithNoServer`, corrupt-image retry `testDownloadedChapterBadImageFailsThenRetries` and retry from Downloads `testAFailedDownloadCanBeRetriedFromTheDownloadsScreen`.
+
 ## Run source prompts and Magpie interactions serially
 
 With Core ready, select a dedicated blank iPhone simulator as above. Keep `NK_UI_DEVICE` and `RUNNER_TEMP` in the same shell. Both suites can share this simulator without seeded sources or real accounts. Regenerate the project and use both full class selectors. Do not use `NK_UI_ONLY`. Keep loopback port 18731 free and avoid concurrent reader cases or `LegacyBaselineTests`.
