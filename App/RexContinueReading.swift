@@ -167,6 +167,16 @@ struct ResumeCard: View {
     var videoSource: String? = nil
     var novelSource: String? = nil
     var mediaServerID: String? = nil
+    var mediaItemID: String? = nil
+
+    @ViewBuilder private var artwork: some View {
+        if let mediaServerID, let mediaItemID {
+            MediaServerArtwork(serverID: mediaServerID, itemID: mediaItemID)
+        } else {
+            DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile,
+                            videoSource: videoSource, novelSource: novelSource, resumeArtwork: true)
+        }
+    }
 
     var body: some View {
         // The enclosing Button or NavigationLink owns the action. Give it one
@@ -183,9 +193,7 @@ struct ResumeCard: View {
         case .compact: compactCard
         case .reading, .video:
             VStack(alignment: .leading, spacing: 6) {
-                DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile,
-                                videoSource: videoSource, novelSource: novelSource, mediaServerID: mediaServerID,
-                                resumeArtwork: true)
+                artwork
                     .aspectRatio(1.84, contentMode: .fit)
                     .overlay(Tide.shade)
                     .overlay(alignment: .bottomLeading) {
@@ -222,9 +230,7 @@ struct ResumeCard: View {
 
     private var compactCard: some View {
         HStack(alignment: .top, spacing: 12) {
-            DiscoverArtwork(comicSource: comicSource, cover: cover, symbol: symbol, localFile: localFile,
-                            videoSource: videoSource, novelSource: novelSource, mediaServerID: mediaServerID,
-                            resumeArtwork: true)
+            artwork
                 .frame(width: 68, height: 96)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 5) {

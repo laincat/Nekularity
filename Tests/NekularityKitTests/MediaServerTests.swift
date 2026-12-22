@@ -88,6 +88,7 @@ struct MediaServerClientTests {
         #expect(item.position == 150)
         #expect(item.progress == 0.25)
         #expect(item.poster?.contains("/Items/v-1/Images/Primary") == true)
+        #expect(!String(decoding: try JSONEncoder().encode(items), as: UTF8.self).contains("tok-1"))
     }
 
     @Test("an address without a scheme is taken as http, and a trailing slash is dropped")

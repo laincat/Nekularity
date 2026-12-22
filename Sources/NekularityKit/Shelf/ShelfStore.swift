@@ -57,6 +57,22 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
     public var episodeID: String?
     public var serverID: String?
 
+    /// A legacy server poster may include a session in its query. A missing
+    /// serverID never authorizes a lookup, even when the old URL is recognizable.
+    fileprivate mutating func cleanServerCover() -> Bool {
+        guard isVideo, let cover else { return false }
+        let decoded = (cover.removingPercentEncoding ?? cover).lowercased()
+        let legacy = decoded.contains("/items/") && decoded.contains("/images/primary")
+        guard serverID != nil || legacy else { return false }
+        let credential = ["api_key", "apikey", "access_token", "token", "x-emby-token", "x-plex-token", "x-mediabrowser-token"]
+        let hasToken = decoded.split(whereSeparator: { "?&#;".contains($0) }).contains { part in
+            credential.contains { part.hasPrefix($0 + "=") }
+        }
+        guard hasToken || URLComponents(string: cover)?.user != nil else { return false }
+        self.cover = nil
+        return true
+    }
+
     public var resumeSeconds: Double? {
         guard isVideo, let seconds, let duration,
               PlaybackProgress.isResumable(position: Double(seconds), duration: Double(duration))
@@ -286,7 +302,12 @@ public final class ShelfStore {
     /// records a playback position then reads it back must not leave that
     /// position in the default `shelf.json`, and must not inherit one from a
     /// previous run. It is a single filename, never a path.
-    public init(directory: URL, filename: String = "shelf.json") {
+    public convenience init(directory: URL, filename: String = "shelf.json") {
+        self.init(directory: directory, filename: filename, fileWriter: nil)
+    }
+
+    init(directory: URL, filename: String, fileWriter: ((Data, URL) throws -> Void)?) {
+        self.fileWriter = fileWriter
         let name = filename.split(separator: "/").last.map(String.init) ?? "shelf.json"
         self.url = directory.appendingPathComponent(name == ".." ? "shelf.json" : name)
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -410,6 +431,8 @@ public final class ShelfStore {
             lastError = "a reading position needs a source and an id"
             return
         }
+        var entry = entry
+        _ = entry.cleanServerCover()
         history.removeAll { $0.identity == entry.identity }
         history.insert(entry, at: 0)
         synchronizeDownloadedPage(entry)
@@ -788,7 +811,11 @@ public final class ShelfStore {
     private func load() {
         guard let data = try? Data(contentsOf: url) else { return }
         do {
-            let file = try decoder.decode(File.self, from: data)
+            var file = try decoder.decode(File.self, from: data)
+            var needsCleanup = false
+            for index in file.history.indices {
+                if file.history[index].cleanServerCover() { needsCleanup = true }
+            }
             // Older versions could append a second row after a rename. Only
             // collapse proven duplicates. Equal timestamps keep the first row.
             var latest: [ShelfHistory.Identity: Int] = [:]
@@ -804,6 +831,9 @@ public final class ShelfStore {
             folders = file.folders
             pictures = file.pictures ?? []
             downloadPages = file.downloadPages ?? [:]
+            // Publish only cleaned rows. Atomic failure leaves the original
+            // untouched and the in-memory shelf dirty for flush() to retry.
+            if needsCleanup { save() }
         } catch {
             // A broken file is reported, not silently replaced: the reader can
             // still see the error and the file stays for repair. It is also copied

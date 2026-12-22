@@ -130,6 +130,37 @@ public final class MediaServerStore {
         try? tokens.load(id: server.id)
     }
 
+    /// A changed or revoked session invalidates both visible and in-flight artwork.
+    private var artworkSessions: [String: UUID] = [:]
+    private var deniedArtwork: Set<String> = []
+
+    public func artworkSession(for serverID: String) -> UUID? {
+        guard !deniedArtwork.contains(serverID), servers.contains(where: { $0.id == serverID }) else { return nil }
+        return artworkSessions[serverID] ?? initialSession
+    }
+
+    private let initialSession = UUID()
+
+    public func artwork(serverID: String, itemID: String, client: MediaServerClient) async throws -> Data {
+        guard let session = artworkSession(for: serverID),
+              let server = servers.first(where: { $0.id == serverID }),
+              let token = token(for: server), !token.isEmpty else { throw MediaServerError("媒体封面不可用") }
+        let bytes: Data
+        do {
+            bytes = try await client.artwork(server: server, token: token, itemID: itemID)
+        } catch is MediaServerClient.ArtworkDenied {
+            if artworkSession(for: serverID) == session, self.token(for: server) == token {
+                deniedArtwork.insert(serverID)
+            }
+            throw MediaServerError("服务器拒绝读取封面，请检查登录状态")
+        }
+        try Task.checkCancellation()
+        guard artworkSession(for: serverID) == session, self.token(for: server) == token else {
+            throw CancellationError()
+        }
+        return bytes
+    }
+
     /// Signs in, keeps the token, and stores the server only if the sign-in worked.
     ///
     /// Adding first and authenticating later would leave a row that never works
@@ -147,6 +178,8 @@ public final class MediaServerStore {
         stored.userID = answer.userID
         if stored.name.isEmpty { stored.name = server.kind.title }
         try tokens.save(id: stored.id, token: answer.token)
+        artworkSessions[stored.id] = UUID()
+        deniedArtwork.remove(stored.id)
         servers.append(stored)
         save()
         status[stored.id] = "已连接 · \(libraries.count) 个媒体库"
@@ -161,6 +194,8 @@ public final class MediaServerStore {
         }
         do {
             let libraries = try await client.libraries(server: server, token: token)
+            guard servers.contains(where: { $0.id == server.id }), self.token(for: server) == token else { return }
+            if deniedArtwork.remove(server.id) != nil { artworkSessions[server.id] = UUID() }
             status[server.id] = "已连接 · \(libraries.count) 个媒体库"
         } catch {
             status[server.id] = error.localizedDescription
@@ -168,6 +203,8 @@ public final class MediaServerStore {
     }
 
     public func remove(_ server: MediaServer) {
+        artworkSessions[server.id] = nil
+        deniedArtwork.remove(server.id)
         servers.removeAll { $0.id == server.id }
         status[server.id] = nil
         // The token goes too: a server the user removed must not leave a working

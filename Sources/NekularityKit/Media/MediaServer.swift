@@ -59,7 +59,7 @@ public struct MediaItem: Codable, Hashable, Identifiable, Sendable {
     public var series: String
     public var year: Int?
     public var overview: String?
-    /// Absolute URL of the poster; nil when the server has none.
+    /// Credential-free relative reference. The host resolves artwork by server and item ID.
     public var poster: String?
     /// Seconds, 0 when the server did not say.
     public var runtime: Int
@@ -141,7 +141,7 @@ public struct MediaServerClient: Sendable {
     public static func live(deviceID: String) -> MediaServerClient {
         MediaServerClient(deviceID: deviceID) { request in
             guard let url = URL(string: request.url) else {
-                throw MediaServerError("地址不是有效的网址:\(request.url)")
+                throw MediaServerError("媒体服务器地址无效")
             }
             var req = URLRequest(url: url)
             // A NAS that stopped answering must fail, not hang: 30 s is longer than
@@ -270,7 +270,7 @@ public struct MediaServerClient: Sendable {
                 series: item.SeriesName ?? "",
                 year: item.ProductionYear,
                 overview: item.Overview,
-                poster: item.PrimaryImageTag == nil ? nil : imageURL(base: base, id: item.Id, token: token),
+                poster: item.PrimaryImageTag == nil ? nil : Self.posterPath(item.Id),
                 // Ticks are 100ns each; a rounded second is all this app shows.
                 runtime: PlaybackProgress.seconds(fromTicks: item.RunTimeTicks ?? 0),
                 position: PlaybackProgress.seconds(fromTicks: item.UserData?.PlaybackPositionTicks ?? 0)
@@ -347,9 +347,27 @@ public struct MediaServerClient: Sendable {
         }
     }
 
-    public func imageURL(base: String, id: String, token: String) -> String {
-        base + "/Items/" + id + "/Images/Primary?maxHeight=480&api_key="
-            + (token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? token)
+    private static func itemSegment(_ id: String) -> String? {
+        guard !id.isEmpty, id != ".", id != ".." else { return nil }
+        return id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~")))
+    }
+
+    private static func posterPath(_ id: String) -> String? {
+        itemSegment(id).map { "/Items/" + $0 + "/Images/Primary?maxHeight=480" }
+    }
+
+    struct ArtworkDenied: Error {}
+
+    func artwork(server: MediaServer, token: String, itemID: String) async throws -> Data {
+        guard server.kind.speaksEmbyAPI, !token.isEmpty, let path = Self.posterPath(itemID) else {
+            throw MediaServerError("媒体封面不可用")
+        }
+        let url = try normalizedBase(server.baseURL) + path
+        try Task.checkCancellation()
+        let response = try await send(authorized(url: url, token: token, device: deviceID))
+        if response.status == 401 || response.status == 403 { throw ArtworkDenied() }
+        try expectOK(response, what: "读取媒体封面")
+        return response.body
     }
 
     // MARK: Plumbing
@@ -359,8 +377,10 @@ public struct MediaServerClient: Sendable {
         guard !value.isEmpty else { throw MediaServerError("先填服务器的地址") }
         if !value.lowercased().hasPrefix("http") { value = "http://" + value }
         while value.hasSuffix("/") { value.removeLast() }
-        guard URL(string: value)?.host != nil else {
-            throw MediaServerError("地址不是有效的网址:\(text)")
+        guard let parts = URLComponents(string: value), let scheme = parts.scheme?.lowercased(),
+              ["https", "http"].contains(scheme), parts.host?.isEmpty == false,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else {
+            throw MediaServerError("请填写不含凭据或查询参数的媒体服务器根地址")
         }
         return value
     }
@@ -401,7 +421,22 @@ public struct MediaServerClient: Sendable {
 ///
 /// A NAS on 192.168.x.x with a self-signed certificate is the common case; a
 /// public host with a broken certificate is not something to wave through.
-final class InsecureIfLocalDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+final class InsecureIfLocalDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    // A custom authorization header must never follow a cross-origin redirect.
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let original = task.originalRequest?.url, let target = request.url,
+              Self.allowsRedirect(from: original, to: target) else { completionHandler(nil); return }
+        completionHandler(request)
+    }
+
+    static func allowsRedirect(from original: URL, to target: URL) -> Bool {
+        guard let host = original.host, let scheme = original.scheme else { return false }
+        return scheme == target.scheme && host == target.host && original.port == target.port
+            && target.user == nil && target.password == nil
+    }
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,

@@ -50,7 +50,8 @@ struct RexContinueWatching: View {
                 }
                 shelf.recordVideo(provider: item.server?.displayName ?? item.entry.source,
                                   videoID: item.entry.id, title: item.entry.title,
-                                  cover: item.entry.cover, episode: item.entry.chapter, serverID: item.server?.id,
+                                  cover: item.server == nil ? item.entry.cover : nil,
+                                  episode: item.entry.chapter, serverID: item.server?.id,
                                   seconds: position, duration: duration)
             }
         }
@@ -86,13 +87,13 @@ struct RexContinueWatching: View {
             && ["本地", "本机"].contains(entry.source)
         let file = isLocal ? media.items.first(where: { $0.id == entry.id }).map { media.url(for: $0) } : nil
         return ResumeCard(style: featured ? .video : .compact, title: entry.title, sourceName: server?.displayName ?? provider?.name ?? entry.source,
-                          comicSource: nil, cover: entry.cover, symbol: "film",
+                          comicSource: nil, cover: entry.serverID == nil ? entry.cover : nil, symbol: "film",
                           position: [entry.chapter, clock].compactMap { $0 }.joined(separator: " · "),
                           percent: entry.videoPercent, badge: entry.seconds == nil ? nil : clock,
                           action: unavailable ? "来源不可用" : "继续播放",
                           actionSymbol: unavailable ? "exclamationmark.circle" : "play.fill", localFile: file,
                           videoSource: entry.serverID == nil && !isLocal ? provider?.key : nil,
-                          mediaServerID: entry.serverID)
+                          mediaServerID: entry.serverID, mediaItemID: entry.id)
     }
 
     private func openLocal(_ entry: ShelfHistory) {

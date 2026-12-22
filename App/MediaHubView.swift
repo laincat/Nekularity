@@ -26,7 +26,6 @@ struct MediaHubView: View {
         let itemID: String
         let url: String
         let start: Double
-        let poster: String?
     }
 
     private var identifier: String {
@@ -105,7 +104,7 @@ struct MediaHubView: View {
                 // One history again: a film played from a server and one played
                 // from a file both have a position worth remembering.
                 shelf.recordVideo(provider: pending.server, videoID: pending.itemID,
-                                  title: pending.title, cover: pending.poster, serverID: pending.serverID,
+                                  title: pending.title, serverID: pending.serverID,
                                   seconds: position, duration: seconds)
                 if pending.serverID == nil,
                    let local = media.items.first(where: { $0.id == pending.itemID }) {
@@ -132,12 +131,8 @@ struct MediaHubView: View {
         } label: {
             HStack(alignment: .top, spacing: 12) {
                 Group {
-                    if let poster = entry.poster, let url = URL(string: poster) {
-                        AsyncImage(url: url) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            Color.secondary.opacity(0.15)
-                        }
+                    if case .server(let serverID, let itemID) = entry.origin, entry.poster != nil {
+                        MediaServerArtwork(serverID: serverID, itemID: itemID)
                     } else {
                         Color.secondary.opacity(0.15)
                             .overlay(Image(systemName: "play.rectangle").foregroundStyle(.secondary))
@@ -170,8 +165,7 @@ struct MediaHubView: View {
             playing = Playing(title: item.title, server: "本机", itemID: item.id,
                               url: media.url(for: item).absoluteString,
                               start: max(item.position,
-                                         shelf.playbackStart(provider: "本机", videoID: item.id) ?? 0),
-                              poster: nil)
+                                         shelf.playbackStart(provider: "本机", videoID: item.id) ?? 0))
         case .server(let serverID, let itemID):
             guard let server = servers.servers.first(where: { $0.id == serverID }),
                   let token = servers.token(for: server),
@@ -185,7 +179,7 @@ struct MediaHubView: View {
             // watching on the phone is not undone by a stale server position.
             let remembered = shelf.playbackStart(serverID: server.id, videoID: itemID) ?? 0
             playing = Playing(title: entry.title, server: server.displayName, serverID: server.id, itemID: itemID,
-                              url: url, start: max(Double(item.position), remembered), poster: item.poster)
+                              url: url, start: max(Double(item.position), remembered))
         }
     }
 

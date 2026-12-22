@@ -228,7 +228,7 @@ struct MediaBrowserView: View {
                 // Watching from a server is watching: it belongs in the same
                 // history as everything else.
                 shelf.recordVideo(provider: server.displayName, videoID: pending.item.id,
-                                  title: pending.item.title, cover: pending.item.poster,
+                                  title: pending.item.title,
                                   episode: pending.item.series.isEmpty ? nil : pending.item.title,
                                   serverID: server.id, seconds: position, duration: seconds)
                 Task {
@@ -244,12 +244,8 @@ struct MediaBrowserView: View {
     private func row(_ item: MediaItem) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Group {
-                if let poster = item.poster, let url = URL(string: poster) {
-                    AsyncImage(url: url) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color.secondary.opacity(0.15)
-                    }
+                if item.poster != nil {
+                    MediaServerArtwork(serverID: server.id, itemID: item.id)
                 } else {
                     Color.secondary.opacity(0.15)
                 }
