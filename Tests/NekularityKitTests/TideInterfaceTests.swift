@@ -1156,15 +1156,19 @@ struct TideInterfaceStoreTests {
         #expect(releaseDirect.seedText == nil)
         #expect(releaseDirect.manifestData == nil)
 
-        // 4. Store enforces isolated directory at consumption boundary too: refuses writing into production "Interface".
-        let prodDir = directory().appending(path: "Interface", directoryHint: .isDirectory)
+#if DEBUG
+        // 4. Debug compilation: Store enforces isolated directory at consumption boundary too.
+        let prodRoot = directory()
+        defer { try? FileManager.default.removeItem(at: prodRoot) }
+        let prodDir = prodRoot.appending(path: "Interface", directoryHint: .isDirectory)
         let prodStore = TideInterfaceStore(directory: prodDir, launch: debugLaunch)
         #expect(prodStore.lastError?.contains("隔离目录") == true)
         #expect(prodStore.userTexts.isEmpty)
         #expect(prodStore.active == nil)
 
-        let badRoot = directory().appending(path: "interface-bad", directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: badRoot.deletingLastPathComponent()) }
+        let badBase = directory()
+        defer { try? FileManager.default.removeItem(at: badBase) }
+        let badRoot = badBase.appending(path: "interface-bad", directoryHint: .isDirectory)
         let badSeedLaunch = TideInterfaceLaunch.resolve(
             environment: ["NK_INTERFACE_DIR": "interface-bad", "NK_INTERFACE_SEED_TEXT": "!!!bad!!!"],
             allowDebugOverrides: true)
@@ -1173,8 +1177,9 @@ struct TideInterfaceStoreTests {
         #expect(badStore.userTexts.isEmpty)
         #expect(badStore.active == nil)
 
-        let badJSONRoot = directory().appending(path: "interface-badjson", directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: badJSONRoot.deletingLastPathComponent()) }
+        let badJSONBase = directory()
+        defer { try? FileManager.default.removeItem(at: badJSONBase) }
+        let badJSONRoot = badJSONBase.appending(path: "interface-badjson", directoryHint: .isDirectory)
         let badJSONLaunch = TideInterfaceLaunch.resolve(
             environment: ["NK_INTERFACE_DIR": "interface-badjson",
                           "NK_INTERFACE_SEED_TEXT": Data("{broken".utf8).base64EncodedString()],
@@ -1184,12 +1189,39 @@ struct TideInterfaceStoreTests {
         #expect(badJSONStore.userTexts.isEmpty)
         #expect(badJSONStore.active == nil)
 
-        let okRoot = directory().appending(path: "interface-ok", directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: okRoot.deletingLastPathComponent()) }
+        let okBase = directory()
+        defer { try? FileManager.default.removeItem(at: okBase) }
+        let okRoot = okBase.appending(path: "interface-ok", directoryHint: .isDirectory)
         let okStore = TideInterfaceStore(directory: okRoot, launch: debugLaunch)
         #expect(okStore.lastError == nil)
         #expect(okStore.userTexts.contains { $0.id == "user.launchseed" })
         #expect(okStore.active == nil)
         #expect(okStore.debugManifestInput == debugLaunch.manifestData)
+#else
+        // 4. Release compilation: public init & fromEnvironment ignore all overrides,
+        // and TideInterfaceStore consumes zero debug seeds/manifests and writes nothing.
+        let publicFromEnv = TideInterfaceLaunch.fromEnvironment(env)
+        #expect(publicFromEnv.directoryName == "Interface")
+        #expect(publicFromEnv.seedText == nil)
+        #expect(publicFromEnv.manifestData == nil)
+
+        let publicDirect = TideInterfaceLaunch(
+            directoryName: "interface-rel",
+            seedText: .data(try TideInterfaceCodec.encode(seededDoc)),
+            manifestData: .data(Data("{}".utf8)))
+        #expect(publicDirect.directoryName == "Interface")
+        #expect(publicDirect.seedText == nil)
+        #expect(publicDirect.manifestData == nil)
+
+        let relBase = directory()
+        defer { try? FileManager.default.removeItem(at: relBase) }
+        let relDir = relBase.appending(path: "interface-rel", directoryHint: .isDirectory)
+        let relStore = TideInterfaceStore(directory: relDir, launch: debugLaunch)
+        #expect(relStore.lastError == nil)
+        #expect(relStore.userTexts.isEmpty)
+        #expect(relStore.active == nil)
+        #expect(relStore.debugManifestInput == nil)
+        #expect(!FileManager.default.fileExists(atPath: relDir.appending(path: "texts").path))
+#endif
     }
 }
