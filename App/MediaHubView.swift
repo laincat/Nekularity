@@ -183,8 +183,7 @@ struct MediaHubView: View {
             // The server knows where its own account stopped; this environment
             // knows where *this* device stopped. The further one wins, so
             // watching on the phone is not undone by a stale server position.
-            let history = shelf.entry(source: server.displayName, id: itemID)
-            let remembered = history?.serverID == server.id ? history?.resumeSeconds ?? 0 : 0
+            let remembered = shelf.playbackStart(serverID: server.id, videoID: itemID) ?? 0
             playing = Playing(title: entry.title, server: server.displayName, serverID: server.id, itemID: itemID,
                               url: url, start: max(Double(item.position), remembered), poster: item.poster)
         }

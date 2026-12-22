@@ -64,9 +64,27 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
         return Double(seconds)
     }
 
-    /// The comic's identity, source included: two sources may hand out the
-    /// same comic id for different comics.
-    public var key: String { source + "/" + id }
+    /// Server names are editable labels. Never infer a missing server ID from a label.
+    fileprivate enum Identity: Hashable {
+        case source(String, String)
+        case server(String, String)
+    }
+
+    fileprivate var identity: Identity {
+        if isVideo, let serverID { return .server(serverID, id) }
+        return .source(source, id)
+    }
+
+    /// Lists use a stable key even across server renames. Server keys contain no
+    /// slash, so they cannot collide with a legacy source/item key.
+    public var key: String {
+        switch identity {
+        case .source: return source + "/" + id
+        case .server(let server, let item):
+            let parts = [server, item].map { Data($0.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_") }
+            return "server:" + parts.joined(separator: ":")
+        }
+    }
 
     public init(
         comic: ShelfComic,
@@ -290,9 +308,18 @@ public final class ShelfStore {
         Array(history.prefix(max(0, limit)))
     }
 
-    /// The reading position for one comic, if the shelf knows it.
+    /// A source or local item. A server with the same display name is unrelated.
     public func entry(source: String, id: String) -> ShelfHistory? {
-        history.first { $0.source == source && $0.id == id }
+        history.first { $0.identity == .source(source, id) }
+    }
+
+    public func entry(serverID: String, id: String) -> ShelfHistory? {
+        guard !serverID.isEmpty else { return nil }
+        return history.first { $0.identity == .server(serverID, id) }
+    }
+
+    public func playbackStart(serverID: String, videoID: String) -> Double? {
+        entry(serverID: serverID, id: videoID)?.resumeSeconds
     }
 
     /// Where to start a video this environment has watched before.
@@ -379,15 +406,17 @@ public final class ShelfStore {
     }
 
     public func record(_ entry: ShelfHistory) {
-        guard !entry.source.isEmpty, !entry.id.isEmpty else {
+        guard !entry.source.isEmpty, !entry.id.isEmpty, entry.serverID?.isEmpty != true else {
             lastError = "a reading position needs a source and an id"
             return
         }
-        history.removeAll { $0.source == entry.source && $0.id == entry.id }
+        history.removeAll { $0.identity == entry.identity }
         history.insert(entry, at: 0)
         synchronizeDownloadedPage(entry)
         if history.count > Self.historyLimit {
-            for dropped in history.dropFirst(Self.historyLimit) { forgetPages(source: dropped.source, id: dropped.id) }
+            for dropped in history.dropFirst(Self.historyLimit) where !dropped.isVideo {
+                forgetPages(source: dropped.source, id: dropped.id)
+            }
             history.removeLast(history.count - Self.historyLimit)
         }
         save()
@@ -427,7 +456,7 @@ public final class ShelfStore {
         page: Int? = nil,
         percent: Int? = nil
     ) -> Bool {
-        guard let index = history.firstIndex(where: { $0.source == source && $0.id == id }) else {
+        guard let index = history.firstIndex(where: { $0.identity == .source(source, id) }) else {
             return false
         }
         var updated = history[index]
@@ -448,7 +477,8 @@ public final class ShelfStore {
     /// Merges a position from an import without losing a newer local one.
     @discardableResult
     public func merge(_ entry: ShelfHistory) -> Bool {
-        if let existing = history.first(where: { $0.source == entry.source && $0.id == entry.id }),
+        guard !entry.source.isEmpty, !entry.id.isEmpty, entry.serverID?.isEmpty != true else { return false }
+        if let existing = history.first(where: { $0.identity == entry.identity }),
            existing.time >= entry.time {
             return false
         }
@@ -574,9 +604,16 @@ public final class ShelfStore {
         let before = history.count
         let pages = downloadPages.count
         forgetPages(source: source, id: id)
-        history.removeAll { $0.source == source && $0.id == id }
+        history.removeAll { $0.identity == .source(source, id) }
         guard history.count != before || pages != downloadPages.count else { return }
         save()
+    }
+
+    public func forgetHistory(serverID: String, id: String) {
+        guard !serverID.isEmpty else { return }
+        let before = history.count
+        history.removeAll { $0.identity == .server(serverID, id) }
+        if history.count != before { save() }
     }
 
     /// Keeps a comic in a folder, creating the folder. Returns whether it was
@@ -752,7 +789,18 @@ public final class ShelfStore {
         guard let data = try? Data(contentsOf: url) else { return }
         do {
             let file = try decoder.decode(File.self, from: data)
-            history = file.history
+            // Older versions could append a second row after a rename. Only
+            // collapse proven duplicates. Equal timestamps keep the first row.
+            var latest: [ShelfHistory.Identity: Int] = [:]
+            for (index, row) in file.history.enumerated() {
+                guard case .server(let server, _) = row.identity, !server.isEmpty, !row.id.isEmpty else { continue }
+                if let prior = latest[row.identity], file.history[prior].time >= row.time { continue }
+                latest[row.identity] = index
+            }
+            history = file.history.enumerated().compactMap { index, row in
+                if let winner = latest[row.identity], winner != index { return nil }
+                return row
+            }
             folders = file.folders
             pictures = file.pictures ?? []
             downloadPages = file.downloadPages ?? [:]

@@ -39,7 +39,7 @@ struct RexContinueWatching: View {
         }
         .sheet(item: $playing) { item in
             VideoPlayerView(title: item.entry.title, play: VideoPlay(url: item.url, format: "mp4"),
-                            provider: item.entry.source, showTitle: item.entry.title,
+                            provider: item.server?.displayName ?? item.entry.source, showTitle: item.entry.title,
                             startPosition: item.start) { position, duration in
                 if let local = item.local { media.update(local, position: position, seconds: duration) }
                 if let server = item.server, let token = servers.token(for: server) {
@@ -48,7 +48,8 @@ struct RexContinueWatching: View {
                                                          seconds: position)
                     }
                 }
-                shelf.recordVideo(provider: item.entry.source, videoID: item.entry.id, title: item.entry.title,
+                shelf.recordVideo(provider: item.server?.displayName ?? item.entry.source,
+                                  videoID: item.entry.id, title: item.entry.title,
                                   cover: item.entry.cover, episode: item.entry.chapter, serverID: item.server?.id,
                                   seconds: position, duration: duration)
             }
@@ -78,12 +79,13 @@ struct RexContinueWatching: View {
     }
 
     private func label(_ entry: ShelfHistory, unavailable: Bool = false) -> some View {
-        let provider = library.sources.first { $0.isVideo && $0.key == entry.source }
+        let server = servers.servers.first { $0.id == entry.serverID }
+        let provider = library.sources.first { entry.serverID == nil && $0.isVideo && $0.key == entry.source }
         let clock = PlaybackProgress.clock(Double(entry.seconds ?? 0))
         let isLocal = entry.serverID == nil && entry.lineID == nil && entry.episodeID == nil
             && ["本地", "本机"].contains(entry.source)
         let file = isLocal ? media.items.first(where: { $0.id == entry.id }).map { media.url(for: $0) } : nil
-        return ResumeCard(style: featured ? .video : .compact, title: entry.title, sourceName: provider?.name ?? entry.source,
+        return ResumeCard(style: featured ? .video : .compact, title: entry.title, sourceName: server?.displayName ?? provider?.name ?? entry.source,
                           comicSource: nil, cover: entry.cover, symbol: "film",
                           position: [entry.chapter, clock].compactMap { $0 }.joined(separator: " · "),
                           percent: entry.videoPercent, badge: entry.seconds == nil ? nil : clock,
@@ -104,14 +106,15 @@ struct RexContinueWatching: View {
     }
 
     private func openServer(_ entry: ShelfHistory) {
-        guard let server = servers.servers.first(where: { $0.id == entry.serverID }),
+        guard let serverID = entry.serverID, let saved = shelf.entry(serverID: serverID, id: entry.id),
+              let server = servers.servers.first(where: { $0.id == serverID }),
               let token = servers.token(for: server) else {
             error = "原媒体服务器不可用，请检查连接和登录状态。"
             return
         }
         do {
             let url = try client.playURL(server: server, token: token, item: MediaItem(id: entry.id, title: entry.title))
-            playing = Playback(entry: entry, url: url, start: entry.resumeSeconds ?? 0, server: server)
+            playing = Playback(entry: saved, url: url, start: saved.resumeSeconds ?? 0, server: server)
         } catch {
             self.error = error.localizedDescription
         }

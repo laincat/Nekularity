@@ -170,6 +170,7 @@ struct MediaBrowserView: View {
         let id = UUID()
         let item: MediaItem
         let url: String
+        let start: Double
     }
 
     private var client: MediaServerClient { .live(deviceID: deviceID) }
@@ -223,7 +224,7 @@ struct MediaBrowserView: View {
                             play: VideoPlay(url: pending.url, format: "mp4"),
                             provider: server.displayName,
                             showTitle: pending.item.series.isEmpty ? pending.item.title : pending.item.series,
-                            startPosition: Double(pending.item.position)) { position, seconds in
+                            startPosition: pending.start) { position, seconds in
                 // Watching from a server is watching: it belongs in the same
                 // history as everything else.
                 shelf.recordVideo(provider: server.displayName, videoID: pending.item.id,
@@ -303,7 +304,9 @@ struct MediaBrowserView: View {
     private func open(_ item: MediaItem) {
         guard let token = servers.token(for: server) else { return }
         do {
-            playing = Playing(item: item, url: try client.playURL(server: server, token: token, item: item))
+            let remembered = shelf.playbackStart(serverID: server.id, videoID: item.id) ?? 0
+            playing = Playing(item: item, url: try client.playURL(server: server, token: token, item: item),
+                              start: max(Double(item.position), remembered))
         } catch {
             failure = error.localizedDescription
         }
