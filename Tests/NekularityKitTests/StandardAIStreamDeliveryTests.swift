@@ -110,6 +110,75 @@ func streamPiecesArriveInOrder() async {
     #expect(!runner.isRunning)
 }
 
+/// Occupy the main actor until unrelated work on the same serial queue runs.
+/// The deadline only breaks the old main.sync cycle so a failure can unwind.
+@MainActor private final class DelegateTurn {
+    private let queue = DispatchQueue(label: "standard-ai-test.delegate")
+    private let entered = DispatchSemaphore(value: 0)
+    private let advanced = DispatchSemaphore(value: 0)
+
+    func exercise(_ emit: @escaping @Sendable (String) -> Void) -> Bool {
+        queue.async { [entered] in
+            entered.signal()
+            emit("piece")
+        }
+        guard entered.wait(timeout: .now() + 2) == .success else {
+            Issue.record("the serial delegate never started")
+            return false
+        }
+        queue.async { [advanced] in advanced.signal() }
+        return advanced.wait(timeout: .now() + 2) == .success
+    }
+
+    func cancelBurst(_ emit: @escaping @Sendable (String) -> Void, runner: StandardAIRequest) {
+        queue.async { [entered] in
+            for n in 0..<64 { emit(String(n)) }
+            entered.signal()
+            emit("overflow")
+        }
+        queue.async { [advanced] in advanced.signal() }
+        let filled = entered.wait(timeout: .now() + 2) == .success
+        runner.cancel()
+        let released = advanced.wait(timeout: .now() + 2) == .success
+        #expect(filled, "producer stalled before reaching capacity")
+        #expect(released, "cancel did not let the delegate leave a full stream")
+    }
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func streamAllowsUnrelatedDelegateWorkWhileMainIsBusy() async {
+    let runner = StandardAIRequest()
+    let turn = DelegateTurn()
+    var events: [String] = []
+    let job = runner.startStream(operation: { emit in
+        let advanced = await turn.exercise(emit)
+        #expect(advanced, "one delta blocked the shared delegate queue on the main actor")
+        return "answer"
+    }, receive: { events.append($0) }, delta: { events.append($0) },
+       failure: { _ in Issue.record("unexpected stream failure") })
+    await job.value
+    #expect(events == ["piece", "answer"])
+    #expect(!runner.isRunning)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func cancellingAFullStreamReleasesTheDelegate() async {
+    let runner = StandardAIRequest()
+    let turn = DelegateTurn()
+    var events: [String] = []
+    let job = runner.startStream(operation: { emit in
+        await turn.cancelBurst(emit, runner: runner)
+        return "late"
+    }, receive: { events.append($0) }, delta: { events.append($0) },
+       failure: { _ in Issue.record("unexpected cancellation error") })
+    await job.value
+    #expect(job.isCancelled)
+    #expect(events.isEmpty)
+    #expect(!runner.isRunning)
+}
+
 /// This one-shot suspension deliberately ignores cancellation.
 private actor StreamGate {
     private var pending: CheckedContinuation<Void, Never>?
@@ -124,6 +193,39 @@ private actor StreamGate {
 
     func waitForStart() async { for await _ in started.stream {} }
     func release() { pending?.resume(); pending = nil }
+}
+
+/// No scheduled drain can run during this synchronous main-actor burst.
+/// Overflow must deliver the oldest piece without waiting on the main actor.
+@MainActor
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+func streamMainBurstHandlesReentrantReplacement(replace: Bool) async {
+    let runner = StandardAIRequest()
+    let saved = SavedEmitter()
+    let gate = StreamGate()
+    let pieces = (0..<129).map { String($0) }
+    var seen: [String] = []
+    var replacement: Task<Void, Never>?
+    let job = runner.startStream(operation: { emit in
+        await saved.keep(emit)
+        await gate.hold()
+        return "answer"
+    }, receive: { seen.append($0) }, delta: { piece in
+        seen.append(piece)
+        if replace && piece == "0" {
+            replacement = runner.start(operation: { "catalog" }, receive: { seen.append($0) },
+                                       failure: { _ in Issue.record("replacement failed") })
+        }
+    }, failure: { _ in Issue.record("the stream failed") })
+    await gate.waitForStart()
+    for piece in pieces { saved.send(piece) }
+    #expect(seen == (replace ? ["0"] : Array(pieces.prefix(65))))
+    saved.release()
+    await gate.release()
+    await job.value
+    await replacement?.value
+    #expect(seen == (replace ? ["0", "catalog"] : pieces + ["answer"]))
+    #expect(!runner.isRunning)
 }
 
 /// A cancellation-insensitive producer can still invoke its callback while

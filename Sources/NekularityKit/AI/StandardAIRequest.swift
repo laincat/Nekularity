@@ -1,25 +1,89 @@
 import Foundation
 import Observation
 
-/// The transport calls emit synchronously in order. Complete each handoff
-/// before returning to it, so the final result cannot overtake a queued piece.
+/// One bounded FIFO and at most one scheduled drain per stream. Ordinary
+/// transport callbacks can return while the main actor is busy.
 @MainActor
 private final class StreamDelivery {
+    // The condition protects all mutable fields. No client code runs under it.
+    private final class Buffer: @unchecked Sendable {
+        static let capacity = 64
+        private let condition = NSCondition()
+        private var pieces: [String] = []
+        private var scheduled = false
+        private var closed = false
+
+        func append(_ piece: String) -> (wake: Bool, inline: String?) {
+            condition.lock()
+            defer { condition.unlock() }
+            // The synchronous emit API cannot suspend. Apply backpressure only
+            // at capacity. A main-thread producer must make room itself.
+            while !closed && pieces.count == Self.capacity && !Thread.isMainThread {
+                condition.wait()
+            }
+            guard !closed else { return (false, nil) }
+            let oldest = pieces.count == Self.capacity ? pieces.removeFirst() : nil
+            pieces.append(piece)
+            let wake = !scheduled
+            scheduled = true
+            return (wake, oldest)
+        }
+
+        func pop() -> (piece: String, more: Bool)? {
+            condition.lock()
+            defer { condition.unlock() }
+            guard !pieces.isEmpty else { return nil }
+            let piece = pieces.removeFirst()
+            scheduled = !pieces.isEmpty
+            condition.signal()
+            return (piece, scheduled)
+        }
+
+        func seal() -> [String] {
+            condition.lock()
+            defer { condition.unlock() }
+            closed = true
+            let tail = pieces
+            pieces = []
+            condition.broadcast()
+            return tail
+        }
+    }
+
+    private nonisolated let buffer = Buffer()
     private var publish: (@MainActor (String) -> Void)?
 
     init(_ publish: @escaping @MainActor (String) -> Void) { self.publish = publish }
 
-    func close() { publish = nil }
-
     nonisolated func send(_ piece: String) {
-        // An emitter may also be called from a main-actor callback. Never
-        // dispatch synchronously back to the queue that is already running it.
-        let deliver: @MainActor @Sendable () -> Void = { self.publish?(piece) }
-        if Thread.isMainThread {
-            MainActor.assumeIsolated { deliver() }
-        } else {
-            DispatchQueue.main.sync { MainActor.assumeIsolated { deliver() } }
+        let (wake, oldest) = buffer.append(piece)
+        if wake { scheduleDrain() }
+        if let oldest {
+            MainActor.assumeIsolated { self.publish?(oldest) }
         }
+    }
+
+    private nonisolated func scheduleDrain() {
+        DispatchQueue.main.async { [weak self] in self?.drain() }
+    }
+
+    private func drain() {
+        // Yield the main queue between batches, even under a continuous burst.
+        for _ in 0..<Buffer.capacity {
+            guard let (piece, more) = buffer.pop() else { return }
+            publish?(piece)
+            if !more { return }
+        }
+        scheduleDrain()
+    }
+
+    nonisolated func cancel() { _ = buffer.seal() }
+
+    func close() {
+        // Refuse reentrant emits before publishing any remaining pieces. The
+        // request checks ownership again for each callback, including this tail.
+        for piece in buffer.seal() { publish?(piece) }
+        publish = nil
     }
 }
 
@@ -83,9 +147,8 @@ public final class StandardAIRequest {
 
     /// Starts a request that reports text as it arrives.
     ///
-    /// Each accepted piece reaches the main actor before the producer continues.
-    /// Close delivery before either terminal callback, even if the producer kept
-    /// its emitter. Cancellation and replacement also revoke pending handoffs.
+    /// Deliver accepted pieces in order before either terminal callback, even
+    /// if the producer kept its emitter. Cancellation revokes pending handoffs.
     @discardableResult
     public func startStream<Value: Sendable>(
         in profile: StandardAIProfile? = nil,
@@ -106,7 +169,11 @@ public final class StandardAIRequest {
             defer { finish(token) }
             do {
                 try Task.checkCancellation()
-                let value = try await operation(emit)
+                let value = try await withTaskCancellationHandler {
+                    try await operation(emit)
+                } onCancel: {
+                    delivery.cancel()
+                }
                 delivery.close()
                 guard !Task.isCancelled else { return }
                 generation.commit(token) { receive(value) }
