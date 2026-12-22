@@ -14,6 +14,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
     let rejectStreamWith401: Bool
     let redirectStreamTo: String?
     let initialPositionTicks: Int64
+    let forbiddenToken: String?
 
     private var listener: DispatchSourceRead?
     private var clients: Set<Int32> = []
@@ -42,6 +43,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         var userDataTicks: [Int64] = []
         var notFoundCount = 0
         var anyURLContainedToken = false
+        var anyForbiddenTokenSeen = false
         var anyRedirectReceivedToken = false
         var anyRedirectReceivedSensitiveHeader = false
         var redirectCount = 0
@@ -57,7 +59,8 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 
     init(port: UInt16, expectedToken: String, libraryName: String = "测试影库",
          itemTitle: String = "本地探测片", rejectStreamWith401: Bool = false,
-         redirectStreamTo: String? = nil, initialPositionTicks: Int64 = 0) throws {
+         redirectStreamTo: String? = nil, initialPositionTicks: Int64 = 0,
+         forbiddenToken: String? = nil) throws {
         self.port = port
         self.expectedToken = expectedToken
         self.libraryName = libraryName
@@ -65,6 +68,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         self.rejectStreamWith401 = rejectStreamWith401
         self.redirectStreamTo = redirectStreamTo
         self.initialPositionTicks = initialPositionTicks
+        self.forbiddenToken = forbiddenToken
 
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
         let img = renderer.image { ctx in
@@ -200,6 +204,9 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 
         if tokenInURL {
             lock.lock(); _stats.anyURLContainedToken = true; lock.unlock()
+        }
+        if let forbiddenToken, target.contains(forbiddenToken) || headers.values.contains(where: { $0.contains(forbiddenToken) }) {
+            lock.lock(); _stats.anyForbiddenTokenSeen = true; lock.unlock()
         }
 
         if target.hasPrefix("/redirect-target") {
@@ -844,14 +851,18 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let addrA = "http://127.0.0.1:18746"
         let addrB = "http://127.0.0.1:18747"
 
-        // Server A starts at 5.2s (truncated to 5s); Server B starts at 7.0s (7s).
+        // Server A starts at 5.1s (truncated to 5s); Server B starts at 7.1s (7s).
+        // Each server also watches for the other server's virtual token in any URL or header.
         let serverA = try LoopbackEmbyServer(port: 18746, expectedToken: markerA,
-                                             itemTitle: "同ID片", initialPositionTicks: 52_000_000)
+                                             itemTitle: "同ID片", initialPositionTicks: 51_000_000,
+                                             forbiddenToken: markerB)
         let serverB = try LoopbackEmbyServer(port: 18747, expectedToken: markerB,
-                                             itemTitle: "同ID片", initialPositionTicks: 70_000_000)
+                                             itemTitle: "同ID片", initialPositionTicks: 71_000_000,
+                                             forbiddenToken: markerA)
         try serverA.start()
+        defer { serverA.stop() }
         try serverB.start()
-        defer { serverA.stop(); serverB.stop() }
+        defer { serverB.stop() }
 
         let app = XCUIApplication()
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
@@ -864,38 +875,52 @@ final class ZZMediaServerAuthTests: XCTestCase {
             removeServer(app, stableID: idA)
         }
 
-        // 1. Add both servers with the SAME display name and record their unique stable IDs.
+        // 1. Add both servers with the SAME display name, verify unique ID + display name + address before registering cleanup.
         try openMediaServers(app)
         let beforeA = currentServerIDs(app)
         addServer(app, address: addrA, name: sharedName)
         let dA = Date().addingTimeInterval(20)
+        var foundA: String?
         while Date() < dA {
             let diff = currentServerIDs(app).subtracting(beforeA)
-            if diff.count == 1, let only = diff.first { idA = only; break }
+            if diff.count == 1, let only = diff.first { foundA = only; break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
-        guard let stableA = idA else { XCTFail("未获取服务器 A 唯一 ID"); return }
+        guard let stableA = foundA else { XCTFail("未获取服务器 A 唯一 ID"); return }
+        let rowA = app.buttons[stableA].firstMatch
+        XCTAssertTrue(rowA.waitForExistence(timeout: 10))
+        XCTAssertTrue(rowA.label.contains(sharedName) && rowA.label.contains(addrA),
+                      "服务器 A 行应匹配共享名称与端口 18746")
+        idA = stableA
 
         let beforeB = currentServerIDs(app)
         addServer(app, address: addrB, name: sharedName)
         let dB = Date().addingTimeInterval(20)
+        var foundB: String?
         while Date() < dB {
             let diff = currentServerIDs(app).subtracting(beforeB)
-            if diff.count == 1, let only = diff.first { idB = only; break }
+            if diff.count == 1, let only = diff.first { foundB = only; break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
-        guard let stableB = idB else { XCTFail("未获取服务器 B 唯一 ID"); return }
+        guard let stableB = foundB else { XCTFail("未获取服务器 B 唯一 ID"); return }
+        let rowB = app.buttons[stableB].firstMatch
+        XCTAssertTrue(rowB.waitForExistence(timeout: 10))
+        XCTAssertTrue(rowB.label.contains(sharedName) && rowB.label.contains(addrB),
+                      "服务器 B 行应匹配共享名称与端口 18747")
+        idB = stableB
         XCTAssertNotEqual(stableA, stableB, "同名双服务器应拥有不同唯一 ID")
 
-        // 2. Play item-7 on Server A: verify start=5, clock advances, UserData goes ONLY to Server A.
+        // 2. Play item-7 on Server A: assert start=5.0, observed clock >= 6s, GET+206+UserData ONLY to A.
         openServerByStableID(app, stableID: stableA, displayName: sharedName, server: serverA)
         let startA1 = requestedStart(app)
-        XCTAssertEqual(startA1, 5.0, "服务器 A 首播起点应由 52_000_000 ticks 截整为 5.0s")
-        let advA = Date().addingTimeInterval(12)
+        XCTAssertEqual(startA1, 5.0, "服务器 A 首播起点应由 51_000_000 ticks 截整为 5.0s")
+        var clockA1: Int?
+        let advA = Date().addingTimeInterval(15)
         while Date() < advA {
-            if let sec = playedSeconds(app), sec >= 6 { break }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            if let sec = playedSeconds(app), sec >= 6 { clockA1 = sec; break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
+        XCTAssertGreaterThanOrEqual(clockA1 ?? -1, 6, "服务器 A 首轮播放时钟应明确推进至 >= 6s")
         closePlayer(app)
 
         let waitUA = Date().addingTimeInterval(12)
@@ -905,26 +930,33 @@ final class ZZMediaServerAuthTests: XCTestCase {
         }
         let sA1 = serverA.stats()
         let sB0 = serverB.stats()
+        XCTAssertGreaterThan(sA1.streamGetHits, 0, "服务器 A 首轮应收到 GET 流请求")
+        XCTAssertGreaterThan(sA1.streamGetRange206Count, 0, "服务器 A 首轮应收到非空 206 Range")
         XCTAssertGreaterThan(sA1.userDataHits, 0, "服务器 A 应收到 UserData 回写")
+        XCTAssertEqual(sA1.userDataTicks.count, sA1.userDataHits, "服务器 A 每次 UserData 均须含合法非负整型刻度")
         XCTAssertTrue(sA1.userDataAllAuthed && sA1.streamAllHadEmbyAuth)
         let savedTicksA = sA1.userDataTicks.last ?? 0
-        XCTAssertGreaterThan(savedTicksA, 50_000_000, "服务器 A 回写刻度应推进超过 5s")
+        XCTAssertGreaterThan(savedTicksA, 51_000_000, "服务器 A 回写刻度应严格高于服务端原值 5.1s")
+        let expectedResumeA = Double((Double(savedTicksA) / 10_000_000.0).rounded())
+        XCTAssertGreaterThan(expectedResumeA, 5.0, "服务器 A 四舍五入保存点应严格高于服务端原值 5.0s，避免 max 掩盖未保存")
+        XCTAssertLessThan(expectedResumeA, 9.5, "服务器 A 保存点应低于 95% 片尾保持可续播")
         XCTAssertEqual(sB0.streamGetHits, 0, "播放 A 时服务器 B 不应收到流请求")
         XCTAssertEqual(sB0.userDataHits, 0, "播放 A 时服务器 B 不应收到 UserData 写入")
-        let expectedResumeA = Double((Double(savedTicksA) / 10_000_000.0).rounded())
 
-        // Back to MediaServersView, play item-7 on Server B: start=7, UserData goes ONLY to Server B.
+        // Back to MediaServersView, play item-7 on Server B: assert start=7.0, observed clock >= 8s, ONLY to B.
         let backBtn = app.navigationBars.buttons.element(boundBy: 0)
         XCTAssertTrue(backBtn.waitForExistence(timeout: 10))
         backBtn.tap()
         openServerByStableID(app, stableID: stableB, displayName: sharedName, server: serverB)
         let startB1 = requestedStart(app)
-        XCTAssertEqual(startB1, 7.0, "服务器 B 首播起点应由 70_000_000 ticks 截整为 7.0s")
-        let advB = Date().addingTimeInterval(12)
+        XCTAssertEqual(startB1, 7.0, "服务器 B 首播起点应由 71_000_000 ticks 截整为 7.0s")
+        var clockB1: Int?
+        let advB = Date().addingTimeInterval(15)
         while Date() < advB {
-            if let sec = playedSeconds(app), sec >= 8 { break }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            if let sec = playedSeconds(app), sec >= 8 { clockB1 = sec; break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
+        XCTAssertGreaterThanOrEqual(clockB1 ?? -1, 8, "服务器 B 首轮播放时钟应明确推进至 >= 8s")
         closePlayer(app)
 
         let waitUB = Date().addingTimeInterval(12)
@@ -934,15 +966,21 @@ final class ZZMediaServerAuthTests: XCTestCase {
         }
         let sA_afterB = serverA.stats()
         let sB1 = serverB.stats()
+        XCTAssertGreaterThan(sB1.streamGetHits, 0, "服务器 B 首轮应收到 GET 流请求")
+        XCTAssertGreaterThan(sB1.streamGetRange206Count, 0, "服务器 B 首轮应收到非空 206 Range")
         XCTAssertGreaterThan(sB1.userDataHits, 0, "服务器 B 应收到 UserData 回写")
+        XCTAssertEqual(sB1.userDataTicks.count, sB1.userDataHits, "服务器 B 每次 UserData 均须含合法非负整型刻度")
         XCTAssertTrue(sB1.userDataAllAuthed && sB1.streamAllHadEmbyAuth)
         let savedTicksB = sB1.userDataTicks.last ?? 0
-        XCTAssertGreaterThan(savedTicksB, 70_000_000, "服务器 B 回写刻度应推进超过 7s")
+        XCTAssertGreaterThan(savedTicksB, 71_000_000, "服务器 B 回写刻度应严格高于服务端原值 7.1s")
+        let expectedResumeB = Double((Double(savedTicksB) / 10_000_000.0).rounded())
+        XCTAssertGreaterThan(expectedResumeB, 7.0, "服务器 B 四舍五入保存点应严格高于服务端原值 7.0s，避免 max 掩盖未保存")
+        XCTAssertLessThan(expectedResumeB, 9.5, "服务器 B 保存点应低于 95% 片尾保持可续播")
+        XCTAssertNotEqual(expectedResumeA, expectedResumeB, "A 与 B 的保存续播点应彼此可区分")
         XCTAssertEqual(sA_afterB.streamGetHits, sA1.streamGetHits, "播放 B 时服务器 A 不应收到新增流请求")
         XCTAssertEqual(sA_afterB.userDataHits, sA1.userDataHits, "播放 B 时服务器 A 不应收到新增 UserData")
-        let expectedResumeB = Double((Double(savedTicksB) / 10_000_000.0).rounded())
 
-        // 3. Cold relaunch: verify both same-name servers keep their own resume start= and isolated writebacks.
+        // 3. Cold relaunch: verify both same-name servers resume at their own saved start=, advance clock, and isolate writebacks.
         app.terminate()
         app.launch()
         try openMediaServers(app)
@@ -951,13 +989,20 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let preResumeA_B = serverB.stats()
         openServerByStableID(app, stableID: stableA, displayName: sharedName, server: serverA)
         let startA2 = requestedStart(app)
-        XCTAssertEqual(startA2, max(5.0, expectedResumeA),
-                       "重启后服务器 A 续播 start= 应匹配 A 的保存点（非 B 的进度）")
-        let waitStreamA2 = Date().addingTimeInterval(12)
+        XCTAssertEqual(startA2, expectedResumeA,
+                       "重启后服务器 A 续播 start= 应精确匹配 A 的四舍五入保存点（非原 5s 或 B 进度）")
+        var clockA2: Int?
+        let waitStreamA2 = Date().addingTimeInterval(15)
         while Date() < waitStreamA2 {
-            if serverA.stats().streamGetHits > preResumeA_A.streamGetHits { break }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            let cur = serverA.stats()
+            if cur.streamGetHits > preResumeA_A.streamGetHits && cur.streamGetRange206Count > preResumeA_A.streamGetRange206Count,
+               let sec = playedSeconds(app), sec >= Int(expectedResumeA) {
+                clockA2 = sec
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
+        XCTAssertNotNil(clockA2, "重启续播 A 应观测到实际播放时钟")
         closePlayer(app)
         let waitUA2 = Date().addingTimeInterval(12)
         while Date() < waitUA2 {
@@ -967,7 +1012,9 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let postResumeA_A = serverA.stats()
         let postResumeA_B = serverB.stats()
         XCTAssertGreaterThan(postResumeA_A.streamGetHits, preResumeA_A.streamGetHits)
+        XCTAssertGreaterThan(postResumeA_A.streamGetRange206Count, preResumeA_A.streamGetRange206Count)
         XCTAssertGreaterThan(postResumeA_A.userDataHits, preResumeA_A.userDataHits)
+        XCTAssertEqual(postResumeA_A.userDataTicks.count, postResumeA_A.userDataHits)
         XCTAssertEqual(postResumeA_B.streamGetHits, preResumeA_B.streamGetHits, "重启续播 A 不得向 B 发流请求")
         XCTAssertEqual(postResumeA_B.userDataHits, preResumeA_B.userDataHits, "重启续播 A 不得向 B 写 UserData")
 
@@ -979,13 +1026,20 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let preResumeB_B = serverB.stats()
         openServerByStableID(app, stableID: stableB, displayName: sharedName, server: serverB)
         let startB2 = requestedStart(app)
-        XCTAssertEqual(startB2, max(7.0, expectedResumeB),
-                       "重启后服务器 B 续播 start= 应匹配 B 的保存点（非 A 的进度）")
-        let waitStreamB2 = Date().addingTimeInterval(12)
+        XCTAssertEqual(startB2, expectedResumeB,
+                       "重启后服务器 B 续播 start= 应精确匹配 B 的四舍五入保存点（非原 7s 或 A 进度）")
+        var clockB2: Int?
+        let waitStreamB2 = Date().addingTimeInterval(15)
         while Date() < waitStreamB2 {
-            if serverB.stats().streamGetHits > preResumeB_B.streamGetHits { break }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            let cur = serverB.stats()
+            if cur.streamGetHits > preResumeB_B.streamGetHits && cur.streamGetRange206Count > preResumeB_B.streamGetRange206Count,
+               let sec = playedSeconds(app), sec >= Int(expectedResumeB) {
+                clockB2 = sec
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
+        XCTAssertNotNil(clockB2, "重启续播 B 应观测到实际播放时钟")
         closePlayer(app)
         let waitUB2 = Date().addingTimeInterval(12)
         while Date() < waitUB2 {
@@ -995,12 +1049,16 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let postResumeB_A = serverA.stats()
         let postResumeB_B = serverB.stats()
         XCTAssertGreaterThan(postResumeB_B.streamGetHits, preResumeB_B.streamGetHits)
+        XCTAssertGreaterThan(postResumeB_B.streamGetRange206Count, preResumeB_B.streamGetRange206Count)
         XCTAssertGreaterThan(postResumeB_B.userDataHits, preResumeB_B.userDataHits)
+        XCTAssertEqual(postResumeB_B.userDataTicks.count, postResumeB_B.userDataHits)
         XCTAssertEqual(postResumeB_A.streamGetHits, preResumeB_A.streamGetHits, "重启续播 B 不得向 A 发流请求")
         XCTAssertEqual(postResumeB_A.userDataHits, preResumeB_A.userDataHits, "重启续播 B 不得向 A 写 UserData")
         XCTAssertTrue(postResumeB_A.streamAllHadEmbyAuth && postResumeB_A.userDataAllAuthed)
         XCTAssertTrue(postResumeB_B.streamAllHadEmbyAuth && postResumeB_B.userDataAllAuthed)
         XCTAssertFalse(postResumeB_A.anyURLContainedToken || postResumeB_B.anyURLContainedToken)
-        print("DUAL_SERVER_VERIFIED: startA=\(startA1 ?? -1)->\(startA2 ?? -1) startB=\(startB1 ?? -1)->\(startB2 ?? -1) userDataA=\(postResumeB_A.userDataHits) userDataB=\(postResumeB_B.userDataHits) allAuthed=true urlClean=true")
+        XCTAssertFalse(postResumeB_A.anyForbiddenTokenSeen, "服务器 A 不得在任何 URL 或请求头收到 B 的虚拟令牌")
+        XCTAssertFalse(postResumeB_B.anyForbiddenTokenSeen, "服务器 B 不得在任何 URL 或请求头收到 A 的虚拟令牌")
+        print("DUAL_SERVER_VERIFIED: startA=\(startA1 ?? -1)->\(startA2 ?? -1) clockA=\(clockA1 ?? -1)/\(clockA2 ?? -1) startB=\(startB1 ?? -1)->\(startB2 ?? -1) clockB=\(clockB1 ?? -1)/\(clockB2 ?? -1) userDataA=\(postResumeB_A.userDataHits) userDataB=\(postResumeB_B.userDataHits) crossTokenLeaked=false allAuthed=true urlClean=true")
     }
 }
