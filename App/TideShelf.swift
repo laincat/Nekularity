@@ -122,25 +122,42 @@ struct ComicShelfButton: View {
 struct TideShelfPreview: View {
     @Environment(ShelfStore.self) private var shelf
     @Environment(NovelShelfStore.self) private var novels
+    @Environment(ProfileStore.self) private var profiles
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    @AppStorage private var watchlist: Data
+    private let profile: String
 
     init(profile: String) {
-        _watchlist = AppStorage(wrappedValue: Data(), "videoWatchlist.\(profile)")
+        self.profile = profile
+    }
+
+    private var decodedVideos: Result<[VideoRoute], Error> {
+        let snapshot = profiles.watchlistSnapshot
+        guard snapshot.profile == profile else { return .success([]) }
+        return Result { try TidePageLiveData.decodeWatchlist(snapshot) }
     }
 
     var body: some View {
-        let items = TideWork.all(shelf, novels, (try? JSONDecoder().decode([VideoRoute].self, from: watchlist)) ?? [])
-        if items.isEmpty {
-            NavigationLink { SearchView() } label: { Label("去找作品", systemImage: "magnifyingglass").frame(minHeight: 44) }
-        } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(items.prefix(6)) { work in
-                        NavigationLink { work.destination } label: {
-                            work.poster.frame(width: typeSize.isAccessibilitySize ? 220 : 126)
-                        }.buttonStyle(.plain)
+        let videos = (try? decodedVideos.get()) ?? []
+        let watchlistError: String? = {
+            if case .failure(let error) = decodedVideos { return error.localizedDescription }
+            return nil
+        }()
+        let items = TideWork.all(shelf, novels, videos)
+        VStack(alignment: .leading, spacing: 8) {
+            if let watchlistError {
+                Text(watchlistError).font(.caption).foregroundStyle(Design.danger)
+            }
+            if items.isEmpty {
+                NavigationLink { SearchView() } label: { Label("去找作品", systemImage: "magnifyingglass").frame(minHeight: 44) }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(items.prefix(6)) { work in
+                            NavigationLink { work.destination } label: {
+                                work.poster.frame(width: typeSize.isAccessibilitySize ? 220 : 126)
+                            }.buttonStyle(.plain)
+                        }
                     }
                 }
             }

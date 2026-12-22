@@ -69,29 +69,44 @@ private struct VideoWatchlist: View {
     @Environment(ProfileStore.self) private var profiles
     @State private var error: String?
     private let profile: String
-    @AppStorage private var data: Data
     let route: VideoRoute?
     let sources: [PluginRecord]
 
     init(profile: String, route: VideoRoute? = nil, sources: [PluginRecord]) {
         self.profile = profile
-        _data = AppStorage(wrappedValue: Data(), "videoWatchlist.\(profile)")
         self.route = route
         self.sources = sources
     }
 
+    private var currentSnapshot: ProfileStore.WatchlistSnapshot? {
+        let snapshot = profiles.watchlistSnapshot
+        return snapshot.profile == profile ? snapshot : nil
+    }
+
     var body: some View {
-        let items = (try? JSONDecoder().decode([VideoRoute].self, from: data)) ?? []
-        if let error { Text(error).foregroundStyle(Design.danger) }
+        let snapshot = currentSnapshot
+        let decoded: Result<[VideoRoute], Error> = snapshot.map { snap in
+            Result { try TidePageLiveData.decodeWatchlist(snap) }
+        } ?? .failure(CoreError("当前环境已切换，待看列表不可用。"))
+        let items = (try? decoded.get()) ?? []
+        let decodeError: String? = {
+            if case .failure(let err) = decoded { return err.localizedDescription }
+            return nil
+        }()
+
+        if let shown = error ?? decodeError { Text(shown).foregroundStyle(Design.danger) }
         if let route {
             let contains = items.contains { $0.key == route.key && $0.id == route.id }
             Button {
-                var updated = items.filter { $0.key != route.key || $0.id != route.id }
-                if !contains { updated.insert(route, at: 0) }
-                save(updated)
+                guard let snapshot else {
+                    self.error = "当前环境已切换，待看列表未更改。"
+                    return
+                }
+                toggle(route, currentlyKept: contains, expecting: snapshot)
             } label: {
                 Label(contains ? "已加入待看 · 移除" : "加入待看", systemImage: contains ? "bookmark.fill" : "bookmark")
             }
+            .disabled(decodeError != nil)
             .accessibilityIdentifier("video.watchlist.toggle")
         } else if !items.isEmpty {
             Section("待看") {
@@ -105,18 +120,43 @@ private struct VideoWatchlist: View {
                     }
                     .disabled(!available)
                     .swipeActions {
-                        Button("移出待看", role: .destructive) { save(items.filter { $0 != item }) }
+                        Button("移出待看", role: .destructive) {
+                            guard let snapshot else {
+                                self.error = "当前环境已切换，待看列表未更改。"
+                                return
+                            }
+                            remove(item, expecting: snapshot)
+                        }
                     }
                 }
             }
         }
     }
 
-    private func save(_ updated: [VideoRoute]) {
+    private func toggle(_ route: VideoRoute, currentlyKept: Bool,
+                        expecting snapshot: ProfileStore.WatchlistSnapshot) {
         do {
-            try profiles.commitWatchlist(JSONEncoder().encode(updated), profile: profile)
+            guard profiles.activeID == profile else { throw CoreError("当前环境已切换，待看列表未更改。") }
+            if currentlyKept {
+                _ = try profiles.removeWatchlist([route.key + "/" + route.id], expecting: snapshot)
+            } else {
+                let data = try TidePageLiveData.appendingWatchlistRoute(route, to: snapshot)
+                _ = try profiles.commitWatchlist(data, expecting: snapshot)
+            }
             error = nil
-        } catch { self.error = "待看列表未能保存，请重试。" }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func remove(_ item: VideoRoute, expecting snapshot: ProfileStore.WatchlistSnapshot) {
+        do {
+            guard profiles.activeID == profile else { throw CoreError("当前环境已切换，待看列表未更改。") }
+            _ = try profiles.removeWatchlist([item.key + "/" + item.id], expecting: snapshot)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }
 

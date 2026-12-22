@@ -128,11 +128,11 @@ struct TideWidgetHost: ViewModifier {
     @Binding var incoming: URL?
     @State private var action: TideShortcut?
     @Environment(\.scenePhase) private var phase
-    @AppStorage private var watchlist: Data
+    private let profileID: String
 
     init(env: AppModel.Environment, bridge: TideWidgetBridge, token: UUID, incoming: Binding<URL?>) {
         self.env = env; self.bridge = bridge; self.token = token; _incoming = incoming
-        _watchlist = AppStorage(wrappedValue: Data(), "videoWatchlist." + env.profiles.activeID)
+        self.profileID = env.profiles.activeID
     }
 
     private var reading: ReadingEntry? {
@@ -142,8 +142,10 @@ struct TideWidgetHost: ViewModifier {
     }
     private var watching: ShelfHistory? { env.shelf.history.first { $0.isVideo && $0.resumeSeconds != nil } }
 
-    private func snapshot() -> TideSnapshot {
-        let videos = (try? JSONDecoder().decode([VideoRoute].self, from: watchlist)) ?? []
+    private func snapshot() -> TideSnapshot? {
+        let watchlistSnapshot = env.profiles.watchlistSnapshot
+        guard env.profiles.activeID == profileID, watchlistSnapshot.profile == profileID else { return nil }
+        let videos = (try? TidePageLiveData.decodeWatchlist(watchlistSnapshot)) ?? []
         let works = TideWork.all(env.shelf, env.novelShelf, videos)
         let fractions = works.map { work -> Double in
             switch work {
@@ -162,15 +164,18 @@ struct TideWidgetHost: ViewModifier {
                             shelf: ShelfProgress.average(fractions), count: works.count)
     }
 
+    private func publishIfCurrent() {
+        guard let value = snapshot() else { return }
+        bridge.publish(value)
+    }
+
     func body(content: Content) -> some View {
         content
-            .onChange(of: env.shelf.history, initial: true) { bridge.publish(snapshot()) }
-            .onChange(of: env.shelf.folders) { bridge.publish(snapshot()) }
-            .onChange(of: env.novelShelf.progress) { bridge.publish(snapshot()) }
-            .onChange(of: env.novelShelf.items) { bridge.publish(snapshot()) }
-            .onChange(of: env.library.sources) { bridge.publish(snapshot()) }
-            .onChange(of: watchlist) { bridge.publish(snapshot()) }
-            .onChange(of: phase) { bridge.publish(snapshot()) }
+            .onChange(of: env.shelf.catalogSnapshot, initial: true) { publishIfCurrent() }
+            .onChange(of: env.novelShelf.catalogSnapshot) { publishIfCurrent() }
+            .onChange(of: env.library.sources) { publishIfCurrent() }
+            .onChange(of: env.profiles.watchlistSnapshot) { publishIfCurrent() }
+            .onChange(of: phase) { publishIfCurrent() }
             .onChange(of: incoming, initial: true) {
                 guard let url = incoming else { return }
                 incoming = nil
