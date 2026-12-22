@@ -133,8 +133,9 @@ struct SourceFixtureSession: Sendable {
         let detail = app.navigationBars[name]
         let address = app.descendants(matching: .any).matching(NSPredicate(
             format: "(label == '来源' AND value == %@) OR label IN %@", origin,
-            ["来源, " + origin, "来源，" + origin, "来源， " + origin] as NSArray))
-        guard detail.waitForExistence(timeout: 10), address.firstMatch.waitForExistence(timeout: 10) else {
+            ["来源, " + origin, "来源，" + origin, "来源， " + origin, "来源、" + origin] as NSArray))
+        guard detail.waitForExistence(timeout: 10), address.firstMatch.waitForExistence(timeout: 10),
+              address.count == 1 else {
             throw BehaviorFailure("Cannot confirm the fixture loopback address")
         }
         detail.buttons.element(boundBy: 0).tap()
@@ -149,6 +150,33 @@ struct SourceFixtureSession: Sendable {
         try removeIfOwned(app, original: original)
     }
 
+    /// SwiftUI can expose the swipe action beside its cell. Resolve the list
+    /// through the verified source identifier, never the first list on screen.
+    @MainActor private func removalTarget(_ app: XCUIApplication) throws -> (list: XCUIElement, band: CGRect) {
+        let identifier = "source." + key
+        let collections = app.collectionViews.containing(NSPredicate(format: "identifier == %@", identifier))
+        let tables = app.tables.containing(NSPredicate(format: "identifier == %@", identifier))
+        guard collections.count + tables.count == 1 else { throw BehaviorFailure("Ambiguous source list") }
+        let list = collections.count == 1 ? collections.element : tables.element
+        let rows = list.descendants(matching: .any).matching(identifier: identifier)
+        let cells = list.cells.containing(NSPredicate(format: "identifier == %@", identifier))
+        guard rows.count == 1, cells.count == 1, rows.element.label.contains(name),
+              rows.element.label.contains(key + " · v1.0.0") else {
+            throw BehaviorFailure("Cannot isolate the owned source cell")
+        }
+        let band = cells.element.frame.intersection(list.frame).intersection(app.frame)
+        guard !band.isEmpty, band.height > 10, band.width > 0,
+              rows.element.frame.midY > band.minY, rows.element.frame.midY < band.maxY else {
+            throw BehaviorFailure("Owned source cell is outside the list")
+        }
+        return (list, band)
+    }
+
+    @MainActor private func deleteActions(in list: XCUIElement) -> [XCUIElement] {
+        list.buttons.matching(NSPredicate(format: "label == '删除'"))
+            .allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+    }
+
     /// Called by XCTest teardown even if a failed assertion interrupted the
     /// test. A fresh process rechecks the installed bytes before any deletion.
     @MainActor func removeIfOwned(_ app: XCUIApplication, original: Original) throws {
@@ -159,17 +187,31 @@ struct SourceFixtureSession: Sendable {
             return
         }
         try verifyInstallation(app, original: original)
-        let cells = app.cells.containing(NSPredicate(format: "identifier == %@", "source." + key))
-        guard cells.count == 1 else { throw BehaviorFailure("Cannot isolate the fixture cell for removal") }
         let row = try ownedRow(app, original: original, phase: .removal)
+        let before = try removalTarget(app)
+        guard deleteActions(in: before.list).isEmpty else { throw BehaviorFailure("A delete action was already open") }
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.5))
         let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
-        let delete = cells.element.buttons.matching(NSPredicate(format: "label == '删除'"))
-        guard delete.count == 1, delete.element.isHittable else {
-            throw BehaviorFailure("No unambiguous delete action inside the fixture cell")
+        guard try inventory(app, phase: .removal) == .matched else { throw BehaviorFailure("Lost source verification") }
+        let after = try removalTarget(app)
+        let actions = deleteActions(in: after.list)
+        guard actions.count == 1, let delete = actions.first, delete.isEnabled else {
+            throw BehaviorFailure("No unique enabled delete action in the verified source list")
         }
-        delete.element.tap()
+        // The cell may shift horizontally under the revealed action. Use its
+        // original trailing edge and require the same vertical band both times.
+        let action = delete.frame
+        let overlap = min(before.band.maxY, after.band.maxY, action.maxY)
+            - max(before.band.minY, after.band.minY, action.minY)
+        guard abs(before.band.midY - after.band.midY) <= 3,
+              overlap > 10, action.midY > max(before.band.minY, after.band.minY),
+              action.midY < min(before.band.maxY, after.band.maxY),
+              action.midX > before.band.midX, action.midX < before.band.maxX,
+              action.maxX <= after.list.frame.maxX + 2, delete.isHittable else {
+            throw BehaviorFailure("Delete action does not belong to the revealed source row")
+        }
+        delete.tap()
         guard row.waitForNonExistence(timeout: 15), try self.original(app, phase: .removed) == original else {
             throw BehaviorFailure("Removal did not restore the original source inventory")
         }
