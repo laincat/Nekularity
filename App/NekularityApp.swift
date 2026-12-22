@@ -7,6 +7,10 @@ import SwiftUI
 enum NekularityLaunch {
     @MainActor static func main() {
         #if DEBUG && targetEnvironment(simulator)
+        if TidePermissionPersistenceFixture.requested {
+            TidePermissionPersistenceFixture.main()
+            return
+        }
         if TideWidgetIsolationFixture.requested {
             TideWidgetIsolationFixture.main()
             return
