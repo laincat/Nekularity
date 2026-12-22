@@ -2929,6 +2929,8 @@ final class NekularityUITests: XCTestCase {
         element(app, "video.close").tap()
     }
 
+#if DEBUG && targetEnvironment(simulator)
+
     /// The batch update, driven through the interface it is reached by.
     ///
     /// It shipped broken: every installed source failed with "already exists" because
@@ -2936,15 +2938,24 @@ final class NekularityUITests: XCTestCase {
     /// that now, but the button is what a person presses — this installs a source from
     /// the loopback server, presses 更新全部, and expects the answer "already current"
     /// rather than a failure list.
-    func testUpdateAllReportsCurrentRatherThanFailing() throws {
-        // Its own port: the seeded fixtures need 18731, and two cases in a row both
-        // binding it is what failed the video case after this one.
-        let server = try LocalImageServer(port: 18741)
+    @MainActor func testUpdateAllReportsCurrentRatherThanFailing() throws {
+        let fixture = SourceFixtureSession(.batch)
+        let app = XCUIApplication()
+        fixture.configure(app)
+        app.launch()
+        try fixture.openSources(app)
+        let original = try fixture.original(app)
+        guard original.rows["source.localbatch"] == nil else {
+            throw BehaviorFailure("localbatch already exists. Refusing to replace or delete it.")
+        }
+        let script = LocalImageServer.scriptBody.replacingOccurrences(of: "\"Batch\"", with: "\"\(fixture.name)\"")
+        guard script.contains(fixture.name), !original.rows.values.contains(where: { $0.contains(fixture.name) }) else {
+            throw BehaviorFailure("Cannot establish a fresh Batch marker")
+        }
+        let server = try LocalImageServer(port: 18741, reader: .init(script: script, respond: { _, reply in reply(0) }))
+        guard server.scriptURL == fixture.origin else { throw BehaviorFailure("Unexpected Batch origin") }
         try server.start()
         addTeardownBlock { server.stop() }
-
-        let app = launch()
-        try openSources(app)
 
         // Add from a URL, which is the flow the failure broke first.
         let addButton = element(app, "sources.add")
@@ -2968,6 +2979,9 @@ final class NekularityUITests: XCTestCase {
 
         let install = element(app, "sources.installScript")
         XCTAssertTrue(install.exists, "the add sheet has no install button")
+        // Register before the write. XCTest runs teardown even when
+        // continueAfterFailure is false and the test body is interrupted.
+        addTeardownBlock { () async throws -> Void in try await fixture.cleanup(original) }
         install.tap()
         // The sheet stayed open after a successful install once, covering the list and
         // every control in it — which is what a batch update that did nothing was.
@@ -2979,8 +2993,9 @@ final class NekularityUITests: XCTestCase {
         }
         XCTAssertFalse(field.exists, "the add sheet stayed open after installing")
 
-        let row = firstElement(app, containing: "Batch")
+        let row = app.descendants(matching: .any).matching(identifier: "source.localbatch").element
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the installed source never appeared")
+        try fixture.verifyInstallation(app, original: original)
 
         // Update-all is a first-class toolbar button. It used to sit inside a menu
         // labelled 导入备份, which is both hard to find and wrongly named.
@@ -3013,6 +3028,7 @@ final class NekularityUITests: XCTestCase {
         XCTAssertTrue(said.contains("已是最新") || said.contains("已更新"),
                       "the update produced no result line: \(said)")
     }
+#endif
 
     /// Arranging the board: the controls that appear, the sizes on offer, and that
     /// 完成 puts them away.
