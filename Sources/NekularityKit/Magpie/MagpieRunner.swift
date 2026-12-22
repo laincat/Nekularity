@@ -1,5 +1,81 @@
 import Foundation
 
+/// One installed runtime and its derived login and chat handles share a
+/// lifetime. No condition is held over an engine, disk or Keychain call.
+final class MagpieRuntimeAccess: @unchecked Sendable {
+    private let state = NSCondition()
+    private var closed = false
+    private var running = false
+    private var writing = false
+    private var replacing = false
+    private var provider: String?
+
+    var active: Bool { state.withLock { !closed } }
+
+    func bind(_ id: String) throws {
+        try state.withLock {
+            guard !closed, provider == nil || provider == id else { throw CancellationError() }
+            provider = id
+        }
+    }
+
+    func permits(_ id: String) -> Bool {
+        state.withLock { !closed && (provider == nil || provider == id) }
+    }
+
+    func perform<T>(_ work: () throws -> T) throws -> T {
+        state.lock()
+        while (running || replacing) && !closed { state.wait() }
+        guard !closed else { state.unlock(); throw CancellationError() }
+        running = true
+        state.unlock()
+        let result = Result { try work() }
+        state.lock()
+        running = false
+        let valid = !closed
+        state.broadcast()
+        state.unlock()
+        guard valid else { throw CancellationError() }
+        return try result.get()
+    }
+
+    /// Called inside perform. Once a save has actually begun, retirement must
+    /// finish behind it so a removed credential cannot reappear afterwards.
+    func write(_ body: () throws -> Void) throws {
+        state.lock()
+        while replacing && !closed { state.wait() }
+        guard !closed else { state.unlock(); throw CancellationError() }
+        writing = true
+        state.unlock()
+        defer { state.lock(); writing = false; state.broadcast(); state.unlock() }
+        try body()
+    }
+
+    func prepareReplacement() {
+        state.lock()
+        replacing = true
+        while writing { state.wait() }
+        state.unlock()
+    }
+
+    func finishReplacement() {
+        state.lock()
+        replacing = false
+        state.broadcast()
+        state.unlock()
+    }
+
+    func retire() -> Bool {
+        state.lock()
+        defer { state.unlock() }
+        let first = !closed
+        closed = true
+        state.broadcast()
+        while writing { state.wait() }
+        return first
+    }
+}
+
 /// Runs one installed Magpie provider package for one account.
 ///
 /// The package, its sign-in and its requests stay apart from comic sources:
@@ -33,27 +109,30 @@ public final class MagpieRunner: @unchecked Sendable {
 
     private let core: Core
     private let store: MagpieAuthStore
-    private let lock = NSLock()
-    private var closed = false
+    private let access = MagpieRuntimeAccess()
+    public var isActive: Bool { access.active }
+    internal func bind(provider: String) throws { try access.bind(provider) }
+    internal func prepareReplacement() { access.prepareReplacement() }
+    internal func finishReplacement() { access.finishReplacement() }
 
     public init(core: Core, store: MagpieAuthStore) {
         self.core = core
         self.store = store
     }
 
-    deinit { close() }
+    deinit {
+        if Thread.isMainThread {
+            let access = access, core = core
+            DispatchQueue.global(qos: .utility).async { if access.retire() { core.close() } }
+        } else { close() }
+    }
 
     /// Ends the package's runtime. The runner must not be used afterwards.
     ///
     /// Idempotent on this side rather than relying on Core: a runner is closed
     /// when a package is removed and again when it is deallocated.
     public func close() {
-        let already = lock.withLock { () -> Bool in
-            let was = closed
-            closed = true
-            return was
-        }
-        if !already { core.close() }
+        if access.retire() { core.close() }
     }
 
     /// Installs a package and hands it the account's stored sign-in.
@@ -62,6 +141,11 @@ public final class MagpieRunner: @unchecked Sendable {
     /// already unpacked any archive: this layer never trusts a path it did not
     /// see Core validate.
     public func install(provider: String, files: [String: Data]) throws {
+        try access.bind(provider)
+        try access.perform { try load(provider: provider, files: files) }
+    }
+
+    private func load(provider: String, files: [String: Data]) throws {
         var encoded: [String: String] = [:]
         for (path, body) in files {
             encoded[path] = body.base64EncodedString()
@@ -82,8 +166,16 @@ public final class MagpieRunner: @unchecked Sendable {
     /// because the paths are easy to add and easy to forget: a refresh that only
     /// lands on the `call` path signs the user out on the next launch.
     private func persist(provider: String) {
-        guard let saved = try? core.savedAuthJSON(), !saved.isEmpty, saved != "null" else { return }
-        try? store.saveAuthJSON(provider: provider, json: saved)
+        guard access.permits(provider), let saved = try? core.savedAuthJSON(), !saved.isEmpty, saved != "null" else { return }
+        try? access.write { try store.saveAuthJSON(provider: provider, json: saved) }
+    }
+
+    private func refreshing<T>(_ provider: String, _ work: () throws -> T) throws -> T {
+        try access.bind(provider)
+        return try access.perform {
+            defer { persist(provider: provider) }
+            return try work()
+        }
     }
 
     /// Runs a hook exported by the package, returning its JSON answer.
@@ -92,16 +184,15 @@ public final class MagpieRunner: @unchecked Sendable {
     /// happens inside a hook, and losing it would sign the user out on the next
     /// launch. The JSON text the package wrote is stored as it is.
     public func call(provider: String, export: String, argJSON: String = "") throws -> String {
-        // `defer` because a hook that refreshed and then threw still refreshed.
-        defer { persist(provider: provider) }
-        return try core.call(export, argJSON: argJSON)
+        try refreshing(provider) { try core.call(export, argJSON: argJSON) }
     }
 
     // MARK: Sign-in
 
     /// What the package's plugin offers.
     public func auth(provider: String) throws -> MagpieAuthSpec? {
-        let json = try core.authJSON()
+        try access.bind(provider)
+        let json = try access.perform { try core.authJSON() }
         if json.isEmpty || json == "null" { return nil }
         return try OrderedJSONDecoder.decode(MagpieAuthSpec.self, from: json)
     }
@@ -109,8 +200,7 @@ public final class MagpieRunner: @unchecked Sendable {
     /// The models the vendor serves. A vendor that does not list them throws
     /// Core's reason rather than answering an empty list.
     public func models(provider: String) throws -> [MagpieModel] {
-        defer { persist(provider: provider) }
-        let json = try core.modelsJSON()
+        let json = try refreshing(provider) { try core.modelsJSON() }
         guard !json.isEmpty, json != "null" else { return [] }
         return try JSONDecoder().decode([MagpieModel].self, from: Data(json.utf8))
     }
@@ -120,13 +210,24 @@ public final class MagpieRunner: @unchecked Sendable {
     /// choice.
     public func setOptions(_ options: [String: Bool]) throws {
         let data = try JSONSerialization.data(withJSONObject: options, options: [.sortedKeys])
-        try core.setPluginOptions(optionsJSON: String(decoding: data, as: UTF8.self))
+        try access.perform { try core.setPluginOptions(optionsJSON: String(decoding: data, as: UTF8.self)) }
+    }
+
+    /// Keep a stale options sheet from persisting choices for a replacement.
+    public func changeOption(provider: String, key: String, value: Bool, store: MagpieOptionStore) throws {
+        try access.bind(provider)
+        try access.perform {
+            try access.write { try store.set(provider: provider, key: key, value: value) }
+            let options = try store.optionsJSON(provider: provider)
+            let data = try JSONSerialization.data(withJSONObject: options, options: [.sortedKeys])
+            guard access.active else { throw CancellationError() }
+            try core.setPluginOptions(optionsJSON: String(decoding: data, as: UTF8.self))
+        }
     }
 
     /// Presses the account's check-in, when its plugin offers one.
     public func checkin(provider: String) throws -> MagpieCheckin {
-        defer { persist(provider: provider) }
-        let json = try core.checkinJSON(provider: provider)
+        let json = try refreshing(provider) { try core.checkinJSON(provider: provider) }
         return try JSONDecoder().decode(MagpieCheckin.self, from: Data(json.utf8))
     }
 
@@ -134,8 +235,9 @@ public final class MagpieRunner: @unchecked Sendable {
     public func makeChat(provider: String, pollInterval: Duration = .milliseconds(40)) -> MagpieChat {
         // A turn can refresh the token mid-conversation; the chat has no store of
         // its own, so it hands the result back here.
-        MagpieChat(core: core, pollInterval: pollInterval) { [weak self] in
-            self?.persist(provider: provider)
+        MagpieChat(core: core, access: access, pollInterval: pollInterval) { [weak self] in
+            guard let self else { return }
+            try? self.access.perform { self.persist(provider: provider) }
         }
     }
 
@@ -146,27 +248,28 @@ public final class MagpieRunner: @unchecked Sendable {
         inputs: [String: String] = [:],
         pollInterval: Duration = .milliseconds(500)
     ) -> MagpieSignIn {
-        MagpieSignIn(core: core, store: store, provider: provider, inputs: inputs, pollInterval: pollInterval)
+        MagpieSignIn(core: core, store: store, provider: provider, inputs: inputs, pollInterval: pollInterval,
+                     access: access)
     }
 
     /// Runs the package's usage hook, as the package answered it.
     public func usage(provider: String) throws -> String {
-        defer { persist(provider: provider) }
-        return try core.usageJSON(provider: provider)
+        try refreshing(provider) { try core.usageJSON(provider: provider) }
     }
 
     /// The account's usage in the shape every provider shares, or nil when the
     /// package reports none.
     public func usageReport(provider: String) throws -> MagpieUsage? {
-        defer { persist(provider: provider) }
-        let json = try core.usageSummaryJSON(provider: provider)
+        let json = try refreshing(provider) { try core.usageSummaryJSON(provider: provider) }
         guard !json.isEmpty, json != "null" else { return nil }
         return try JSONDecoder().decode(MagpieUsage.self, from: Data(json.utf8))
     }
 
     /// Forgets an account: the package is closed and its sign-in deleted.
     public func signOut(provider: String) throws {
-        close()
+        try access.bind(provider)
+        guard access.retire() else { throw CancellationError() }
+        core.close()
         try store.remove(provider: provider)
     }
 

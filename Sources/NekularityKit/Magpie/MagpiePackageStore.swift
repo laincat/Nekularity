@@ -62,7 +62,7 @@ public struct MagpiePackage: Codable, Hashable, Sendable, Identifiable {
 /// Installed packages, kept beside the other client data.
 public final class MagpiePackageStore: @unchecked Sendable {
     private let directory: URL
-    private let lock = NSLock()
+    private let index = DispatchQueue(label: "nekularity.magpie.package-index")
 
     /// `directory` is the app's Application Support folder, or a temporary one
     /// in tests.
@@ -73,9 +73,7 @@ public final class MagpiePackageStore: @unchecked Sendable {
     private var indexURL: URL { directory.appendingPathComponent("magpie-packages.json") }
 
     public func list() throws -> [MagpiePackage] {
-        lock.lock()
-        defer { lock.unlock() }
-        return try read()
+        try index.sync { try read() }
     }
 
     /// Stores a package under its provider id, replacing any earlier copy.
@@ -89,47 +87,45 @@ public final class MagpiePackageStore: @unchecked Sendable {
         guard files["package.json"] != nil else {
             throw MagpieError("这个包没有 package.json,不能当插件安装")
         }
-        lock.lock()
-        defer { lock.unlock() }
-        var packages = try read()
         let package = MagpiePackage.describe(files: files, provider: provider, specJSON: specJSON)
-        packages.removeAll { $0.provider == provider }
-        packages.append(package)
-        packages.sort { $0.provider < $1.provider }
-        try write(packages)
+        try replace(package)
         return package
     }
 
     /// Replaces one stored package, keeping the list sorted. Used after an
     /// install records what the plugin declared.
     public func replace(_ package: MagpiePackage) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        var packages = try read()
-        guard let index = packages.firstIndex(where: { $0.provider == package.provider }) else {
+        try index.sync {
+            var packages = try read()
+            packages.removeAll { $0.provider == package.provider }
             packages.append(package)
             packages.sort { $0.provider < $1.provider }
             try write(packages)
-            return
         }
-        packages[index] = package
-        try write(packages)
+    }
+
+    /// A delayed declaration may only update the exact package that was read.
+    func cacheDeclaration(_ json: String, matching expected: MagpiePackage) throws {
+        try index.sync {
+            var packages = try read()
+            guard let offset = packages.firstIndex(of: expected) else { return }
+            packages[offset].specJSON = json
+            try write(packages)
+        }
     }
 
     public func remove(provider: String) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        var packages = try read()
-        let before = packages.count
-        packages.removeAll { $0.provider == provider }
-        if packages.count != before { try write(packages) }
+        try index.sync {
+            var packages = try read()
+            let before = packages.count
+            packages.removeAll { $0.provider == provider }
+            if packages.count != before { try write(packages) }
+        }
     }
 
     /// The files to hand Core.
     public func files(provider: String) throws -> [String: Data]? {
-        lock.lock()
-        defer { lock.unlock() }
-        return try read().first { $0.provider == provider }?.decodedFiles
+        try list().first { $0.provider == provider }?.decodedFiles
     }
 
     private func read() throws -> [MagpiePackage] {

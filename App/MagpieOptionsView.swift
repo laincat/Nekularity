@@ -16,6 +16,8 @@ struct MagpieOptionsView: View {
     @State private var rows: [MagpieOptionStore.Resolved] = []
     @State private var error: String?
     @State private var loading = true
+    @State private var runner: MagpieRunner?
+    @State private var revision = UUID()
 
     var body: some View {
         NavigationStack {
@@ -43,6 +45,7 @@ struct MagpieOptionsView: View {
                                 }
                             }
                         }
+                        .disabled(loading)
                     } footer: {
                         Text("这些开关由插件自己声明,只影响 \(providerName),不会串到别家。")
                     }
@@ -56,37 +59,48 @@ struct MagpieOptionsView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
             }
-            .task { load() }
+            .task { await load() }
+            .onDisappear { revision = UUID() }
         }
     }
 
-    private func load() {
+    private func load() async {
+        let ticket = revision
         loading = true
-        Task {
-            defer { loading = false }
-            do {
-                guard let store = accounts.options else {
-                    throw MagpieError("没有配置开关的保存位置")
-                }
-                let spec = try accounts.runner(for: provider).auth(provider: provider)
-                rows = try store.resolve(spec?.options ?? [], provider: provider)
-            } catch {
-                self.error = error.localizedDescription
+        defer { if revision == ticket { loading = false } }
+        do {
+            let (current, resolved) = try await MagpieAccounts.background { [accounts, provider] in
+                guard let store = accounts.options else { throw MagpieError("没有配置开关的保存位置") }
+                let current = try accounts.runner(for: provider)
+                let spec = try current.auth(provider: provider)
+                return (current, try store.resolve(spec?.options ?? [], provider: provider))
             }
+            guard revision == ticket, !Task.isCancelled, current.isActive else { return }
+            runner = current
+            rows = resolved
+        } catch {
+            guard revision == ticket, !Task.isCancelled, !(error is CancellationError) else { return }
+            self.error = error.localizedDescription
         }
     }
 
     private func change(_ option: MagpieOptionStore.Resolved, to value: Bool) {
-        do {
-            guard let store = accounts.options else { return }
-            try store.set(provider: provider, key: option.key, value: value)
-            try accounts.runner(for: provider).setOptions(try store.optionsJSON(provider: provider))
-            rows = try store.resolve(rows.map {
-                MagpieAuthSpec.Option(key: $0.key, label: $0.label, description: $0.description,
-                                      confirm: $0.confirm, default: $0.value)
-            }, provider: provider)
-        } catch {
-            self.error = error.localizedDescription
+        guard !loading, let runner, let store = accounts.options else { return }
+        let ticket = revision
+        loading = true
+        Task {
+            defer { if revision == ticket { loading = false } }
+            do {
+                try await MagpieAccounts.background { [provider] in
+                    try runner.changeOption(provider: provider, key: option.key, value: value, store: store)
+                }
+                guard revision == ticket, runner.isActive else { return }
+                if let index = rows.firstIndex(where: { $0.key == option.key }) { rows[index].value = value }
+                error = nil
+            } catch {
+                guard revision == ticket, runner.isActive else { return }
+                self.error = error.localizedDescription
+            }
         }
     }
 }

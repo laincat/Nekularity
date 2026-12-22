@@ -7,7 +7,7 @@ import Foundation
 /// be seen rather than guessed at.
 public final class MagpieOptionStore: @unchecked Sendable {
     private let url: URL
-    private let lock = NSLock()
+    private let index = DispatchQueue(label: "nekularity.magpie.options")
 
     public init(directory: URL) {
         self.url = directory.appendingPathComponent("magpie-options.json")
@@ -24,9 +24,11 @@ public final class MagpieOptionStore: @unchecked Sendable {
     }
 
     public func set(provider: String, key: String, value: Bool) throws {
-        var all = try read()
-        all[provider + "|" + key] = value
-        try write(all)
+        try index.sync {
+            var all = try read()
+            all[provider + "|" + key] = value
+            try write(all)
+        }
     }
 
     /// The values in the shape Core reads: `provider|option` to the choice.

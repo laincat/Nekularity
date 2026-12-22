@@ -36,11 +36,99 @@ public final class MagpieAccounts: @unchecked Sendable {
     /// The user's choices for the plugins' own switches, when the app keeps them.
     public let options: MagpieOptionStore?
     private let lock = NSLock()
-    private var runners: [String: MagpieRunner] = [:]
-    /// What each package's plugin declared, kept so a list refresh does not
-    /// evaluate every package again: each evaluation starts a JavaScript
-    /// runtime, and a list with ten providers would pay for ten.
-    private var specs: [String: MagpieAuthSpec] = [:]
+    private var slots: [String: Provider] = [:]
+    private var revision = UUID()
+    private var changes: [String: UUID] = [:]
+    public var listRevision: UUID { lock.withLock { revision } }
+
+    private func changed(_ provider: String) {
+        let next = UUID()
+        lock.withLock {
+            revision = next
+            changes[provider] = next
+        }
+    }
+
+    private func slot(_ id: String) -> Provider {
+        lock.withLock {
+            if let existing = slots[id] { return existing }
+            let state = Provider()
+            slots[id] = state
+            return state
+        }
+    }
+
+    /// One cold builder per provider. A mutation invalidates that builder
+    /// immediately, even when its factory has not returned yet. Only metadata
+    /// is accessed while the condition is locked.
+    private final class Provider: @unchecked Sendable {
+        private let condition = NSCondition()
+        private var generation = UUID()
+        private var building: UUID?
+        private var changing = false
+        private var cached: MagpieRunner?
+
+        func runner(build: () throws -> MagpieRunner) throws -> MagpieRunner {
+            condition.lock()
+            let ticket = generation
+            while ticket == generation && (changing || building != nil) { condition.wait() }
+            guard ticket == generation else { condition.unlock(); throw CancellationError() }
+            if let cached { condition.unlock(); return cached }
+            building = ticket
+            condition.unlock()
+            let result = Result { try build() }
+            condition.lock()
+            if building == ticket { building = nil }
+            let valid = generation == ticket && !changing
+            if valid, case .success(let runner) = result { cached = runner }
+            condition.broadcast()
+            condition.unlock()
+            guard valid else {
+                if case .success(let runner) = result { runner.close() }
+                throw CancellationError()
+            }
+            return try result.get()
+        }
+
+        func mutate<T>(_ work: (MagpieRunner?) throws -> T) rethrows -> T {
+            condition.lock()
+            while changing { condition.wait() }
+            changing = true
+            let previous = cached
+            generation = UUID()
+            building = nil
+            condition.broadcast()
+            condition.unlock()
+            defer {
+                condition.lock()
+                changing = false
+                condition.broadcast()
+                condition.unlock()
+            }
+            return try work(previous)
+        }
+
+        /// Only called from the mutation owner. Release the old runner after
+        /// unlocking, since even its final release may close an engine.
+        func replace(with runner: MagpieRunner?) {
+            condition.lock()
+            let previous = cached
+            cached = runner
+            condition.unlock()
+            if previous !== runner { previous?.close() }
+        }
+    }
+
+    /// Use a dispatch worker for file, keychain and synchronous engine calls.
+    /// Waiting for another provider operation must never occupy the UI actor.
+    public static func background<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try work() })
+            }
+        }
+    }
 
     public init(
         packages: MagpiePackageStore,
@@ -60,26 +148,26 @@ public final class MagpieAccounts: @unchecked Sendable {
     /// signed in rather than dropped: the user installed it, and hiding it
     /// would look like the install failed.
     public func rows() throws -> [MagpieProviderRow] {
-        try packages.list().map { package in
+        let initial = listRevision
+        let rows = try packages.list().map { package in
             // A stored declaration is enough for the row; only packages installed
             // before it was recorded need their runtime started again.
             if let json = package.specJSON,
                let spec = try? JSONDecoder().decode(MagpieAuthSpec.self, from: Data(json.utf8)) {
                 return row(for: package, spec: spec)
             }
-            let spec = specCache(provider: package.provider) {
-                guard let runner = try? runner(for: package.provider) else { return nil }
-                return try? runner.auth(provider: package.provider)
-            }
-            // A package installed before the declaration was recorded pays for
-            // one evaluation, then stops paying.
-            if let spec, let encoded = try? JSONEncoder().encode(spec) {
-                var updated = package
-                updated.specJSON = String(decoding: encoded, as: UTF8.self)
-                try? packages.replace(updated)
+            let spec: MagpieAuthSpec?
+            do { spec = try runner(for: package.provider).auth(provider: package.provider) }
+            catch is CancellationError { throw CancellationError() }
+            catch { spec = nil }
+            if let encoded = declarationJSON(spec) {
+                // A late legacy listing must never recreate or overwrite a package.
+                try? packages.cacheDeclaration(encoded, matching: package)
             }
             return row(for: package, spec: spec)
         }
+        guard initial == listRevision else { throw CancellationError() }
+        return rows
     }
 
     /// The declaration as text, for storing beside the package. `nil` when the
@@ -108,67 +196,91 @@ public final class MagpieAccounts: @unchecked Sendable {
         )
     }
 
+    /// The picker URL remains security-scoped for the entire synchronous read,
+    /// extraction and installation on the calling worker.
+    public func importPackage(at url: URL) throws {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        if try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+            try install(folder: url)
+        } else {
+            try install(archive: url)
+        }
+    }
+
     /// Installs a package from an archive the user downloaded (zip or tar.gz).
     @discardableResult
     public func install(provider: String, archive: URL) throws -> MagpieProviderRow {
-        let files = try archiveFiles(from: archive)
-        return try install(provider: provider, files: files)
+        let snapshot = lock.withLock { changes }
+        return try installBound(provider: provider, files: archiveFiles(from: archive), snapshot: snapshot)
     }
 
     /// Installs from a folder and loads it once, so a broken package fails now
     /// rather than on the first sign-in.
     @discardableResult
     public func install(provider: String, folder: URL) throws -> MagpieProviderRow {
-        try install(provider: provider, files: try MagpiePackageReader.files(from: folder))
+        let snapshot = lock.withLock { changes }
+        return try installBound(provider: provider, files: MagpiePackageReader.files(from: folder), snapshot: snapshot)
     }
 
     /// Installs bytes the caller already unpacked. Also the seam the tests use:
     /// a folder and an archive both end up here.
     @discardableResult
     public func install(provider: String, files: [String: Data]) throws -> MagpieProviderRow {
+        try installBound(provider: provider, files: files, snapshot: lock.withLock { changes })
+    }
+
+    private func installBound(provider: String, files: [String: Data], snapshot: [String: UUID]) throws -> MagpieProviderRow {
         guard MagpiePackageReader.looksLikePackage(files: files) else {
             throw MagpiePackageReader.Rejection("包里没有可加载的入口(需要 exports[./server]、main 或 index 文件)")
         }
         // Core is the authority on whether this package can run: it compiles the
         // package before anything is stored, so a rejected package leaves no
         // half-installed row behind.
-        let runner = try makeRunner(provider, files)
+        let state = slot(provider)
+        return try state.mutate { previous in
+            guard lock.withLock({ changes[provider] == snapshot[provider] }) else { throw CancellationError() }
+            // Drain already admitted writes before loading the replacement's
+            // credentials. A rejected package leaves the old runtime usable.
+            previous?.prepareReplacement()
+            defer { previous?.finishReplacement() }
+            let runner = try makeRunner(provider, files)
+            do {
+                let spec = try validatedSpec(runner, provider: provider)
+                let package = try packages.install(provider: provider, files: files, specJSON: declarationJSON(spec))
+                state.replace(with: runner)
+                changed(provider)
+                return row(for: package, spec: spec)
+            } catch {
+                runner.close()
+                throw error
+            }
+        }
+    }
+
+    private func validatedSpec(_ runner: MagpieRunner, provider: String) throws -> MagpieAuthSpec {
         let spec = try runner.auth(provider: provider)
         // Two different failures, told apart: a package that loads but declares
         // no auth is a middleware or a tool, not a provider; a package that
         // declares someone else's id would send its sign-in to the wrong account.
         guard let spec else {
-            runner.close()
             throw MagpieError("这个包能加载,但没有声明 auth,不是供应商插件(中间件或工具包属于这种情况)")
         }
         // `provider` is a plain String: a package that leaves the field out
         // reaches here as an empty one, which is still a package to refuse.
         guard !spec.provider.isEmpty, spec.provider == provider else {
-            runner.close()
             let declared = spec.provider.isEmpty ? "（没有声明 provider）" : spec.provider
             throw MagpieError("这个插件声明的是 \(declared),不是 \(provider)")
         }
-        // Remembering what the plugin declared keeps the list from starting a
-        // runtime per provider on every refresh. It goes in with the files, in
-        // one write, rather than as a second pass over the whole table.
-        let package = try packages.install(provider: provider, files: files,
-                                           specJSON: declarationJSON(spec))
-        let previous = lock.withLock { () -> MagpieRunner? in
-            let old = runners[provider]
-            runners[provider] = runner
-            // `spec` is not optional here; only this branch reaches the cache.
-            specs[provider] = spec
-            return old
-        }
-        previous?.close()
-        return row(for: package, spec: spec)
+        return spec
     }
 
     /// Installs an archive without being told which provider it serves.
     @discardableResult
     public func install(archive: URL) throws -> MagpieProviderRow {
+        let snapshot = lock.withLock { changes }
         let files = try archiveFiles(from: archive)
-        return try install(files: files, provisional: archive.deletingPathExtension().lastPathComponent)
+        return try install(files: files, provisional: archive.deletingPathExtension().lastPathComponent, snapshot: snapshot)
     }
 
     /// Installs from a folder without being told which provider it serves: the
@@ -177,71 +289,53 @@ public final class MagpieAccounts: @unchecked Sendable {
     /// like a broken package.
     @discardableResult
     public func install(folder: URL) throws -> MagpieProviderRow {
-        try install(files: try MagpiePackageReader.files(from: folder), provisional: folder.lastPathComponent)
+        let snapshot = lock.withLock { changes }
+        return try install(files: MagpiePackageReader.files(from: folder), provisional: folder.lastPathComponent, snapshot: snapshot)
     }
 
     @discardableResult
-    private func install(files: [String: Data], provisional: String) throws -> MagpieProviderRow {
+    private func install(files: [String: Data], provisional: String, snapshot: [String: UUID]) throws -> MagpieProviderRow {
         guard MagpiePackageReader.looksLikePackage(files: files) else {
             throw MagpiePackageReader.Rejection("包里没有可加载的入口(需要 exports[./server]、main 或 index 文件)")
         }
-        // The id is only known after the package runs, so it is loaded under the
-        // folder's name first and re-keyed once the plugin names itself.
-        let runner = try makeRunner(provisional, files)
-        let spec = try runner.auth(provider: provisional)
+        // In the app the discovery runtime receives no Keychain credentials:
+        // a folder name is not evidence that the package owns that account.
+        let runner: MagpieRunner
+        if let makeCore {
+            runner = MagpieRunner(core: try makeCore(), store: MemoryMagpieAuthStore())
+            try runner.install(provider: provisional, files: files)
+        } else {
+            runner = try makeRunner(provisional, files)
+        }
+        let spec: MagpieAuthSpec?
+        do {
+            defer { runner.close() }
+            spec = try runner.auth(provider: provisional)
+        }
         guard let spec, !spec.provider.isEmpty else {
-            runner.close()
             throw MagpieError("这个插件没有声明 auth.provider,无法作为供应商使用")
         }
-        let provider = spec.provider
-        // The provisional runner was bound to the folder's name, so Core built it
-        // for a provider that does not exist. It is replaced rather than reused:
-        // otherwise every sign-in through it would be refused as someone else's.
-        let bound: MagpieRunner
-        if provider == provisional {
-            bound = runner
-        } else {
-            runner.close()
-            bound = try makeRunner(provider, files)
-        }
-        do {
-            _ = try bound.auth(provider: provider)
-        } catch {
-            bound.close()
-            throw error
-        }
-        let package = try packages.install(provider: provider, files: files,
-                                           specJSON: declarationJSON(spec))
-        let previous = lock.withLock { () -> MagpieRunner? in
-            let old = runners[provider]
-            runners[provider] = bound
-            specs[provider] = spec
-            return old
-        }
-        previous?.close()
-        return row(for: package, spec: spec)
+        // Bind under the actual provider's reservation and revalidate it.
+        return try installBound(provider: spec.provider, files: files, snapshot: snapshot)
     }
 
     public func remove(provider: String) throws {
-        let runner = lock.withLock { () -> MagpieRunner? in
-            specs[provider] = nil
-            return runners.removeValue(forKey: provider)
+        let state = slot(provider)
+        try state.mutate { _ in
+            state.replace(with: nil)
+            defer { changed(provider) }
+            try auth.remove(provider: provider)
+            try packages.remove(provider: provider)
         }
-        runner?.close()
-        try auth.remove(provider: provider)
-        try packages.remove(provider: provider)
     }
 
     public func signOut(provider: String) throws {
-        // Removed before it is closed: a closed runner left in the cache would be
-        // handed to the next sign-in, and every call through it would fail on a
-        // runtime this account already ended.
-        let runner = lock.withLock { () -> MagpieRunner? in
-            specs[provider] = nil
-            return runners.removeValue(forKey: provider)
+        let state = slot(provider)
+        try state.mutate { _ in
+            state.replace(with: nil)
+            defer { changed(provider) }
+            try auth.remove(provider: provider)
         }
-        try runner?.signOut(provider: provider)
-        try auth.remove(provider: provider)
     }
 
     /// Expands an archive with a Core that is thrown away afterwards: extraction
@@ -274,13 +368,14 @@ public final class MagpieAccounts: @unchecked Sendable {
 
     /// The runner for a package, created and cached on first use.
     public func runner(for provider: String) throws -> MagpieRunner {
-        if let existing = lock.withLock({ runners[provider] }) { return existing }
-        guard let files = try packages.files(provider: provider) else {
-            throw MagpieError("这个供应商还没有安装")
+        try slot(provider).runner {
+            guard let files = try packages.files(provider: provider) else {
+                throw MagpieError("这个供应商还没有安装")
+            }
+            let runner = try makeRunner(provider, files)
+            try runner.bind(provider: provider)
+            return runner
         }
-        let runner = try makeRunner(provider, files)
-        lock.withLock { runners[provider] = runner }
-        return runner
     }
 
     /// A sign-in for one provider, using the cached runner.
@@ -290,14 +385,5 @@ public final class MagpieAccounts: @unchecked Sendable {
 
     public func usageJSON(provider: String) throws -> String {
         try runner(for: provider).usage(provider: provider)
-    }
-
-    /// The declared spec, loaded once per provider: evaluating a package starts
-    /// its JavaScript runtime, and a list refresh should not pay for that again.
-    private func specCache(provider: String, load: () -> MagpieAuthSpec?) -> MagpieAuthSpec? {
-        if let known = lock.withLock({ specs[provider] }) { return known }
-        let spec = load()
-        if let spec { lock.withLock { specs[provider] = spec } }
-        return spec
     }
 }

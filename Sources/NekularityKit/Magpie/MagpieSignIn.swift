@@ -91,6 +91,7 @@ public enum MagpieAuthShape {
 /// Drives one sign-in to an end, and can be stopped when the user walks away.
 public final class MagpieSignIn: @unchecked Sendable {
     private let core: MagpieRunner.Core
+    private let access: MagpieRuntimeAccess
     private let store: MagpieAuthStore
     private let provider: String
     private let inputs: [String: String]
@@ -103,7 +104,7 @@ public final class MagpieSignIn: @unchecked Sendable {
     private var started: MagpieSignInStart?
     private var cancelled = false
 
-    public init(
+    public convenience init(
         core: MagpieRunner.Core,
         store: MagpieAuthStore,
         provider: String,
@@ -111,7 +112,14 @@ public final class MagpieSignIn: @unchecked Sendable {
         pollInterval: Duration = .milliseconds(500),
         timeout: Duration = .seconds(600)
     ) {
+        self.init(core: core, store: store, provider: provider, inputs: inputs, pollInterval: pollInterval,
+                  timeout: timeout, access: MagpieRuntimeAccess())
+    }
+
+    init(core: MagpieRunner.Core, store: MagpieAuthStore, provider: String, inputs: [String: String],
+         pollInterval: Duration, timeout: Duration = .seconds(600), access: MagpieRuntimeAccess) {
         self.core = core
+        self.access = access
         self.store = store
         self.provider = provider
         self.inputs = inputs
@@ -119,8 +127,23 @@ public final class MagpieSignIn: @unchecked Sendable {
         self.timeout = timeout
     }
 
+    public var isActive: Bool { access.permits(provider) && !lock.withLock { cancelled } }
+
+    private func save(_ json: String) throws {
+        guard isActive, !Task.isCancelled else { throw CancellationError() }
+        try access.write { try store.saveAuthJSON(provider: provider, json: json) }
+        guard isActive else { throw CancellationError() }
+        try core.setAuth(provider: provider, authJSON: json)
+    }
+
     /// Starts the method and reports what to show the user.
     public func start(methodIndex: Int = 0) throws -> MagpieSignInStart {
+        try access.bind(provider)
+        return try access.perform { try begin(methodIndex) }
+    }
+
+    private func begin(_ methodIndex: Int) throws -> MagpieSignInStart {
+        guard isActive, !Task.isCancelled else { throw CancellationError() }
         let inputsJSON = try Self.encode(inputs)
         let json = try core.authorize(methodIndex: methodIndex, inputsJSON: inputsJSON)
         guard let decoded = try Self.decode(MagpieSignInStartDTO.self, from: json) else {
@@ -134,10 +157,7 @@ public final class MagpieSignIn: @unchecked Sendable {
            let immediateText = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) {
             immediate = try MagpieAuthShape.stored(from: String(decoding: immediateText, as: UTF8.self),
                                                   inputs: inputs)
-            if let immediate {
-                try store.saveAuthJSON(provider: provider, json: immediate)
-                try core.setAuth(provider: provider, authJSON: immediate)
-            }
+            if let immediate { try save(immediate) }
         }
         let start = MagpieSignInStart(
             id: decoded.id,
@@ -149,7 +169,14 @@ public final class MagpieSignIn: @unchecked Sendable {
             expiresIn: decoded.expiresIn ?? 0,
             immediateAuthJSON: immediate
         )
-        lock.withLock { started = start }
+        let stopped = lock.withLock {
+            started = start
+            return cancelled
+        }
+        if stopped {
+            try? core.cancelSignIn(id: start.id)
+            throw CancellationError()
+        }
         return start
     }
 
@@ -159,19 +186,27 @@ public final class MagpieSignIn: @unchecked Sendable {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while true {
             if ContinuousClock.now > deadline { return finish(reason: "登录超时,请重新开始") }
-            if lock.withLock({ cancelled }) { return .cancelled }
+            if !isActive { return .cancelled }
             // The screen that started this may have gone away without calling
             // `cancel`; the package must not keep polling the vendor for it.
             if Task.isCancelled { cancel(); return .cancelled }
             guard let start = lock.withLock({ started }) else { return .failed(reason: "登录尚未开始") }
             if let immediate = start.immediateAuthJSON { return .success(authJSON: immediate) }
             do {
-                let answer = try core.poll(id: start.id)
-                if let stored = try MagpieAuthShape.stored(from: answer, inputs: inputs) {
-                    try store.saveAuthJSON(provider: provider, json: stored)
-                    try core.setAuth(provider: provider, authJSON: stored)
-                    return .success(authJSON: stored)
-                }
+                let (answer, stored) = try await withTaskCancellationHandler {
+                    try await MagpieAccounts.background { [self] in
+                        try access.perform {
+                            guard isActive else { throw CancellationError() }
+                            let answer = try core.poll(id: start.id)
+                            guard isActive else { throw CancellationError() }
+                            let stored = try MagpieAuthShape.stored(from: answer, inputs: inputs)
+                            if let stored { try save(stored) }
+                            return (answer, stored)
+                        }
+                    }
+                } onCancel: { self.cancel() }
+                guard isActive, !Task.isCancelled else { return .cancelled }
+                if let stored { return .success(authJSON: stored) }
                 // An empty or `null` answer means the package has nothing to say
                 // yet, which is the same as "still waiting": turning it into a
                 // failure would end a sign-in the user is still completing.
@@ -184,6 +219,7 @@ public final class MagpieSignIn: @unchecked Sendable {
                 }
                 // A package that answers without a token is still waiting.
             } catch {
+                guard isActive, !Task.isCancelled, !(error is CancellationError) else { return .cancelled }
                 return .failed(reason: error.localizedDescription)
             }
             try? await Task.sleep(for: pollInterval)
@@ -203,11 +239,16 @@ public final class MagpieSignIn: @unchecked Sendable {
     /// polling a vendor for a user who has gone.
     public func cancel() {
         let start = lock.withLock { () -> MagpieSignInStart? in
+            guard !cancelled else { return nil }
             cancelled = true
             return started
         }
-        guard let start else { return }
-        try? core.cancelSignIn(id: start.id)
+        guard let start, access.active else { return }
+        if Thread.isMainThread {
+            DispatchQueue.global(qos: .userInitiated).async { [core, access] in
+                if access.active { try? core.cancelSignIn(id: start.id) }
+            }
+        } else { try? core.cancelSignIn(id: start.id) }
     }
 
     private struct MagpieSignInStartDTO: Decodable {

@@ -14,6 +14,7 @@ struct MagpieChatView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var model = ""
+    @State private var conversationRunner: MagpieRunner?
     @State private var models: [MagpieModel] = []
     @State private var modelNote: String?
     @State private var prompt = ""
@@ -132,13 +133,16 @@ struct MagpieChatView: View {
 
     private func loadModels() async {
         do {
-            let list = try await Task.detached { [accounts, provider] in
-                try accounts.runner(for: provider).models(provider: provider)
-            }.value
+            let runner = try await MagpieAccounts.background { [accounts, provider] in try accounts.runner(for: provider) }
+            guard !Task.isCancelled, runner.isActive else { return }
+            conversationRunner = runner
+            let list = try await MagpieAccounts.background { [provider] in try runner.models(provider: provider) }
+            guard !Task.isCancelled, runner.isActive else { return }
             models = list
             if model.isEmpty, let first = list.first { model = first.id }
             modelNote = list.isEmpty ? "这家不提供列表" : nil
         } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
             models = []
             modelNote = "读不到模型列表"
             self.error = error.localizedDescription
@@ -148,6 +152,10 @@ struct MagpieChatView: View {
     private func send() {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !model.isEmpty, !running else { return }
+        guard let runner = conversationRunner, runner.isActive else {
+            error = "供应商已更换或尚未加载，请重新打开对话。"
+            return
+        }
         prompt = ""
         reply = ""
         reasoning = ""
@@ -158,10 +166,12 @@ struct MagpieChatView: View {
         let history = messages.map { MagpieMessage(role: $0.role, content: $0.text) }
         running = true
         task = Task {
-            defer { running = false }
+            defer { if !Task.isCancelled { running = false } }
             do {
-                let chat = try accounts.runner(for: provider).makeChat(provider: provider)
+                let chat = runner.makeChat(provider: provider)
+                guard !Task.isCancelled, chat.isActive else { return }
                 for try await event in chat.send(model: model, messages: history) {
+                    guard !Task.isCancelled, chat.isActive else { return }
                     switch event.kind {
                     case .text: reply += event.text
                     case .reasoning: reasoning += event.text
@@ -172,8 +182,10 @@ struct MagpieChatView: View {
                     case .end, .other: break
                     }
                 }
+                guard !Task.isCancelled, chat.isActive else { return }
                 if !reply.isEmpty { messages.append((role: "assistant", text: reply)) }
             } catch {
+                guard !Task.isCancelled, !(error is CancellationError) else { return }
                 self.error = error.localizedDescription
             }
         }

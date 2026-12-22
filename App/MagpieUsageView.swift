@@ -74,15 +74,23 @@ struct MagpieUsageView: View {
         }
     }
 
+    @State private var request = UUID()
+
     private func load() async {
+        let id = UUID()
+        request = id
         loading = true
-        defer { loading = false }
+        defer { if request == id { loading = false } }
         do {
-            usage = try await Task.detached { [accounts, provider] in
-                try accounts.runner(for: provider).usageReport(provider: provider)
-            }.value
+            let (runner, report) = try await MagpieAccounts.background { [accounts, provider] in
+                let runner = try accounts.runner(for: provider)
+                return (runner, try runner.usageReport(provider: provider))
+            }
+            guard request == id, !Task.isCancelled, runner.isActive else { return }
+            usage = report
             error = nil
         } catch {
+            guard request == id, !Task.isCancelled, !(error is CancellationError) else { return }
             self.error = error.localizedDescription
         }
     }

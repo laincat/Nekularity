@@ -14,7 +14,9 @@ struct MagpieSignInView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var spec: MagpieAuthSpec?
+    @State private var declaringRunner: MagpieRunner?
     @State private var session: MagpieSignIn?
+    @State private var attempt = UUID()
     @State private var start: MagpieSignInStart?
     @State private var pending = false
     @State private var message: String?
@@ -144,23 +146,32 @@ struct MagpieSignInView: View {
                     }
                 }
             }
-            .task { load() }
+            .task { await load() }
+            .onDisappear {
+                attempt = UUID()
+                session?.cancel()
+                session = nil
+            }
         }
     }
 
     /// Reading the spec starts the package's runtime the first time, so it is
     /// off the main thread like the provider list is.
-    private func load() {
+    private func load() async {
+        let id = attempt
         pending = true
-        Task {
-            defer { pending = false }
-            do {
-                spec = try await Task.detached { [accounts, provider] in
-                    try accounts.runner(for: provider).auth(provider: provider)
-                }.value
-            } catch {
-                message = error.localizedDescription
+        defer { if attempt == id { pending = false } }
+        do {
+            let (runner, value) = try await MagpieAccounts.background { [accounts, provider] in
+                let runner = try accounts.runner(for: provider)
+                return (runner, try runner.auth(provider: provider))
             }
+            guard attempt == id, runner.isActive, !Task.isCancelled else { return }
+            declaringRunner = runner
+            spec = value
+        } catch {
+            guard attempt == id, !Task.isCancelled, !(error is CancellationError) else { return }
+            message = error.localizedDescription
         }
     }
 
@@ -169,17 +180,26 @@ struct MagpieSignInView: View {
     }
 
     private func begin(_ method: MagpieAuthSpec.Method, inputs: [String: String]) {
+        guard let declaringRunner, declaringRunner.isActive else {
+            message = "供应商已更换，请重新打开登录页。"
+            return
+        }
         pending = true
         message = nil
         session?.cancel()
         session = nil
         start = nil
+        let id = UUID()
+        attempt = id
         Task {
             do {
                 collecting = nil
-                let newSession = try accounts.makeSignIn(provider: provider, inputs: inputs)
+                guard attempt == id else { return }
+                let newSession = declaringRunner.makeSignIn(provider: provider, inputs: inputs)
                 session = newSession
-                let started = try newSession.start(methodIndex: method.index)
+                let started = try await MagpieAccounts.background { try newSession.start(methodIndex: method.index) }
+                guard attempt == id else { return }
+                guard newSession.isActive else { pending = false; return }
                 start = started
                 // A key-based method has already finished: there is no page to
                 // open and no callback to wait for, so asking the user to press
@@ -190,7 +210,8 @@ struct MagpieSignInView: View {
                     return
                 }
             } catch {
-                message = error.localizedDescription
+                guard attempt == id else { return }
+                if !(error is CancellationError) { message = error.localizedDescription }
                 session?.cancel()
             }
             pending = false
@@ -199,12 +220,16 @@ struct MagpieSignInView: View {
 
     private func wait() {
         guard let session else { return }
+        let id = attempt
         pending = true
         Task {
             let outcome = await session.waitForResult()
+            guard attempt == id, self.session === session else { return }
             pending = false
             switch outcome {
             case .success:
+                guard session.isActive else { return }
+                self.session = nil
                 onSignedIn()
                 dismiss()
             case .failed(let reason):

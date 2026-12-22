@@ -39,14 +39,22 @@ public struct MagpieChatEvent: Sendable, Hashable {
 /// when the view goes away.
 public final class MagpieChat: @unchecked Sendable {
     private let core: MagpieRunner.Core
+    private let access: MagpieRuntimeAccess
     private let pollInterval: Duration
+    public var isActive: Bool { access.active }
     /// Called when a turn ends, because a turn can refresh the sign-in and the
     /// chat has nowhere to store it.
     private let onFinish: (@Sendable () -> Void)?
 
-    public init(core: MagpieRunner.Core, pollInterval: Duration = .milliseconds(40),
-                onFinish: (@Sendable () -> Void)? = nil) {
+    public convenience init(core: MagpieRunner.Core, pollInterval: Duration = .milliseconds(40),
+                            onFinish: (@Sendable () -> Void)? = nil) {
+        self.init(core: core, access: MagpieRuntimeAccess(), pollInterval: pollInterval, onFinish: onFinish)
+    }
+
+    init(core: MagpieRunner.Core, access: MagpieRuntimeAccess, pollInterval: Duration,
+         onFinish: (@Sendable () -> Void)?) {
         self.core = core
+        self.access = access
         self.pollInterval = pollInterval
         self.onFinish = onFinish
     }
@@ -64,46 +72,45 @@ public final class MagpieChat: @unchecked Sendable {
         timeout: Duration = .seconds(600)
     ) -> AsyncThrowingStream<MagpieChatEvent, Error> {
         AsyncThrowingStream { continuation in
-            let task = Task { [core, pollInterval, timeout, onFinish] in
+            let task = Task.detached { [core, access, pollInterval, timeout, onFinish] in
                 var handle: Int64?
+                var failure: (any Error)?
                 defer {
                     // Whoever stopped reading — a cancelled task or a view that
                     // went away — the vendor request stops here too.
-                    if let handle { core.chatCancel(handle: handle) }
-                    onFinish?()
+                    if let handle { try? access.perform { core.chatCancel(handle: handle) } }
+                    if access.active { onFinish?() }
+                    continuation.finish(throwing: failure)
                 }
                 do {
                     let messagesJSON = try Self.encode(messages)
-                    let started = try core.chatStart(model: model, messagesJSON: messagesJSON,
-                                                     system: system, maxTokens: maxTokens)
+                    let started = try access.perform {
+                        try Task.checkCancellation()
+                        return try core.chatStart(model: model, messagesJSON: messagesJSON,
+                                                  system: system, maxTokens: maxTokens)
+                    }
                     guard let opened = Self.handle(from: started) else {
                         throw MagpieError("这一轮对话没有开始:\(started)")
                     }
                     handle = opened
                     let deadline = ContinuousClock.now.advanced(by: timeout)
                     while true {
-                        if Task.isCancelled { continuation.finish(); return }
+                        if Task.isCancelled { return }
                         if ContinuousClock.now > deadline {
                             throw MagpieError("回复超时,请重新发送")
                         }
-                        let answer = try core.chatNext(handle: opened)
+                        let answer = try access.perform { try core.chatNext(handle: opened) }
+                        try Task.checkCancellation()
                         if answer.isEmpty {
                             try? await Task.sleep(for: pollInterval)
                             continue
                         }
                         let event = Self.event(from: answer)
-                        if event.kind == .end {
-                            continuation.finish()
-                            return
-                        }
+                        if event.kind == .end { return }
                         continuation.yield(event)
                     }
                 } catch {
-                    if Task.isCancelled {
-                        continuation.finish()
-                    } else {
-                        continuation.finish(throwing: error)
-                    }
+                    if !Task.isCancelled { failure = error }
                 }
             }
             continuation.onTermination = { termination in

@@ -16,7 +16,9 @@ struct MagpieProvidersView: View {
 
     @State private var rows: [MagpieProviderRow] = []
     @State private var picking = false
-    @State private var busy = false
+    @State private var operations: [String: UUID] = [:]
+    @State private var listing = UUID()
+    private var busy: Bool { !operations.isEmpty }
     @State private var error: String?
     /// A check-in result is not a failure; the alert's title says which it is.
     @State private var noticeTitle = "操作失败"
@@ -97,16 +99,21 @@ struct MagpieProvidersView: View {
                                 }
                                 if row.signedIn {
                                     Button("退出登录", role: .destructive) {
-                                        perform { try accounts.signOut(provider: row.provider) }
+                                        perform(provider: row.provider) { [accounts, provider = row.provider] in
+                                            try accounts.signOut(provider: provider)
+                                        }
                                     }
                                     .buttonStyle(.borderless)
                                 }
                                 Button("卸载", role: .destructive) {
-                                    perform { try accounts.remove(provider: row.provider) }
+                                    perform(provider: row.provider) { [accounts, provider = row.provider] in
+                                        try accounts.remove(provider: provider)
+                                    }
                                 }
                                 .buttonStyle(.borderless)
                             }
                             .font(.footnote)
+                            .disabled(operations[row.provider] != nil)
                         }
                     }
                 }
@@ -165,17 +172,7 @@ struct MagpieProvidersView: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder, .zip, .gzip, .data]) { result in
             switch result {
             case .success(let url):
-                perform {
-                    let accessed = url.startAccessingSecurityScopedResource()
-                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                    var isDirectory: ObjCBool = false
-                    let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
-                    if exists && isDirectory.boolValue {
-                        _ = try accounts.install(folder: url)
-                    } else {
-                        _ = try accounts.install(archive: url)
-                    }
-                }
+                perform { [accounts] in try accounts.importPackage(at: url) }
             case .failure(let failure):
                 error = failure.localizedDescription
             }
@@ -185,23 +182,32 @@ struct MagpieProvidersView: View {
         } message: {
             Text(error ?? "")
         }
-        .task { reload() }
+        .task(id: ObjectIdentifier(accounts)) { reload() }
+        .onDisappear {
+            listing = UUID()
+            operations.removeAll()
+        }
     }
 
     /// A check-in runs on the package's own request, so it is off the main
     /// thread and reported in one place.
     private func checkin(_ row: MagpieProviderRow) {
-        busy = true
+        guard operations[row.provider] == nil else { return }
+        let id = UUID()
+        operations[row.provider] = id
         let name = row.name.isEmpty ? row.provider : row.name
         Task {
-            defer { busy = false }
+            defer { if operations[row.provider] == id { operations[row.provider] = nil } }
             do {
-                let result = try await Task.detached { [accounts, provider = row.provider] in
-                    try accounts.runner(for: provider).checkin(provider: provider)
-                }.value
+                let (runner, result) = try await MagpieAccounts.background { [accounts, provider = row.provider] in
+                    let runner = try accounts.runner(for: provider)
+                    return (runner, try runner.checkin(provider: provider))
+                }
+                guard operations[row.provider] == id, runner.isActive else { return }
                 noticeTitle = "签到结果"
                 error = "「\(name)」\(result.summary)"
             } catch {
+                guard operations[row.provider] == id, !(error is CancellationError) else { return }
                 noticeTitle = "操作失败"
                 self.error = error.localizedDescription
             }
@@ -212,10 +218,17 @@ struct MagpieProvidersView: View {
     /// main thread: a list that locks the window while a JavaScript runtime
     /// starts looks like a hang.
     private func reload() {
+        let id = UUID()
+        listing = id
+        let revision = accounts.listRevision
         Task {
             do {
-                rows = try await Task.detached { [accounts] in try accounts.rows() }.value
+                let loaded = try await MagpieAccounts.background { [accounts] in try accounts.rows() }
+                guard listing == id, revision == accounts.listRevision else { return }
+                rows = loaded
             } catch {
+                guard listing == id, revision == accounts.listRevision, !(error is CancellationError) else { return }
+                noticeTitle = "操作失败"
                 self.error = error.localizedDescription
             }
         }
@@ -228,16 +241,23 @@ struct MagpieProvidersView: View {
         return "Core \(CoreVersion.short) · App \(app)"
     }
 
-    private func perform(_ work: @escaping () throws -> Void) {
-        busy = true
+    /// The empty key is reserved for an import whose provider is not yet known.
+    private func perform(provider: String = "", _ work: @escaping @Sendable () throws -> Void) {
+        guard operations[provider] == nil else { return }
+        let id = UUID()
+        operations[provider] = id
+        listing = UUID()
         Task {
-            defer { busy = false }
-            do {
-                try work()
-                reload()
-            } catch {
-                self.error = error.localizedDescription
+            defer { if operations[provider] == id { operations[provider] = nil } }
+            do { try await MagpieAccounts.background(work) }
+            catch {
+                guard operations[provider] == id else { return }
+                if !(error is CancellationError) {
+                    noticeTitle = "操作失败"
+                    self.error = error.localizedDescription
+                }
             }
+            if operations[provider] == id { reload() }
         }
     }
 
