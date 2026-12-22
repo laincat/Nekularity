@@ -350,10 +350,6 @@ final class AppModel {
         }
     }
 
-    // Only a return to the same library needs to join its outstanding reports.
-    // A different library can open without waiting for the old server's reply.
-    @ObservationIgnored private var mediaDrains: [String: Task<Void, Never>] = [:]
-
     private func switchProfile(to id: String, from services: ServiceStore,
                                waiting: @MainActor (Bool) -> Void) async throws {
         guard let profiles = profileStore, case .ready(let env) = state,
@@ -380,20 +376,8 @@ final class AppModel {
                     throw CoreError("当前环境仍有内容未能保存，请重试。")
                 }
             }, build: { root, service in
-                if let drain = self.mediaDrains[id] {
-                    await drain.value
-                    try Task.checkCancellation()
-                }
-                return try await self.build(profiles, root: root, service: service)
+                try await self.build(profiles, root: root, service: service)
             })
-            // prepareSwitch has completed its final flush and committed. Invalidate
-            // callbacks before yielding or exposing the next environment. A new
-            // opening of this ID must join this task before it can retire again.
-            env.servers.retireProgressReports()
-            mediaDrains[original] = Task { @MainActor [weak self, servers = env.servers] in
-                await servers.finishProgressReports()
-                self?.mediaDrains[original] = nil
-            }
             ready.home.activate()
             bindReminderActions(ready)
             env.downloads.retire()

@@ -124,7 +124,6 @@ struct MediaProfileSwitchTests {
             return try Opening(directory, endpoint: otherEndpoint)
         }
         old.servers.retireProgressReports()
-        let drain = Task { @MainActor in await old.servers.finishProgressReports() }
         #expect(flushes == 2 && f.profiles.activeID == f.b)
         #expect(!old.shelf.hasPendingWrites && !old.servers.isCurrentPlayback(old.playback))
         #expect(old.callback(33) == nil)
@@ -138,32 +137,27 @@ struct MediaProfileSwitchTests {
         #expect(await endpoint.accepted == [110_000_000])
         #expect(await endpoint.completed.isEmpty)
 
-        // Begin returning to A before A's transport responds. B remains
-        // current during the build and the old player must stay retired.
-        let joining = AsyncStream<Void>.makeStream()
-        let returning = Task { @MainActor in
-            try await f.profiles.prepareSwitch(to: f.a, flush: { second.shelf.flush() }) { directory, _ in
-                joining.continuation.finish()
-                await drain.value
-                try Task.checkCancellation()
-                #expect(await endpoint.completed == [110_000_000])
-                return try Opening(directory, endpoint: endpoint)
-            }
-        }
-        for await _ in joining.stream { break }
         #expect(f.profiles.activeID == f.b && second.servers.isCurrentPlayback(second.playback))
         #expect(old.callback(50) == nil)
-        await endpoint.unblock()
-        let fresh = try await returning.value
+        let fresh = try await f.profiles.prepareSwitch(to: f.a, flush: { second.shelf.flush() }) { directory, _ in
+            try Opening(directory, endpoint: endpoint)
+        }
         second.servers.retireProgressReports()
         await second.servers.finishProgressReports()
-        let queuedResult = await queued?.value
-        #expect(await sent.value == .discarded)
-        #expect(queuedResult == .discarded)
         #expect(fresh.shelf.entry(source: "other", id: "work")?.page == 7)
         #expect(fresh.shelf.entry(serverID: "server", id: "item")?.seconds == 22)
         #expect(f.profiles.activeID == f.a && !fresh.servers.isCurrentPlayback(old.playback))
         #expect(second.callback(55) == nil)
+
+        // Kit contract only: finish the outstanding report before submitting
+        // another position for the same item. No AppModel wait point is implied.
+        await endpoint.unblock()
+        await old.servers.finishProgressReports()
+        #expect(await endpoint.completed == [110_000_000])
+        #expect(await endpoint.accepted == [110_000_000])
+        let queuedResult = await queued?.value
+        #expect(await sent.value == .discarded)
+        #expect(queuedResult == .discarded)
         let resumed = fresh.callback(3)
         let replay = try #require(resumed)
         #expect(await replay.value == .sent)
