@@ -303,7 +303,7 @@ struct TidePageRenderer: View {
             Group {
                 if document.pages.isEmpty {
                     TidePageEmptyView(document: document, catalog: catalog,
-                                      actions: runtimeActions)
+                                      actions: runtimeActions(for: displayedInput ?? liveInput))
                 } else if document.pages.count == 1 {
                     pageView(document.pages[startIndex], index: startIndex, size: proxy.size)
                         .frame(width: proxy.size.width, height: proxy.size.height)
