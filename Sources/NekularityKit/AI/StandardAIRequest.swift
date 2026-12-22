@@ -1,4 +1,27 @@
+import Foundation
 import Observation
+
+/// The transport calls emit synchronously in order. Complete each handoff
+/// before returning to it, so the final result cannot overtake a queued piece.
+@MainActor
+private final class StreamDelivery {
+    private var publish: (@MainActor (String) -> Void)?
+
+    init(_ publish: @escaping @MainActor (String) -> Void) { self.publish = publish }
+
+    func close() { publish = nil }
+
+    nonisolated func send(_ piece: String) {
+        // An emitter may also be called from a main-actor callback. Never
+        // dispatch synchronously back to the queue that is already running it.
+        let deliver: @MainActor @Sendable () -> Void = { self.publish?(piece) }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { deliver() }
+        } else {
+            DispatchQueue.main.sync { MainActor.assumeIsolated { deliver() } }
+        }
+    }
+}
 
 /// Owns the standard AI screen's current catalog or conversation request.
 ///
@@ -60,9 +83,9 @@ public final class StandardAIRequest {
 
     /// Starts a request that reports text as it arrives.
     ///
-    /// `operation` receives a way to publish a piece; each piece is delivered on
-    /// the main actor and dropped if the request has been superseded, so a
-    /// cancelled stream cannot paint into the next question.
+    /// Each accepted piece reaches the main actor before the producer continues.
+    /// Close delivery before either terminal callback, even if the producer kept
+    /// its emitter. Cancellation and replacement also revoke pending handoffs.
     @discardableResult
     public func startStream<Value: Sendable>(
         in profile: StandardAIProfile? = nil,
@@ -73,19 +96,22 @@ public final class StandardAIRequest {
     ) -> Task<Void, Never> {
         guard let token = begin(in: profile) else { return Task {} }
         let revision = profile?.revision
+        let delivery = StreamDelivery { [weak self] piece in
+            guard let self, self.task?.isCancelled == false,
+                  profile?.isActive != false, profile?.revision == revision else { return }
+            self.generation.commit(token) { delta(piece) }
+        }
+        let emit: @Sendable (String) -> Void = { [weak delivery] piece in delivery?.send(piece) }
         let current = Task { @MainActor in
             defer { finish(token) }
             do {
                 try Task.checkCancellation()
-                let value = try await operation { piece in
-                    Task { @MainActor [weak self] in
-                        guard profile?.isActive != false, profile?.revision == revision else { return }
-                        self?.generation.commit(token) { delta(piece) }
-                    }
-                }
+                let value = try await operation(emit)
+                delivery.close()
                 guard !Task.isCancelled else { return }
                 generation.commit(token) { receive(value) }
             } catch {
+                delivery.close()
                 guard !Task.isCancelled else { return }
                 generation.commit(token) { failure(error) }
             }
