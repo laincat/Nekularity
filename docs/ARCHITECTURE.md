@@ -29,13 +29,23 @@
 | `ReaderView` · `Reader/` `Shelf/` | 章节 ID、方向、位置 → 显示页、续读、日历 | 视图持滚动状态，`ShelfStore` 合并高频写并 `flush()`。本地收藏和源端收藏分别确认 |
 | `DownloadsView` · `Download/` `Local/` | 页请求或本机归档 → 校验后的离线章节或本地书 | `DownloadStore` 按下载尝试管理任务与临时目录，重下失败保留旧完成版。见[归档读取与取消](MIGRATION.md#归档读取与取消)。`LocalComicStore` 管导入和本地位置 |
 | `NovelView` · `Novel/` | 源、章节、段落 → 目录、正文和续读 | `NovelCatalogCoordinator` 与 `NovelReaderCoordinator` 管请求，`NovelShelfStore` 管进度。改编由 `NovelAdaptCoordinator` 调度，`NovelAdaptStore` 写资源和检查点，密钥独立 |
-| `TideCollection` · `Profile/` `Shelf/` | 多选、移除、撤销 → 各域结果 | 漫画、小说各写自己的书架，视频待看经 `ProfileStore.commitWatchlist` 先写文件再更新镜像。部分成功只重试失败项 |
+| `TideCollection` · `Profile/` `Shelf/` `Novel/` | 多选、移除、撤销 → 各域结果 | 漫画、小说各写自己的书架，视频待看经 `ProfileStore.commitWatchlist` 先写文件再更新镜像。部分成功只重试失败项 |
 | `VideoView` `MediaHubView` · `Video/` `Media/` | 线路与集、本机文件或服务器条目 → `VideoPlay` 和起点 | `VideoPlayerModel` 持有 AetherEngine。`VideoLibraryStore` 管本机文件和进度，`MediaServerStore` 绑定开播账号并按回调顺序上报。调用方先核对[播放身份](MIGRATION.md#媒体身份和鉴权)再记历史 |
 | `BackupView` · `Backup/` | `.venera`、已知源、勾选 → Core 计划和逐项结果 | `BackupImporter` 编排安装与合并，各 Store 自写。归档和数据库格式留给 Core |
 | `ServicesView` · `Service/` `Metadata/` `Bangumi/` | 方法、账号、剧集 → 结构化结果和播出计划 | `ServiceStore` 管包调用与许可，`MetadataStore` 管缓存，`BangumiStore` 管账号与收藏，`AiringReminders` 仅按[用户的提醒操作](MIGRATION.md#追剧提醒)调度系统通知 |
 | `StandardAIView` · `AI/` `Magpie/` `Module/` | 配置和消息 → 模型与回答。模块文本 → 有效设置 | `StandardAIProfile` 与 `MagpieAccounts` 分开管理。`VCModuleStore` 是 Kit 能力。见[扩展契约](KIT-EXTENSIONS.md) |
 | `TideInterfaceStudioView` · `Interface/` `Theme/` | 文本和操作 → 预览、差异或应用版本 | 编辑器持临时输入，`TideInterfaceStore` 持版本，`TideAuthorizationStore` 管授权，`ThemeStore` 管应用级外观。见[工坊](INTERFACE-PAGES.md) |
 | `TideWidgetBridge` · `Widgets/` | 进度、数量、时间和随机标记 → 快照、活动与入口 | App 写共享文件和许可，扩展只读。入口在当前环境解析，设备验证见[清单](DEVICE-ACCEPTANCE.md) |
+
+## 混合收藏与小组件快照
+
+[TideCollection](../App/TideCollection.swift) 在开始选择时保存漫画、小说和待看的快照，按内容类型区分相同来源和 ID。移除和重试都用原选择的版本。即使条目重加后内容相同，旧选择仍会被拒绝。三个存储分别提交，视图保留成功回执，只重试失败项。撤销只补缺失项，保留新加入的内容。撤销部分失败时，仅保留未完成的回执。见[写入与撤销接口](MIGRATION.md#书架收藏与视频待看)。
+
+小组件的写入方向是 `TideWidgetHost` → `TideWidgetProjection` → `TideWidgetBridge` → `TideSnapshotStore`。
+
+1. [宿主](../App/TideWidgetBridge.swift) 观察漫画与小说目录快照、来源、待看快照和场景状态。投影保留宿主的资料库 ID 与令牌，收到变化时读取最新值，核对当前资料库和待看快照归属。待看文件不可读、JSON 损坏或无法解码为 `[VideoRoute]` 时跳过发布，保留上次有效快照。合法空表会重新计算书架数量与进度，继续观看仍取独立历史。
+2. 桥接层拒绝暂停期间和令牌不匹配的发布，并对相同内容去重。[快照存储](../Sources/NekularityKit/Widgets/TideSnapshot.swift) 先写应用私有的到期标记，再撤销旧许可、写入快照，最后写匹配令牌的许可。[扩展](../Sources/TideWidgets/TideWidgets.swift) 只读未过期且许可匹配的快照。下载实时活动由桥接层另接下载回调。
+3. 切库前撤销旧许可并暂停发布。成功后清除旧发布状态，为新资料库分配新令牌，即使显示值相同，旧观察回调和已算好的旧快照也不能覆盖新发布。构建失败时 `rollbackSwitch()` 恢复原令牌，有上次成功快照时重新发布该快照，并继续接收变化。见[隔离复验](TESTING.md#混合收藏与小组件隔离复验)。
 
 ## 环境切换的提交点
 

@@ -137,7 +137,7 @@ if (s["passedTests"], s["failedTests"], s["skippedTests"]) != (1, 0, 0):
 ### 区分预检与清理
 
 - [SourceFixtureSession](../UITests/SourceFixtureSession.swift) 只为 Batch、这两条阅读用例及其清理启动自动设置 `NK_SOURCE_FIXTURE` 的模式、本次 UUID 和预置类型，并用 `NK_SHELF_FILE`、`NK_SEARCH_HISTORY_FILE` 隔离书架和搜索历史。内存自检自行设置 `NK_SOURCE_FIXTURE=self-test`。这些参数不会自动播种，也不会为其他用例或普通启动启用预检。
-- [应用端预检](../App/SourceFixtureCheck.swift) 在 Core 恢复源之前核对当前环境的 `plugins.json`。初始只接受空清单或与仓内四源完全匹配的清单，包括类型、来源、版本、启用状态和按脚本正文重算的摘要。非空时只把已核对的字节交给 Core 恢复，再比对磁盘、Core 记录、插件列表和 `SourceLibrary`。在漫画源页检查 `sources.add` 的辅助功能值，空白应为 `empty`，四源或已确认的本次安装应为 `matched`。若显示 `rejected`、缺少有效回执、有恢复错误或来源不明，立即停止。不要更新、覆盖、删除未知源或强制重播种。
+- [应用端预检](../App/SourceFixtureCheck.swift) 在 Core 恢复源之前核对当前环境的 `plugins.json`。初始只接受空清单或与仓内四源完全匹配的清单，包括类型、来源、版本、启用状态和按脚本正文重算的摘要。非空时只把已核对的字节交给 Core 恢复，再比对磁盘、Core 记录、插件列表和 `SourceLibrary`。在漫画源页底部读取唯一可见且可交互的静态文本 `sources.fixture.inventory` 的标签。来源或操作状态变化时旧回执失效，等待 `checking` 结束。仅初始或移除后核对空白预置时接受 `empty`，四源预置及核验本次安装时要求 `matched`。遇 `rejected`、超时未取得有效回执、恢复错误或来源不明时立即停止。回执检查失败可查 `Source preflight` 附件。不要更新、覆盖、删除未知源或强制重播种。
 - 已有 `localbatch` 时停止，不替换或删除它。测试在点按安装前登记清理操作。安装后须核对唯一新增行、本次名称和键、脚本内容、回环地址及原有行，再点“更新全部”或搜索。Batch 期望摘要为“已是最新”或“已更新”，无失败。清理时重新启动并复核归属，只删除本次安装且唯一可确认的行，再核原始清单。四源最后的页面断言只核漫画列表中两条漫画源各出现一次，视频与小说源不出现，不能替代全量检查。
 
 ### 阅读画面和请求时序
@@ -148,6 +148,26 @@ if (s["passedTests"], s["failedTests"], s["skippedTests"]) != (1, 0, 0):
 2. **加载中退出再开**　保持首次 B/1 请求挂起，退出阅读器并重开同页。第二次请求须先显示正确页图，再释放旧请求并复查像素和切章位置。回环端应恰好收到两次 B/1 请求，重开前不得重复请求，等待不得超时。旧连接可能已取消，释放旧请求不能证明旧响应到达 App。另跑 `swift test --filter ReaderPageIsolationTests`，直接验证过期请求和关闭后的结果不能发布。
 
 这组用例不替代竖向恢复 `testVerticalReaderRestoresDecodedPageInViewport`、停服离线阅读 `testDownloadedChapterReadsWithNoServer`、坏图重试 `testDownloadedChapterBadImageFailsThenRetries` 和下载列表重试 `testAFailedDownloadCanBeRetriedFromTheDownloadsScreen`。
+
+## 混合收藏与小组件隔离复验
+
+备好 Core，在 Mac 上先跑四个 Kit 套件，再重新生成工程。使用上文的专用空白 iPhone 模拟器和同一终端的 `NK_UI_DEVICE`、`RUNNER_TEMP`。两类用例只在 Debug 模拟器运行，各自启动独立场景。每例新建临时目录和独立的 UserDefaults 域，不导入真实资料、不播种、不共用存储。检查 `.xcresult` 中的断言和结束清理回执 `cleaned`。
+
+```sh
+swift test --no-parallel --filter 'ShelfCatalogTests|NovelShelfCatalogTests|WatchlistCatalogTests|TideWidgetTests'
+xcodegen generate
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/collection-widget" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZTideCollectionIsolationTests \
+  -only-testing:NekularityUITests/ZZTideWidgetIsolationTests test
+```
+
+- [ZZTideCollectionIsolationTests](../UITests/ZZTideCollectionIsolationTests.swift) 自行设置 `NK_COLLECTION_ISOLATION=1`。在正式 `TideCollection` 中选择跨类型同 ID 的作品。移除并原样重加后，旧选择及其重试应被拒绝且不产生撤销回执。重新选择后再移除、撤销，检查同一漫画在两个收藏夹中的原位置和各自内容。
+- [收藏夹具](../App/TideCollectionIsolationFixture.swift) 仅在本地为小说写入注入错误。漫画和待看先成功，再加入同 ID 的新版漫画。解除故障后只重试小说。撤销时保留新版漫画、补回另一收藏夹的记录，已有作品只算一次。撤销再次遇到小说写入失败时，下一次只补小说。每次 `Inspect` 用新存储实例读回漫画和小说书架，直接读取 `video-watchlist.json`，核对原始字节、镜像、未选作品、阅读进度和各域写入次数。此处未模拟系统磁盘耗尽或进程重启。
+- [ZZTideWidgetIsolationTests](../UITests/ZZTideWidgetIsolationTests.swift) 自行设置 `NK_WIDGET_ISOLATION=1`。分别让待看条目缺必填字段、JSON 损坏和文件不可读。核对投影返回 `nil`，快照、许可、到期标记和刷新次数均不变。修复后恢复发布，再写入 `[]`，核对空书架统计和保留的续看进度。切库时用相同显示值核对令牌更换，分别送达旧回调和旧快照。另让目标构建失败，核对恢复原快照及创建时间后还能发布新变化。
+- [小组件夹具](../App/TideWidgetIsolationFixture.swift) 使用 SwiftUI 观察和真实的[投影、桥接与文件写入](ARCHITECTURE.md#混合收藏与小组件快照)，从临时文件读回验证。它使用刷新计数器，未挂载完整生产宿主，也不接下载任务。真实 App Group 授权、扩展读取、系统时间线刷新和实时活动按[真机清单](DEVICE-ACCEPTANCE.md)另验。
 
 ## 串行复跑源提示与 Magpie 交互
 
