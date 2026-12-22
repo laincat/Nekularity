@@ -286,6 +286,7 @@ final class AppModel {
         guard let profiles = profileStore, profiles.activeID != id,
               profiles.profiles.contains(where: { $0.id == id }), case .ready(let env) = state else { return }
         // Invalidate before the first suspension, including queued stream deltas.
+        env.prompts.suspendForSwitch()
         env.standardAI.retire()
         state = .starting
         do {
@@ -307,6 +308,7 @@ final class AppModel {
             state = .ready(ready)
         } catch {
             widgets.rollbackSwitch()
+            env.prompts.resumeAfterFailedSwitch()
             // Reopen the previous scope without reactivating its old tasks or views.
             var restored = env
             restored.standardAI = StandardAIProfile(root: profiles.activeDirectory,

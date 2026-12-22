@@ -1,4 +1,29 @@
 import Foundation
+
+/// Cancellation during cookie setup can precede the WebView's wait. Latch it
+/// so a later start cannot leave a continuation waiting for a stopped page.
+@MainActor
+final class VerificationWait {
+    private var continuation: CheckedContinuation<VerificationOutcome?, Never>?
+    private(set) var finished = false
+
+    func wait(start: () -> Void) async -> VerificationOutcome? {
+        await withCheckedContinuation { waiter in
+            guard !finished, continuation == nil else { waiter.resume(returning: nil); return }
+            continuation = waiter
+            start()
+        }
+    }
+
+    func finish(_ outcome: VerificationOutcome?, stop: () -> Void) {
+        guard !finished else { return }
+        finished = true
+        stop()
+        continuation?.resume(returning: outcome)
+        continuation = nil
+    }
+}
+
 #if canImport(WebKit)
 import WebKit
 
@@ -18,8 +43,8 @@ public final class VerificationSession: NSObject, WKNavigationDelegate {
     public let challenge: Challenge
     public let webView: WKWebView
     private let cookies: CookieJars
-    private var continuation: CheckedContinuation<VerificationOutcome?, Never>?
-    private var finished = false
+    private let completion = VerificationWait()
+    private var finished: Bool { completion.finished }
 
     private let generation: Int
 
@@ -38,7 +63,8 @@ public final class VerificationSession: NSObject, WKNavigationDelegate {
     /// Loads the page and waits until it is passed (what the clearance carries)
     /// or `cancel()` is called (nil).
     public func run() async -> VerificationOutcome? {
-        guard let url = URL(string: challenge.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        guard !finished, let url = URL(string: challenge.url),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         // Send the cookies the partition already has, so a session the
         // source started is continued rather than replaced.
         let store = webView.configuration.websiteDataStore.httpCookieStore
@@ -48,21 +74,15 @@ public final class VerificationSession: NSObject, WKNavigationDelegate {
             if let e = c.expires, e > 0 { props[.expires] = Date(timeIntervalSince1970: TimeInterval(e) / 1000) }
             if c.secure == true { props[.secure] = "TRUE" }
             if let hc = HTTPCookie(properties: props) { await store.setCookie(hc) }
+            guard !finished else { return nil }
         }
-        return await withCheckedContinuation { k in
-            continuation = k
-            webView.load(URLRequest(url: url))
-        }
+        return await completion.wait { webView.load(URLRequest(url: url)) }
     }
 
     public func cancel() { finish(nil) }
 
     private func finish(_ outcome: VerificationOutcome?) {
-        guard !finished else { return }
-        finished = true
-        webView.stopLoading()
-        continuation?.resume(returning: outcome)
-        continuation = nil
+        completion.finish(outcome) { webView.stopLoading() }
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -81,7 +101,9 @@ public final class VerificationSession: NSObject, WKNavigationDelegate {
     private func passed() async -> Bool {
         guard let url = webView.url, let host = url.host()?.lowercased() else { return false }
         let html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
+        guard !finished else { return true }
         let all = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+        guard !finished else { return true }
         let relevant = all.filter { c in
             let d = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
             return host == d || host.hasSuffix("." + d)
@@ -95,9 +117,10 @@ public final class VerificationSession: NSObject, WKNavigationDelegate {
                                    requiredQueryParams: challenge.requiredQueryParams ?? [],
                                    sameHost: challenge.sameHost ?? false)
         else { return false }
-        guard cookies.importCookies(partition: challenge.partition, relevant, generation: generation) else { return false }
         let ua = webView.customUserAgent?.isEmpty == false ? webView.customUserAgent
             : (try? await webView.evaluateJavaScript("navigator.userAgent") as? String)
+        guard !finished else { return true }
+        guard cookies.importCookies(partition: challenge.partition, relevant, generation: generation) else { return false }
         // A rule that names parameters means the clearance is in the URL: the
         // retry has to repeat them, so they travel back with the User-Agent.
         var query: [String: String] = [:]

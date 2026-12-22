@@ -8,90 +8,58 @@ import WebKit
 /// wait their turn.
 @MainActor @Observable
 final class PromptCenter: SourceUI {
-    /// One request; `serial` makes consecutive prompts distinct sheets.
-    struct Prompt: Identifiable {
-        enum Kind {
-            case dialog(title: String, content: String, actions: [DialogButton], reply: (Int?) -> Void)
-            case text(title: String, imageURL: String?, error: String?, reply: (String?) -> Void)
-            case choice(title: String, options: [String], initial: Int?, reply: (Int?) -> Void)
-            case verify(VerificationSession)
-        }
-        let id: Int
-        let kind: Kind
+    enum Kind: Sendable {
+        case dialog(title: String, content: String, actions: [DialogButton], reply: @MainActor (Int?) -> Void)
+        case text(title: String, imageURL: String?, error: String?, reply: @MainActor (String?) -> Void)
+        case choice(title: String, options: [String], initial: Int?, reply: @MainActor (Int?) -> Void)
+        case verify(VerificationSession, reply: @MainActor (VerificationOutcome?) -> Void)
     }
 
-    var current: Prompt?
-    var toast: String?
-    var loading: Set<Int64> = []
-
-    @ObservationIgnored private var queue: [Prompt] = []
-    @ObservationIgnored private var serial = 0
-    @ObservationIgnored private let cookies: CookieJars
-    @ObservationIgnored private let userAgent: String
-    @ObservationIgnored private var toastTask: Task<Void, Never>?
-    @ObservationIgnored weak var host: CoreHost?
+    typealias Prompt = SourcePromptQueue<Kind>.Item
+    let queue = SourcePromptQueue<Kind> { kind in
+        guard case .verify(let session, let reply) = kind else { return }
+        Task { @MainActor in reply(await session.run()) }
+    }
+    private let cookies: CookieJars
+    private let userAgent: String
 
     init(cookies: CookieJars, userAgent: String) {
         self.cookies = cookies
         self.userAgent = userAgent
     }
 
-    private func enqueue(_ kind: Prompt.Kind) {
-        serial += 1
-        let p = Prompt(id: serial, kind: kind)
-        if current == nil { current = p } else { queue.append(p) }
-    }
-
-    /// Called when the shown prompt is answered or dismissed.
-    func advance() {
-        current = queue.isEmpty ? nil : queue.removeFirst()
-    }
+    func suspendForSwitch() { queue.suspend() }
+    func resumeAfterFailedSwitch() { queue.resumeAfterFailedSwitch() }
 
     // MARK: SourceUI
 
-    func showMessage(_ message: String) {
-        toast = message
-        toastTask?.cancel()
-        toastTask = Task {
-            try? await Task.sleep(for: .seconds(3))
-            if !Task.isCancelled { toast = nil }
-        }
-    }
+    func showMessage(_ message: String) { queue.showMessage(message) }
 
     func showDialog(title: String, content: String, actions: [DialogButton]) async -> Int? {
-        await withCheckedContinuation { k in
-            enqueue(.dialog(title: title, content: content, actions: actions, reply: { k.resume(returning: $0) }))
-        }
+        await queue.request { .dialog(title: title, content: content, actions: actions, reply: $0) }
     }
 
     func askText(title: String, imageURL: String?, errorMessage: String?) async -> String? {
-        await withCheckedContinuation { k in
-            enqueue(.text(title: title, imageURL: imageURL, error: errorMessage, reply: { k.resume(returning: $0) }))
-        }
+        await queue.request { .text(title: title, imageURL: imageURL, error: errorMessage, reply: $0) }
     }
 
     func askChoice(title: String, options: [String], initialIndex: Int?) async -> Int? {
         guard !options.isEmpty else { return nil }
-        return await withCheckedContinuation { k in
-            enqueue(.choice(title: title, options: options, initial: initialIndex, reply: { k.resume(returning: $0) }))
-        }
+        return await queue.request { .choice(title: title, options: options, initial: initialIndex, reply: $0) }
     }
 
-    func open(url: URL) { UIApplication.shared.open(url) }
+    func open(url: URL) {
+        guard queue.accepting else { return }
+        UIApplication.shared.open(url)
+    }
 
-    func showLoading(id: Int64) { loading.insert(id) }
-    func hideLoading(id: Int64) { loading.remove(id) }
+    func showLoading(id: Int64) { queue.showLoading(id: id) }
+    func hideLoading(id: Int64) { queue.hideLoading(id: id) }
 
     func verify(_ challenge: Challenge) async -> VerificationOutcome? {
+        guard queue.accepting, !Task.isCancelled else { return nil }
         let session = VerificationSession(challenge: challenge, cookies: cookies, userAgent: userAgent)
-        enqueue(.verify(session))
-        let outcome = await session.run()
-        if case .verify(let s)? = current?.kind, s === session {
-            advance()
-        } else {
-            queue.removeAll { if case .verify(let s) = $0.kind { s === session } else { false } }
-        }
-        return outcome
+        return await queue.request(onCancel: { session.cancel() }) { .verify(session, reply: $0) }
     }
 }
 
@@ -100,12 +68,17 @@ extension View {
 }
 
 private struct PromptPresenter: ViewModifier {
-    @Bindable var center: PromptCenter
+    let center: PromptCenter
 
     func body(content: Content) -> some View {
-        content
+        let queue = center.queue
+        let presented = queue.current
+        let sheet = Binding<PromptCenter.Prompt?>(get: { presented }, set: { value in
+            if value == nil, let presented { queue.cancel(id: presented.id) }
+        })
+        return content
             .overlay(alignment: .bottom) {
-                if let toast = center.toast {
+                if let toast = queue.toast {
                     Text(toast)
                         .font(.callout)
                         .padding(.horizontal, 16).padding(.vertical, 10)
@@ -116,13 +89,13 @@ private struct PromptPresenter: ViewModifier {
                 }
             }
             .overlay {
-                if !center.loading.isEmpty {
+                if !queue.loading.isEmpty {
                     ProgressView().controlSize(.large)
                         .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
             }
-            .animation(.default, value: center.toast)
-            .sheet(item: $center.current, onDismiss: nil) { prompt in
+            .animation(.default, value: queue.toast)
+            .sheet(item: sheet) { prompt in
                 PromptSheet(prompt: prompt, center: center)
                     .interactiveDismissDisabled(isVerify(prompt))
             }
@@ -135,7 +108,6 @@ private struct PromptSheet: View {
     let prompt: PromptCenter.Prompt
     let center: PromptCenter
     @State private var text = ""
-    @State private var answered = false
 
     var body: some View {
         NavigationStack {
@@ -148,7 +120,7 @@ private struct PromptSheet: View {
         }
         .presentationDetents(detents)
         // A swipe-down counts as cancel.
-        .onDisappear { if !answered { cancel() } }
+        .onDisappear { cancel() }
     }
 
     private var detents: Set<PresentationDetent> {
@@ -198,7 +170,7 @@ private struct PromptSheet: View {
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        case .verify(let session):
+        case .verify(let session, _):
             WebViewContainer(webView: session.webView)
                 .ignoresSafeArea(edges: .bottom)
                 .navigationTitle("人机验证").navigationBarTitleDisplayMode(.inline)
@@ -206,32 +178,18 @@ private struct PromptSheet: View {
     }
 
     private func reply(index: Int) {
-        answered = true
         switch prompt.kind {
         case .dialog(_, _, _, let r), .choice(_, _, _, let r): r(index)
         default: break
         }
-        center.advance()
     }
 
     private func submitText() {
         guard case .text(_, _, _, let r) = prompt.kind else { return }
-        answered = true
         r(text)
-        center.advance()
     }
 
-    private func cancel() {
-        guard !answered else { return }
-        answered = true
-        switch prompt.kind {
-        case .dialog(_, _, _, let r), .choice(_, _, _, let r): r(nil)
-        case .text(_, _, _, let r): r(nil)
-        // run() returns nil and PromptCenter.verify advances.
-        case .verify(let s): s.cancel(); return
-        }
-        center.advance()
-    }
+    private func cancel() { center.queue.cancel(id: prompt.id) }
 }
 
 /// Type-erased button style, so one call site can pick a style at runtime.
