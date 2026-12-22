@@ -58,6 +58,28 @@ import Testing
         #expect(TideLayout(width: 1100, height: 810).homeRail == 195)
     }
 
+    @Test func railBoundariesAtRegularSize() {
+        #expect(!TideLayout(width: 619, height: 499).hasRail)
+        #expect(!TideLayout(width: 619, height: 500).hasRail)
+        #expect(!TideLayout(width: 619, height: 639).hasRail)
+        #expect(!TideLayout(width: 619, height: 640).hasRail)
+        #expect(!TideLayout(width: 620, height: 499).hasRail)
+        #expect(TideLayout(width: 620, height: 500).hasRail)
+        #expect(TideLayout(width: 620, height: 639).hasRail)
+        #expect(TideLayout(width: 620, height: 640).hasRail)
+    }
+
+    @Test func railBoundariesAtAccessibilitySize() {
+        #expect(!TideLayout(width: 619, height: 499, accessible: true).hasRail)
+        #expect(!TideLayout(width: 619, height: 500, accessible: true).hasRail)
+        #expect(!TideLayout(width: 619, height: 639, accessible: true).hasRail)
+        #expect(!TideLayout(width: 619, height: 640, accessible: true).hasRail)
+        #expect(!TideLayout(width: 620, height: 499, accessible: true).hasRail)
+        #expect(!TideLayout(width: 620, height: 500, accessible: true).hasRail)
+        #expect(!TideLayout(width: 620, height: 639, accessible: true).hasRail)
+        #expect(TideLayout(width: 620, height: 640, accessible: true).hasRail)
+    }
+
     @Test func desktopWindowControlsReserveTopClearance() {
         func inset(_ safe: Double, controls: Bool = false, tablet: Bool = true,
                    _ width: Double, _ height: Double, _ screenWidth: Double = 1376, _ screenHeight: Double = 1032) -> Double {

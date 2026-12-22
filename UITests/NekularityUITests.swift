@@ -1908,7 +1908,18 @@ final class NekularityUITests: XCTestCase {
     }
 
     func testResponsiveNavigationHasOneOwner() throws {
+        try checkResponsiveNavigation(category: .large)
+    }
+
+    func testResponsiveNavigationHasOneOwnerAtAccessibilitySize() throws {
+        try checkResponsiveNavigation(category: .accessibilityExtraLarge)
+    }
+
+    private func checkResponsiveNavigation(category: UIContentSizeCategory) throws {
+        // Supply the category to the app. The runner may have a different size.
+        let minimumHeight: CGFloat = category.isAccessibilityCategory ? 640 : 500
         let app = XCUIApplication()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", category.rawValue]
         app.launch()
         let home = app.windows.containing(.button, identifier: "discover.edit").firstMatch
         guard home.waitForExistence(timeout: 20) else {
@@ -1924,7 +1935,7 @@ final class NekularityUITests: XCTestCase {
             let controls = app.radioButtons.allElementsBoundByIndex + app.tabBars.allElementsBoundByIndex
             return controls.filter { $0.exists && $0.frame.intersects(screen) && $0.isHittable }.count
         }
-        func expectsRail(_ frame: CGRect) -> Bool { frame.width >= 620 && frame.height >= 500 }
+        func expectsRail(_ frame: CGRect) -> Bool { frame.width >= 620 && frame.height >= minimumHeight }
         func measureHome() -> CGRect {
             guard app.state == .runningForeground, home.exists else { return .zero }
             let frame = home.frame.intersection(app.frame)
@@ -1945,36 +1956,52 @@ final class NekularityUITests: XCTestCase {
             let frame = rotateWindow(app, to: orientation, measure: measureHome, ready: navigationReady)
             let wide = expectsRail(frame)
             let info = "NK_NAV requested=\(name) actual=\(XCUIDevice.shared.orientation.rawValue) before=\(before) app=\(app.frame) content=\(frame) wide=\(wide)"
+                + " requestedCategory=\(category.rawValue) minimumHeight=\(minimumHeight)"
             print(info)
             navigationEvidence(app, name: "navigation-home-\(name)", message: info)
             XCTAssertTrue(navigationReady(frame), info)
-            if wide {
-                XCTAssertEqual(visibleNativeNavigation(), 0, "wide window must show only the rail")
-                for label in labels {
-                    let button = railButton(label)
-                    XCTAssertTrue(button.exists && button.isHittable, "rail action \(label) is unavailable")
+            func action(_ label: String) -> XCUIElement {
+                wide ? railButton(label) : app.tabBars.buttons[label].firstMatch
+            }
+            func verifyOwner() {
+                if wide {
+                    XCTAssertEqual(visibleNativeNavigation(), 0, "wide window must show only the rail")
                 }
-                railButton("书架").tap()
-                let shelfReady = app.staticTexts["tide.shelf.title"].waitForExistence(timeout: 15)
-                navigationEvidence(app, name: "navigation-shelf-\(name)", message: info)
-                XCTAssertTrue(shelfReady)
-                XCTAssertEqual(visibleNativeNavigation(), 0, "native navigation returned on the shelf")
-                let shelfMark = visibleBrand(app)
-                XCTAssertLessThan(shelfMark.frame.maxX, app.staticTexts["tide.shelf.title"].frame.minX)
-                railButton("精选").tap()
-                let returned = app.buttons["discover.edit"].waitForExistence(timeout: 15)
-                navigationEvidence(app, name: "navigation-return-\(name)", message: info)
-                XCTAssertTrue(returned)
-                XCTAssertEqual(visibleNativeNavigation(), 0, "native navigation returned on home")
-            } else {
+                // A tab bar container can be non-hittable while its buttons are live.
+                let bars = app.tabBars.allElementsBoundByIndex.filter { bar in
+                    bar.exists && bar.frame.intersects(app.frame)
+                        && (bar.isHittable || bar.buttons.allElementsBoundByIndex.contains { $0.isHittable })
+                }
+                XCTAssertEqual(bars.count, wide ? 0 : 1, info)
                 for label in labels {
-                    XCTAssertFalse(railButton(label).exists, "compact window must not expose rail action \(label)")
-                    let native = app.tabBars.buttons[label].firstMatch
-                    XCTAssertTrue(native.exists && native.isHittable, "compact window needs native tab \(label)")
+                    let rails = app.buttons.matching(identifier: "tide.tab." + label)
+                    XCTAssertEqual(rails.count, wide ? 1 : 0, "Unexpected rail count for \(label) in \(info)")
+                    let button = action(label)
+                    XCTAssertTrue(button.exists && button.isEnabled && button.isHittable, "Unavailable action \(label) in \(info)")
                 }
             }
-            let homeMark = visibleBrand(app)
-            XCTAssertLessThan(homeMark.frame.maxX, app.buttons["discover.edit"].firstMatch.frame.minX)
+            func verifyHomeBrand() {
+                let mark = visibleBrand(app)
+                XCTAssertEqual(mark.identifier, wide ? "tide.rail.brand" : "tide.brand")
+                XCTAssertLessThan(mark.frame.maxX, app.buttons["discover.edit"].firstMatch.frame.minX)
+            }
+            verifyOwner()
+            verifyHomeBrand()
+            action("书架").tap()
+            let shelfReady = app.staticTexts["tide.shelf.title"].waitForExistence(timeout: 15)
+            navigationEvidence(app, name: "navigation-shelf-\(name)", message: info)
+            XCTAssertTrue(shelfReady)
+            verifyOwner()
+            if wide {
+                let shelfMark = visibleBrand(app)
+                XCTAssertLessThan(shelfMark.frame.maxX, app.staticTexts["tide.shelf.title"].frame.minX)
+            }
+            action("精选").tap()
+            let returned = app.buttons["discover.edit"].waitForExistence(timeout: 15)
+            navigationEvidence(app, name: "navigation-return-\(name)", message: info)
+            XCTAssertTrue(returned)
+            verifyOwner()
+            verifyHomeBrand()
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = "single-navigation-\(name)"
             shot.lifetime = .keepAlways
