@@ -131,16 +131,46 @@ public struct NovelReadingProgress: Codable, Hashable, Identifiable, Sendable {
 public final class NovelShelfStore {
     public static let progressLimit = 500
 
-    public private(set) var items: [NovelShelfItem] = []
+    public private(set) var items: [NovelShelfItem] = [] {
+        didSet {
+            guard oldValue != items else { return }
+            selectionRevision = UUID()
+            for item in items { removals.invalidate(item.key) }
+        }
+    }
     public private(set) var progress: [NovelReadingProgress] = []
     public private(set) var lastError: String?
+
+    /// A pure value for catalog consumers. Progress affects the read model
+    /// but never invalidates an otherwise current membership command.
+    public struct CatalogSnapshot: Hashable, Sendable {
+        public let items: [NovelShelfItem]
+        public let progress: [NovelReadingProgress]
+        fileprivate let owner: UUID
+        fileprivate let selectionRevision: UUID
+    }
+
+    public struct SelectionRemoval: Sendable {
+        public let removed: [NovelShelfItem]
+        fileprivate let original: [String]
+        fileprivate let owner: UUID
+        fileprivate let ticket: ShelfUndo.Ticket
+    }
+
+    private let receiptOwner = UUID()
+    private var selectionRevision = UUID()
+    @ObservationIgnored private var removals = ShelfUndo.Tickets()
+
+    public var catalogSnapshot: CatalogSnapshot {
+        CatalogSnapshot(items: items, progress: progress, owner: receiptOwner, selectionRevision: selectionRevision)
+    }
 
     private let url: URL
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private var inMemory = false
     @ObservationIgnored private var batchDepth = 0
-    @ObservationIgnored private var dirty = false
+    private var dirty = false
     public var hasPendingWrites: Bool { dirty }
     @ObservationIgnored private var progressSaveTask: Task<Void, Never>?
     @ObservationIgnored var progressSaveDelay: Duration = .milliseconds(800)
@@ -199,6 +229,51 @@ public final class NovelShelfStore {
         guard items.count != before else { return false }
         save()
         return true
+    }
+
+    private func checkSelection(_ expected: CatalogSnapshot) throws {
+        guard expected.owner == receiptOwner, expected.selectionRevision == selectionRevision else {
+            throw CoreError("小说书架已更新或环境已切换，请刷新后重试。")
+        }
+        guard batchDepth == 0 else { throw CoreError("小说书架仍在批量写入，请稍后重试。") }
+    }
+
+    /// Change only membership, never replace newer metadata with a card's copy.
+    @discardableResult
+    public func setFavorite(_ item: NovelShelfItem, kept: Bool, expecting expected: CatalogSnapshot) throws -> CatalogSnapshot {
+        try checkSelection(expected)
+        guard !item.source.isEmpty, !item.novelID.isEmpty else { throw CoreError("缺少小说来源或作品标识。") }
+        var candidate = items
+        if kept {
+            if !contains(source: item.source, novelID: item.novelID) { candidate.insert(item, at: 0) }
+        } else {
+            candidate.removeAll { $0.source == item.source && $0.novelID == item.novelID }
+        }
+        try replaceSelection(with: candidate)
+        return catalogSnapshot
+    }
+
+    public func removeSelection(_ selected: [NovelShelfItem], expecting expected: CatalogSnapshot) throws -> SelectionRemoval {
+        try checkSelection(expected)
+        let keys = Set(selected.map(\.key))
+        let removed = items.filter { keys.contains($0.key) }
+        let receipt = SelectionRemoval(removed: removed, original: items.map(\.key), owner: receiptOwner, ticket: ShelfUndo.Ticket())
+        try replaceSelection(with: items.filter { !keys.contains($0.key) })
+        removals.record(removed.map(\.key), ticket: receipt.ticket)
+        return receipt
+    }
+
+    @discardableResult
+    public func restoreSelection(_ receipt: SelectionRemoval) throws -> CatalogSnapshot {
+        guard receipt.owner == receiptOwner, batchDepth == 0 else { throw CoreError("当前环境无法撤销这次小说移除。") }
+        let present = Set(items.map(\.key))
+        for item in receipt.removed where !present.contains(item.key) {
+            guard removals.accepts(item.key, ticket: receipt.ticket) else { throw CoreError("小说已再次变更，不能撤销旧操作。") }
+        }
+        let candidate = ShelfUndo.restore(original: receipt.original, removed: receipt.removed,
+                                          current: items, additionsAtFront: true, key: { $0.key })
+        try replaceSelection(with: candidate)
+        return catalogSnapshot
     }
 
     /// Publish a selection only after the same file as reading progress commits.
