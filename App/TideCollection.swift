@@ -12,11 +12,18 @@ struct TideCollection: View {
     }
     @State private var selecting = false
     @State private var selected = Set<String>()
+    @State private var selectionOrigin: SelectionOrigin?
     @Environment(ProfileStore.self) private var profiles
     private let profile: String
     @State private var receipts: [Removal] = []
     @State private var retryIDs = Set<String>()
     @State private var issue: String?
+
+    private struct SelectionOrigin {
+        let shelf: ShelfStore.CatalogSnapshot
+        let novels: NovelShelfStore.CatalogSnapshot
+        let watchlist: ProfileStore.WatchlistSnapshot?
+    }
 
     init(profile: String) {
         self.profile = profile
@@ -27,13 +34,18 @@ struct TideCollection: View {
         return current.profile == profile ? current : nil
     }
 
+    private var decodedWatchlist: Result<[VideoRoute], Error> {
+        guard let snapshot = watchlistSnapshot else { return .success([]) }
+        return Result { try TidePageLiveData.decodeWatchlist(snapshot) }
+    }
+
     private var videos: [VideoRoute] {
-        guard let snapshot = watchlistSnapshot else { return [] }
-        return (try? TidePageLiveData.decodeWatchlist(snapshot)) ?? []
+        (try? decodedWatchlist.get()) ?? []
     }
 
     private var watchlistError: String? {
-        watchlistSnapshot?.error
+        if case .failure(let error) = decodedWatchlist { return error.localizedDescription }
+        return watchlistSnapshot?.error
     }
 
     private struct Removal {
@@ -57,7 +69,15 @@ struct TideCollection: View {
                     .accessibilityIdentifier("tide.shelf.title")
                 Spacer()
                 if !works.isEmpty {
-                    Button(selecting ? "取消" : "选择") { selecting.toggle(); selected.removeAll() }
+                    Button(selecting ? "取消" : "选择") {
+                        selecting.toggle()
+                        selected.removeAll()
+                        selectionOrigin = selecting
+                            ? SelectionOrigin(shelf: shelf.catalogSnapshot,
+                                              novels: novels.catalogSnapshot,
+                                              watchlist: watchlistSnapshot)
+                            : nil
+                    }
                         .frame(minHeight: 44).accessibilityIdentifier("tide.select")
                 }
             }
@@ -78,7 +98,13 @@ struct TideCollection: View {
                 Text(error).foregroundStyle(Design.danger)
             }
             if !retryIDs.isEmpty {
-                Button("重试未移除的作品") { selected = retryIDs; removeSelection() }
+                Button("重试未移除的作品") {
+                    selected = retryIDs
+                    selectionOrigin = SelectionOrigin(shelf: shelf.catalogSnapshot,
+                                                      novels: novels.catalogSnapshot,
+                                                      watchlist: watchlistSnapshot)
+                    removeSelection()
+                }
                     .accessibilityIdentifier("tide.retryRemoval")
             }
             if selecting {
@@ -125,46 +151,53 @@ struct TideCollection: View {
     }
 
     private func removeSelection() {
-        guard profiles.activeID == profile else {
-            issue = "当前环境已切换，未移除任何作品。"
+        defer {
             selecting = false
             selected.removeAll()
+            selectionOrigin = nil
+        }
+        guard profiles.activeID == profile else {
+            issue = "当前环境已切换，未移除任何作品。"
             return
         }
-        let shelfSnapshot = shelf.catalogSnapshot
-        let novelSnapshot = novels.catalogSnapshot
-        let comics = shelfSnapshot.folders.flatMap(\.items).filter { selected.contains(TideWork.comic($0).id) }
-        let books = novelSnapshot.items.filter { selected.contains(TideWork.novel($0).id) }
-        let currentVideos = videos
-        let films = currentVideos.filter { selected.contains(TideWork.video($0).id) }
+        // Use the snapshots captured when selection began so stale choices
+        // cannot silently delete a newer re-added or replaced collection.
+        let origin = selectionOrigin ?? SelectionOrigin(shelf: shelf.catalogSnapshot,
+                                                        novels: novels.catalogSnapshot,
+                                                        watchlist: watchlistSnapshot)
+        let comics = origin.shelf.folders.flatMap(\.items).filter { selected.contains(TideWork.comic($0).id) }
+        let books = origin.novels.items.filter { selected.contains(TideWork.novel($0).id) }
+        let videoKeysRequested = selected.compactMap { id -> String? in
+            id.hasPrefix("video.") ? String(id.dropFirst(6)) : nil
+        }
         var receipt = Removal(comics: [], books: nil, films: nil)
         var errors: [String] = []
         retryIDs.subtract(selected)
         if !comics.isEmpty {
-            do { receipt.comics = try shelf.removeFromAllFolders(comics) }
+            do { receipt.comics = try shelf.removeFromAllFolders(comics, expecting: origin.shelf) }
             catch {
                 retryIDs.formUnion(comics.map { TideWork.comic($0).id })
                 errors.append(error.localizedDescription)
             }
         }
         if !books.isEmpty {
-            do { receipt.books = try novels.removeSelection(books, expecting: novelSnapshot) }
+            do { receipt.books = try novels.removeSelection(books, expecting: origin.novels) }
             catch {
                 retryIDs.formUnion(books.map { TideWork.novel($0).id })
                 errors.append(error.localizedDescription)
             }
         }
-        if !films.isEmpty {
-            if let expectedWatchlist = watchlistSnapshot {
+        if !videoKeysRequested.isEmpty {
+            if let expectedWatchlist = origin.watchlist {
                 do {
-                    let keys = Set(films.map { $0.key + "/" + $0.id })
-                    receipt.films = try profiles.removeWatchlist(keys, expecting: expectedWatchlist)
+                    _ = try TidePageLiveData.decodeWatchlist(expectedWatchlist)
+                    receipt.films = try profiles.removeWatchlist(Set(videoKeysRequested), expecting: expectedWatchlist)
                 } catch {
-                    retryIDs.formUnion(films.map { TideWork.video($0).id })
+                    retryIDs.formUnion(videoKeysRequested.map { "video." + $0 })
                     errors.append(error.localizedDescription)
                 }
             } else {
-                retryIDs.formUnion(films.map { TideWork.video($0).id })
+                retryIDs.formUnion(videoKeysRequested.map { "video." + $0 })
                 errors.append("待看列表不可用，未移除视频。")
             }
         }
@@ -175,8 +208,6 @@ struct TideCollection: View {
             issue = "本次已移除 \(receipt.count) 部，仍有 \(retryIDs.count) 部未保存。\(detail)"
         }
         if receipt.count > 0 { receipts.append(receipt) }
-        selecting = false
-        selected.removeAll()
     }
 
     private func restore() {

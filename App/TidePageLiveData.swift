@@ -21,9 +21,14 @@ enum TidePageLiveData {
         let enabledSources: Int
     }
 
+    struct Projection: Equatable {
+        let catalog: TidePageCatalog
+        let watchlistError: String?
+    }
+
     /// Decodes a `WatchlistSnapshot` strictly. Never treats a corrupt snapshot
     /// or decoding error as an empty list, so callers cannot overwrite a
-    /// damaged watchlist file.
+    /// damaged watchlist file or hide schema mismatches.
     static func decodeWatchlist(_ snapshot: ProfileStore.WatchlistSnapshot) throws -> [VideoRoute] {
         if let reason = snapshot.error {
             throw CoreError(reason)
@@ -36,8 +41,46 @@ enum TidePageLiveData {
         }
     }
 
-    static func catalog(from input: CatalogInput) -> TidePageCatalog {
-        let videos: [VideoRoute] = (try? decodeWatchlist(input.watchlist)) ?? []
+    /// Adds one video route to a watchlist snapshot using `JSONValue` so
+    /// unknown fields on every other entry in the array stay byte-preserved.
+    static func appendingWatchlistRoute(_ route: VideoRoute,
+                                        to snapshot: ProfileStore.WatchlistSnapshot) throws -> Data {
+        if let reason = snapshot.error { throw CoreError(reason) }
+        var rows: [JSONValue]
+        if let data = snapshot.data {
+            guard let text = String(data: data, encoding: .utf8),
+                  let parsed = try JSONValue.parse(text).array else {
+                throw CoreError("待看列表格式无效，未更改原文件。")
+            }
+            rows = parsed
+        } else {
+            rows = []
+        }
+        let targetKey = route.key + "/" + route.id
+        let alreadyPresent = rows.contains { row in
+            guard case .string(let k)? = row["key"], case .string(let id)? = row["id"] else { return false }
+            return k + "/" + id == targetKey
+        }
+        if !alreadyPresent {
+            let encoded = try JSONEncoder().encode(route)
+            guard let jsonText = String(data: encoded, encoding: .utf8) else {
+                throw CoreError("待看条目编码失败。")
+            }
+            rows.insert(try JSONValue.parse(jsonText), at: 0)
+        }
+        return Data(JSONValue.array(rows).jsonText.utf8)
+    }
+
+    static func project(from input: CatalogInput) -> Projection {
+        let videos: [VideoRoute]
+        let watchlistError: String?
+        do {
+            videos = try decodeWatchlist(input.watchlist)
+            watchlistError = nil
+        } catch {
+            videos = []
+            watchlistError = error.localizedDescription
+        }
         let videoIDs = Set(videos.map { "video." + $0.key + "/" + $0.id })
 
         var merged: [String: TidePageWork] = [:]
@@ -149,7 +192,7 @@ enum TidePageLiveData {
             if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite }
             return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
         }
-        return TidePageCatalog(
+        let catalog = TidePageCatalog(
             works: sorted,
             searchQueries: input.searches,
             upcoming: [],
@@ -157,6 +200,11 @@ enum TidePageLiveData {
             localComicsCount: input.localComicsCount,
             localVideosCount: input.localVideosCount,
             enabledSources: input.enabledSources)
+        return Projection(catalog: catalog, watchlistError: watchlistError)
+    }
+
+    static func catalog(from input: CatalogInput) -> TidePageCatalog {
+        project(from: input).catalog
     }
 
     private static func clock(_ seconds: Int) -> String {

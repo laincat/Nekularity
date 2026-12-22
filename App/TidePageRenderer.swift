@@ -189,7 +189,8 @@ struct TidePageRenderer: View {
 
     @State private var pageID: String?
     @State private var opened: OpenDestination?
-    @State private var snapshot: TidePageCatalog?
+    @State private var displayedInput: TidePageLiveData.CatalogInput?
+    @State private var projection: TidePageLiveData.Projection?
     @State private var favoriteError: String?
 
     private struct OpenDestination: Identifiable {
@@ -230,8 +231,12 @@ struct TidePageRenderer: View {
 
     private var catalog: TidePageCatalog {
         guard policy.allowsLiveCatalog else { return .previewSample }
-        if let snapshot { return snapshot }
-        return liveInput.map(TidePageLiveData.catalog(from:)) ?? TidePageCatalog()
+        if let projection { return projection.catalog }
+        return liveInput.map { TidePageLiveData.project(from: $0).catalog } ?? TidePageCatalog()
+    }
+
+    private var displayedBannerError: String? {
+        favoriteError ?? (policy.allowsLiveCatalog ? projection?.watchlistError : nil)
     }
 
     private var startIndex: Int {
@@ -320,10 +325,12 @@ struct TidePageRenderer: View {
         }
         .environment(\.tidePreviewMode, !policy.allowsLiveArtwork)
         .overlay(alignment: .bottom) {
-            if let favoriteError {
+            if let banner = displayedBannerError {
                 HStack(spacing: 8) {
-                    Text(favoriteError).font(.caption).foregroundStyle(Design.danger)
-                    Button("关闭") { self.favoriteError = nil }.font(.caption.bold())
+                    Text(banner).font(.caption).foregroundStyle(Design.danger)
+                    if favoriteError != nil {
+                        Button("关闭") { self.favoriteError = nil }.font(.caption.bold())
+                    }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(.regularMaterial, in: Capsule())
@@ -333,7 +340,8 @@ struct TidePageRenderer: View {
         }
         .task(id: liveInput) {
             guard policy.allowsLiveCatalog, let liveInput else { return }
-            snapshot = TidePageLiveData.catalog(from: liveInput)
+            displayedInput = liveInput
+            projection = TidePageLiveData.project(from: liveInput)
         }
         .onChange(of: document.pages.map(\.id)) { _, ids in
             guard !ids.isEmpty else { return }
@@ -354,6 +362,9 @@ struct TidePageRenderer: View {
 
     private func toggleFavorite(_ work: TidePageWork) {
         guard policy.allowsMutations else { return }
+        // Bind the mutation strictly to the snapshot that produced the visible
+        // card, never re-reading fresh snapshots at tap time.
+        guard let bound = displayedInput ?? liveInput else { return }
         favoriteError = nil
         do {
             switch work.kind {
@@ -361,28 +372,28 @@ struct TidePageRenderer: View {
                 guard let shelf else { return }
                 let comic = ShelfComic(source: work.sourceKey, id: work.itemID, title: work.title,
                                        author: work.subtitle, cover: work.cover)
-                _ = try shelf.setFavorite(comic, kept: !work.isFavorite, expecting: shelf.catalogSnapshot)
+                _ = try shelf.setFavorite(comic, kept: !work.isFavorite, expecting: bound.shelf)
             case .novel:
                 guard let novels else { return }
                 let item = NovelShelfItem(source: work.sourceKey, novelID: work.itemID,
                                           title: work.title, author: work.subtitle,
                                           cover: work.cover, totalChapters: work.totalChapters)
-                _ = try novels.setFavorite(item, kept: !work.isFavorite, expecting: novels.catalogSnapshot)
+                _ = try novels.setFavorite(item, kept: !work.isFavorite, expecting: bound.novels)
             case .video:
                 guard !work.isMediaServer, let profiles else { return }
-                let expected = profiles.watchlistSnapshot
+                let expected = bound.watchlist
                 guard expected.profile == profiles.activeID else {
                     throw CoreError("环境已切换，待看列表未更改。")
                 }
-                var list = try TidePageLiveData.decodeWatchlist(expected)
-                if let index = list.firstIndex(where: { $0.key == work.sourceKey && $0.id == work.itemID }) {
-                    list.remove(at: index)
+                if work.isFavorite {
+                    // Use removeWatchlist so unknown JSON fields on other rows stay intact.
+                    _ = try profiles.removeWatchlist([work.sourceKey + "/" + work.itemID], expecting: expected)
                 } else {
-                    list.insert(VideoRoute(key: work.sourceKey, id: work.itemID,
-                                           title: work.title, cover: work.cover), at: 0)
+                    let route = VideoRoute(key: work.sourceKey, id: work.itemID,
+                                           title: work.title, cover: work.cover)
+                    let data = try TidePageLiveData.appendingWatchlistRoute(route, to: expected)
+                    _ = try profiles.commitWatchlist(data, expecting: expected)
                 }
-                let data = try JSONEncoder().encode(list)
-                _ = try profiles.commitWatchlist(data, expecting: expected)
             }
         } catch {
             favoriteError = error.localizedDescription
