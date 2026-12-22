@@ -12,8 +12,10 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
     let libraryName: String
     let itemTitle: String
     let rejectStreamWith401: Bool
+    let rejectStreamStatus: Int?
     let redirectStreamTo: String?
     let initialPositionTicks: Int64
+    let dynamicResumeFromUserData: Bool
     let forbiddenToken: String?
 
     private var listener: DispatchSourceRead?
@@ -23,6 +25,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
     private let lock = NSLock()
     private let png: Data
     private let clip: Data
+    private var _currentPositionTicks: Int64
 
     struct Stats: Sendable {
         var authCount = 0
@@ -38,6 +41,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         var streamAllHadAuth = true
         var streamAllHadEmbyAuth = true
         var stream401Count = 0
+        var stream403Count = 0
         var userDataHits = 0
         var userDataAllAuthed = true
         var userDataTicks: [Int64] = []
@@ -59,15 +63,20 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 
     init(port: UInt16, expectedToken: String, libraryName: String = "测试影库",
          itemTitle: String = "本地探测片", rejectStreamWith401: Bool = false,
+         rejectStreamStatus: Int? = nil,
          redirectStreamTo: String? = nil, initialPositionTicks: Int64 = 0,
+         dynamicResumeFromUserData: Bool = false,
          forbiddenToken: String? = nil) throws {
         self.port = port
         self.expectedToken = expectedToken
         self.libraryName = libraryName
         self.itemTitle = itemTitle
         self.rejectStreamWith401 = rejectStreamWith401
+        self.rejectStreamStatus = rejectStreamStatus ?? (rejectStreamWith401 ? 401 : nil)
         self.redirectStreamTo = redirectStreamTo
         self.initialPositionTicks = initialPositionTicks
+        self.dynamicResumeFromUserData = dynamicResumeFromUserData
+        self._currentPositionTicks = initialPositionTicks
         self.forbiddenToken = forbiddenToken
 
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
@@ -240,7 +249,12 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             lock.lock()
             _stats.userDataHits += 1
             if !embyAuth { _stats.userDataAllAuthed = false }
-            if let ticks { _stats.userDataTicks.append(ticks) }
+            if let ticks {
+                _stats.userDataTicks.append(ticks)
+                if dynamicResumeFromUserData && embyAuth {
+                    _currentPositionTicks = ticks
+                }
+            }
             lock.unlock()
             guard embyAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
             send(fd, status: "204 No Content", type: "text/plain", body: Data())
@@ -256,10 +270,14 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         }
 
         if method == "GET", target.hasPrefix("/Users/u1/Items"), !target.contains("/UserData") {
-            lock.lock(); _stats.itemsHits += 1; if hasAuth { _stats.itemsAuthed += 1 }; lock.unlock()
+            lock.lock()
+            _stats.itemsHits += 1
+            if hasAuth { _stats.itemsAuthed += 1 }
+            let reportedTicks = _currentPositionTicks
+            lock.unlock()
             guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
-            let userData = initialPositionTicks > 0
-                ? ",\"UserData\":{\"PlaybackPositionTicks\":\(initialPositionTicks)}" : ""
+            let userData = reportedTicks > 0
+                ? ",\"UserData\":{\"PlaybackPositionTicks\":\(reportedTicks)}" : ""
             let json = "{\"Items\":[{\"Id\":\"item-7\",\"Name\":\"\(itemTitle)\",\"Type\":\"Movie\",\"PrimaryImageTag\":\"t1\",\"RunTimeTicks\":6000000000\(userData)}]}"
             send(fd, status: "200 OK", type: "application/json", body: Data(json.utf8))
             return
@@ -285,7 +303,17 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             if !hasAuth { _stats.streamAllHadAuth = false }
             if !embyAuth { _stats.streamAllHadEmbyAuth = false }
             lock.unlock()
-            if rejectStreamWith401 || !hasAuth {
+            if let status = rejectStreamStatus {
+                let reason = status == 403 ? "403 Forbidden" : "401 Unauthorized"
+                let sent = send(fd, status: reason, type: "text/plain", body: Data())
+                if isGet && sent.completed {
+                    lock.lock()
+                    if status == 403 { _stats.stream403Count += 1 } else { _stats.stream401Count += 1 }
+                    lock.unlock()
+                }
+                return
+            }
+            if !hasAuth {
                 let sent = send(fd, status: "401 Unauthorized", type: "text/plain", body: Data())
                 if isGet && sent.completed {
                     lock.lock(); _stats.stream401Count += 1; lock.unlock()
@@ -361,9 +389,12 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 /// - Artwork and video stream/Range requests carry auth headers and never embed tokens in URLs
 /// - 401 stream denial does not fall back to a query-token URL
 /// - Cross-origin redirect never forwards sensitive auth headers (distinguishing blocked vs stripped)
+@MainActor
 final class ZZMediaServerAuthTests: XCTestCase {
     override func setUp() {
-        continueAfterFailure = false
+        MainActor.assumeIsolated {
+            continueAfterFailure = false
+        }
     }
 
     private func openMediaServers(_ app: XCUIApplication) throws {
@@ -661,6 +692,171 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertTrue(s.streamAllHadAuth, "请求应携带鉴权头")
         XCTAssertTrue(s.streamAllHadEmbyAuth, "401 场景请求应明确携带 X-Emby-Authorization")
         XCTAssertFalse(s.anyURLContainedToken, "401 后不得回退到带凭据的 URL")
+    }
+
+    func test403StreamRefusalDoesNotFallbackToURLToken() throws {
+        let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let name = "禁流-" + String(UUID().uuidString.prefix(4))
+        let address = "http://127.0.0.1:18748"
+        let server = try LoopbackEmbyServer(
+            port: 18748, expectedToken: marker, itemTitle: "禁播探测片", rejectStreamStatus: 403
+        )
+        try server.start()
+        defer { server.stop() }
+
+        let app = XCUIApplication()
+        app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+        app.launch()
+        var createdID: String?
+        defer { removeServer(app, stableID: createdID) }
+
+        try openMediaServers(app)
+        let beforeIDs = currentServerIDs(app)
+        addServer(app, address: address, name: name)
+        openServerItem(app, beforeIDs: beforeIDs, serverName: name, address: address,
+                       itemTitle: "禁播探测片", server: server) { createdID = $0 }
+
+        let deadline = Date().addingTimeInterval(12)
+        while Date() < deadline {
+            if server.stats().stream403Count > 0 { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        // Wait briefly to confirm no retry falls back to a query-token URL.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+
+        let s = server.stats()
+        XCTAssertGreaterThan(s.stream403Count, 0, "服务器应实际返回 403")
+        XCTAssertEqual(s.stream401Count, 0, "403 场景不应误计 401")
+        XCTAssertTrue(s.streamAllHadAuth, "403 场景请求应携带鉴权头")
+        XCTAssertTrue(s.streamAllHadEmbyAuth, "403 场景请求应明确携带 X-Emby-Authorization")
+        XCTAssertFalse(s.anyURLContainedToken, "403 后不得回退到带凭据的 URL")
+        XCTAssertEqual(s.notFoundCount, 0, "403 场景不应出现未知回退路径")
+        print("MEDIA_403_VERIFIED: stream403=\(s.stream403Count) allAuthed=\(s.streamAllHadEmbyAuth) urlClean=\(!s.anyURLContainedToken)")
+    }
+
+    func testActiveRewindAndReplayPersistsAndReopensAtRewoundPosition() throws {
+        let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let name = "回退-" + String(UUID().uuidString.prefix(4))
+        let address = "http://127.0.0.1:18749"
+        let server = try LoopbackEmbyServer(
+            port: 18749, expectedToken: marker, itemTitle: "回退探测片",
+            initialPositionTicks: 65_000_000, dynamicResumeFromUserData: true
+        )
+        try server.start()
+        defer { server.stop() }
+
+        let app = XCUIApplication()
+        app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+        app.launch()
+        var createdID: String?
+        defer { removeServer(app, stableID: createdID) }
+
+        func parseClockSeconds(_ text: String) -> Int? {
+            let parts = text.split(separator: ":").compactMap { Int($0) }
+            if parts.count == 2 { return parts[0] * 60 + parts[1] }
+            if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
+            return nil
+        }
+
+        func readElapsed() -> Int? {
+            let el = app.staticTexts["video.elapsed"].firstMatch
+            if !el.exists {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            guard el.waitForExistence(timeout: 6) else { return nil }
+            return parseClockSeconds(el.label)
+        }
+
+        func closePlayer() {
+            let closeBtn = app.buttons["video.close"].firstMatch
+            if !closeBtn.exists {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            if closeBtn.waitForExistence(timeout: 8), closeBtn.isHittable {
+                closeBtn.tap()
+            } else {
+                app.swipeDown()
+            }
+        }
+
+        try openMediaServers(app)
+        let beforeIDs = currentServerIDs(app)
+        addServer(app, address: address, name: name)
+        openServerItem(app, beforeIDs: beforeIDs, serverName: name, address: address,
+                       itemTitle: "回退探测片", server: server) { createdID = $0 }
+
+        // 1. Confirm playback begins at injected 6.5s position (>= 6s).
+        var startSec = -1
+        let startDeadline = Date().addingTimeInterval(15)
+        while Date() < startDeadline {
+            if let s = readElapsed(), s >= 6 { startSec = s; break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        XCTAssertGreaterThanOrEqual(startSec, 6, "首轮应从注入点 6.5s 起播")
+
+        // 2. Actively tap video.back15 (后退 15 秒) to rewind to start, confirm clock <= 2s, then close.
+        let back15 = app.buttons["video.back15"].firstMatch
+        if !back15.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(back15.waitForExistence(timeout: 8), "播放器应提供后退 15 秒控件")
+        back15.tap()
+        var rewoundSec = 99
+        let rewindDeadline = Date().addingTimeInterval(8)
+        while Date() < rewindDeadline {
+            if let s = readElapsed(), s <= 2 { rewoundSec = s; break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertLessThanOrEqual(rewoundSec, 2, "主动点击后退 15 秒后播放时钟应回退至 0-2s")
+        closePlayer()
+
+        let ud1Deadline = Date().addingTimeInterval(12)
+        while Date() < ud1Deadline {
+            if server.stats().userDataHits > 0 { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        let s1 = server.stats()
+        XCTAssertGreaterThan(s1.userDataHits, 0, "回退关闭后应回写 UserData")
+        XCTAssertTrue(s1.userDataAllAuthed, "回退 UserData 须带鉴权头")
+        let rewoundTicks = s1.userDataTicks.last ?? Int64.max
+        XCTAssertLessThan(rewoundTicks, 40_000_000,
+                          "回退后上报 ticks(\(rewoundTicks)) 应明显小于原 6.5s 起点")
+
+        // 3. Reopen the same item from MediaBrowserView and verify reopened start stays at rewound position (<= 3s).
+        let itemRow = app.buttons
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'media.item.' AND label CONTAINS %@", "回退探测片"))
+            .firstMatch
+        XCTAssertTrue(itemRow.waitForExistence(timeout: 15), "返回媒体浏览页后应能再次看到目标影片")
+        let beforeReopen = server.stats()
+        itemRow.tap()
+
+        var reopenSec = 99
+        let reopenDeadline = Date().addingTimeInterval(15)
+        while Date() < reopenDeadline {
+            if server.stats().streamGetHits > beforeReopen.streamGetHits,
+               let s = readElapsed() {
+                reopenSec = s
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        XCTAssertLessThanOrEqual(reopenSec, 3, "重开影片应从回退后位置起播，而非回到 6.5s")
+        closePlayer()
+
+        let ud2Deadline = Date().addingTimeInterval(12)
+        while Date() < ud2Deadline {
+            if server.stats().userDataHits > beforeReopen.userDataHits { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        let s2 = server.stats()
+        XCTAssertGreaterThan(s2.userDataHits, beforeReopen.userDataHits, "重播关闭后应产生新一轮 UserData 回写")
+        XCTAssertTrue(s2.userDataAllAuthed && s2.streamAllHadEmbyAuth && !s2.anyURLContainedToken)
+
+        // 4. Strict cleanup.
+        XCTAssertTrue(removeServer(app, stableID: createdID, expectedName: name,
+                                   expectedAddress: address, strict: true))
+        createdID = nil
+        print("MEDIA_REWIND_VERIFIED: start=\(startSec)s rewound=\(rewoundSec)s ticks=\(rewoundTicks) reopen=\(reopenSec)s userData=\(s2.userDataHits) allAuthed=\(s2.streamAllHadEmbyAuth) urlClean=\(!s2.anyURLContainedToken)")
     }
 
     func testLoopbackMediaServerCrossOriginRedirectNeverLeaksAuth() throws {
