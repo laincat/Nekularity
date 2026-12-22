@@ -460,4 +460,92 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
                       "授权并应用清单草稿后发现页应切换为声明式界面")
         XCTAssertFalse(element("interface.degraded").exists, "已授权应用的清单界面不应降级")
     }
+
+    func testMixedCapabilitiesBatchAndCancelConsistency() throws {
+        launchIsolated()
+        seedText("""
+        {
+          "schemaVersion": 3,
+          "id": "user.mixed",
+          "name": "双能力文本",
+          "main": {
+            "root": "home",
+            "interfaces": [
+              {
+                "id": "home",
+                "name": "首页",
+                "nodes": [
+                  { "id": "node-header", "kind": "header", "title": "双能力文本" }
+                ]
+              }
+            ],
+            "capabilities": [
+              { "id": "capA", "kind": "network", "target": "a.example", "purpose": "读取封面甲" },
+              { "id": "capB", "kind": "network", "target": "b.example", "purpose": "读取目录乙" }
+            ],
+            "scripts": [],
+            "manifests": []
+          },
+          "look": {},
+          "network": []
+        }
+        """)
+        app.launch()
+        openStudio()
+
+        // 1. 逐项选「允许这一次」后点「取消」：不写入任何授权记录，也不应用。
+        let apply1 = scrollTo("interface.apply.user.mixed")
+        XCTAssertTrue(apply1.exists, "工坊里应能看到「双能力文本」应用按钮")
+        apply1.tap()
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15))
+        let allowOnceA = scrollTo("capability.allowOnce.capA")
+        XCTAssertTrue(allowOnceA.exists)
+        allowOnceA.tap()
+        let cancelBtn = scrollTo("capability.cancel")
+        XCTAssertTrue(cancelBtn.exists)
+        cancelBtn.tap()
+
+        backToSettings()
+        openPermissionCenterFromSettings()
+        XCTAssertTrue(app.staticTexts["还没有授权记录"].waitForExistence(timeout: 10),
+                      "取消权限弹窗后不应写入任何暂存授权")
+
+        // 2. 先选「始终允许」capA，再点「全部拒绝」：两项均被拒绝，capA 不残留允许。
+        backToSettings()
+        scrollTo("settings.interface").tap()
+        scrollTo("interface.apply.user.mixed").tap()
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15))
+        let allowAlwaysA = scrollTo("capability.allowAlways.capA")
+        XCTAssertTrue(allowAlwaysA.exists)
+        allowAlwaysA.tap()
+        let denyAll = scrollTo("capability.denyAll")
+        XCTAssertTrue(denyAll.exists)
+        denyAll.tap()
+
+        let status = element("interface.status")
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        XCTAssertTrue(status.label.contains("已拒绝"))
+
+        backToSettings()
+        openPermissionCenterFromSettings()
+        XCTAssertTrue(textContaining("denied · capA").waitForExistence(timeout: 10), "全部拒绝应覆盖已暂存的 capA")
+        XCTAssertTrue(textContaining("denied · capB").waitForExistence(timeout: 10), "全部拒绝应记录 capB")
+
+        // 3. 先选「允许这一次」capA，再点批量允许：成功应用；capA 按单次消费不升为长期，capB 为长期允许。
+        backToSettings()
+        scrollTo("settings.interface").tap()
+        scrollTo("interface.apply.user.mixed").tap()
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15))
+        scrollTo("capability.allowOnce.capA").tap()
+        scrollTo("capability.allowAll").tap()
+
+        let appliedStatus = element("interface.status")
+        XCTAssertTrue(appliedStatus.waitForExistence(timeout: 15))
+        XCTAssertTrue(appliedStatus.label.contains("已应用"), "批量允许后应成功应用：\(appliedStatus.label)")
+
+        backToSettings()
+        openPermissionCenterFromSettings()
+        XCTAssertTrue(scrollTo("permission.revoke.capB").exists, "capB 应为当前长期授权")
+        XCTAssertFalse(element("permission.revoke.capA").exists, "capA 为单次授权并在应用时消耗，不应升为长期授权")
+    }
 }

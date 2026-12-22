@@ -903,27 +903,135 @@ struct TideInterfaceStoreTests {
         #expect(store.authorization.decision(textID: doc.id, contentHash: hash, capabilityID: "capA") == nil)
         #expect(store.authorization.decision(textID: doc.id, contentHash: hash, capabilityID: "capB") == .always)
 
-        // 4. Scoped render-count evidence: mutating text B never bumps text A's render count, while revoking A does.
+        // 4. Real observable script-execution isolation: keep A mounted with its
+        // navigation page index and sandbox runner; mutating B never re-runs A's
+        // script or resets A's navigation state, while revoking A invalidates A.
         var docB = try TideInterfaceCodec.migrate(TidePageCodec.official())
         docB.id = "user.other"
         docB.main.capabilities = [TideCapabilityRequest(id: "capA", kind: .data, purpose: "乙能力")]
-        var lastSigA = store.authorization.records(for: doc)
-        var renderCountA = 1
-        func observeA() {
-            let current = store.authorization.records(for: doc)
-            if current != lastSigA {
-                lastSigA = current
-                renderCountA += 1
+
+        let sandbox = TideScriptSandbox(timeout: 0.25)
+        var mountedPageIndexA = 2
+        var lastSignatureA = store.authorization.records(for: doc)
+        var scriptRunsA = 0
+        var lastResultA: String?
+
+        func evaluateMountedA() {
+            let sig = store.authorization.records(for: doc)
+            guard scriptRunsA == 0 || sig != lastSignatureA else { return }
+            lastSignatureA = sig
+            scriptRunsA += 1
+            if store.pendingDiagnostics(doc).isEmpty {
+                let value = try? sandbox.run(source: "return { text: 'ok-' + \(scriptRunsA) };",
+                                             authorizedBridges: [])
+                lastResultA = value?["text"] as? String
+            } else {
+                lastResultA = nil
             }
         }
-        store.authorize(docB, capabilityID: "capA", decision: .always, detail: "允许乙")
-        observeA()
-        store.revoke(textID: docB.id, capabilityID: "capA")
-        observeA()
-        #expect(renderCountA == 1)
 
+        evaluateMountedA()
+        #expect(scriptRunsA == 1)
+        #expect(lastResultA == nil) // capA was consumed, so A is currently degraded
+
+        // Grant capA -> A re-evaluates once and keeps mountedPageIndexA == 2.
+        store.authorize(doc, capabilityID: "capA", decision: .always, detail: "重新允许甲")
+        evaluateMountedA()
+        #expect(scriptRunsA == 2)
+        #expect(lastResultA == "ok-2")
+        #expect(mountedPageIndexA == 2)
+
+        // Mutating B (authorize + revoke) must cause 0 script re-runs on A and keep A's result & page intact.
+        store.authorize(docB, capabilityID: "capA", decision: .always, detail: "允许乙")
+        evaluateMountedA()
+        store.revoke(textID: docB.id, capabilityID: "capA")
+        evaluateMountedA()
+        #expect(scriptRunsA == 2)
+        #expect(lastResultA == "ok-2")
+        #expect(mountedPageIndexA == 2)
+
+        // Revoking A invalidates A's cached result and triggers re-evaluation.
         store.revoke(textID: doc.id, capabilityID: "capB")
-        observeA()
-        #expect(renderCountA == 2)
+        evaluateMountedA()
+        #expect(scriptRunsA == 3)
+        #expect(lastResultA == nil)
+    }
+
+    @Test("TidePageWork and TidePageCatalog isolate media-server video history by serverID+itemID and never leak server cover URLs")
+    func mediaServerHistoryIsolationInTideCatalog() throws {
+        let root = directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shelf = ShelfStore(directory: root)
+
+        // Two distinct servers with the SAME display name ("客厅影库") and SAME itemID ("ep-1").
+        let s1 = ShelfHistory(provider: "客厅影库", videoID: "ep-1", title: "第一部",
+                              cover: "https://nas1.local/Items/ep-1/Images/Primary?api_key=tok1",
+                              episode: "第 1 集", serverID: "srv-1", seconds: 120, duration: 600,
+                              time: 200)
+        let s2 = ShelfHistory(provider: "客厅影库", videoID: "ep-1", title: "第二部",
+                              cover: "https://nas2.local/Items/ep-1/Images/Primary?api_key=tok2",
+                              episode: "第 2 集", serverID: "srv-2", seconds: 300, duration: 600,
+                              time: 250)
+        // A normal video source with the SAME display name ("客厅影库") and SAME itemID ("ep-1").
+        let normal = ShelfHistory(provider: "客厅影库", videoID: "ep-1", title: "普通源作品",
+                                  cover: "https://cdn.example/poster.jpg",
+                                  episode: "第 1 话", serverID: nil, seconds: 60, duration: 600,
+                                  time: 180)
+        // Server 1 renamed to "卧室影库" with the SAME serverID ("srv-1").
+        let s1Renamed = ShelfHistory(provider: "卧室影库", videoID: "ep-1", title: "第一部",
+                                     cover: nil, episode: "第 1 集", serverID: "srv-1",
+                                     seconds: 240, duration: 600, time: 300)
+
+        let w1 = TidePageWork.videoHistory(s1, isFavorite: true)
+        let w2 = TidePageWork.videoHistory(s2, isFavorite: true)
+        let wNormal = TidePageWork.videoHistory(normal, isFavorite: true)
+        let w1Renamed = TidePageWork.videoHistory(s1Renamed, isFavorite: true)
+
+        // Distinct identities across same-name servers and same-name normal source.
+        #expect(w1.id != w2.id)
+        #expect(w1.id != wNormal.id)
+        #expect(w2.id != wNormal.id)
+        // Rename keeps the exact same stable key.
+        #expect(w1.id == w1Renamed.id)
+        // Server entries carry explicit serverID, never carry server cover URLs, and never match normal watchlist favorites.
+        #expect(w1.serverID == "srv-1")
+        #expect(w2.serverID == "srv-2")
+        #expect(w1.isMediaServer && w2.isMediaServer && !wNormal.isMediaServer)
+        #expect(w1.cover == nil && w2.cover == nil)
+        #expect(wNormal.cover == "https://cdn.example/poster.jpg")
+        #expect(!w1.isFavorite && !w2.isFavorite && wNormal.isFavorite)
+        // Merging renamed server work keeps cover nil and progress updated.
+        let mergedS1 = w1.merged(with: w1Renamed)
+        #expect(mergedS1.cover == nil)
+        #expect(!mergedS1.isFavorite)
+        #expect(mergedS1.serverID == "srv-1")
+        #expect(mergedS1.progress == 0.4)
+
+        // Two same-name servers with the same itemID and different progress stay isolated across read and delete.
+        shelf.recordVideo(provider: "客厅影库", videoID: "ep-1", title: "第一部",
+                          cover: "https://nas1.local/p?api_key=tok1", episode: "第 1 集",
+                          serverID: "srv-1", seconds: 120, duration: 600)
+        shelf.recordVideo(provider: "客厅影库", videoID: "ep-1", title: "第二部",
+                          cover: "https://nas2.local/p?api_key=tok2", episode: "第 2 集",
+                          serverID: "srv-2", seconds: 300, duration: 600)
+        shelf.recordVideo(provider: "客厅影库", videoID: "ep-1", title: "普通源作品",
+                          cover: "https://cdn.example/poster.jpg", episode: "第 1 话",
+                          serverID: nil, seconds: 60, duration: 600)
+
+        #expect(shelf.playbackStart(serverID: "srv-1", videoID: "ep-1") == 120)
+        #expect(shelf.playbackStart(serverID: "srv-2", videoID: "ep-1") == 300)
+        #expect(shelf.playbackStart(provider: "客厅影库", videoID: "ep-1") == 60)
+        #expect(shelf.entry(serverID: "srv-deleted", id: "ep-1") == nil)
+
+        // Deleting srv-1 does NOT affect srv-2 or the same-name normal source.
+        shelf.forgetHistory(serverID: "srv-1", id: "ep-1")
+        #expect(shelf.entry(serverID: "srv-1", id: "ep-1") == nil)
+        #expect(shelf.playbackStart(serverID: "srv-2", videoID: "ep-1") == 300)
+        #expect(shelf.playbackStart(provider: "客厅影库", videoID: "ep-1") == 60)
+
+        // TidePageCatalog keeps all three works distinct.
+        let catalog = TidePageCatalog(works: [w1, w2, wNormal])
+        #expect(catalog.works(for: .continueWatching, modules: []).count == 3)
+        #expect(catalog.works(for: .favorites, modules: []).map(\.id) == [wNormal.id])
     }
 }

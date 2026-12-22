@@ -44,7 +44,14 @@ struct TidePageDestination: View {
     @Environment(NovelShelfStore.self) private var novels: NovelShelfStore?
 
     @ViewBuilder var body: some View {
-        if resume {
+        if work.kind == .video, let serverID = work.serverID, !serverID.isEmpty {
+            if let saved = shelf?.entry(serverID: serverID, id: work.itemID) {
+                RexContinueWatching(historyEntry: saved).padding()
+            } else {
+                ContentUnavailableView("媒体服务器记录不可用", systemImage: "server.rack",
+                                       description: Text("找不到这条服务器播放记录，或对应服务器已移除。"))
+            }
+        } else if resume {
             switch work.kind {
             case .comic:
                 if let saved = shelf?.entry(source: work.sourceKey, id: work.itemID), !saved.isVideo {
@@ -59,9 +66,7 @@ struct TidePageDestination: View {
                     work.tideWork.destination
                 }
             case .video:
-                if let saved = shelf?.history.first(where: {
-                    $0.isVideo && $0.source == work.sourceKey && $0.id == work.itemID
-                }) {
+                if let saved = shelf?.entry(source: work.sourceKey, id: work.itemID), saved.isVideo {
                     VideoDetailView(route: VideoRoute(key: work.sourceKey, id: work.itemID,
                                                       title: work.title, cover: work.cover),
                                     resume: saved)
@@ -87,8 +92,14 @@ struct TidePageArtwork: View {
             DiscoverArtwork(comicSource: nil, cover: work.cover,
                             symbol: "text.book.closed", novelSource: work.sourceKey, maxPixel: 600)
         case .video:
-            DiscoverArtwork(comicSource: nil, cover: work.cover,
-                            symbol: "film", videoSource: work.sourceKey, maxPixel: 600)
+            if work.isMediaServer {
+                // Media-server artwork resolves by (serverID, itemID) once
+                // MediaServerArtwork lands; never fall back to a same-name source.
+                DiscoverArtwork(comicSource: nil, cover: nil, symbol: "film", maxPixel: 600)
+            } else {
+                DiscoverArtwork(comicSource: nil, cover: work.cover,
+                                symbol: "film", videoSource: work.sourceKey, maxPixel: 600)
+            }
         }
     }
 }
@@ -323,7 +334,7 @@ struct TidePageRenderer: View {
                                               cover: work.cover))
             }
         case .video:
-            guard let profiles else { return }
+            guard !work.isMediaServer, let profiles else { return }
             let key = "videoWatchlist." + profiles.activeID
             var list = (UserDefaults.standard.data(forKey: key))
                 .flatMap { try? JSONDecoder().decode([VideoRoute].self, from: $0) } ?? []
@@ -697,16 +708,18 @@ struct TideFavoriteButton: View {
     let duration: Double
 
     var body: some View {
-        TideLiquidButton(action: { actions.toggleFavorite(work) }, duration: duration) {
-            Image(systemName: work.isFavorite ? "heart.fill" : "heart")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(work.isFavorite ? Color.red : Color.primary)
-                .frame(width: 44, height: 44)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay { Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.75) }
+        if !work.isMediaServer {
+            TideLiquidButton(action: { actions.toggleFavorite(work) }, duration: duration) {
+                Image(systemName: work.isFavorite ? "heart.fill" : "heart")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(work.isFavorite ? Color.red : Color.primary)
+                    .frame(width: 44, height: 44)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay { Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.75) }
+            }
+            .accessibilityIdentifier("tide.favorite." + work.id)
+            .accessibilityLabel(work.isFavorite ? "取消收藏" : "收藏")
         }
-        .accessibilityIdentifier("tide.favorite." + work.id)
-        .accessibilityLabel(work.isFavorite ? "取消收藏" : "收藏")
     }
 }
 

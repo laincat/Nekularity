@@ -17,6 +17,9 @@ public struct TidePageWork: Codable, Sendable, Hashable, Identifiable {
     public var title: String
     public var subtitle: String?
     public var sourceKey: String
+    /// Stable media-server identifier when this work comes from a server
+    /// playback record. Nil for normal sources and local items.
+    public var serverID: String?
     public var cover: String?
     public var chapter: String?
     public var totalChapters: Int
@@ -27,25 +30,57 @@ public struct TidePageWork: Codable, Sendable, Hashable, Identifiable {
     public var isFollowing: Bool
 
     public init(id: String, kind: Kind, itemID: String, title: String,
-                subtitle: String? = nil, sourceKey: String, cover: String? = nil,
-                chapter: String? = nil, totalChapters: Int = 0,
+                subtitle: String? = nil, sourceKey: String, serverID: String? = nil,
+                cover: String? = nil, chapter: String? = nil, totalChapters: Int = 0,
                 progress: Double = 0, progressLabel: String? = nil,
                 updatedAt: TimeInterval = 0, isFavorite: Bool = false,
                 isFollowing: Bool = false) {
+        let normalizedServer = serverID?.isEmpty == false ? serverID : nil
         self.id = id
         self.kind = kind
         self.itemID = itemID
         self.title = title
         self.subtitle = subtitle
         self.sourceKey = sourceKey
-        self.cover = cover
+        self.serverID = normalizedServer
+        // Media-server items never carry server history cover URLs (which may
+        // embed tokens or private hosts); artwork resolves via (serverID, itemID).
+        self.cover = normalizedServer == nil ? cover : nil
         self.chapter = chapter
         self.totalChapters = totalChapters
         self.progress = min(1, max(0, progress))
         self.progressLabel = progressLabel
         self.updatedAt = updatedAt
-        self.isFavorite = isFavorite
+        self.isFavorite = normalizedServer == nil && isFavorite
         self.isFollowing = isFollowing
+    }
+
+    public var isMediaServer: Bool {
+        if let serverID, !serverID.isEmpty { return true }
+        return false
+    }
+
+    /// Builds a video-history `TidePageWork` using `ShelfHistory.key` so media
+    /// server entries stay isolated by `(serverID, itemID)` across renames and
+    /// display-name collisions, never carrying server cover URLs or matching
+    /// normal source watchlists by display name.
+    public static func videoHistory(_ entry: ShelfHistory, isFavorite: Bool,
+                                    progressLabel: String? = nil) -> TidePageWork {
+        let serverID = entry.serverID?.isEmpty == false ? entry.serverID : nil
+        let percent = entry.videoPercent ?? 0
+        return TidePageWork(
+            id: "video." + entry.key,
+            kind: .video,
+            itemID: entry.id,
+            title: entry.title,
+            subtitle: entry.chapter,
+            sourceKey: entry.source,
+            serverID: serverID,
+            cover: serverID == nil ? entry.cover : nil,
+            progress: Double(percent) / 100,
+            progressLabel: progressLabel,
+            updatedAt: TimeInterval(entry.time),
+            isFavorite: serverID == nil && isFavorite)
     }
 
     public var isCompleted: Bool { progress >= 0.999 }
@@ -55,9 +90,15 @@ public struct TidePageWork: Codable, Sendable, Hashable, Identifiable {
     /// from either side. This is the only merge rule the page data uses.
     public func merged(with other: TidePageWork) -> TidePageWork {
         var next = updatedAt > other.updatedAt ? self : other
-        next.isFavorite = isFavorite || other.isFavorite
+        next.serverID = next.serverID ?? serverID ?? other.serverID
+        if next.isMediaServer {
+            next.isFavorite = false
+            next.cover = nil
+        } else {
+            next.isFavorite = isFavorite || other.isFavorite
+            next.cover = next.cover ?? cover ?? other.cover
+        }
         next.isFollowing = isFollowing || other.isFollowing
-        next.cover = next.cover ?? cover ?? other.cover
         next.subtitle = next.subtitle ?? subtitle ?? other.subtitle
         next.chapter = next.chapter ?? chapter ?? other.chapter
         next.progressLabel = next.progressLabel ?? progressLabel ?? other.progressLabel

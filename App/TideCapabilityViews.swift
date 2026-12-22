@@ -33,12 +33,10 @@ struct TideCapabilityPrompt: View {
                                         .foregroundStyle(chosen == .denied ? Design.danger : .accentColor)
                                 }
                                 VStack(alignment: .leading, spacing: 6) {
-                                    HStack(spacing: 8) {
-                                        Button("允许这一次") { decide(diagnostic, .once, capabilityID) }
-                                            .accessibilityIdentifier("capability.allowOnce.\(capabilityID)")
-                                        Button("始终允许这份文本") { decide(diagnostic, .always, capabilityID) }
-                                            .accessibilityIdentifier("capability.allowAlways.\(capabilityID)")
-                                    }
+                                    Button("允许这一次") { decide(diagnostic, .once, capabilityID) }
+                                        .accessibilityIdentifier("capability.allowOnce.\(capabilityID)")
+                                    Button("始终允许这份文本") { decide(diagnostic, .always, capabilityID) }
+                                        .accessibilityIdentifier("capability.allowAlways.\(capabilityID)")
                                     Button("拒绝此能力", role: .destructive) { decide(diagnostic, .denied, capabilityID) }
                                         .accessibilityIdentifier("capability.deny.\(capabilityID)")
                                 }
@@ -54,9 +52,9 @@ struct TideCapabilityPrompt: View {
                     Text("拒绝或取消不会改动当前首页或已有草稿；之后可随时在“设置 → 权限与记录”调整或撤销。")
                 }
                 Section {
-                    Button("允许这份文本的全部能力") { allowAll() }
+                    Button("允许本次未决能力（其余始终允许，已选单次保留）") { allowAll() }
                         .accessibilityIdentifier("capability.allowAll")
-                    Button("全部拒绝", role: .destructive) { denyAll() }
+                    Button("全部拒绝本次请求", role: .destructive) { denyAll() }
                         .accessibilityIdentifier("capability.denyAll")
                     Button("取消") { dismiss() }
                         .accessibilityIdentifier("capability.cancel")

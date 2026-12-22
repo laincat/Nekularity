@@ -103,19 +103,14 @@ enum TidePageLiveData {
                              isFavorite: true))
         }
         for entry in shelf.history where entry.isVideo {
-            let percent = entry.videoPercent ?? 0
             let label: String? = {
                 if let seconds = entry.seconds, let duration = entry.duration, duration > 0 {
                     return "\(Self.clock(seconds)) / \(Self.clock(duration))"
                 }
                 return entry.videoPercent.map { "\($0)%" }
             }()
-            put(TidePageWork(id: "video." + entry.source + "/" + entry.id, kind: .video,
-                             itemID: entry.id, title: entry.title, subtitle: entry.chapter,
-                             sourceKey: entry.source, cover: entry.cover,
-                             progress: Double(percent) / 100, progressLabel: label,
-                             updatedAt: TimeInterval(entry.time),
-                             isFavorite: videoIDs.contains("video." + entry.source + "/" + entry.id)))
+            let isWatchlist = entry.serverID == nil && videoIDs.contains("video." + entry.source + "/" + entry.id)
+            put(TidePageWork.videoHistory(entry, isFavorite: isWatchlist, progressLabel: label))
         }
 
         let sorted = merged.values.sorted { lhs, rhs in
