@@ -264,7 +264,10 @@ struct MediaBrowserView: View {
                     ProgressView(value: item.progress)
                 }
             }
+            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private func loadLibraries() async {
