@@ -137,6 +137,7 @@ struct TideInterfaceTextTests {
         #expect(json.contains("\"main\""))
     }
 
+    @MainActor
     @Test("diagnostics name the place, the intent and the impact")
     func structuredDiagnostics() throws {
         let directory = FileManager.default.temporaryDirectory
