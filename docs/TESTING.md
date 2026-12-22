@@ -376,11 +376,13 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 
 **18749 回退后重开**
 
-1. 首次开播，从 `video.diagnostic` 读取请求起点 `start=`，与注入的目录刻度截到整秒后的值比对。另读 `video.elapsed`，确认时钟达到该起点，并检查鉴权流 `GET` 的 `Range` 请求收到完整发送的非空 206 响应。
-2. 点 `video.back15`，核对时钟回到 2 秒以内。关闭后核对带 `X-Emby-Authorization` 的 `POST /Users/u1/Items/item-7/UserData`，确认回退后的 `PlaybackPositionTicks` 小于 40,000,000（4 秒）。返回服务器列表，记录 `itemsHits` 和 `itemsAuthed`，按同一稳定 ID 重进。两项计数都须增加，夹具为新目录记录的 `lastReturnedItemTicks` 须等于刚才的回写刻度。
-3. 目标行重新出现后，点击前记录取流、非空 206 和回写计数。重开须新增鉴权流 `GET` 和非空 206。再次读取 `start=`，与新目录刻度除以 `10_000_000` 后截取的整秒值比对。5 秒门槛只限制书架续播，不能把较小的目录起点一律当作零。另核 `video.elapsed` 至少达到重开起点，关闭后再核新增鉴权回写。
+1. **首次播放**　目录注入 `65_000_000` 刻度（6.5 秒），截到整秒后，`video.diagnostic` 的请求起点 `start=` 应为 6 秒。`video.elapsed` 须严格大于 6 秒。核对鉴权流 `GET` 的 `Range` 请求收到完整发送的非空 206 响应。
+2. **回退并关闭**　点 `video.back15`，先观察到时钟回到 2 秒以内。关闭前用于断言的读数须至少为 1 秒。该值可沿用首次低位读数，不能据此断言两次采样严格递增。关闭后须至少收到一条 `POST /Users/u1/Items/item-7/UserData`。首轮最后一条 `PlaybackPositionTicks` 须大于等于 `10_000_000` 且小于 `40_000_000`（1 秒至不足 4 秒）。
+3. **重进目录**　返回服务器列表，记录 `itemsHits` 和 `itemsAuthed`，按同一稳定 ID 重进。两项计数都须增加，新目录的 `lastReturnedItemTicks` 须等于首轮最后的回写刻度。目标行重新出现后，在点击前记录流 `GET`、非空 206、回写次数和已解析刻度数。
+4. **重播并关闭**　核对新增鉴权流 `GET` 和非空 206。将新目录刻度除以 `10_000_000` 并截到整秒，作为本轮预期起点。再次核对 `start=`，`video.elapsed` 须严格大于本轮预期起点。5 秒门槛只限制书架续播，较小的目录起点仍可非零。关闭后回写次数须增加。排除点击前已记录的刻度后，至少须有一条新增有效刻度，最后一条须严格大于本轮预期起点的秒数乘以 `10_000_000`。
+5. **逐轮核对与清理**　两轮 `start=` 的比对容差均为 0.1 秒。首轮关闭后和重播关闭后都须满足 `userDataTicks.count == userDataHits`，每条回写都要解析出非负整数刻度。流请求和回写均须带 `X-Emby-Authorization`，URL 不得含令牌。按新增服务器的稳定 ID 定位唯一行，核对名称和地址，移除后 ID 集合应只少这一项。
 
-两轮 `start=` 都按 0.1 秒容差比对。时钟断言均允许等于起点，不能据此断言播放已越过起点。该用例在同一进程刷新目录，不覆盖直接点击未刷新的原行、跨资料库冲突或外部服务器持久化。
+该用例在同一进程刷新目录，不覆盖直接点击未刷新的原行、跨资料库冲突或外部服务器持久化。
 
 **同名双服务器复验**
 
@@ -412,7 +414,8 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 swift test --no-parallel --filter 'MediaPlaybackSessionIsolationTests|MediaProgressReportTests'
 ```
 
-- [MediaPlaybackSessionIsolationTests](../Tests/NekularityKitTests/MediaPlaybackSessionIsolationTests.swift) 用内存令牌、内存书架和记录请求的替身模拟播放器回调。先核 `isCurrentPlayback(_:)`，有效时才记书架并上报。移除服务器、换令牌或手动退役后，旧回调应返回 `.discarded`，不改书架、不新增发送。另用新会话作正向对照。
+- [MediaPlaybackSessionIsolationTests](../Tests/NekularityKitTests/MediaPlaybackSessionIsolationTests.swift) 用内存令牌、内存书架和记录请求的替身模拟播放器回调。`consumeProgress` 先检查 `isCurrentPlayback(_:)`，通过后才写书架，再上报进度。服务器 A 首次上报 6.5 秒，书架为 A 记 7 秒，B 无记录。移除 A、替换令牌或手动退役后，旧回调在检查失败时直接返回 `nil`，不写书架，也不调用 `reportProgress`。另用旧会话直接调用 `reportProgress`，结果须为 `.discarded`，替身仍只收到首个请求。
+  - 新会话应返回 `.sent`。换令牌后 A 记 1 秒，B 仍无记录。移除 A 后 B 记 2 秒，A 保持 7 秒。手动退役并等待上报完成后，新建存储实例，A 记 0 秒，B 仍无记录。每种情形均只应收到两次请求，逐次核对目标 URL、鉴权头中的令牌和刻度。
 - [MediaProgressReportTests](../Tests/NekularityKitTests/MediaProgressReportTests.swift) 用可挂起首个响应的替身检查同账号同条目的上报顺序、回退、归零、失败后继续发送、重开与换账号。分别核对收到和完成的请求，已发送的写入可能在会话失效后才完成。
 
 两套测试直接调用 `retireProgressReports()` 和 `finishProgressReports()`，不启动播放器或访问真实服务器。当前 `AppModel` 切库流程未调用这两个接口，手动退役用例不能证明生产切库行为。
