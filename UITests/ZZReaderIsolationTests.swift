@@ -1,0 +1,360 @@
+#if DEBUG && targetEnvironment(simulator)
+import Foundation
+import UIKit
+import XCTest
+
+/// Only the first B/1 worker waits. Other connections, including the second
+/// request for exactly the same URL, can finish while the old reader is gone.
+private final class ReaderPageGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let release = DispatchSemaphore(value: 0)
+    private let started = DispatchSemaphore(value: 0)
+    private let finished = DispatchSemaphore(value: 0)
+    private var requests = 0
+    private var expired = false
+    private var reopening = false
+    private var duplicateBeforeReopen = false
+
+    var count: Int { lock.withLock { requests } }
+    func open() { release.signal() }
+
+    func waitForRequest() throws {
+        guard started.wait(timeout: .now() + 12) == .success else {
+            throw BehaviorFailure("B/1 never reached the fixture")
+        }
+    }
+
+    func beginReopen() throws {
+        try lock.withLock {
+            guard requests == 1, !expired else { throw BehaviorFailure("Expected one held B/1 before reopening") }
+            reopening = true
+        }
+    }
+
+    func finish(expecting count: Int) throws {
+        open()
+        guard finished.wait(timeout: .now() + 5) == .success else { throw BehaviorFailure("B/1 worker did not finish") }
+        try lock.withLock {
+            guard !expired, !duplicateBeforeReopen, requests == count else {
+                throw BehaviorFailure("B/1 expired=\(expired) earlyDuplicate=\(duplicateBeforeReopen) requests=\(requests), expected \(count)")
+            }
+        }
+    }
+
+    func fixture(port: UInt16, key: String, staleFirst: Bool) -> LocalImageServer.ReaderFixture {
+        let script = """
+        class ReaderProbe extends ComicSource {
+            name = "Reader Probe"
+            key = "\(key)"
+            version = "1.0.0"
+            minAppVersion = "1.0.0"
+            search = { load: async () => ({ comics: [{id: "book", title: "Reader Book"}], maxPage: 1 }) }
+            comic = {
+                loadInfo: async () => ({ title: "Reader Book", cover: "", tags: {},
+                    chapters: { a: "Chapter A", b: "Chapter B" } }),
+                loadEp: async (id, ep) => ({ images: [1, 2, 3].map(page =>
+                    "http://127.0.0.1:\(port)/reader/\(key)/" + ep + "/" + page) })
+            }
+        }
+        """
+        return .init(script: script) { [self] route, reply in
+            let prefix = "/reader/\(key)/"
+            guard route.hasPrefix(prefix) else { return reply(0) }
+            let path = String(route.dropFirst(prefix.count))
+            if path == "b/1" {
+                let first = lock.withLock {
+                    requests += 1
+                    if requests > 1 && !reopening { duplicateBeforeReopen = true }
+                    return requests == 1
+                }
+                if first {
+                    started.signal()
+                    // Fail before the app's 30-second URLSession request timeout.
+                    if release.wait(timeout: .now() + 25) == .timedOut { lock.withLock { expired = true } }
+                    // 7 is never a valid page in either chapter. Cancellation
+                    // may close the socket before this write is attempted.
+                    reply(staleFirst ? 7 : 4)
+                    finished.signal()
+                    return
+                }
+            }
+            let pages = ["a/1": 1, "a/2": 2, "a/3": 3, "b/1": 4, "b/2": 5, "b/3": 6]
+            reply(pages[path] ?? 0)
+        }
+    }
+}
+
+/// Run on a disposable simulator with an empty comic source list. Install and
+/// remove only this run's local source through the real Settings controls.
+final class ZZReaderIsolationTests: XCTestCase {
+    @MainActor private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @MainActor private func tap(_ item: XCUIElement, _ name: String, scroll: XCUIApplication? = nil) throws {
+        if let app = scroll {
+            for _ in 0..<6 {
+                if item.exists && item.isHittable { break }
+                app.swipeUp(velocity: .slow)
+            }
+        }
+        guard item.waitForExistence(timeout: 15), item.isHittable, item.isEnabled else {
+            throw BehaviorFailure("Cannot tap \(name)")
+        }
+        item.tap()
+    }
+
+    @MainActor private func sources(_ app: XCUIApplication) throws {
+        try tap(sectionControl(app, "设置"), "Settings")
+        try tap(app.buttons["settings.sources"].firstMatch, "Sources", scroll: app)
+        guard app.navigationBars["漫画源"].waitForExistence(timeout: 15) else {
+            throw BehaviorFailure("Comic sources did not open")
+        }
+    }
+
+    @MainActor private func install(_ app: XCUIApplication, url: String, key: String) throws {
+        try sources(app)
+        let empty = element(app, "sources.empty")
+        guard empty.waitForExistence(timeout: 10) else {
+            throw BehaviorFailure("Use an empty test simulator, without the shared seed")
+        }
+        try tap(app.buttons["sources.add"], "Add")
+        let field = app.textFields["sources.scriptURL"]
+        try tap(field, "Script URL", scroll: app)
+        field.typeText(url)
+        guard field.value as? String == url else { throw BehaviorFailure("Script URL did not arrive intact") }
+        try tap(app.buttons["sources.installScript"], "Install", scroll: app)
+        guard field.waitForNonExistence(timeout: 20), element(app, "source." + key).waitForExistence(timeout: 20) else {
+            throw BehaviorFailure("Loopback source was not installed")
+        }
+    }
+
+    @MainActor private func remove(_ app: XCUIApplication, key: String) throws {
+        app.terminate()
+        app.launch()
+        try sources(app)
+        let row = element(app, "source." + key)
+        guard row.waitForExistence(timeout: 15), row.isHittable else {
+            throw BehaviorFailure("Missing fixture source during cleanup: \(key)")
+        }
+        row.swipeLeft()
+        let delete = app.buttons["删除"]
+        if delete.waitForExistence(timeout: 3), row.exists { try tap(delete, "Delete fixture") }
+        guard row.waitForNonExistence(timeout: 10),
+              element(app, "sources.empty").waitForExistence(timeout: 10) else {
+            throw BehaviorFailure("Could not remove fixture source \(key)")
+        }
+    }
+
+    @MainActor private func detail(_ app: XCUIApplication, key: String) throws {
+        try tap(sectionControl(app, "搜索"), "Search")
+        let field = app.textFields["search.field"]
+        try tap(field, "Search field")
+        field.typeText("123")
+        guard field.value as? String == "123" else { throw BehaviorFailure("Search input incomplete") }
+        field.typeText("\n")
+        try tap(app.buttons["search.hit.\(key)/book"].firstMatch, "Reader Book")
+        guard element(app, "detail.start").waitForExistence(timeout: 15) else {
+            throw BehaviorFailure("Reader Book did not open")
+        }
+    }
+
+    @MainActor private func runReader(staleFirst: Bool,
+                                      body: (XCUIApplication, ReaderPageGate, String) throws -> Void) throws {
+        let suffix = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        let key = "nkr" + String(suffix.prefix(20))
+        let gate = ReaderPageGate()
+        let port: UInt16 = 18757
+        let server = try LocalImageServer(port: port, reader: gate.fixture(port: port, key: key, staleFirst: staleFirst))
+        try server.start()
+        let app = XCUIApplication()
+        // Argument-domain defaults do not change the saved reading preferences.
+        app.launchArguments += ["-readerLayout", "paged", "-readerRightToLeft", "YES", "-searchScope", "current"]
+        app.launchEnvironment["NK_SHELF_FILE"] = "search-\(UUID().uuidString).json"
+        app.launchEnvironment["NK_SEARCH_HISTORY_FILE"] = "privacy-\(UUID().uuidString).json"
+        app.launch()
+        var installed = false
+        defer {
+            gate.open()
+            if installed || element(app, "source." + key).exists {
+                do { try remove(app, key: key) } catch { XCTFail(error.localizedDescription) }
+            }
+            app.terminate()
+            server.stop()
+        }
+        try install(app, url: server.scriptURL, key: key)
+        installed = true
+        do {
+            try detail(app, key: key)
+            try tap(element(app, "detail.chapter.0"), "Chapter A", scroll: app)
+            try body(app, gate, key)
+        } catch {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "Reader failure, B/1 requests=\(gate.count)"
+            add(shot)
+            add(XCTAttachment(string: app.debugDescription))
+            throw error
+        }
+    }
+
+    /// Compare the two margins inside the visible image, away from the white
+    /// number. Each numbered strip PNG has a distinct sRGB background.
+    private func matches(_ image: CGImage, at point: CGPoint, strip: Int) -> Bool {
+        let palette = [[217, 163, 54], [163, 217, 54], [54, 217, 54],
+                       [54, 217, 163], [54, 163, 217], [54, 54, 217], [163, 54, 217]]
+        let patch = CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12)
+        guard let cropped = image.cropping(to: patch), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        return pixel.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                          bytesPerRow: 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.interpolationQuality = .high
+            context.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return (0..<3).allSatisfy { abs(Int(bytes[$0]) - palette[strip - 1][$0]) <= 24 }
+        }
+    }
+
+    @MainActor private func verify(_ app: XCUIApplication, _ chapter: String, _ page: Int,
+                                   afterRelease: Bool = false) throws {
+        let strip = chapter == "A" ? page : page + 3
+        let bar = app.navigationBars["Chapter " + chapter]
+        let counter = app.staticTexts["reader.pages"]
+        let image = app.images["reader.page.\(page)"].firstMatch
+        let bounds = app.frame
+        let deadline = Date().addingTimeInterval(15)
+        var samples = 0
+        repeat {
+            guard bar.exists, counter.exists, counter.label == "第 \(page) / 3 页", image.exists,
+                  image.frame.contains(CGPoint(x: bounds.midX, y: bounds.midY)) else {
+                if afterRelease { throw BehaviorFailure("The reopened page disappeared after releasing the old load") }
+                samples = 0
+                continue
+            }
+            let shot = app.screenshot()
+            let pixels = try XCTUnwrap(shot.image.cgImage)
+            let frame = image.frame
+            let points = [CGFloat(0.18), 0.82].map { fraction in
+                CGPoint(x: (frame.minX + fraction * frame.width - bounds.minX) * CGFloat(pixels.width) / bounds.width,
+                        y: (frame.midY - bounds.minY) * CGFloat(pixels.height) / bounds.height)
+            }
+            guard points.allSatisfy({ matches(pixels, at: $0, strip: strip) }) else {
+                if afterRelease || points.contains(where: { matches(pixels, at: $0, strip: 7) }) {
+                    throw BehaviorFailure("Stale or unexpected pixels in \(chapter)/\(page)")
+                }
+                samples = 0
+                continue
+            }
+            samples += 1
+            if samples == 2 {
+                let attachment = XCTAttachment(screenshot: shot)
+                attachment.name = "Reader \(chapter)/\(page) strip \(strip) afterRelease=\(afterRelease)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                return
+            }
+        } while Date() < deadline
+        throw BehaviorFailure("Expected two visible samples of \(chapter)/\(page), strip \(strip)")
+    }
+
+    @MainActor private func switchChapter(_ app: XCUIApplication, _ title: String) throws {
+        let visible = app.buttons.matching(NSPredicate(format: "label == %@", title)).allElementsBoundByIndex
+            .filter { $0.isHittable && app.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+        guard visible.count == 1 else { throw BehaviorFailure("Expected one visible \(title) button, found \(visible.count)") }
+        visible[0].tap()
+    }
+
+    @MainActor private func turn(_ app: XCUIApplication, forward: Bool = true) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: forward ? 0.22 : 0.78, dy: 0.48))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: forward ? 0.78 : 0.22, dy: 0.48))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+    }
+
+    @MainActor private func heldFirstPage(_ app: XCUIApplication, gate: ReaderPageGate) throws {
+        try switchChapter(app, "下一章")
+        try gate.waitForRequest()
+        let bar = app.navigationBars["Chapter B"]
+        let counter = app.staticTexts["reader.pages"]
+        guard bar.waitForExistence(timeout: 8), counter.waitForExistence(timeout: 5), counter.label == "第 1 / 3 页",
+              !app.images["reader.page.1"].firstMatch.exists, gate.count == 1 else {
+            throw BehaviorFailure("B/1 was not waiting with the previous image cleared")
+        }
+        // The paged reader can preload its neighbours. Only the middle of
+        // the visible viewport must be clear while the new page is held.
+        let shot = app.screenshot()
+        let pixels = try XCTUnwrap(shot.image.cgImage)
+        let point = CGPoint(x: CGFloat(pixels.width) * 0.18, y: CGFloat(pixels.height) * 0.5)
+        guard !(1...7).contains(where: { matches(pixels, at: point, strip: $0) }) else {
+            throw BehaviorFailure("A strip image was still visible while B/1 was held")
+        }
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = "B/1 waiting for the fixture"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor private func backFromB(_ app: XCUIApplication) throws {
+        try tap(app.navigationBars["Chapter B"].buttons.element(boundBy: 0), "Reader back")
+        guard app.staticTexts["reader.pages"].waitForNonExistence(timeout: 8) else {
+            throw BehaviorFailure("Reader did not leave the screen")
+        }
+    }
+
+    @MainActor private func resumeB(_ app: XCUIApplication, page: Int) throws {
+        let start = element(app, "detail.start")
+        guard start.waitForExistence(timeout: 10), start.label.contains("继续阅读"),
+              start.label.contains("Chapter B"), start.label.contains("第 \(page) 页") else {
+            throw BehaviorFailure("Detail did not retain B/\(page)")
+        }
+        try tap(start, "Resume B")
+    }
+
+    @MainActor func testReversePagingKeepsChapterPixelsAndRestoresBothPositions() throws {
+        try runReader(staleFirst: false) { app, gate, key in
+            try verify(app, "A", 1)
+            try heldFirstPage(app, gate: gate)
+            try gate.finish(expecting: 1)
+            try verify(app, "B", 1)
+            turn(app)
+            try verify(app, "B", 2)
+            try switchChapter(app, "上一章")
+            try verify(app, "A", 1)
+            turn(app)
+            try verify(app, "A", 2)
+            try switchChapter(app, "下一章")
+            try verify(app, "B", 2)
+            turn(app)
+            try verify(app, "B", 3)
+            try backFromB(app)
+            app.terminate()
+            app.launch()
+            try detail(app, key: key)
+            try resumeB(app, page: 3)
+            try verify(app, "B", 3)
+            try switchChapter(app, "上一章")
+            try verify(app, "A", 2)
+            turn(app, forward: false)
+            try verify(app, "A", 1)
+        }
+    }
+
+    @MainActor func testExitDuringLoadAndReopenSamePageBeforeOldReply() throws {
+        try runReader(staleFirst: true) { app, gate, _ in
+            try verify(app, "A", 1)
+            turn(app)
+            try verify(app, "A", 2)
+            try heldFirstPage(app, gate: gate)
+            try backFromB(app)
+            try gate.beginReopen()
+            try resumeB(app, page: 1)
+            try verify(app, "B", 1)
+            try gate.finish(expecting: 2)
+            try verify(app, "B", 1, afterRelease: true)
+            try switchChapter(app, "上一章")
+            try verify(app, "A", 2)
+            try switchChapter(app, "下一章")
+            try verify(app, "B", 1)
+        }
+    }
+}
+#endif

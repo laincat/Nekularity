@@ -120,11 +120,20 @@ final class LocalImageServer: @unchecked Sendable {
         clipLock.unlock()
     }
 
+    /// An opt-in source can control when a numbered strip image is sent.
+    /// The synchronous reply stays on the worker that owns this connection.
+    struct ReaderFixture: Sendable {
+        let script: String
+        let respond: @Sendable (String, (Int) -> Void) -> Void
+    }
+
+    private let reader: ReaderFixture?
     private let strip: [Data]
     private let resumePlaylist: String
 
     init(port: UInt16 = LocalImageServer.fixturePort, corruptPages: Bool = false,
-         resumePlaylist: String = "resume/main.m3u8") throws {
+         resumePlaylist: String = "resume/main.m3u8", reader: ReaderFixture? = nil) throws {
+        self.reader = reader
         self.resumePlaylist = resumePlaylist
         self.port = port
         self.corruptPages = corruptPages
@@ -268,6 +277,17 @@ final class LocalImageServer: @unchecked Sendable {
             headers[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
 
+        if let reader, route.hasPrefix("/reader/") {
+            reader.respond(route) { number in
+                guard (1...strip.count).contains(number) else {
+                    reply(connection, status: "404 Not Found", body: Data())
+                    return
+                }
+                reply(connection, status: "200 OK", body: strip[number - 1], type: "image/png")
+            }
+            return
+        }
+
         switch route {
         case "/visual-cover-1.jpg", "/visual-cover-2.jpg", "/visual-cover-3.jpg", "/visual-cover-4.jpg",
              "/visual-cover-5.jpg", "/visual-cover-6.jpg", "/visual-cover-7.jpg", "/visual-cover-8.jpg", "/visual-coast.jpg":
@@ -296,7 +316,7 @@ final class LocalImageServer: @unchecked Sendable {
                 clipLock.lock(); privacyLog.append(event + "/released"); clipLock.unlock()
             }
         case "/source.js":
-            reply(connection, status: "200 OK", body: Data(Self.scriptBody.utf8),
+            reply(connection, status: "200 OK", body: Data((reader?.script ?? Self.scriptBody).utf8),
                   type: "application/javascript")
         case _ where route.hasPrefix("/hls/"):
             // An HLS rendition with two subtitle groups (中文 default, English
