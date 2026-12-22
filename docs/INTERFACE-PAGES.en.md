@@ -58,7 +58,7 @@ In Settings → Interface → Permissions and records, use `revoke(_:)` on a spe
 
 `TideInterfaceStore` owns the [per-profile Interface directory](../Sources/NekularityKit/Interface/TideInterfaceStore.swift). Single texts and v1 interface packages default to `texts/`. Conflicts get new IDs. Validate a whole package before writing. Modern interface text and an entire interface package each have a 1 MiB import limit. If file size metadata already exceeds the limit, Studio reports “not read”. If the actual byte count exceeds the limit after reading, it reports “read but not imported”. Both size rejections preserve the current home, draft and user text list.
 
-A v1 manifest package and a first-generation page each have a separate 256 KiB limit. Confirming a manifest import creates a descriptive draft without installing sources or plugins or granting access.
+A v1 manifest package and a first-generation page each have a 256 KiB limit. For oversized manifests, Studio reports “清单文件超过 256 KiB 上限，未读取” before reading or “清单文件超过 256 KiB 上限，已读取但未导入” after reading without importing. Direct calls to `TideManifestPackageCodec.decode` retain the message “清单文件超过 256 KB 限制” for the same byte limit. Preview leaves drafts untouched. Confirming a manifest import creates a descriptive draft without installing sources or plugins or granting access.
 
 Each profile has one `draft.json`. Keep the `DraftRevision` from opening or the last save. Update with `saveDraft(_:expecting:)`, discard with `discardDraft(expecting:)` and commit with `commit(_:expectingDraft:)`. Saving without a revision requires an empty slot. Independent application keeps existing drafts. Reopen on stale revisions, same-ID recreation or disk mismatch.
 

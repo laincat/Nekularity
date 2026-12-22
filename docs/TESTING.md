@@ -296,7 +296,10 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 
 ### 工坊导入大小边界
 
-运行 `swift test --filter TideInterfaceImportLimitTests`。[Kit 用例](../Tests/NekularityKitTests/TideInterfaceImportLimitTests.swift) 在有效 JSON 末尾补空格，核对现代文本与整包在 256 KiB 加 1 字节和恰好 1 MiB 时可导入且不自动应用。达到 1 MiB 加 1 字节时，即使请求应用，也应拒绝并在重开后保留原首页或已应用首页、草稿和用户文本。v1 清单包和旧页面分别检查恰好 256 KiB 与多一字节。用例只直接核对“未读取”的文案和已读数据的存储接口，未操作系统文件选择器。另用真实文件核对元数据预检、实际读取阶段和[超限提示](INTERFACE-PAGES.md#导入草稿和中断恢复)。
+1. **只读源码检查**　在仓库根目录运行 `python3 scripts/check-studio-import-limits.py`。[脚本](../scripts/check-studio-import-limits.py) 只读取 `App/TideInterfaceStudioView.swift`，检查 JSON 文件选择入口、元数据预检、读取后与内存输入共用的字节检查，以及预览阶段没有直接提交清单。它还核对文本和界面包保留各自的大小检查。脚本不执行 Swift，也不打开系统文件选择器。
+2. **Kit 边界测试**　在已准备 Core 的 Mac 上运行 `swift test --filter TideInterfaceImportLimitTests`。[用例](../Tests/NekularityKitTests/TideInterfaceImportLimitTests.swift) 用尾随空格调整有效 JSON 的字节数。现代文本和整包在 256 KiB 加 1 字节及恰好 1 MiB 时应能导入且不自动应用，达到 1 MiB 加 1 字节时，即使请求应用也应拒绝，重开后原首页或已应用首页、草稿和用户文本应保持不变。第一代页面另测恰好 256 KiB 和多 1 字节。
+3. **清单预览与替换保护**　同一套件的 `manifestPreviewAtLimitAndOneByteOverPreservesExistingState` 在已有首页和草稿时，用 `readManifestPackage` 读取恰好 256 KiB 的 v1 清单供预览。再加一个空格后，预览读取和指定 `replaceExistingDraft: true` 的导入都须拒绝。核对草稿修订、`active.json` 与 `draft.json` 原始字节不变，并用原实例和同目录新实例核对首页、草稿、用户文本及空的授权和审计记录。
+4. **系统文件选择器**　另在工坊通过“文件”（Files）选择真实 JSON 文件。若元数据显示清单超过 256 KiB，应在读取前拒绝。若元数据未提供大小，工坊继续读取。实际字节数超限时应在预览前拒绝。对照[两阶段提示](INTERFACE-PAGES.md#导入草稿和中断恢复)。Kit 的旧 `256 KB` 错误文案和 Debug 内存注入均不能证明选择器实际走过哪条路径。未触发的分支单列。
 
 ### 工坊启动注入的限制
 
