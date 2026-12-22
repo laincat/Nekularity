@@ -387,17 +387,15 @@ struct TideInterfaceTextTests {
 
         // 2. Concurrent calls sharing one `.once` grant must send AT MOST 1 request.
         store.authorize(doc, capabilityID: capID, decision: .once, detail: "并发允许一次")
-        async let r1: Result<Data, Error> = {
-            do { return .success(try await store.fetchNetwork(url, for: doc, gate: gate)) }
-            catch { return .failure(error) }
-        }()
-        async let r2: Result<Data, Error> = {
-            do { return .success(try await store.fetchNetwork(url, for: doc, gate: gate)) }
-            catch { return .failure(error) }
-        }()
-        let results = await [r1, r2]
-        let successes = results.filter { if case .success = $0 { return true }; return false }.count
-        #expect(successes == 1)
+        let snapshot = doc
+        let t1 = Task { @MainActor () -> Bool in
+            (try? await store.fetchNetwork(url, for: snapshot, gate: gate)) != nil
+        }
+        let t2 = Task { @MainActor () -> Bool in
+            (try? await store.fetchNetwork(url, for: snapshot, gate: gate)) != nil
+        }
+        let outcomes = await [t1.value, t2.value]
+        #expect(outcomes.filter { $0 }.count == 1)
         #expect(counter.count == 2)
 
         // 3. A failed transport call still consumes `.once` and cannot be reused.
