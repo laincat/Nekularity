@@ -346,12 +346,6 @@ final class ZZMediaServerAuthTests: XCTestCase {
         userField.tap()
         userField.typeText("tester")
 
-        let pwField = app.secureTextFields.firstMatch
-        if pwField.waitForExistence(timeout: 5) {
-            pwField.tap()
-            pwField.typeText("pw")
-        }
-
         let connect = app.buttons["media.connect"].firstMatch
         for _ in 0..<4 where !(connect.exists && connect.isHittable) { app.swipeUp() }
         XCTAssertTrue(connect.waitForExistence(timeout: 10), "缺少连接按钮")
