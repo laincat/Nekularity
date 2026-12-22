@@ -76,6 +76,32 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
 
 [LocalImageServer](../UITests/LocalImageServer.swift) listens on 18731 in the test runner. Substitute `testDownloadedChapterReadsWithNoServer` to verify the page remains visible after shutdown, and `testDownloadedChapterBadImageFailsThenRetries` for bad bytes, retry and another offline read. Clean up chapters per case. HTTP 200, chapter titles and favorite controls do not prove an image is visible.
 
+### Deferred columns and editing on the original home
+
+With Core ready, use a dedicated blank iPhone simulator and the `NK_UI_DEVICE` and `RUNNER_TEMP` setup above. The [test](../UITests/ZZHomeColumnIsolationTests.swift) listens on a dynamic port at `127.0.0.1`, creates a UUID route and sets `NK_HOME_COLUMN_TEST=1`, `NK_HOME_COLUMN_PORT` and `NK_HOME_COLUMN_ROUTE`. The [Debug simulator entry](../App/NekularityApp.swift) starts an [isolated scene](../App/HomeColumnIsolationFixture.swift) that mounts the production `DiscoverView` with a temporary directory and separate defaults suite. No seed, external source or account is needed.
+
+```sh
+xcodegen generate
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/home-column" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZHomeColumnIsolationTests/testLateCatalogWaitsForPresentationAndLoadedColumnSurvivesEditing test
+```
+
+Check that the original home shows its no-source state and loopback counts are zero before installing the synthetic source. `explorePages` reads catalog metadata from the local script. The loopback server counts requests for featured content at index 0 (`/lead`), the target column at index 1 (`/strip`) and their covers (`/lead.png`, `/strip.png`) separately. `ImageLoader.reportDecodes` independently counts thumbnail decodes with matching source and URL and positive dimensions. Compare the cumulative values below with the `Home column checkpoint` attachments in `.xcresult`. Each pair lists featured first and target second.
+
+| Checkpoint | Action and expectation | Content requests | Cover requests | Decodes |
+|---|---|---|---|---|
+| 1 | The local catalog has returned. Hold the first featured content response. The target remains hidden | 1/0 | 0/0 | 0/0 |
+| 2 | Release the response. `Lead work` appears and the target remains hidden | 1/0 | 1/0 | 1/0 |
+| 3 | Enter editing for the first time. The target column’s hide button is absent | 1/0 | 1/0 | 1/0 |
+| 4 | Tap Done. Check that `Late work` is tappable below the `Late catalog` heading | 2/1 | 1/1 | 1/1 |
+| 5 | Edit again. Use Add from source in the production picker, select `Column Probe`, check that `Lead catalog` precedes `Late catalog` and cancel without adding a column | 2/1 | 1/1 | 1/1 |
+| 6 | Finish editing again. The target stays visible and only the featured content count increases | 3/1 | 1/1 | 1/1 |
+
+At every `Inspect`, verify that the original `homeBlocksV2` bytes remain intact and `home-layout.json` has not been created. Check for zero unexpected requests and unknown decodes. At teardown verify `cleaned` for removal of the temporary directory and defaults domain. The runner stops the listener. These counts cover only this synthetic source and cannot establish request counts for external sources.
+
 ### Navigation and window thresholds
 
 Use the dedicated simulator and shell variables above. Start on the original home with `discover.edit` visible. [TideLayoutTests](../Tests/NekularityKitTests/TideLayoutTests.swift) checks size boundaries. The [two UI cases](../UITests/NekularityUITests.swift) request `.large` and `.accessibilityExtraLarge` respectively at app launch.
@@ -339,7 +365,7 @@ Inspect the case assertions in `.xcresult` and loopback counts for each scenario
 | 18745 | Start playback in `MediaHubView`. Check `X-Emby-Authorization` on artwork and streams, a stream `GET`, a nonempty 206 and progress reporting after closing. Record fresh counts immediately before tapping the `RexContinueWatching` row. Relative to that baseline, resuming must add an authenticated stream `GET` and a fully sent, nonempty 206 `Range` response. Closing again must add a progress report. |
 | 18746 and 18747 | Two loopback servers share a display name and item ID `item-7` but use distinct dummy credentials and starting positions. Record the single new row’s stable ID after each addition and confirm the IDs differ. Open each item by stable server ID through the server browser both initially and after a cold launch. |
 | 18748 | Stream requests must carry the test token in `X-Emby-Authorization`. The loopback server should finish sending a 403 response to a stream `GET`. Check for no miscounted 401, no unknown fallback route and no credentials in retry URLs. |
-| 18749 | To check active rewind and replay, record `video.elapsed`, tap `video.back15` and observe the clock move back. Close and check whether the authenticated `UserData` report falls below the injected position in ticks. Reopen the item from the browser in the same process. Check for a new authenticated stream `GET`, the displayed time after rewind and a new report after closing again. |
+| 18749 | To check active rewind and replay, record `video.elapsed`, tap `video.back15` and observe the clock move back. Close and check whether the authenticated `UserData` report falls below the injected position in ticks. In the same process, return to the server list, record `itemsHits` and re-enter the server by its original stable ID. Require a new catalog request and wait for the item row to reappear before reopening the same item. Check for a new authenticated stream `GET`, the displayed time after rewind and a new report after closing again. Tapping the original unrefreshed row does not exercise this path. |
 
 On 18745 only exact `POST /Users/u1/Items/item-7/UserData` requests count as reports. Each must carry `X-Emby-Authorization` and a nonnegative integer value for `PlaybackPositionTicks`. Booleans are invalid. The last value sampled after the first close must strictly exceed the injected ticks and remain below the test clip’s 95% end threshold. The last value after closing resumed playback must be at least the first round’s value. Equality is allowed. The hub takes the greater of the server’s whole-second position and the eligible local position. Continue Watching uses local history. Check the requested start and changes in `video.elapsed` separately.
 

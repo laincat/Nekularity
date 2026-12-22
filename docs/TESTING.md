@@ -76,6 +76,32 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
 
 [LocalImageServer](../UITests/LocalImageServer.swift) 在测试进程监听 18731。换用 `testDownloadedChapterReadsWithNoServer` 验证停服后仍显示实际页图，`testDownloadedChapterBadImageFailsThenRetries` 验证坏字节、重试和再次离线。清理本例章节，防止旧下载误过。HTTP 200、章节名和收藏按钮都不能证明页图可见。
 
+### 原首页栏目延迟呈现与编辑隔离
+
+准备好 Core，按上文设置 `NK_UI_DEVICE` 和 `RUNNER_TEMP`，使用专用空白 iPhone 模拟器。[用例](../UITests/ZZHomeColumnIsolationTests.swift) 自行在 `127.0.0.1` 监听动态端口，生成 UUID 路由，设置 `NK_HOME_COLUMN_TEST=1`、`NK_HOME_COLUMN_PORT` 和 `NK_HOME_COLUMN_ROUTE`。[Debug 模拟器入口](../App/NekularityApp.swift) 启动[独立场景](../App/HomeColumnIsolationFixture.swift)，用临时目录和独立偏好域挂载正式 `DiscoverView`。无需播种、外部源或账号。
+
+```sh
+xcodegen generate
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/home-column" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZHomeColumnIsolationTests/testLateCatalogWaitsForPresentationAndLoadedColumnSurvivesEditing test
+```
+
+先确认原首页显示无源状态且回环计数为零，再安装合成源。`explorePages` 从本地脚本取得目录元数据。回环端分别统计索引 0 精选内容 `/lead`、索引 1 目标栏目内容 `/strip` 和两张封面 `/lead.png`、`/strip.png` 的请求。`ImageLoader.reportDecodes` 另计来源和地址匹配且宽高均为正的缩略图解码。按 `.xcresult` 中的 `Home column checkpoint` 附件核对以下累计值，每对数字均按精选、目标的顺序排列。
+
+| 检查点 | 操作与预期 | 内容请求 | 封面请求 | 解码 |
+|---|---|---|---|---|
+| 1 | 本地目录已返回，挂起首次精选内容响应，目标仍未呈现 | 1/0 | 0/0 | 0/0 |
+| 2 | 放行精选，显示 `Lead work`，目标仍不可见 | 1/0 | 1/0 | 1/0 |
+| 3 | 首次进入编辑，目标栏目的隐藏按钮尚不存在 | 1/0 | 1/0 | 1/0 |
+| 4 | 点“完成”，核对 `Late catalog` 标题下的 `Late work` 可点 | 2/1 | 1/1 | 1/1 |
+| 5 | 再次编辑，点「从源添加」进入正式选栏页，选择 `Column Probe`，核对 `Lead catalog` 在 `Late catalog` 之前，取消且不添加 | 2/1 | 1/1 | 1/1 |
+| 6 | 再次完成编辑，目标仍可见，仅精选内容请求增加 | 3/1 | 1/1 | 1/1 |
+
+每次 `Inspect` 都应保留 `homeBlocksV2` 原始字节，且不创建 `home-layout.json`。检查没有意外请求或未知解码。结束时核对 `cleaned`，确认本次临时目录和偏好域已清理，回环监听由测试端停止。以上只覆盖此合成源的调用与解码，不能推断外部源的请求次数。
+
 ### 导航与窗口边界
 
 沿用上文的专用模拟器和终端变量，确保启动时显示带 `discover.edit` 的原首页。[TideLayoutTests](../Tests/NekularityKitTests/TideLayoutTests.swift) 检查尺寸边界，[两个界面用例](../UITests/NekularityUITests.swift) 分别向 App 请求普通字号 `.large` 和辅助字号 `.accessibilityExtraLarge`。
@@ -339,7 +365,7 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 | 18745 | 从媒体中心 `MediaHubView` 开播，核对封面和流请求的 `X-Emby-Authorization`、流 `GET`、非空 206 及关闭后的进度回写。在点击 `RexContinueWatching` 续播行前立即记录各项计数。相对此基线，续播须新增鉴权流 `GET` 和完整发送的非空 206 `Range` 响应，再次关闭后须新增进度回写。 |
 | 18746 与 18747 | 两台本地服务器使用相同显示名和条目 ID `item-7`，各有独立的虚拟凭据和起点。每次添加后记录唯一新增行的稳定 ID，确认两者不同。首次播放和冷启动后都按稳定 ID 从服务器浏览页打开条目。 |
 | 18748 | 流请求须通过 `X-Emby-Authorization` 携带测试令牌，回环端应对流 `GET` 完整发出 403。检查没有误计 401、没有未知回退路径，重试不把凭据放进 URL。 |
-| 18749 | 主动回退与重播的复验入口。记录 `video.elapsed`，点按 `video.back15` 后观察时钟回退，关闭并核对鉴权 `UserData` 回写中的刻度是否低于注入值。在同一进程从浏览页重开同一条目，分别核对新增鉴权流 `GET`、回退后的时钟读数和再次关闭后的新增回写。 |
+| 18749 | 主动回退与重播的复验入口。记录 `video.elapsed`，点按 `video.back15` 后观察时钟回退，关闭并核对鉴权 `UserData` 回写中的刻度是否低于注入值。在同一进程返回服务器列表，记录 `itemsHits`，按原稳定 ID 重进服务器。确认新增目录请求并等目标行重新出现，再打开同一条目，核对新增鉴权流 `GET`、回退后的时钟读数和再次关闭后的新增回写。直接点未刷新的原行不覆盖这条路径。 |
 
 18745 只统计精确匹配 `POST /Users/u1/Items/item-7/UserData` 的回写。每次都须带 `X-Emby-Authorization` 和非负整数值 `PlaybackPositionTicks`，布尔值不算。首次关闭后采到的最后一个值须严格大于夹具注入刻度，且低于测试片的 95% 片尾阈值。续播关闭后的最后一个值须不小于首轮值，允许相等。媒体中心取服务器整秒位置与本地可续播位置中的较大值，继续观看使用本地历史。另核请求起点与 `video.elapsed` 的变化。
 
