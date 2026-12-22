@@ -125,7 +125,7 @@ final class AppModel {
         let profiles: ProfileStore
         /// Opens another environment. A closure because opening one means
         /// replacing the object graph, which only the app model can do.
-        let switchProfile: @MainActor (String) async -> Void
+        let switchProfile: SwitchProfileAction
         /// Bangumi: the account's collections, and the air dates the reminder
         /// planner reads. The token is per environment, like every other account.
         let bangumi: BangumiStore
@@ -261,7 +261,10 @@ final class AppModel {
                     directory: root.appending(path: TideInterfaceStore.directoryName(
                         environment: ProcessInfo.processInfo.environment), directoryHint: .isDirectory)),
                 profiles: profiles,
-                switchProfile: { [weak self] id in await self?.switchProfile(to: id) },
+                switchProfile: { [weak self, weak services] id, waiting in
+                    guard let self, let services else { throw CancellationError() }
+                    try await self.switchProfile(to: id, from: services, waiting: waiting)
+                },
                 bangumi: BangumiStore(
                     tokens: KeychainBangumiTokenStore(
                         service: service + ".bangumi"),
@@ -282,11 +285,17 @@ final class AppModel {
         }
     }
 
-    func switchProfile(to id: String) async {
-        guard let profiles = profileStore, profiles.activeID != id,
-              profiles.profiles.contains(where: { $0.id == id }), case .ready(let env) = state else { return }
-        // Invalidate before the first suspension, including queued stream deltas.
-        env.services.suspendForSwitch()
+    private func switchProfile(to id: String, from services: ServiceStore,
+                               waiting: @MainActor (Bool) -> Void) async throws {
+        guard let profiles = profileStore, case .ready(let env) = state,
+              env.services === services else { throw CancellationError() }
+        let original = profiles.activeID
+        try await services.prepareForSwitch(valid: {
+            guard case .ready(let current) = self.state, current.services === services,
+                  profiles.activeID == original, original != id else { return false }
+            return profiles.profiles.contains { $0.id == id }
+        }, waiting: waiting)
+        // No prompt, AI, widget or profile side effect before the write succeeds.
         env.prompts.suspendForSwitch()
         env.standardAI.retire()
         state = .starting

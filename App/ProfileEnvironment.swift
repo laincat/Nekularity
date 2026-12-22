@@ -1,14 +1,15 @@
 import NekularityKit
 import SwiftUI
 
-/// Lets any screen offer the environment switcher without threading a closure
-/// through every view between here and there.
+/// The second argument reports only the cancellable wait before a switch.
+typealias SwitchProfileAction = @MainActor (String, @MainActor (Bool) -> Void) async throws -> Void
+
 struct SwitchProfileKey: EnvironmentKey {
-    static let defaultValue: @MainActor (String) async -> Void = { _ in }
+    static let defaultValue: SwitchProfileAction = { _, _ in throw CancellationError() }
 }
 
 extension EnvironmentValues {
-    var switchProfile: @MainActor (String) async -> Void {
+    var switchProfile: SwitchProfileAction {
         get { self[SwitchProfileKey.self] }
         set { self[SwitchProfileKey.self] = newValue }
     }

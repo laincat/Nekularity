@@ -10,14 +10,17 @@ import SwiftUI
 struct ProfilesView: View {
     let profiles: ProfileStore
     /// Rebuilds the object graph; provided by the app model.
-    let switchTo: (String) async -> Void
+    let switchTo: SwitchProfileAction
 
     @Environment(\.dismiss) private var dismiss
     @State private var creating = false
     @State private var newName = ""
     @State private var renaming: Profile?
     @State private var renameText = ""
-    @State private var busy = false
+    @State private var selection: Task<Void, Never>?
+    @State private var waitingFor: (intent: UUID, profile: Profile)?
+    @State private var switchFailure: String?
+    private var busy: Bool { selection != nil }
     @State private var deletionError: String?
     @State private var creationError: String?
 
@@ -27,13 +30,7 @@ struct ProfilesView: View {
                 Section {
                     ForEach(profiles.profiles) { profile in
                         Button {
-                            guard profile.id != profiles.activeID else { return }
-                            busy = true
-                            Task {
-                                await switchTo(profile.id)
-                                busy = false
-                                dismiss()
-                            }
+                            select(profile)
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: profile.id == profiles.activeID ? "checkmark.circle.fill" : "circle")
@@ -70,6 +67,7 @@ struct ProfilesView: View {
                         Text("升级后部分旧登录无法确认所属环境，请在对应环境重新登录。书架和本地文件仍然保留。")
                     }
                 }
+                .disabled(busy)
 
                 Section {
                     Button {
@@ -79,10 +77,9 @@ struct ProfilesView: View {
                         Label("新建环境", systemImage: "plus.circle")
                     }
                     .accessibilityIdentifier("profile.create")
-                    .disabled(profiles.listProtected)
+                    .disabled(busy || profiles.listProtected)
                 }
             }
-            .disabled(busy)
             .interactiveDismissDisabled(busy)
             .alert("无法删除环境", isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } })) {
                 Button("好") { deletionError = nil }
@@ -99,9 +96,31 @@ struct ProfilesView: View {
             .navigationTitle("环境")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.disabled(busy) }
             }
-            .overlay { if busy { ProgressView("正在切换…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
+            .overlay {
+                if let pending = waitingFor {
+                    let target = pending.profile
+                    VStack(spacing: 12) {
+                        ProgressView("正在等待服务包操作完成")
+                            .accessibilityIdentifier("profile.switch.waiting")
+                        Text("目标环境：\(profiles.profiles.first { $0.id == target.id }?.name ?? target.name)")
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("profile.switch.target")
+                        Button("取消切换") {
+                            guard waitingFor?.intent == pending.intent else { return }
+                            selection?.cancel()
+                        }
+                            .accessibilityIdentifier("profile.switch.cancel")
+                    }
+                    .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                } else if busy {
+                    ProgressView("正在切换…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
+            }
+            .alert("未能切换环境", isPresented: Binding(get: { switchFailure != nil }, set: { if !$0 { switchFailure = nil } })) {
+                Button("好") { switchFailure = nil }
+            } message: { Text(switchFailure ?? "") }
             .alert("未能创建环境", isPresented: Binding(get: { creationError != nil }, set: { if !$0 { creationError = nil } })) {
                 Button("重试") { createProfile() }
                 Button("取消", role: .cancel) { creationError = nil }
@@ -114,18 +133,28 @@ struct ProfilesView: View {
         }
     }
 
+    private func select(_ profile: Profile) {
+        guard !busy, profile.id != profiles.activeID else { return }
+        switchFailure = nil
+        let intent = UUID()
+        selection = Task { @MainActor in
+            defer { waitingFor = nil; selection = nil }
+            do {
+                try await switchTo(profile.id) { waitingFor = $0 ? (intent, profile) : nil }
+                if profiles.activeID == profile.id { dismiss() }
+            } catch is CancellationError {
+                // Only the wait was cancelled. The selected profile still exists.
+            } catch {
+                switchFailure = error.localizedDescription
+            }
+        }
+    }
+
     private func createProfile() {
         guard !busy else { return }
         creationError = nil
-        do {
-            let profile = try profiles.create(name: newName)
-            busy = true
-            Task {
-                await switchTo(profile.id)
-                busy = false
-                if profiles.activeID == profile.id { dismiss() }
-            }
-        } catch { creationError = error.localizedDescription }
+        do { select(try profiles.create(name: newName)) }
+        catch { creationError = error.localizedDescription }
     }
 
     private static func date(_ value: Date) -> String {

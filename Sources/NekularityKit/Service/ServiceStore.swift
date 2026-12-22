@@ -69,6 +69,8 @@ public final class ServiceStore {
     @ObservationIgnored private var descriptionID = UUID()
     @ObservationIgnored private var runID = UUID()
     @ObservationIgnored private var grants: [String: UUID] = [:]
+    @ObservationIgnored private var switchIntent: UUID?
+    @ObservationIgnored private var switchWait: (operation: UUID, reply: CheckedContinuation<Void, Error>)?
 
     public convenience init(directory: URL, host: CoreHost? = nil,
                             accounts: ServiceAccounts = MemoryServiceAccounts(), defaults: UserDefaults = .standard) {
@@ -85,6 +87,53 @@ public final class ServiceStore {
     }
 
     public var dataDir: String { directory.path(percentEncoded: false) }
+
+    /// Wait for the exact write that was in flight when the user selected a
+    /// profile. Cancelling this task never cancels the independent writer.
+    public func prepareForSwitch(valid: @MainActor () -> Bool,
+                                 waiting: @MainActor (Bool) -> Void) async throws {
+        try Task.checkCancellation()
+        guard active, switchIntent == nil else { throw CancellationError() }
+        guard valid() else { throw CoreError("目标环境已不可用，请重新选择。") }
+        if installing || removing != nil {
+            let intent = UUID()
+            let operation = packageRevision, generation = opening
+            switchIntent = intent
+            defer {
+                switchIntent = nil
+                waiting(false)
+            }
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
+                    guard !Task.isCancelled else { reply.resume(throwing: CancellationError()); return }
+                    switchWait = (operation, reply)
+                    waiting(true)
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    guard let self, self.switchIntent == intent, let pending = self.switchWait else { return }
+                    self.switchWait = nil
+                    pending.reply.resume(throwing: CancellationError())
+                }
+            }
+            try Task.checkCancellation()
+            guard current(generation), packageRevision == operation else { throw CancellationError() }
+            guard valid() else { throw CoreError("目标环境已不可用，请重新选择。") }
+        }
+        // On the main actor no new mutation can enter between this check and
+        // closing admission for the actual environment switch.
+        suspendForSwitch()
+    }
+
+    private func finishMutation(_ failure: String?) {
+        installing = false
+        removing = nil
+        Self.mutations.remove(dataDir)
+        guard let pending = switchWait, pending.operation == packageRevision else { return }
+        switchWait = nil
+        if let failure { pending.reply.resume(throwing: CoreError(failure)) }
+        else { pending.reply.resume() }
+    }
 
     /// Stop publication immediately. Already dispatched package writes still
     /// finish their cleanup before releasing the directory reservation.
@@ -112,7 +161,7 @@ public final class ServiceStore {
     }
 
     private func reserveMutation() -> Bool {
-        guard active, !Task.isCancelled, Self.calls[dataDir] == nil,
+        guard active, !Task.isCancelled, switchIntent == nil, Self.calls[dataDir] == nil,
               Self.mutations.insert(dataDir).inserted else { return false }
         listing = UUID()
         packageRevision = UUID()
@@ -198,15 +247,18 @@ public final class ServiceStore {
     }
 
     /// Preserve the mutation's error even if the following list refresh succeeds.
-    private func refreshAfterMutation(_ message: String?, generation: UUID) async {
+    private func refreshAfterMutation(_ message: String?, generation: UUID) async -> String? {
         do {
             let rows = try await readList()
-            guard active, opening == generation else { return }
-            records = rows
-            error = message
+            if active, opening == generation {
+                records = rows
+                error = message
+            }
+            return message
         } catch {
-            guard active, opening == generation else { return }
-            self.error = message ?? Self.wording(for: error)
+            let failure = message ?? Self.wording(for: error)
+            if active, opening == generation { self.error = failure }
+            return failure
         }
     }
 
@@ -215,8 +267,8 @@ public final class ServiceStore {
         guard reserveMutation() else { error = "服务包正在使用，请稍后再安装"; return }
         let generation = opening
         installing = true
-        defer { installing = false; Self.mutations.remove(dataDir) }
         var message: String?
+        defer { finishMutation(message) }
         do {
             let installed = try await CoreService.background { [operations, dataDir] in
                 let scoped = url.startAccessingSecurityScopedResource()
@@ -226,7 +278,7 @@ public final class ServiceStore {
             }
             if active, opening == generation { invalidateResults(for: installed.id) }
         } catch { message = Self.wording(for: error) }
-        await refreshAfterMutation(message, generation: generation)
+        message = await refreshAfterMutation(message, generation: generation)
     }
 
     public func remove(_ id: String) async {
@@ -234,8 +286,8 @@ public final class ServiceStore {
         guard reserveMutation() else { error = "服务包正在使用，请稍后再移除"; return }
         let generation = opening
         removing = id
-        defer { removing = nil; Self.mutations.remove(dataDir) }
         var message: String?
+        defer { finishMutation(message) }
         do {
             try await CoreService.background { [operations, dataDir] in try operations.remove(dataDir, id) }
             defaults.removeObject(forKey: accessKey(id))
@@ -249,7 +301,7 @@ public final class ServiceStore {
                 }
             } catch { message = "服务包已移除，但未能清除该服务的账号值。" }
         } catch { message = Self.wording(for: error) }
-        await refreshAfterMutation(message, generation: generation)
+        message = await refreshAfterMutation(message, generation: generation)
     }
 
     private func invalidateResults(for id: String) {
