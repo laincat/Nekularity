@@ -198,18 +198,112 @@ final class ZZReaderIsolationTests: XCTestCase {
         item.tap()
     }
 
+    /// A full-screen swipe can start on the URL keyboard. Measure the sheet's
+    /// unobscured form instead, including after Return changes its height.
+    @MainActor private func formArea(_ app: XCUIApplication) -> CGRect {
+        let bar = app.navigationBars["添加漫画源"]
+        guard bar.exists else { return .zero }
+        let keyboard = app.keyboards.firstMatch
+        let frame = bar.frame
+        let form = app.collectionViews.containing(.textField, identifier: "sources.scriptURL").firstMatch
+        let bounds = form.exists ? form.frame.intersection(app.frame) : app.frame
+        let top = max(frame.maxY, bounds.minY)
+        let bottom = min(bounds.maxY, keyboard.exists ? keyboard.frame.minY : app.frame.maxY)
+        return CGRect(x: max(frame.minX, bounds.minX), y: top,
+                      width: min(frame.width, bounds.width), height: max(0, bottom - top))
+    }
+
+    @MainActor private func revealInForm(_ item: XCUIElement, in app: XCUIApplication, trace: inout [String]) throws {
+        for attempt in 0...6 {
+            let area = formArea(app)
+            guard area.height > 90, area.width > 0 else { throw BehaviorFailure("Add form has no usable viewport") }
+            let frame = item.exists ? item.frame : .zero
+            let visible = area.contains(CGPoint(x: frame.midX, y: frame.midY)) && !frame.isEmpty
+            trace.append("step=\(attempt) area=\(area) control=\(frame) visible=\(visible)")
+            // Scrolling cannot enable a disabled row. Wait for its binding
+            // separately before tapping the control.
+            if visible && (!item.isEnabled || item.isHittable) { return }
+            guard attempt < 6 else { break }
+            let up = frame.isEmpty || frame.midY > area.midY
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let x = area.minX - app.frame.minX + area.width * 0.12
+            let high = area.minY - app.frame.minY + area.height * 0.29
+            let low = area.minY - app.frame.minY + area.height * 0.69
+            let start = origin.withOffset(CGVector(dx: x, dy: up ? low : high))
+            let end = origin.withOffset(CGVector(dx: x, dy: up ? high : low))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        throw BehaviorFailure("Control missing or obscured in the add form")
+    }
+
+    /// Only record the form controls, never the subscription values, keyboard
+    /// contents, application tree or a full-screen shot of the add sheet.
+    @MainActor private func installEvidence(_ app: XCUIApplication, stage: String, trace: [String]) {
+        var lines = trace + ["stage=\(stage) viewport=\(formArea(app))"]
+        let keyboard = app.keyboards.firstMatch
+        lines.append("keyboard=\(keyboard.exists ? String(describing: keyboard.frame) : "absent")")
+        for id in ["sources.add", "sources.scriptURL", "sources.installScript"] {
+            let items = app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex
+            lines.append("\(id) count=\(items.count)")
+            for item in items where item.exists {
+                lines.append("  type=\(item.elementType.rawValue) frame=\(item.frame) enabled=\(item.isEnabled) hittable=\(item.isHittable)")
+            }
+        }
+        let report = XCTAttachment(string: lines.joined(separator: "\n"))
+        report.name = "Reader installation controls"
+        report.lifetime = .keepAlways
+        add(report)
+        let title = app.navigationBars["添加漫画源"].staticTexts["添加漫画源"].firstMatch
+        let install = element(app, "sources.installScript")
+        for item in [title, install] where item.exists && item.isHittable && item.frame.height <= 80 {
+            guard item.label == "添加漫画源" || item.label == "安装" else { continue }
+            let shot = XCTAttachment(screenshot: item.screenshot())
+            shot.name = "Reader installation - " + item.label
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+
     @MainActor private func install(_ app: XCUIApplication, selection: ReaderSelection) throws {
         let url = selection.session.origin
         let key = selection.session.key
-        try tap(app.buttons["sources.add"], "Add")
-        let field = app.textFields["sources.scriptURL"]
-        try tap(field, "Script URL", scroll: app)
-        field.typeText(url)
-        guard field.value as? String == url else { throw BehaviorFailure("Script URL did not arrive intact") }
-        addTeardownBlock { () async throws -> Void in try await selection.cleanup() }
-        try tap(app.buttons["sources.installScript"], "Install", scroll: app)
-        guard field.waitForNonExistence(timeout: 20), element(app, "source." + key).waitForExistence(timeout: 20) else {
-            throw BehaviorFailure("Loopback source was not installed")
+        var stage = "open"
+        var trace: [String] = []
+        do {
+            try tap(app.buttons["sources.add"], "Add")
+            guard app.navigationBars["添加漫画源"].waitForExistence(timeout: 10) else {
+                throw BehaviorFailure("Add source sheet did not open")
+            }
+            stage = "input"
+            let field = app.textFields["sources.scriptURL"]
+            try revealInForm(field, in: app, trace: &trace)
+            try tap(field, "Script URL")
+            field.typeText(url)
+            guard field.value as? String == url else { throw BehaviorFailure("Script URL did not arrive intact") }
+            stage = "return"
+            trace.append("input matched, viewport before Return=\(formArea(app))")
+            field.typeText("\n")
+            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+            guard field.exists, field.value as? String == url else { throw BehaviorFailure("URL changed after Return") }
+            stage = "locate"
+            trace.append("input matched, viewport after Return=\(formArea(app))")
+            let install = element(app, "sources.installScript")
+            try revealInForm(install, in: app, trace: &trace)
+            stage = "enabled"
+            guard install.wait(for: \.isEnabled, toEqual: true, timeout: 5), install.isHittable,
+                  formArea(app).contains(CGPoint(x: install.frame.midX, y: install.frame.midY)),
+                  field.exists, field.value as? String == url else {
+                throw BehaviorFailure("Installation not enabled or not reachable for the verified URL")
+            }
+            addTeardownBlock { () async throws -> Void in try await selection.cleanup() }
+            stage = "install"
+            install.tap()
+            guard field.waitForNonExistence(timeout: 20), element(app, "source." + key).waitForExistence(timeout: 20) else {
+                throw BehaviorFailure("Loopback source was not installed")
+            }
+        } catch {
+            installEvidence(app, stage: stage, trace: trace)
+            throw BehaviorFailure("Reader install (\(stage)): \(error.localizedDescription)")
         }
     }
 
