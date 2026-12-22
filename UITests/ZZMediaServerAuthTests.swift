@@ -223,8 +223,12 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         if method == "POST", target == "/Users/u1/Items/item-7/UserData" {
             let ticks: Int64? = {
                 guard let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-                      let n = obj["PlaybackPositionTicks"] as? NSNumber else { return nil }
-                return n.int64Value
+                      let n = obj["PlaybackPositionTicks"] as? NSNumber,
+                      CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+                let d = n.doubleValue
+                let i = n.int64Value
+                guard d.isFinite, d == Double(i), i >= 0 else { return nil }
+                return i
             }()
             lock.lock()
             _stats.userDataHits += 1
@@ -257,9 +261,9 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         if target.hasPrefix("/Items/item-7/Images/Primary") {
             lock.lock()
             _stats.artworkHits += 1
-            if !hasAuth { _stats.artworkAllHadAuth = false }
+            if !embyAuth { _stats.artworkAllHadAuth = false }
             lock.unlock()
-            guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
+            guard embyAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
             send(fd, status: "200 OK", type: "image/png", body: png)
             return
         }
@@ -501,6 +505,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
 
         let app = XCUIApplication()
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+        app.launchEnvironment["NK_VIDEO_DIAGNOSTIC"] = "1"
         app.launch()
         var createdID: String?
         defer { removeServer(app, stableID: createdID) }
@@ -569,6 +574,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let s = server.stats()
         XCTAssertGreaterThan(s.stream401Count, 0, "服务器应实际返回 401")
         XCTAssertTrue(s.streamAllHadAuth, "请求应携带鉴权头")
+        XCTAssertTrue(s.streamAllHadEmbyAuth, "401 场景请求应明确携带 X-Emby-Authorization")
         XCTAssertFalse(s.anyURLContainedToken, "401 后不得回退到带凭据的 URL")
     }
 
@@ -620,15 +626,17 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let name = "中心-" + String(UUID().uuidString.prefix(4))
         let address = "http://127.0.0.1:18745"
-        // Start at 6s (> PlaybackProgress.startGrace = 5s) so closing produces a
-        // resumable ShelfHistory entry visible in RexContinueWatching.
+        // Start at 5.5s (> PlaybackProgress.startGrace = 5s, well below 95% of 10s clip.mp4)
+        // so advancing playback produces a strictly greater, still-resumable position.
+        let initialTicks: Int64 = 55_000_000
         let server = try LoopbackEmbyServer(port: 18745, expectedToken: marker,
-                                            itemTitle: "中心探测片", initialPositionTicks: 60_000_000)
+                                            itemTitle: "中心探测片", initialPositionTicks: initialTicks)
         try server.start()
         defer { server.stop() }
 
         let app = XCUIApplication()
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+        app.launchEnvironment["NK_VIDEO_DIAGNOSTIC"] = "1"
         app.launch()
         var createdID: String?
         defer { removeServer(app, stableID: createdID) }
@@ -681,8 +689,9 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertTrue(s1.streamAllHadEmbyAuth, "MediaHubView 流请求应携带 X-Emby-Authorization")
         XCTAssertFalse(s1.anyURLContainedToken, "MediaHubView URL 不得含凭据标记")
 
-        // Let playback advance briefly past 6s, then close player to trigger UserData writeback.
-        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        // Let playback advance past 5.5s (while staying under 95% of 10s clip.mp4),
+        // then close player to trigger UserData writeback.
+        RunLoop.current.run(until: Date().addingTimeInterval(2.0))
         let closeBtn = app.buttons["video.close"].firstMatch
         if !closeBtn.exists {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -693,7 +702,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
             app.swipeDown()
         }
 
-        // Strictly assert POST /Users/u1/Items/item-7/UserData with X-Emby-Authorization & PlaybackPositionTicks > 0.
+        // Strictly assert POST /Users/u1/Items/item-7/UserData with X-Emby-Authorization & PlaybackPositionTicks > initialTicks.
         let reportDeadline = Date().addingTimeInterval(12)
         while Date() < reportDeadline {
             if server.stats().userDataHits > 0 { break }
@@ -702,11 +711,14 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let s2 = server.stats()
         XCTAssertGreaterThan(s2.userDataHits, 0, "关闭播放器后应实际发起 POST /Users/u1/Items/item-7/UserData")
         XCTAssertTrue(s2.userDataAllAuthed, "每次 UserData 写入均须携带 X-Emby-Authorization")
-        XCTAssertEqual(s2.userDataTicks.count, s2.userDataHits, "每次 UserData 请求体均须包含合法 PlaybackPositionTicks")
-        XCTAssertGreaterThan(s2.userDataTicks.last ?? 0, 0, "推进播放后上报的 PlaybackPositionTicks 应大于 0")
+        XCTAssertEqual(s2.userDataTicks.count, s2.userDataHits, "每次 UserData 请求体均须包含合法非负整型 PlaybackPositionTicks")
+        let firstReportedTicks = s2.userDataTicks.last ?? 0
+        XCTAssertGreaterThan(firstReportedTicks, initialTicks,
+                             "首轮播放应实际推进并超过注入点 5.5s（\(firstReportedTicks) > \(initialTicks)）")
+        XCTAssertLessThan(firstReportedTicks, 95_000_000, "首轮结束点应在 95% 片尾之前以保持可续播")
         XCTAssertFalse(s2.anyURLContainedToken, "任何请求 URL 均不得包含凭据标记")
 
-        // 3. Switch to 发现 tab and tap RexContinueWatching row, asserting delta stream & delta UserData.
+        // 3. Switch to 发现 tab and tap RexContinueWatching row, sampling baseline right before tap.
         let discoverTab = sectionControl(app, "发现")
         XCTAssertTrue(discoverTab.waitForExistence(timeout: 20), "缺少发现标签")
         discoverTab.tap()
@@ -716,21 +728,22 @@ final class ZZMediaServerAuthTests: XCTestCase {
             .firstMatch
         for _ in 0..<6 where !(rexRow.exists && rexRow.isHittable) { app.swipeUp() }
         XCTAssertTrue(rexRow.waitForExistence(timeout: 20), "发现页继续观看应显示刚播过的服务器影片")
-        let beforeRexStreams = s2.streamGetHits
-        let beforeRexUserData = s2.userDataHits
+        let beforeRex = server.stats()
         rexRow.tap()
 
         let rexStreamDeadline = Date().addingTimeInterval(15)
         while Date() < rexStreamDeadline {
-            if server.stats().streamGetHits > beforeRexStreams { break }
+            let cur = server.stats()
+            if cur.streamGetHits > beforeRex.streamGetHits && cur.streamGetRange206Count > beforeRex.streamGetRange206Count { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
         let s3 = server.stats()
-        XCTAssertGreaterThan(s3.streamGetHits, beforeRexStreams, "点击 RexContinueWatching 应发起新增 GET 续播流请求")
+        XCTAssertGreaterThan(s3.streamGetHits, beforeRex.streamGetHits, "点击 RexContinueWatching 应发起新增 GET 续播流请求")
+        XCTAssertGreaterThan(s3.streamGetRange206Count, beforeRex.streamGetRange206Count, "续播应发起带 Range 的 GET 并返回非空 206")
         XCTAssertTrue(s3.streamAllHadEmbyAuth, "续播流请求应携带 X-Emby-Authorization")
         XCTAssertFalse(s3.anyURLContainedToken, "续播 URL 不得含凭据标记")
 
-        RunLoop.current.run(until: Date().addingTimeInterval(2.0))
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         if !closeBtn.exists {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
@@ -741,13 +754,17 @@ final class ZZMediaServerAuthTests: XCTestCase {
         }
         let rexReportDeadline = Date().addingTimeInterval(12)
         while Date() < rexReportDeadline {
-            if server.stats().userDataHits > beforeRexUserData { break }
+            if server.stats().userDataHits > beforeRex.userDataHits { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
         let s4 = server.stats()
-        XCTAssertGreaterThan(s4.userDataHits, beforeRexUserData, "续播关闭后应发起新增 UserData 进度回写")
+        XCTAssertGreaterThan(s4.userDataHits, beforeRex.userDataHits, "续播关闭后应发起新增 UserData 进度回写")
         XCTAssertTrue(s4.userDataAllAuthed, "续播 UserData 回写须携带 X-Emby-Authorization")
+        XCTAssertTrue(s4.streamAllHadEmbyAuth, "全程流请求均须携带 X-Emby-Authorization")
+        XCTAssertFalse(s4.anyURLContainedToken, "全程任何请求 URL 均不得包含凭据标记")
         XCTAssertEqual(s4.userDataTicks.count, s4.userDataHits)
-        print("MEDIA_HUB_AND_REX_VERIFIED: hubUserData=\(s2.userDataHits) rexDeltaStreams=\(s3.streamGetHits - beforeRexStreams) rexDeltaUserData=\(s4.userDataHits - beforeRexUserData) ticksCount=\(s4.userDataTicks.count) allAuthed=\(s4.userDataAllAuthed && s4.streamAllHadEmbyAuth) urlClean=\(!s4.anyURLContainedToken)")
+        XCTAssertGreaterThanOrEqual(s4.userDataTicks.last ?? 0, firstReportedTicks,
+                                    "续播上报刻度应不早于首轮结束点")
+        print("MEDIA_HUB_AND_REX_VERIFIED: hubUserData=\(s2.userDataHits) firstTicks=\(firstReportedTicks) rexDeltaGet=\(s3.streamGetHits - beforeRex.streamGetHits) rexDelta206=\(s3.streamGetRange206Count - beforeRex.streamGetRange206Count) rexDeltaUserData=\(s4.userDataHits - beforeRex.userDataHits) lastTicks=\(s4.userDataTicks.last ?? 0) allAuthed=\(s4.userDataAllAuthed && s4.streamAllHadEmbyAuth) urlClean=\(!s4.anyURLContainedToken)")
     }
 }
