@@ -1096,4 +1096,77 @@ struct TideInterfaceStoreTests {
         #expect(applied.scriptOutput == "ran-1")
         #expect(scriptRuns == 1 && artworkFetches == 1 && storeWrites == 1)
     }
+
+    @Test("TideInterfaceCodec.readable preserves sandbox LocalizedError copy and launch adapter isolates Debug overrides from Release")
+    func readableSandboxCopyAndLaunchAdapterIsolation() throws {
+        // 1. Removing reverse dependency from TideInterfaceCodec.readable preserves exact Chinese messages via LocalizedError.
+        #expect(TideInterfaceCodec.readable(TideScriptSandbox.Failure.timeout) == "脚本超过时间上限")
+        #expect(TideInterfaceCodec.readable(TideScriptSandbox.Failure.memoryLimit) == "脚本超过内存上限")
+        #expect(TideInterfaceCodec.readable(TideScriptSandbox.Failure.bridgeNotAuthorized("demo")) == "桥接 demo 未获授权")
+        #expect(TideInterfaceCodec.readable(TideScriptSandbox.Failure.bridgeUnsupported("demo")) == "桥接 demo 当前版本暂不支持")
+        #expect(TideInterfaceCodec.readable(TideScriptSandbox.Failure.scriptError("boom")) == "脚本报错：boom")
+
+        // 2. Release ignores all NK_INTERFACE_* overrides.
+        let validDoc = try TideInterfaceCodec.migrate(TidePageCodec.official())
+        var seededDoc = validDoc
+        seededDoc.id = "user.launchseed"
+        seededDoc.name = "启动种子"
+        let validB64 = try TideInterfaceCodec.encode(seededDoc).base64EncodedString()
+        let env = [
+            "NK_INTERFACE_DIR": "interface-test-1",
+            "NK_INTERFACE_SEED_TEXT": validB64,
+            "NK_INTERFACE_MANIFEST_DATA": "!!!not-base64!!!"
+        ]
+        let releaseLaunch = TideInterfaceLaunch.resolve(environment: env, allowDebugOverrides: false)
+        #expect(releaseLaunch.directoryName == "Interface")
+        #expect(releaseLaunch.seedText == nil)
+        #expect(releaseLaunch.manifestData == nil)
+
+        // 3. Debug resolves valid dir/seed and flags bad Base64 manifest instead of silently falling through.
+        let debugLaunch = TideInterfaceLaunch.resolve(environment: env, allowDebugOverrides: true)
+        #expect(debugLaunch.directoryName == "interface-test-1")
+        if case .data(let bytes) = debugLaunch.seedText {
+            #expect(try TideInterfaceCodec.decode(bytes).id == "user.launchseed")
+        } else {
+            Issue.record("expected valid seed data")
+        }
+        if case .invalid(let reason) = debugLaunch.manifestData {
+            #expect(reason.contains("Base64"))
+        } else {
+            Issue.record("expected invalid manifest Base64 error")
+        }
+
+        // Unsafe directory names fall back to default "Interface".
+        let unsafeDir = TideInterfaceLaunch.resolve(
+            environment: ["NK_INTERFACE_DIR": "../escape"], allowDebugOverrides: true)
+        #expect(unsafeDir.directoryName == "Interface")
+
+        // 4. Store with bad Base64 seed reports lastError and writes nothing; valid seed installs without applying.
+        let badRoot = directory()
+        defer { try? FileManager.default.removeItem(at: badRoot) }
+        let badSeedLaunch = TideInterfaceLaunch.resolve(
+            environment: ["NK_INTERFACE_SEED_TEXT": "!!!bad!!!"], allowDebugOverrides: true)
+        let badStore = TideInterfaceStore(directory: badRoot, launch: badSeedLaunch)
+        #expect(badStore.lastError?.contains("Base64") == true)
+        #expect(badStore.userTexts.isEmpty)
+        #expect(badStore.active == nil)
+
+        let badJSONRoot = directory()
+        defer { try? FileManager.default.removeItem(at: badJSONRoot) }
+        let badJSONLaunch = TideInterfaceLaunch.resolve(
+            environment: ["NK_INTERFACE_SEED_TEXT": Data("{broken".utf8).base64EncodedString()],
+            allowDebugOverrides: true)
+        let badJSONStore = TideInterfaceStore(directory: badJSONRoot, launch: badJSONLaunch)
+        #expect(badJSONStore.lastError?.contains("测试种子解码失败") == true)
+        #expect(badJSONStore.userTexts.isEmpty)
+        #expect(badJSONStore.active == nil)
+
+        let okRoot = directory()
+        defer { try? FileManager.default.removeItem(at: okRoot) }
+        let okStore = TideInterfaceStore(directory: okRoot, launch: debugLaunch)
+        #expect(okStore.lastError == nil)
+        #expect(okStore.userTexts.contains { $0.id == "user.launchseed" })
+        #expect(okStore.active == nil)
+        #expect(okStore.debugManifestInput == debugLaunch.manifestData)
+    }
 }

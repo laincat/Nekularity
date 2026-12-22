@@ -642,7 +642,6 @@ public enum TideInterfaceCodec {
 
     public static func readable(_ error: Error) -> String {
         if let failure = error as? TidePageFailure { return failure.message }
-        if let sandbox = error as? TideScriptSandbox.Failure { return sandbox.description }
         return error.localizedDescription
     }
 

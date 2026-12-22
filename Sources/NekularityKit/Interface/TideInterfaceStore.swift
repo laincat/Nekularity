@@ -83,19 +83,15 @@ public final class TideInterfaceStore {
     public private(set) var recoveryRequired = false
     /// Capability grants and their audit events, bound to text content hashes.
     public let authorization: TideAuthorizationStore
+    /// Debug-only manifest preview input injected at launch assembly; always
+    /// `nil` in Release or when constructed without a launch adapter.
+    public let debugManifestInput: TideInterfaceLaunch.SeedInput?
 
     public static let historyRetention: TimeInterval = 7 * 24 * 60 * 60
 
-    /// A Debug-only directory override used by interface tests so one case
-    /// cannot leave an applied page behind for the next one.
+    /// Compatibility forwarder to `TideInterfaceLaunch`.
     public static func directoryName(environment: [String: String]) -> String {
-#if DEBUG
-        if let name = environment["NK_INTERFACE_DIR"], name.hasPrefix("interface-"),
-           name.count <= 80, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) {
-            return name
-        }
-#endif
-        return "Interface"
+        TideInterfaceLaunch.fromEnvironment(environment).directoryName
     }
 
     private let directory: URL
@@ -107,34 +103,36 @@ public final class TideInterfaceStore {
     private var previousURL: URL { directory.appending(path: "active.previous.json") }
     private var draftURL: URL { directory.appending(path: "draft.json") }
 
-    public init(directory: URL, now: @escaping () -> Date = Date.init) {
+    public init(directory: URL, now: @escaping () -> Date = Date.init,
+                launch: TideInterfaceLaunch = TideInterfaceLaunch()) {
         self.directory = directory
         self.now = now
+        self.debugManifestInput = launch.manifestData
         authorization = TideAuthorizationStore(
             directory: directory.appending(path: "authorizations", directoryHint: .isDirectory),
             now: now)
         load()
-        if !recoveryRequired { seedFromEnvironment() }
+        if !recoveryRequired, let seed = launch.seedText {
+            applyLaunchSeed(seed)
+        }
     }
 
-    /// Writes a text supplied through the environment, used by interface
-    /// tests to install a text with a capability request without a UI flow.
-    /// It is Debug-only and never applies the text.
-    private func seedFromEnvironment() {
-#if DEBUG
-        guard let encoded = ProcessInfo.processInfo.environment["NK_INTERFACE_SEED_TEXT"] else { return }
-        guard let data = Data(base64Encoded: encoded) else {
-            lastError = "测试种子不是有效的 Base64 数据"
-            return
+    /// Installs a launch-injected test text through the formal codec without
+    /// applying it. Invalid Base64 or invalid JSON reports `lastError` and
+    /// writes nothing.
+    private func applyLaunchSeed(_ seed: TideInterfaceLaunch.SeedInput) {
+        switch seed {
+        case .invalid(let reason):
+            lastError = reason
+        case .data(let data):
+            do {
+                let text = try TideInterfaceCodec.decode(data)
+                try writeUser(text)
+                refreshUsers()
+            } catch {
+                lastError = "测试种子解码失败：\(TideInterfaceCodec.readable(error))"
+            }
         }
-        do {
-            let text = try TideInterfaceCodec.decode(data)
-            try writeUser(text)
-            refreshUsers()
-        } catch {
-            lastError = "测试种子解码失败：\(TideInterfaceCodec.readable(error))"
-        }
-#endif
     }
 
     public var official: TideInterfaceText {

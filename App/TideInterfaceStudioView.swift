@@ -170,13 +170,15 @@ struct TideInterfaceStudioView: View {
                 }
                 .accessibilityIdentifier("interface.importPackage")
                 Button {
-#if DEBUG
-                    if let encoded = ProcessInfo.processInfo.environment["NK_INTERFACE_MANIFEST_DATA"],
-                       let data = Data(base64Encoded: encoded) {
-                        previewManifestData(data)
+                    if let input = store.debugManifestInput {
+                        switch input {
+                        case .data(let data):
+                            previewManifestData(data)
+                        case .invalid(let reason):
+                            status = "清单导入失败：\(reason)"
+                        }
                         return
                     }
-#endif
                     manifestImporting = true
                 } label: {
                     Label("导入清单（源/插件/扩展/主题）…", systemImage: "list.bullet.rectangle")

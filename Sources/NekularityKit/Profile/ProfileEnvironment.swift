@@ -49,9 +49,10 @@ public struct ProfileEnvironment {
         local = LocalComicStore(directory: root)
         glossary = TagGlossaryStore(directory: root)
         home = HomeLayout()
+        let interfaceLaunch = TideInterfaceLaunch.fromEnvironment()
         interfaces = TideInterfaceStore(
-            directory: root.appending(path: TideInterfaceStore.directoryName(
-                environment: ProcessInfo.processInfo.environment), directoryHint: .isDirectory))
+            directory: root.appending(path: interfaceLaunch.directoryName, directoryHint: .isDirectory),
+            launch: interfaceLaunch)
         intros = IntroStore(directory: root)
     }
 }

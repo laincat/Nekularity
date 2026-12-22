@@ -234,9 +234,12 @@ final class AppModel {
                 local: LocalComicStore(directory: root),
                 glossary: TagGlossaryStore(directory: root),
                 home: HomeLayout(),
-                interfaces: TideInterfaceStore(
-                    directory: root.appending(path: TideInterfaceStore.directoryName(
-                        environment: ProcessInfo.processInfo.environment), directoryHint: .isDirectory)),
+                interfaces: {
+                    let launch = TideInterfaceLaunch.fromEnvironment()
+                    return TideInterfaceStore(
+                        directory: root.appending(path: launch.directoryName, directoryHint: .isDirectory),
+                        launch: launch)
+                }(),
                 profiles: profiles,
                 switchProfile: { [weak self, weak services] id, waiting in
                     guard let self, let services else { throw CancellationError() }
