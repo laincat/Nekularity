@@ -13,9 +13,10 @@ final class ZZServiceProfileSwitchTests: XCTestCase {
     }
 
     // The counters are calls from ProfilesView and committed profile builds.
-    @MainActor private func expectStatus(_ app: XCUIApplication, _ label: String) {
-        let status = app.staticTexts.matching(identifier: "switch.fixture.status")
-            .matching(NSPredicate(format: "label == %@", label)).firstMatch
+    @MainActor private func expectStatus(_ app: XCUIApplication, _ label: String,
+                                         identifier: String = "switch.fixture.sheet.status") {
+        let status = app.staticTexts.matching(identifier: identifier)
+            .matching(NSPredicate(format: "label == %@", label)).element
         XCTAssertTrue(status.waitForExistence(timeout: 15), app.debugDescription)
     }
 
@@ -33,7 +34,7 @@ final class ZZServiceProfileSwitchTests: XCTestCase {
 
     @MainActor private func finish(_ app: XCUIApplication, status: String) {
         XCTAssertTrue(app.buttons["profile.create"].waitForNonExistence(timeout: 15))
-        expectStatus(app, status)
+        expectStatus(app, status, identifier: "switch.fixture.root.status")
         app.buttons["switch.fixture.cleanup"].tap()
         XCTAssertTrue(app.staticTexts["switch.fixture.cleaned"].waitForExistence(timeout: 10))
     }
@@ -80,7 +81,7 @@ final class ZZServiceProfileSwitchTests: XCTestCase {
         defer { app.terminate() }
         app.buttons["profile.create"].tap()
         let alert = app.alerts["新环境名称"]
-        let field = alert.textFields.firstMatch
+        let field = alert.textFields.element
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("7319")
@@ -101,13 +102,13 @@ final class ZZServiceProfileSwitchTests: XCTestCase {
         app.buttons["switch.fixture.release"].tap()
         let failure = app.alerts["未能切换环境"]
         XCTAssertTrue(failure.waitForExistence(timeout: 15))
-        let reason = failure.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "服务包未被接受：")).firstMatch
+        let reason = failure.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "服务包未被接受：")).element
         XCTAssertTrue(reason.exists)
         let message = reason.label
         XCTAssertFalse(message.hasSuffix("服务包未被接受："))
         failure.buttons["好"].tap()
         expectStatus(app, "Original 1 0 rejected")
-        XCTAssertEqual(app.staticTexts["switch.fixture.status"].value as? String, message)
+        XCTAssertEqual(app.staticTexts["switch.fixture.sheet.status"].value as? String, message)
         XCTAssertFalse(app.buttons["profile.switch.cancel"].exists)
         XCTAssertTrue(app.buttons["profile.Target"].isEnabled)
         app.buttons["完成"].tap()

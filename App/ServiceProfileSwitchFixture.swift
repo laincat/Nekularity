@@ -28,7 +28,9 @@ private struct SwitchFixtureView: View {
             } else if let fixture {
                 @Bindable var session = fixture
                 VStack {
-                    status(fixture).accessibilityHidden(fixture.presented)
+                    status(fixture)
+                        .accessibilityIdentifier("switch.fixture.root.status")
+                        .accessibilityHidden(fixture.presented)
                     Button("Clean up") {
                         do {
                             try fixture.cleanup()
@@ -42,7 +44,7 @@ private struct SwitchFixtureView: View {
                     ProfilesView(profiles: fixture.profiles, switchTo: fixture.select)
                         .safeAreaInset(edge: .bottom) {
                             HStack {
-                                status(fixture)
+                                status(fixture).accessibilityIdentifier("switch.fixture.sheet.status")
                                 Button("Release") { fixture.release() }
                                     .accessibilityIdentifier("switch.fixture.release")
                                     .disabled(fixture.released)
@@ -65,7 +67,6 @@ private struct SwitchFixtureView: View {
 
     private func status(_ session: SwitchFixture) -> some View {
         Text(verbatim: "\(session.profiles.active.name) \(session.requests) \(session.commits) \(session.result)")
-            .accessibilityIdentifier("switch.fixture.status")
             .accessibilityValue(Text(verbatim: session.rejection))
     }
 }
