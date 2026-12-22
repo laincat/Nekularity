@@ -79,6 +79,41 @@ struct TideInterfaceTextTests {
         #expect(throws: TidePageFailure.self) { try TideInterfaceCodec.validate(future) }
     }
 
+    @Test("the narrow 320pt window keeps the phone layout and readable columns")
+    func narrowWindowGeometry() {
+        let layout = TideLayout(width: 320, height: 568)
+        #expect(!layout.hasRail)
+        #expect(layout.inset == 12)
+        #expect(layout.columns(rail: 0) >= 2)
+        #expect(layout.heroTitleSize >= 30)
+    }
+
+    @Test("drag cancellation uses one threshold and never advances below it")
+    func gestureCancellation() {
+        let threshold = TideGesturePolicy.threshold(width: 390, minimum: 44, ratio: 0.16)
+        #expect(threshold == 62.4)
+        #expect(!TideGesturePolicy.advances(translation: 20, threshold: threshold))
+        #expect(!TideGesturePolicy.advances(translation: -threshold, threshold: threshold))
+        #expect(TideGesturePolicy.advances(translation: -threshold - 1, threshold: threshold))
+        #expect(TideGesturePolicy.direction(-10) == 1)
+        #expect(TideGesturePolicy.direction(10) == -1)
+    }
+
+    @Test("visual data edits keep the controlled cardScript source intact")
+    func cardScriptSurvivesVisualEdits() throws {
+        var text = try text()
+        let script = """
+        (i, type, width) => ({ columns: 2, span: 1, ratio: 0.8, text: 0, radius: 8, gap: 8 })
+        """
+        text.interfaces[2].nodes[1].cardScript = script
+        text.interfaces[2].nodes[1].data?.layout = TideCardStyle(columns: 3, span: 1,
+                                                                 ratio: 0.7, text: 1,
+                                                                 radius: 4, gap: 6)
+        let decoded = try TideInterfaceCodec.decode(TideInterfaceCodec.encode(text))
+        #expect(decoded.interfaces[2].nodes[1].cardScript == script)
+        #expect(decoded.interfaces[2].nodes[1].data?.layout?.columns == 3)
+    }
+
     @Test("motion policy and work merging keep the documented rules")
     func motionAndMerge() {
         var motion = TideMotionSpec()

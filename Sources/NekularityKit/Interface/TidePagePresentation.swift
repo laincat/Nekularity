@@ -20,6 +20,22 @@ public struct TidePresentationSpec: Codable, Sendable, Hashable {
     }
 }
 
+/// The shared drag threshold for flip and stack selection. A release below
+/// the threshold is a cancel and never changes the selected work.
+public enum TideGesturePolicy {
+    public static func threshold(width: Double, minimum: Double, ratio: Double) -> Double {
+        max(minimum, width * ratio)
+    }
+
+    public static func advances(translation: Double, threshold: Double) -> Bool {
+        abs(translation) > threshold
+    }
+
+    public static func direction(_ translation: Double) -> Int {
+        translation < 0 ? 1 : -1
+    }
+}
+
 /// The one place that decides whether a motion switch is effective. The
 /// system Reduce Motion setting always wins over a text's decorative choice.
 public enum TideMotionPolicy {

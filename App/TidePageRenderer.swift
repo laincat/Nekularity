@@ -720,6 +720,7 @@ struct TideFlipDeckView: View {
                             .minimumScaleFactor(0.72)
                             .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
                             .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("tide.flip.title")
                         if !meta.isEmpty {
                             Text(meta)
                                 .font(.subheadline)
@@ -803,9 +804,11 @@ struct TideFlipDeckView: View {
                     DragGesture(minimumDistance: 12)
                         .updating($drag) { value, state, _ in state = value.translation }
                         .onEnded { value in
-                            let threshold = max(44, geo.size.width * 0.16)
-                            guard abs(value.translation.width) > threshold else { return }
-                            step(value.translation.width < 0 ? 1 : -1, count: items.count)
+                            let threshold = TideGesturePolicy.threshold(width: geo.size.width,
+                                                                         minimum: 44, ratio: 0.16)
+                            guard TideGesturePolicy.advances(translation: value.translation.width,
+                                                             threshold: threshold) else { return }
+                            step(TideGesturePolicy.direction(value.translation.width), count: items.count)
                         }
                 )
                 .animation(motionOn ? .spring(response: document.motion.pressDuration, dampingFraction: 0.82) : nil,
@@ -968,9 +971,12 @@ struct TideStackDeckView: View {
                         .onEnded { value in
                             // Reduce Motion removes the animation, not the
                             // selection itself.
-                            let threshold = max(40, geo.size.width * 0.14)
-                            guard abs(value.translation.width) > threshold else { return }
-                            select(current + (value.translation.width < 0 ? 1 : -1), count: items.count)
+                            let threshold = TideGesturePolicy.threshold(width: geo.size.width,
+                                                                         minimum: 40, ratio: 0.14)
+                            guard TideGesturePolicy.advances(translation: value.translation.width,
+                                                             threshold: threshold) else { return }
+                            select(current + TideGesturePolicy.direction(value.translation.width),
+                                   count: items.count)
                         }
                 )
                 .animation(motionOn ? .spring(response: document.motion.pageDuration, dampingFraction: 0.78) : nil,

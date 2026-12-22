@@ -429,6 +429,7 @@ struct TideInterfaceEditorView: View {
                 }))
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("interface.name")
+                TideInterfaceVisualEditor(text: $text, changed: syncFromText)
                 Text("规范化文本（唯一事实来源）").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $source)
                     .font(.system(.footnote, design: .monospaced))
