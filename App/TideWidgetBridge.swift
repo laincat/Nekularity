@@ -14,16 +14,37 @@ import WidgetKit
     private var previous: TideSnapshot?
     private var storage: TideSnapshotStore?
     private var suspended = false
-    private let marker = URL.applicationSupportDirectory.appending(path: "Nekularity/widget-expiry.json")
+    private let marker: URL
+    private let resolveStorage: () -> TideSnapshotStore?
+    private let reload: () -> Void
 
     init() {
-        storage = TideSnapshot.location.map { TideSnapshotStore(file: $0) }
+        marker = URL.applicationSupportDirectory.appending(path: "Nekularity/widget-expiry.json")
+        resolveStorage = { TideSnapshot.location.map { TideSnapshotStore(file: $0) } }
+        reload = { WidgetCenter.shared.reloadAllTimelines() }
+        storage = resolveStorage()
         for id in Live.activities.map({ $0.id }) { enqueueActivity(id, state: nil, end: true) }
     }
 
+#if DEBUG && targetEnvironment(simulator)
+    /// Never resolves the app group, enumerates activities or attaches downloads.
+    init(testStore: TideSnapshotStore, marker: URL, reload: @escaping () -> Void) {
+        self.marker = marker
+        self.reload = reload
+        resolveStorage = { testStore }
+        storage = testStore
+    }
+#endif
+
     func attach(_ env: AppModel.Environment) -> UUID {
-        let defaults = UserDefaults.standard
-        let id = env.profiles.activeID
+        let token = activate(profileID: env.profiles.activeID, defaults: .standard)
+        env.downloads.onActivity = { [weak self] id, done, total, status in
+            self?.receive(id, token: token, state: State(done: done, total: total, status: status))
+        }
+        return token
+    }
+
+    func activate(profileID id: String, defaults: UserDefaults) -> UUID {
         let existing = defaults.string(forKey: "tide.widget.profile") == id
             ? defaults.string(forKey: "tide.widget.token").flatMap(UUID.init(uuidString:)) : nil
         let token = existing ?? UUID()
@@ -32,14 +53,11 @@ import WidgetKit
         activeToken = token
         current = token
         suspended = false
-        env.downloads.onActivity = { [weak self] id, done, total, status in
-            self?.receive(id, token: token, state: State(done: done, total: total, status: status))
-        }
         return token
     }
 
     func suspendBeforeSwitch() async throws {
-        storage = TideSnapshot.location.map { TideSnapshotStore(file: $0) }
+        storage = resolveStorage()
         do { try TideSnapshotStore.revokeForSwitch(storage: storage, marker: marker) }
         catch { throw CoreError("暂时无法清除旧环境的小组件进度，请恢复共享权限或待快照过期后重试。") }
         current = nil
@@ -47,7 +65,7 @@ import WidgetKit
         for id in sessions.values { enqueueActivity(id, state: nil, end: true) }
         sessions.removeAll()
         await finishAll()
-        WidgetCenter.shared.reloadAllTimelines()
+        reload()
     }
 
     func finishAll() async {
@@ -70,7 +88,7 @@ import WidgetKit
         for id in sessions.values { enqueueActivity(id, state: nil, end: true) }
         sessions.removeAll(); last.removeAll()
         try? TideSnapshotStore.revokeForSwitch(storage: storage, marker: marker)
-        WidgetCenter.shared.reloadAllTimelines()
+        reload()
     }
 
     func publish(_ value: TideSnapshot) {
@@ -82,7 +100,7 @@ import WidgetKit
             try storage.publish(value, marker: marker)
             previous = value
         } catch { previous = nil }
-        WidgetCenter.shared.reloadAllTimelines()
+        reload()
     }
 
     private func receive(_ id: String, token: UUID, state: State) {
@@ -140,36 +158,12 @@ struct TideWidgetHost: ViewModifier {
         let comics = env.shelf.history.filter { !$0.isVideo }.map(ReadingEntry.comic)
         return (novels + comics).filter { $0.source(in: env.library)?.enabled == true }.max { $0.time < $1.time }
     }
-    private var watching: ShelfHistory? { env.shelf.history.first { $0.isVideo && $0.resumeSeconds != nil } }
-
-    private func snapshot() -> TideSnapshot? {
-        let watchlistSnapshot = env.profiles.watchlistSnapshot
-        guard env.profiles.activeID == profileID, watchlistSnapshot.profile == profileID else { return nil }
-        // If the current profile's watchlist failed to read or decode as [VideoRoute],
-        // skip publishing instead of overwriting the widget with a false zero-video count.
-        guard let videos = try? WatchlistSnapshotCodec.decode(watchlistSnapshot) else { return nil }
-        let works = TideWork.all(env.shelf, env.novelShelf, videos)
-        let fractions = works.map { work -> Double in
-            switch work {
-            case .comic(let item):
-                guard let saved = env.shelf.entry(source: item.source, id: item.id), !saved.isVideo else { return 0 }
-                return saved.workFraction
-            case .novel(let item):
-                let saved = env.novelShelf.readingProgress(source: item.source, novelID: item.novelID)
-                return ShelfProgress.fraction(index: saved?.chapterIndex ?? 0, count: item.totalChapters, within: saved?.progress ?? 0)
-            case .video(let item):
-                guard let saved = env.shelf.entry(source: item.key, id: item.id), saved.isVideo else { return 0 }
-                return saved.workFraction
-            }
-        }
-        return TideSnapshot(token: token, reading: reading?.percent, watching: watching?.videoPercent,
-                            shelf: ShelfProgress.average(fractions), count: works.count)
+    private var projection: TideWidgetProjection {
+        TideWidgetProjection(profiles: env.profiles, profileID: profileID, shelf: env.shelf,
+                             novelShelf: env.novelShelf, token: token, reading: { self.reading })
     }
 
-    private func publishIfCurrent() {
-        guard let value = snapshot() else { return }
-        bridge.publish(value)
-    }
+    private func publishIfCurrent() { projection.publishIfCurrent(to: bridge) }
 
     func body(content: Content) -> some View {
         content
@@ -201,12 +195,54 @@ struct TideWidgetHost: ViewModifier {
             if let reading { ReadingDestination(entry: reading) }
             else { SearchView() }
         case .watch:
-            if let entry = watching {
+            if let entry = projection.watching {
                 if entry.serverID == nil, env.library.sources.contains(where: { $0.isVideo && $0.enabled && $0.key == entry.source }) {
                     VideoDetailView(route: VideoRoute(key: entry.source, id: entry.id, title: entry.title), resume: entry)
                 } else { RexContinueWatching(historyEntry: entry).padding() }
             } else { VideoView() }
         case .home: EmptyView()
         }
+    }
+}
+
+/// Captures the host's profile and token, but reads the current store values
+/// when a change arrives. A callback retained across a switch keeps its owner.
+@MainActor struct TideWidgetProjection {
+    let profiles: ProfileStore
+    let profileID: String
+    let shelf: ShelfStore
+    let novelShelf: NovelShelfStore
+    let token: UUID
+    let reading: @MainActor () -> ReadingEntry?
+
+    var watching: ShelfHistory? { shelf.history.first { $0.isVideo && $0.resumeSeconds != nil } }
+
+    func snapshot() -> TideSnapshot? {
+        let watchlistSnapshot = profiles.watchlistSnapshot
+        guard profiles.activeID == profileID, watchlistSnapshot.profile == profileID else { return nil }
+        // If the current profile's watchlist failed to read or decode as [VideoRoute],
+        // skip publishing instead of overwriting the widget with a false zero-video count.
+        guard let videos = try? WatchlistSnapshotCodec.decode(watchlistSnapshot) else { return nil }
+        let works = TideWork.all(shelf, novelShelf, videos)
+        let fractions = works.map { work -> Double in
+            switch work {
+            case .comic(let item):
+                guard let saved = shelf.entry(source: item.source, id: item.id), !saved.isVideo else { return 0 }
+                return saved.workFraction
+            case .novel(let item):
+                let saved = novelShelf.readingProgress(source: item.source, novelID: item.novelID)
+                return ShelfProgress.fraction(index: saved?.chapterIndex ?? 0, count: item.totalChapters, within: saved?.progress ?? 0)
+            case .video(let item):
+                guard let saved = shelf.entry(source: item.key, id: item.id), saved.isVideo else { return 0 }
+                return saved.workFraction
+            }
+        }
+        return TideSnapshot(token: token, reading: reading()?.percent, watching: watching?.videoPercent,
+                            shelf: ShelfProgress.average(fractions), count: works.count)
+    }
+
+    func publishIfCurrent(to bridge: TideWidgetBridge) {
+        guard let value = snapshot() else { return }
+        bridge.publish(value)
     }
 }
