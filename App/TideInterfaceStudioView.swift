@@ -460,7 +460,7 @@ struct TideInterfaceEditorView: View {
                     Button("存为草稿") { saveDraft() }
                         .accessibilityIdentifier("interface.saveDraft")
                     Button("取消") {
-                        store.discardDraft()
+                        store.discardDraft(ifID: text.id)
                         dismiss()
                     }
                     .accessibilityIdentifier("interface.cancel")

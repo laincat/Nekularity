@@ -223,6 +223,20 @@ struct TideInterfaceStoreTests {
         #expect(merged.interfaces.contains { $0.id == "child" })
     }
 
+    @Test("cancelling one editor does not discard an unrelated draft")
+    func draftOwnership() throws {
+        let root = directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TideInterfaceStore(directory: root)
+        var draft = try TideInterfaceCodec.migrate(TidePageCodec.official())
+        draft.id = TideInterfaceCodec.newUserID()
+        try store.saveDraft(draft)
+        store.discardDraft(ifID: "another.text")
+        #expect(store.draft?.id == draft.id)
+        store.discardDraft(ifID: draft.id)
+        #expect(store.draft == nil)
+    }
+
     @Test("history expires after seven days without touching the active version")
     func historyRetention() throws {
         let root = directory()

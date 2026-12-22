@@ -159,7 +159,10 @@ public final class TideInterfaceStore {
         lastError = nil
     }
 
-    public func discardDraft() {
+    /// Discards the draft. An editor may pass its text id so cancelling one
+    /// editor cannot delete an unrelated draft that is waiting in the studio.
+    public func discardDraft(ifID id: String? = nil) {
+        if let id, draft?.id != id { return }
         draft = nil
         try? FileManager.default.removeItem(at: draftURL)
     }
