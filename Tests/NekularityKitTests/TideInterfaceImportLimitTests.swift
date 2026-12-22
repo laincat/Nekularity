@@ -146,6 +146,42 @@ struct TideInterfaceImportLimitTests {
         #expect(store.active == nil && store.draft == nil)
     }
 
+    @Test func manifestPreviewAtLimitAndOneByteOverPreservesExistingState() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TideInterfaceStore(directory: directory)
+        let home = text("user.home")
+        try store.apply(home)
+        let draft = text("user.draft")
+        let revision = try store.saveDraft(draft, expecting: nil)
+        let activeURL = directory.appending(path: "active.json")
+        let draftURL = directory.appending(path: "draft.json")
+        let activeBytes = try Data(contentsOf: activeURL)
+        let draftBytes = try Data(contentsOf: draftURL)
+
+        let capability = TideCapabilityRequest(id: "local", kind: .data, purpose: "读取本地展示数据")
+        let item = TideManifest(id: "theme", kind: .theme, name: "主题", version: "1", main: "说明",
+                                capabilities: [capability])
+        let manifest = TideManifestPackage(schemaVersion: 1, name: "清单", manifests: [item])
+        let exact = try padded(TideManifestPackageCodec.encode(manifest), to: legacyLimit)
+        let oversized = exact + Data([0x20])
+        #expect(try store.readManifestPackage(exact) == manifest)
+        // The extra JSON space changes only the byte count. Keep the public
+        // codec's original error even when the App explains the read stage.
+        let reason = TidePageFailure("清单文件超过 256 KB 限制")
+        #expect(throws: reason) { try store.readManifestPackage(oversized) }
+        #expect(throws: reason) { try store.importManifestPackage(oversized, replaceExistingDraft: true) }
+        #expect(store.draftRevision == revision)
+        #expect(try Data(contentsOf: activeURL) == activeBytes)
+        #expect(try Data(contentsOf: draftURL) == draftBytes)
+        let cold = TideInterfaceStore(directory: directory)
+        for reader in [store, cold] {
+            #expect(reader.active == home && reader.draft == draft)
+            #expect(reader.userTexts == [home])
+            #expect(reader.authorization.records.isEmpty && reader.authorization.events.isEmpty)
+        }
+    }
+
     @Test func manifestAndLegacyPageKeepTheirOwnLimits() throws {
         #expect(TideManifestPackage.maximumBytes == legacyLimit)
         #expect(TidePageDocument.maximumBytes == legacyLimit)

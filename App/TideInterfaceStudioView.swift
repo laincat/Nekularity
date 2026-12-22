@@ -390,7 +390,7 @@ struct TideInterfaceStudioView: View {
             do {
                 let values = try url.resourceValues(forKeys: [.fileSizeKey])
                 if let size = values.fileSize, size > TideManifestPackage.maximumBytes {
-                    throw TidePageFailure("清单文件超过 256 KB，未读取")
+                    throw TidePageFailure("清单文件超过 \(TideManifestPackage.maximumBytes / 1024) KiB 上限，未读取")
                 }
                 let data = try Data(contentsOf: url)
                 previewManifestData(data)
@@ -405,7 +405,7 @@ struct TideInterfaceStudioView: View {
     private func previewManifestData(_ data: Data) {
         do {
             guard data.count <= TideManifestPackage.maximumBytes else {
-                throw TidePageFailure("清单文件超过 256 KB，未读取")
+                throw TidePageFailure("清单文件超过 \(TideManifestPackage.maximumBytes / 1024) KiB 上限，已读取但未导入")
             }
             let package = try store.readManifestPackage(data)
             manifestPreview = ManifestPreview(package: package, data: data)
