@@ -6,6 +6,7 @@ struct DiscoverFeaturedView<Resume: View>: View {
     let search: () -> Void
     @ViewBuilder let resume: () -> Resume
     @Environment(SourceLibrary.self) private var library
+    @Environment(HomeLayout.self) private var home: HomeLayout?
     @Environment(NovelShelfStore.self) private var novels
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -205,8 +206,9 @@ struct DiscoverFeaturedView<Resume: View>: View {
 
     private func load() async {
         let enabled = sources
-        if lastRequest == Request(sources: enabled, revision: revision) && !loading { return }
-        lastRequest = Request(sources: enabled, revision: revision)
+        let request = Request(sources: enabled, revision: revision)
+        if lastRequest == request && !loading { return }
+        lastRequest = request
         picks = []; slide = 0; failure = nil; loading = true
         var seen = Set<[String]>()
         for source in enabled {
@@ -217,7 +219,11 @@ struct DiscoverFeaturedView<Resume: View>: View {
                         Comic(id: $0.id, title: $0.title, subtitle: $0.author, cover: $0.cover)
                     }
                 } else {
+                    let lookup = home?.beginCatalog(source: source, library: library)
                     let pages = try await library.core.explorePages(key: source.key)
+                    guard !Task.isCancelled, lastRequest == request, revision == request.revision,
+                          sources == enabled else { return }
+                    if let lookup { home?.receive(pages, for: lookup) }
                     guard !pages.isEmpty else { continue }
                     comics = try await library.core.explore(key: source.key, index: 0).sections.flatMap(\.comics)
                 }

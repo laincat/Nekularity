@@ -31,7 +31,7 @@ public struct ProfileEnvironment {
     public let interfaces: TideInterfaceStore
     public let intros: IntroStore
 
-    public init(profiles: ProfileStore, shelfFilename: String = "shelf.json") {
+    public init(profiles: ProfileStore, shelfFilename: String = "shelf.json", legacyHome: UserDefaults? = nil) {
         root = profiles.activeDirectory
         keychainService = profiles.keychainService(for: profiles.activeID)
         standardAI = StandardAIProfile(root: root, service: keychainService, opening: UUID())
@@ -48,7 +48,9 @@ public struct ProfileEnvironment {
         servers = MediaServerStore(directory: root, tokens: KeychainMediaTokenStore(service: keychainService + ".media"))
         local = LocalComicStore(directory: root)
         glossary = TagGlossaryStore(directory: root)
-        home = HomeLayout(directory: root, profiles: profiles)
+        // Constructing a shell or inspecting an archive must not displace the
+        // displayed writer. The host calls home.activate() on actual opening.
+        home = HomeLayout(directory: root, profiles: profiles, legacy: legacyHome)
         let interfaceLaunch = TideInterfaceLaunch.fromEnvironment()
         interfaces = TideInterfaceStore(
             directory: root.appending(path: interfaceLaunch.directoryName, directoryHint: .isDirectory),

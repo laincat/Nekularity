@@ -181,6 +181,7 @@ final class AppModel {
             let ready = try await build(profiles, root: profiles.activeDirectory,
                                         service: profiles.keychainService(for: profiles.activeID))
             await widgets.finishAll()
+            ready.home.activate()
             bindReminderActions(ready)
             widgetToken = widgets.attach(ready)
             state = .ready(ready)
@@ -249,7 +250,7 @@ final class AppModel {
                 intros: IntroStore(directory: root),
                 local: LocalComicStore(directory: root),
                 glossary: TagGlossaryStore(directory: root),
-                home: HomeLayout(directory: root, profiles: profiles),
+                home: HomeLayout(directory: root, profiles: profiles, legacy: .standard),
                 interfaces: {
                     let launch = TideInterfaceLaunch.fromEnvironment()
                     return TideInterfaceStore(
@@ -337,6 +338,7 @@ final class AppModel {
             }, build: { root, service in
                 try await self.build(profiles, root: root, service: service)
             })
+            ready.home.activate()
             bindReminderActions(ready)
             env.downloads.retire()
             env.novelAdapt.store.retire()

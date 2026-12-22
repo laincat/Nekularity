@@ -105,6 +105,10 @@ struct DiscoverView: View {
                     }
                 }
             }
+            .onAppear { presentColumns() }
+            .onChange(of: editing) { _, editing in
+                if !editing { presentColumns() }
+            }
             .coordinateSpace(name: "home.board")
             .ignoresSafeArea(.container, edges: editing ? [] : .top)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
@@ -144,6 +148,11 @@ struct DiscoverView: View {
                 Text("小占一列,中占相邻两列。")
             }
         }
+    }
+
+    private func presentColumns() {
+        guard !editing, interfaces?.active == nil else { return }
+        layout.presentVerifiedColumns()
     }
 
     private func showsBoardBlock(_ block: HomeBlock) -> Bool {
@@ -238,8 +247,9 @@ struct DiscoverView: View {
                 case .videoSources: videoBlock
                 }
             case .source(let ref):
-                if library.comicSources.contains(where: { $0.key == ref.key && $0.enabled }) {
-                    SourceStrip(ref: ref)
+                if let source = library.comicSources.first(where: { $0.key == ref.key && $0.enabled }) {
+                    SourceStrip(ref: ref, source: source, editing: editing)
+                        .id(SourceStrip.Identity(library: ObjectIdentifier(library), source: source, ref: ref))
                 } else {
                     Text("源未启用或已移除").font(.caption).foregroundStyle(.secondary)
                 }
@@ -564,21 +574,27 @@ struct DiscoverView: View {
 /// The list comes from the same Core call the browse screen uses, so a source
 /// that already works in 浏览 works here without knowing this screen exists.
 struct SourceStrip: View {
+    struct Identity: Hashable {
+        let library: ObjectIdentifier
+        let source: PluginRecord
+        let ref: HomeBlock.SourceRef
+    }
     let ref: HomeBlock.SourceRef
+    let source: PluginRecord
+    let editing: Bool
     @Environment(SourceLibrary.self) private var library
-    @State private var comics: [Comic] = []
-    @State private var failure: String?
+    @State private var content = HomeColumnContent()
 
     var body: some View {
         Group {
-            if let failure {
+            if let failure = content.failure {
                 Text(failure).font(.caption).foregroundStyle(.secondary)
-            } else if comics.isEmpty {
+            } else if content.comics.isEmpty {
                 ProgressView().frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 10) {
-                        ForEach(comics.prefix(10)) { comic in
+                        ForEach(content.comics.prefix(10)) { comic in
                             NavigationLink(value: ComicRoute(source: ref.key, comic: comic)) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     DiscoverArtwork(comicSource: ref.key, cover: comic.cover, symbol: "book.closed")
@@ -597,16 +613,11 @@ struct SourceStrip: View {
                 }
             }
         }
-        .task { await load() }
-    }
-
-    private func load() async {
-        do {
-            let result = try await library.core.explore(key: ref.key, index: ref.index)
-            comics = result.sections.flatMap(\.comics)
-            if comics.isEmpty { failure = "这个分区没有内容" }
-        } catch {
-            failure = CoreError.readable(error.localizedDescription)
+        .task(id: editing) {
+            await content.load(ref, editing: editing, valid: { library.comicSources.contains(source) }) {
+                let result = try await library.core.explore(key: ref.key, index: ref.index)
+                return result.sections.flatMap(\.comics)
+            }
         }
     }
 }

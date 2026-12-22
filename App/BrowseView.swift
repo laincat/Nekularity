@@ -9,6 +9,7 @@ import SwiftUI
 /// screen shows sections and rows and lets the model do the rest.
 struct BrowseView: View {
     @Environment(SourceLibrary.self) private var library
+    @Environment(HomeLayout.self) private var home: HomeLayout?
     @AppStorage("searchSource") private var sourceKey = ""
     @State private var model = BrowseModel()
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -42,11 +43,23 @@ struct BrowseView: View {
             if !keys.contains(sourceKey) { sourceKey = keys.first ?? "" }
         }
         .task(id: sourceKey) {
-            if model.source != sourceKey, sources.contains(where: { $0.key == sourceKey }) {
-                await model.open(library.core, source: sourceKey)
-            }
+            if model.source != sourceKey { await openSource() }
         }
-        .refreshable { await model.reload(library.core) }
+        .refreshable { await reload() }
+    }
+
+    private func openSource() async {
+        guard let source = sources.first(where: { $0.key == sourceKey }) else { return }
+        let lookup = home?.beginCatalog(source: source, library: library)
+        await model.open(library.core, source: source.key) { pages in
+            guard let lookup, !Task.isCancelled, sourceKey == source.key, sources.contains(source) else { return }
+            home?.receive(pages, for: lookup)
+        }
+    }
+
+    private func reload() async {
+        if model.pages.isEmpty { await openSource() }
+        else { await model.reload(library.core) }
     }
 
     @ViewBuilder private var content: some View {
@@ -104,7 +117,7 @@ struct BrowseView: View {
             ContentUnavailableView {
                 Label("加载失败", systemImage: "exclamationmark.triangle")
             } description: { Text(error) } actions: {
-                Button("重试") { Task { await model.reload(library.core) } }
+                Button("重试") { Task { await reload() } }
             }
         } else if model.pages.isEmpty {
             ContentUnavailableView("这个源没有分类浏览", systemImage: "square.grid.2x2")
@@ -217,7 +230,7 @@ final class BrowseModel {
     private var requestedCursor = ""
 
     /// Opens a source: reads its browses, then the first one.
-    func open(_ core: CoreClient, source: String) async {
+    func open(_ core: CoreClient, source: String, received: @MainActor ([ExplorePage]) -> Void = { _ in }) async {
         generation += 1
         guard !source.isEmpty else {
             self.source = ""; pages = []; result = nil; error = nil
@@ -236,7 +249,8 @@ final class BrowseModel {
         loading = true
         do {
             let pages = try await core.explorePages(key: source)
-            guard gen == generation else { return }
+            guard gen == generation, !Task.isCancelled else { return }
+            received(pages)
             self.pages = pages
             let category = try? await core.categoryPage(key: source)
             guard gen == generation else { return }

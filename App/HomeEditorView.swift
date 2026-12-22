@@ -5,6 +5,8 @@ import SwiftUI
 struct SourcePickerView: View {
     let add: (HomeBlock.SourceRef) -> Void
     @Environment(SourceLibrary.self) private var library
+    @Environment(HomeLayout.self) private var home: HomeLayout?
+    @State private var requestID: UUID?
     @Environment(\.dismiss) private var dismiss
     @State private var chosen: PluginRecord?
     @State private var pages: [ExplorePage] = []
@@ -26,14 +28,15 @@ struct SourcePickerView: View {
             .navigationTitle(chosen?.name ?? "选择源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { requestID = nil; dismiss() } }
                 if chosen != nil {
                     ToolbarItem(placement: .navigationBarLeading) {
-                        Button("返回") { chosen = nil; pages = [] }
+                        Button("返回") { requestID = nil; chosen = nil; pages = [] }
                     }
                 }
             }
         }
+        .onDisappear { requestID = nil }
     }
 
     private var sourceList: some View {
@@ -68,13 +71,21 @@ struct SourcePickerView: View {
     }
 
     private func open(_ source: PluginRecord) async {
+        let id = UUID()
+        requestID = id
         chosen = source
         loading = true
-        defer { loading = false }
+        failure = nil
+        let lookup = home?.beginCatalog(source: source, library: library)
+        defer { if requestID == id { loading = false } }
         do {
-            pages = try await library.core.explorePages(key: source.key)
+            let result = try await library.core.explorePages(key: source.key)
+            guard !Task.isCancelled, requestID == id, chosen == source, sources.contains(source) else { return }
+            if let lookup { home?.receive(result, for: lookup) }
+            pages = result
             if pages.isEmpty { failure = "这个源没有声明浏览分区" }
         } catch {
+            guard !Task.isCancelled, requestID == id, chosen == source, sources.contains(source) else { return }
             failure = CoreError.readable(error.localizedDescription)
         }
     }

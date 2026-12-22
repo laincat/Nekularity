@@ -18,7 +18,8 @@ struct HomeProfileLayoutTests {
         let original = try #require(defaults.data(forKey: "homeBlocksV2"))
         let profiles = ProfileStore(support: root, defaults: defaults)
         let a = profiles.activeID, b = try profiles.create(name: "B").id
-        let first = HomeLayout(directory: profiles.activeDirectory, profiles: profiles)
+        let first = HomeLayout(directory: profiles.activeDirectory, profiles: profiles, legacy: defaults)
+        first.activate()
         let initial = first.blocks
         #expect(initial.count == HomeBlock.Template.allCases.count)
         first.add(source("A"))
@@ -36,6 +37,7 @@ struct HomeProfileLayoutTests {
             #expect(candidate.blocks == initial)
             return candidate
         }
+        second.activate()
         first.reset()
         #expect(first.blocks == saved)
         second.add(source("B"))
@@ -45,23 +47,54 @@ struct HomeProfileLayoutTests {
         let reopened = try await profiles.prepareSwitch(to: a, flush: {}) { directory, _ in
             HomeLayout(directory: directory, profiles: profiles)
         }
+        reopened.activate()
         #expect(reopened.blocks == saved)
         reopened.setColumns(block, 2)
         first.reset()
         #expect(first.blocks == saved && reopened.blocks.first?.span == 2)
         let cold = ProfileStore(support: root, defaults: defaults)
         let afterRestart = HomeLayout(directory: cold.activeDirectory, profiles: cold)
+        afterRestart.activate()
         #expect(afterRestart.blocks == reopened.blocks)
+        reopened.activate()
         reopened.reset()
+        #expect(reopened.blocks == afterRestart.blocks)
         afterRestart.reset()
         #expect(afterRestart.blocks == initial)
         cold.activate(b)
         let restoredB = HomeLayout(directory: cold.activeDirectory, profiles: cold)
+        restoredB.activate()
         #expect(restoredB.blocks == other)
         try cold.remove(a)
         afterRestart.add(source("Deleted"))
         #expect(!FileManager.default.fileExists(atPath: cold.directory(for: a).path))
         #expect(restoredB.blocks == other && defaults.data(forKey: "homeBlocksV2") == original)
+    }
+
+    @Test func sameDirectoryReadersCannotStealTheWriterEvenWhenReleased() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let prefs = try #require(UserDefaults(suiteName: root.lastPathComponent))
+        defer { prefs.removePersistentDomain(forName: root.lastPathComponent); try? FileManager.default.removeItem(at: root) }
+        let profiles = ProfileStore(support: root, defaults: prefs)
+        func read() -> HomeLayout { HomeLayout(directory: profiles.activeDirectory, profiles: profiles) }
+        let home = read()
+        home.activate()
+        home.add(source("Mine"))
+        var reader: HomeLayout? = read()
+        #expect(reader?.blocks == home.blocks)
+        reader?.reset()
+        home.setEnabled(.history, false)
+        #expect(read().visible.allSatisfy { $0.kind != .template(.history) })
+        #expect(reader?.blocks.last?.title == "Mine")
+        reader = nil
+        home.setColumns(home.blocks[0], 1)
+        #expect(read().blocks.first?.columns == 1)
+        let fresh = read()
+        fresh.activate()
+        fresh.setColumns(fresh.blocks[0], 2)
+        home.activate()
+        home.reset()
+        #expect(read().blocks.first?.columns == 2 && read().blocks.last?.title == "Mine")
     }
 
     @Test func malformedLayoutIsPreservedAndDuplicateCardsKeepTheirFirstPosition() throws {
@@ -75,6 +108,7 @@ struct HomeProfileLayoutTests {
         let invalid = Data("broken".utf8)
         try invalid.write(to: file)
         let damaged = HomeLayout(directory: dir, profiles: profiles)
+        damaged.activate()
         damaged.reset()
         #expect(damaged.lastError != nil)
         #expect(try Data(contentsOf: file) == invalid)
@@ -94,6 +128,7 @@ struct HomeProfileLayoutTests {
         let profiles = ProfileStore(support: root, defaults: defaults)
         let a = profiles.activeID, b = try profiles.create(name: "B").id
         let home = HomeLayout(directory: profiles.activeDirectory, profiles: profiles)
+        home.activate()
         home.add(source("A"))
         let task = Task { @MainActor in
             try await profiles.prepareSwitch(to: b, flush: {}) { directory, _ in
