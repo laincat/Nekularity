@@ -21,8 +21,14 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
     private var listener: DispatchSourceRead?
     private var clients: Set<Int32> = []
     private let sockets = DispatchGroup()
-    private let queue = DispatchQueue(label: "loopback-emby-server")
+    private let queue = DispatchQueue(label: "loopback-emby-server", qos: .userInitiated)
     private let lock = NSLock()
+    private final class AtomicFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var flag = false
+        func set() { lock.lock(); flag = true; lock.unlock() }
+        var isSet: Bool { lock.lock(); defer { lock.unlock() }; return flag }
+    }
     private let png: Data
     private let clip: Data
     private var _currentPositionTicks: Int64
@@ -134,12 +140,22 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
     }
 
     func stop() {
-        queue.sync {
+        let finished = AtomicFlag()
+        queue.async { [self] in
             listener?.cancel()
             listener = nil
             for fd in clients { shutdown(fd, SHUT_RDWR) }
+            sockets.notify(queue: queue) {
+                finished.set()
+            }
         }
-        sockets.wait()
+        let deadline = Date().addingTimeInterval(10)
+        while !finished.isSet && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        if !finished.isSet {
+            XCTFail("回环服务器关闭超时，监听或连接未完全释放")
+        }
     }
 
     private func acceptClient(_ lfd: Int32) {
@@ -150,7 +166,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         clients.insert(fd)
         sockets.enter()
-        DispatchQueue.global().async { [self] in
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             handle(fd)
             queue.async { [self] in
                 clients.remove(fd)
