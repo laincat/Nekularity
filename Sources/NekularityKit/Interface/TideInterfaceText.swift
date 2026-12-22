@@ -283,7 +283,7 @@ public struct TideManifest: Codable, Sendable, Hashable, Identifiable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case source
         case plugin
-        case extension
+        case `extension`
         case theme
     }
 
