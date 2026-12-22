@@ -112,6 +112,12 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
   -only-testing:NekularityUITests/NekularityUITests/testReaderDrawsTheChaptersPage
 ```
 
+**浏览、详情与阅读**　使用已播种四源的专用模拟器，独占宿主机端口 18731。沿用上方 `-only-testing:NekularityUITests/NekularityUITests/` 前缀，每次只接下列一个方法名。每个方法分别核对两种冷启起点。先用新容器播种，未选过源时将该方法作为首次启动。再确认已选 `Callback Probe`，保留该容器冷启重跑同一方法。换方法时重新准备首次启动条件。
+
+- `testDetailToolbarSurvivesWindowResizeAndReturns` 进入 `Probe Shelf` 的 `Probe Comic` 详情。旋转前后下载和返回按钮都须可点。点击返回后详情须消失并回到浏览。若停在等待栏目，不能记为已验证详情旋转和返回。
+- `testBrowseLoadsSections` 先核对首栏的 `Probe Comic`，再点 `Probe Second` 并核对 `Probe Other`。此例未控制分类回调的时序。另在[浏览页](../App/BrowseView.swift)验证切栏后当前目录的分类结果仍可生效，不能用默认页覆盖所选栏目，已换源或已被新查询取代的旧回调须丢弃。
+- `testReaderDrawsTheChaptersPage` 核对“第 1 页”图片实际解码，旋转并恢复方向后仍可见，返回详情再进同一章节仍能显示页图，阅读时根导航隐藏。
+
 [LocalImageServer](../UITests/LocalImageServer.swift) 在测试进程监听 18731，同一宿主上占用该端口的用例须串行。每例单独运行，先排除旧下载干扰。`testDownloadedChapterReadsWithNoServer` 检查停服后显示页图。`testDownloadedChapterBadImageFailsThenRetries` 用 HTTP 200 返回坏字节，须显示失败且没有完成章节。恢复有效 PNG 并重试，停服后从下载进入，核对实际解码的 `reader.page.1`。章节名或收藏按钮不能证明图片可见。
 
 **下载列表 HTTP 500**　在已注入四源、下载列表初始为空的专机上，用固定组合单跑下列方法。保留成功记录，在同一设备和容器再跑一次，只重复测试命令。
@@ -414,7 +420,11 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
 ```
 
 - 共享脚本核对四个夹具源，启动[标准 AI 服务](../UITests/Fixtures/standard-ai/README.md)（18796）和主题服务。查 `.xcresult` 与服务日志。`check-shared-ui.py` 核对用例身份与允许跳过的理由。需要别的类时用完整 `-only-testing:NekularityUITests/ZZInterfaceStudioTests` 等选择器，按用例准备服务。
-  - 标准 AI 的 [Kit 流式用例](../Tests/NekularityKitTests/StandardAIStreamDeliveryTests.swift) 是顶层函数。运行 `swift test --filter 'streamPiecesArriveInOrder|terminalStreamRejectsRetainedEmitter|streamStopsAtCancellationOrRetirement|aSupersededStreamIsDropped'`，核对四个函数及各参数分支实际执行。首片须在操作结束前送达，后续片段按序各交付一次，再交付终值。保持同一资料库活跃且修订不变，在成功或失败回调内及任务结束后调用保留的发送闭包，都不能追加片段或恢复已清空的临时文本。
+  - 标准 AI 的 [Kit 流式用例](../Tests/NekularityKitTests/StandardAIStreamDeliveryTests.swift) 是顶层函数。运行 `swift test --filter 'streamPiecesArriveInOrder|terminalStreamRejectsRetainedEmitter|streamStopsAtCancellationOrRetirement|aSupersededStreamIsDropped|streamAllowsUnrelatedDelegateWorkWhileMainIsBusy|cancellingAFullStreamReleasesTheDelegate|streamMainBurstHandlesReentrantReplacement'`，核对七个函数均执行。终值和旧请求被替换两例的 `throwing`、取消或退役的 `retire`、重入替换的 `replace` 都须分别覆盖 `false` 和 `true`。
+  - 首片须在操作结束前送达，后续片段按序各交付一次，再交付终值。保持同一资料库活跃且修订不变，在成功或失败回调内及任务结束后调用保留的发送闭包，都不能追加片段或恢复已清空的临时文本。
+  - 主线程忙时，后台发送单片后，同一串行委托队列上的无关工作仍须推进，最终先收到 `piece` 再收到 `answer`。
+  - 另测[每个请求的缓冲区](../Sources/NekularityKit/AI/StandardAIRequest.swift)满时取消。当前容量为 64 片，按片段计数，不代表字节上限或性能承诺。填满后后台再发送可能等待。取消后同一队列上的后续工作须能执行，任务须标为已取消，忙碌状态清除，不能交付任何片段、终值或错误。
+  - 主线程同步连发 129 片，缓冲区满时直接交付最早的片段。不替换时，循环结束立即可见前 65 片，最终按序收到全部 129 片和 `answer`。若在首片 `0` 的回调中重入并启动替换请求，循环结束只应看到 `0`，随后只追加 `catalog`。两支结束时均须空闲。
   - 取消请求或退役资料库后，任务应取消并退出忙碌状态，放行旧操作不得交付迟到片段、终值或错误。替换请求后，旧片段、旧结果和旧错误不得干扰新请求或提前清除其 `isRunning`。这些用例模拟请求接口。实际界面和本地 HTTP 传输另用 [ZZStandardAIStreamTests](../UITests/ZZStandardAIStreamTests.swift) 核对流式显示、完成与断流，并对照服务日志。外部服务另验。
 - [媒体服务器回环](#媒体服务器回环)和[旧媒体书架升级](#旧媒体书架升级)分别检查播放请求与旧存档。
 - 工坊另查 `ZZInterfaceVisualEditorTests`、`ZZInterfaceCapabilityTests`、`ZZInterfaceGeneratorTests` 和 `ZZInterfaceLinkageTests`。相同条数换内容、取消权限提示、撤销另一版本、旋转和重新打开都要核对焦点和副作用。
