@@ -116,7 +116,7 @@ struct BackupView: View {
     private var importSection: some View {
         Section {
             Toggle("同时恢复登录状态", isOn: $restoreCookies)
-                .disabled(phase == .applying)
+                .disabled(phase == .applying || phase == .planning)
                 .accessibilityIdentifier("backup.cookies")
             Button {
                 pickingImport = true
@@ -252,22 +252,21 @@ struct BackupView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
 
-            // The recovery half: a source that failed is a name and a reason,
-            // not a count, and the plan is still in memory, so retrying is one
-            // press instead of picking the file again.
-            if !restored.result.sourcesFailed.isEmpty {
+            if !restored.result.failures.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("这些源没有装上", systemImage: "exclamationmark.triangle")
+                    Label("以下内容未能恢复", systemImage: "exclamationmark.triangle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Design.danger)
-                    ForEach(restored.result.sourcesFailed, id: \.self) { line in
+                    ForEach(Array(restored.result.failures.enumerated()), id: \.offset) { _, line in
                         Text(line).font(.caption).textSelection(.enabled)
                     }
                 }
+            }
+            if restored.result.canRetry {
                 Button {
                     Task { await apply() }
                 } label: {
-                    Label("重试这些源", systemImage: "arrow.clockwise")
+                    Label("重试未完成的项目", systemImage: "arrow.clockwise")
                 }
                 .disabled(phase == .applying)
                 .accessibilityIdentifier("backup.retryFailed")
@@ -284,6 +283,7 @@ struct BackupView: View {
             } label: {
                 Text("完成")
             }
+            .disabled(phase == .applying)
             .accessibilityIdentifier("backup.finish")
         } header: {
             Text("导入结果")
@@ -351,21 +351,26 @@ struct BackupView: View {
     }
 
     private func apply() async {
-        guard let plan else { return }
+        guard phase == .planned || phase == .done else { return }
+        let previous = outcome?.result
+        guard plan != nil || previous?.canRetry == true else { return }
         phase = .applying
         stage = "正在准备…"
-        let result = await BackupImporter().apply(
-            plan, library: library, shelf: shelf, searches: searches,
-            jars: restoreCookies ? library.cookieJars : nil,
-            progress: { stage = $0 })
+        let jars = restoreCookies ? library.cookieJars : nil
+        let result: BackupImporter.Result
+        if let previous {
+            result = await BackupImporter().retry(previous, library: library, shelf: shelf, searches: searches,
+                                                  jars: jars, progress: { stage = $0 })
+        } else if let plan {
+            result = await BackupImporter().apply(plan, library: library, shelf: shelf, searches: searches,
+                                                  jars: jars, progress: { stage = $0 })
+        } else { return }
         stage = ""
         outcome = Outcome(result: result)
         phase = .done
-        // The result section replaces the preview: keeping both would leave two
-        // sets of numbers that describe different moments.
-        if result.sourcesFailed.isEmpty && result.pendingRows == 0 {
-            self.plan = nil
-        }
+        // The result holds just the retryable subset. Missing-source rows need
+        // a fresh Core plan after the user installs the missing source.
+        self.plan = nil
     }
 
     /// A file name that sorts by time and carries no spaces: 20261101-010203.
