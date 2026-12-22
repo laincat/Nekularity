@@ -171,12 +171,41 @@ public enum HomeGrid {
 @Observable
 public final class HomeLayout {
     public private(set) var blocks: [HomeBlock]
-    private let defaults: UserDefaults
+    private let defaults: UserDefaults?
+    private let file: URL?
+    @ObservationIgnored private weak var profiles: ProfileStore?
+    private let readable: Bool
+    public private(set) var lastError: String?
+
+    // Only the newest opening can write to a directory, even after A → B → A.
+    // The registry holds weak references and no profile contents.
+    private struct Writer { weak var owner: HomeLayout? }
+    private static var writers: [URL: Writer] = [:]
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        blocks = Self.load(defaults) ?? HomeBlock.Template.allCases.map { HomeBlock(template: $0) }
+        file = nil
+        readable = true
+        blocks = defaults.data(forKey: "homeBlocksV2").flatMap(Self.decode) ?? Self.shipped
     }
+
+    /// While building a switch the active directory still points to the old
+    /// profile. Read the candidate now and check active ownership at commit.
+    public init(directory: URL, profiles: ProfileStore) {
+        let url = Self.location(directory)
+        defaults = nil
+        file = url
+        self.profiles = profiles
+        let saved = (try? Data(contentsOf: url)).flatMap(Self.decode)
+        readable = saved != nil || !FileManager.default.fileExists(atPath: url.path)
+        blocks = saved ?? Self.shipped
+        if !readable { lastError = "首页布局无法读取，已保留原文件。" }
+        Self.writers = Self.writers.filter { $0.value.owner != nil }
+        Self.writers[url] = Writer(owner: self)
+    }
+
+    private static var shipped: [HomeBlock] { HomeBlock.Template.allCases.map { HomeBlock(template: $0) } }
+    private static func location(_ root: URL) -> URL { root.appending(path: "home-layout.json").standardizedFileURL }
 
     public var visible: [HomeBlock] { blocks.filter(\.enabled) }
 
@@ -193,10 +222,11 @@ public final class HomeLayout {
         let removed = from.sorted().reversed().compactMap { index in
             blocks.indices.contains(index) ? index : nil
         }
-        for index in removed { blocks.remove(at: index) }
-        let destination = max(0, min(blocks.count, to - from.filter { $0 < to }.count))
-        blocks.insert(contentsOf: moving, at: destination)
-        save()
+        var next = blocks
+        for index in removed { next.remove(at: index) }
+        let destination = max(0, min(next.count, to - from.filter { $0 < to }.count))
+        next.insert(contentsOf: moving, at: destination)
+        save(next)
     }
 
     public func move(_ block: HomeBlock, by delta: Int) {
@@ -209,8 +239,9 @@ public final class HomeLayout {
     /// Sets how many columns a block spans. `nil` restores its own preference.
     public func setColumns(_ block: HomeBlock, _ columns: Int?) {
         guard let index = blocks.firstIndex(where: { $0.id == block.id }) else { return }
-        blocks[index].columns = columns.map { min(2, max(1, $0)) }
-        save()
+        var next = blocks
+        next[index].columns = columns.map { min(2, max(1, $0)) }
+        save(next)
     }
 
     /// Puts the block with `id` where the block with `before` sits, which is what a
@@ -219,18 +250,20 @@ public final class HomeLayout {
         guard id != other,
               let from = blocks.firstIndex(where: { $0.id == id }),
               let to = blocks.firstIndex(where: { $0.id == other }) else { return }
-        let block = blocks.remove(at: from)
+        var next = blocks
+        let block = next.remove(at: from)
         let target = from < to ? to - 1 : to
-        blocks.insert(block, at: max(0, min(blocks.count, target)))
-        save()
+        next.insert(block, at: max(0, min(next.count, target)))
+        save(next)
     }
 
     /// Puts a block at the end, for a drop past the last card.
     public func moveBlockToEnd(_ id: String) {
         guard let from = blocks.firstIndex(where: { $0.id == id }) else { return }
-        let block = blocks.remove(at: from)
-        blocks.append(block)
-        save()
+        var next = blocks
+        let block = next.remove(at: from)
+        next.append(block)
+        save(next)
     }
 
     public func toggle(_ template: HomeBlock.Template) {
@@ -240,18 +273,18 @@ public final class HomeLayout {
     /// Hides or shows a block by identity, whatever kind it is.
     public func setEnabled(_ block: HomeBlock, _ on: Bool) {
         guard let index = blocks.firstIndex(where: { $0.id == block.id }) else { return }
-        blocks[index].enabled = on
-        save()
+        var next = blocks
+        next[index].enabled = on
+        save(next)
     }
 
     public func setEnabled(_ template: HomeBlock.Template, _ on: Bool) {
         let id = "template:\(template.rawValue)"
-        if let index = blocks.firstIndex(where: { $0.id == id }) {
-            blocks[index].enabled = on
+        if let block = blocks.first(where: { $0.id == id }) {
+            setEnabled(block, on)
         } else {
-            blocks.append(HomeBlock(template: template, enabled: on))
+            save(blocks + [HomeBlock(template: template, enabled: on)])
         }
-        save()
     }
 
     /// Adds a source section. Adding the same section twice is a no-op rather
@@ -259,29 +292,37 @@ public final class HomeLayout {
     public func add(_ ref: HomeBlock.SourceRef) {
         let block = HomeBlock(source: ref)
         guard !blocks.contains(where: { $0.id == block.id }) else { return }
-        blocks.append(block)
-        save()
+        save(blocks + [block])
     }
 
     public func remove(_ block: HomeBlock) {
-        blocks.removeAll { $0.id == block.id }
-        save()
+        save(blocks.filter { $0.id != block.id })
     }
 
     /// Back to the shipped arrangement.
     public func reset() {
-        blocks = HomeBlock.Template.allCases.map { HomeBlock(template: $0) }
-        save()
+        save(Self.shipped)
     }
 
-    private func save() {
-        guard let data = try? JSONEncoder().encode(blocks) else { return }
-        defaults.set(data, forKey: "homeBlocksV2")
+    private func save(_ next: [HomeBlock]) {
+        guard readable else { return }
+        do {
+            let data = try JSONEncoder().encode(next)
+            if let file {
+                guard Self.writers[file]?.owner === self, let profiles,
+                      Self.location(profiles.activeDirectory) == file, !profiles.recoveryRequired else { return }
+                try FileManager.default.createDirectory(at: profiles.activeDirectory, withIntermediateDirectories: true)
+                try data.write(to: file, options: .atomic)
+            } else {
+                defaults?.set(data, forKey: "homeBlocksV2")
+            }
+            blocks = next
+            lastError = nil
+        } catch { lastError = "首页布局未能保存，请重试。" }
     }
 
-    private static func load(_ defaults: UserDefaults) -> [HomeBlock]? {
-        guard let data = defaults.data(forKey: "homeBlocksV2"),
-              let saved = try? JSONDecoder().decode([HomeBlock].self, from: data) else { return nil }
+    nonisolated private static func decode(_ data: Data) -> [HomeBlock]? {
+        guard let saved = try? JSONDecoder().decode([HomeBlock].self, from: data) else { return nil }
         // A template removed in a later version must not resurrect, and a new one
         // must appear; source sections are the user's and are kept as they are.
         var out: [HomeBlock] = []

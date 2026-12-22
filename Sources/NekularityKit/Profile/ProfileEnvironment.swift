@@ -48,7 +48,7 @@ public struct ProfileEnvironment {
         servers = MediaServerStore(directory: root, tokens: KeychainMediaTokenStore(service: keychainService + ".media"))
         local = LocalComicStore(directory: root)
         glossary = TagGlossaryStore(directory: root)
-        home = HomeLayout()
+        home = HomeLayout(directory: root, profiles: profiles)
         let interfaceLaunch = TideInterfaceLaunch.fromEnvironment()
         interfaces = TideInterfaceStore(
             directory: root.appending(path: interfaceLaunch.directoryName, directoryHint: .isDirectory),

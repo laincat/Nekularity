@@ -244,7 +244,7 @@ final class AppModel {
                 intros: IntroStore(directory: root),
                 local: LocalComicStore(directory: root),
                 glossary: TagGlossaryStore(directory: root),
-                home: HomeLayout(),
+                home: HomeLayout(directory: root, profiles: profiles),
                 interfaces: {
                     let launch = TideInterfaceLaunch.fromEnvironment()
                     return TideInterfaceStore(
