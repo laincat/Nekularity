@@ -168,13 +168,58 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
 ```
 
 - 共享脚本核对四个夹具源，启动[标准 AI 服务](../UITests/Fixtures/standard-ai/README.md)（18796）和主题服务。查 `.xcresult` 与服务日志。`check-shared-ui.py` 核对用例身份与允许跳过的理由。需要别的类时用完整 `-only-testing:NekularityUITests/ZZInterfaceStudioTests` 等选择器，按用例准备服务。
-- [媒体服务器回环](../UITests/ZZMediaServerAuthTests.swift) 使用端口 18741–18744 和虚拟令牌。`build-for-testing` 时保留模拟器默认签名以访问 Keychain，勿传 `CODE_SIGNING_ALLOWED=NO`。单独复跑时，将上方 `test-without-building` 命令的筛选参数替换为 `-only-testing:NekularityUITests/ZZMediaServerAuthTests`。
-  - 18741 应实际收到封面和媒体流 `GET` 请求，至少一次带 `Range` 的 `GET` 须返回非空 206。仅有 `HEAD` 探测不足以通过。封面、首个流请求及所有后续流请求均须带鉴权头。
-  - 18742 → 18743 跨源跳转时，原站应收到带鉴权头的流 `GET` 请求，目标不得收到令牌。区分跳转被阻止和去掉凭据后到达目标两种结果。
-  - 18744 单独验证流请求带鉴权头且服务器确实返回 401。重试不得改用查询参数传令牌。全部用例的请求 URL 都不得含令牌。
+- [媒体服务器回环](#媒体服务器回环)和[旧媒体书架升级](#旧媒体书架升级)分别检查播放请求与旧存档。
 - 工坊另查 `ZZInterfaceVisualEditorTests`、`ZZInterfaceCapabilityTests`、`ZZInterfaceGeneratorTests` 和 `ZZInterfaceLinkageTests`。相同条数换内容、取消权限提示、撤销另一版本、旋转和重新打开都要核对焦点和副作用。
 - 共享套件排除专用截图。`bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity tide-visual` 重建视觉数据并覆盖状态栏，`testBoardDragOrderSurvivesRelaunch` 验证拖动顺序。完整截图工程和清理顺序见[设计复核](DESIGN.md)。
 - `NK_UI_TESTS=1` 让 `verify-ios.sh` 自动挑 iPhone，可指定 `NK_UI_SEED`。`NK_UI_ONLY` 只拼接 `NekularityUITests` 类下的方法名。不要用它筛选 `ZZ` 类。
+
+### 媒体服务器回环
+
+按上文准备专用空白 iPhone 模拟器，保留默认模拟器签名以访问 Keychain，勿传 `CODE_SIGNING_ALLOWED=NO`。[ZZMediaServerAuthTests](../UITests/ZZMediaServerAuthTests.swift) 自行启动回环服务，使用虚拟令牌。确保 18741–18745 空闲。`testUpdateAllReportsCurrentRatherThanFailing` 也占用 18741，即使使用不同模拟器也要错开运行。
+
+```sh
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${NK_UI_DERIVED:?}" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZMediaServerAuthTests test
+```
+
+按场景查看 `.xcresult` 中的用例断言和回环计数。所有请求 URL 都不得包含虚拟令牌。
+
+| 端口 | 验收判据 |
+|---|---|
+| 18741 | 从服务器浏览页开播。核对登录、鉴权封面和带 `X-Emby-Authorization` 的流 `GET`。带 `Range` 的 `GET` 至少有一次完整发送非空 206 响应，只有 `HEAD` 探测不够。 |
+| 18742 → 18743 | 原站收到带 `X-Emby-Authorization` 的流 `GET`，跳转目标必须实际收到请求。目标的请求头不得含令牌，也不得出现 `X-Emby-Authorization`、`X-Emby-Token`、`X-MediaBrowser-Token` 或 `Authorization` 这些头名。目标到达数为零不能通过。 |
+| 18744 | 服务器对带鉴权的流 `GET` 完整发出 401。检查后续请求没有回退到查询参数传令牌。 |
+| 18745 | 从媒体中心 `MediaHubView` 开播，核对鉴权封面、带 `X-Emby-Authorization` 的流 `GET` 和完整发送的非空 206 `Range` 响应。关闭后核对进度回写，再从 `RexContinueWatching` 继续观看。相对首次关闭后的计数，续播须新增鉴权流 `GET`，再次关闭须新增进度回写。 |
+
+18745 只统计精确匹配 `POST /Users/u1/Items/item-7/UserData` 的回写。每次都应带 `X-Emby-Authorization`，可解析的 `PlaybackPositionTicks` 数量应与回写次数一致。首次关闭后的最后一个值须为正。夹具预置了续播位置，正值、请求到达或播放器控件出现均不能单独证明播放已推进。要确认推进，另核播放时钟相对起点的变化及对应回写值。真实服务器持久化需另验。
+
+用例按新增服务器的稳定 ID 尝试移除对应行。检查是否有 `MEDIA_CLEANUP_SKIPPED` 或残留，勿按名称删除其他行。保留结果后清理本次专用模拟器。
+
+### 旧媒体书架升级
+
+[升级脚本](../scripts/check-media-shelf-upgrade.py) 需要 Python 3.10 或更高版本。离线自测检查合成书架的比对规则和设备归属判定，不读取用户文件，也不启动 App 或模拟器。
+
+```sh
+python3 scripts/check-media-shelf-upgrade.py --self-test
+```
+
+在 Mac 上使用默认 CoreSimulator 设备集、完整 Xcode 和同一提交按上文构建的 `Debug-iphonesimulator/Nekularity.app`。从列表复制已安装、兼容的 iOS 26 或更高版本的完整标识，例如 `com.apple.CoreSimulator.SimRuntime.iOS-26-0`。确认运行时兼容默认设备类型 `com.apple.CoreSimulator.SimDeviceType.iPhone-16`，必要时用 `--device-type` 传入已安装的兼容 iPhone 类型完整标识。脚本只在自己新建的模拟器上安装和启动，不接受已有设备的 UDID。
+
+```sh
+xcrun simctl list runtimes
+printf 'Installed iOS runtime identifier > '
+read -r NK_SHELF_RUNTIME
+python3 scripts/check-media-shelf-upgrade.py \
+  --app "${NK_UI_DERIVED:?}/Build/Products/Debug-iphonesimulator/Nekularity.app" \
+  --runtime "${NK_SHELF_RUNTIME:?}"
+```
+
+- 只在新容器写入合成资料库和测试书架，不使用真实源、服务器、账号或用户存档。按正式启动路径检查不安全封面引用清除、同名服务器身份与进度分离、无绑定旧记录和普通收藏保留。冷启动后核对内容、文件编号与修改时间未变，默认 `shelf.json` 未被创建。
+- 可选的不可变文件检查验证写入受阻时保留原件、解除限制后下次启动重试。同进程过滤与 `flush()` 重试另跑 `swift test --filter MediaArtworkPrivacyTests`。`SKIP immutable-file=0` 表示未验证受阻写入，`SKIP app-log-evidence=0` 表示没有本次进程的日志证据。日志仅检查新设备上限定时段的应用日志是否含合成标记。
+- 检查退出码和 `owned-devices-deleted=1` 清理回执。`FAIL` 或非零退出均按失败记录，跳过项单列。脚本只删除有创建回执且归属复核通过的设备。若出现 `unconfirmed-create=1`，先核实设备归属，不能凭名称删除。
 
 ## 工作流能证明什么
 

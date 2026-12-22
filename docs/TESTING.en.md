@@ -168,13 +168,58 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
 ```
 
 - The shared script checks four fixture sources and starts the [standard AI service](../UITests/Fixtures/standard-ai/README.en.md) on 18796 plus the theme servers. Inspect `.xcresult` and service logs. `check-shared-ui.py` checks case identities and allowed skip reasons. To target other classes use full selectors such as `-only-testing:NekularityUITests/ZZInterfaceStudioTests` and prepare the services they require.
-- [Media server loopback](../UITests/ZZMediaServerAuthTests.swift) uses ports 18741–18744 and a dummy token. Keep default simulator signing enabled during `build-for-testing` for Keychain access. Omit `CODE_SIGNING_ALLOWED=NO`. To run this suite alone, replace the filter in the `test-without-building` command above with `-only-testing:NekularityUITests/ZZMediaServerAuthTests`.
-  - 18741 must receive artwork and stream `GET` requests. At least one `GET` with `Range` must yield a nonempty 206 response. A `HEAD` probe alone is insufficient. Artwork, the initial stream request and all subsequent stream requests must carry authentication headers.
-  - For the cross-origin redirect from 18742 → 18743, the origin must receive an authenticated stream `GET` request and the target must never receive the token. Distinguish a blocked redirect from one that reaches the target without credentials.
-  - 18744 independently checks that stream requests carry authentication headers and the server actually returns 401. Retries must never fall back to a token in the query string. Keep tokens out of request URLs in every case.
+- [Media server loopback](#media-server-loopback) and [legacy media shelf upgrade](#legacy-media-shelf-upgrade) cover playback requests and older archives separately.
 - Also check `ZZInterfaceVisualEditorTests`, `ZZInterfaceCapabilityTests`, `ZZInterfaceGeneratorTests` and `ZZInterfaceLinkageTests`. Verify focus and effects when replacing equal-count content, cancelling a prompt, revoking another revision, rotating and reopening.
 - Dedicated captures are excluded. `bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity tide-visual` rebuilds visual data and overrides the status bar. `testBoardDragOrderSurvivesRelaunch` verifies drag order. See [design review](DESIGN.en.md) for the full capture project and cleanup.
 - `NK_UI_TESTS=1` makes `verify-ios.sh` choose an iPhone automatically. `NK_UI_SEED` selects a seed. `NK_UI_ONLY` expands method names within the `NekularityUITests` class only. It cannot select `ZZ` classes.
+
+### Media server loopback
+
+Use a dedicated blank iPhone simulator as above. Keep default simulator signing for Keychain access and omit `CODE_SIGNING_ALLOWED=NO`. [ZZMediaServerAuthTests](../UITests/ZZMediaServerAuthTests.swift) starts its own loopback servers with a dummy token. Keep ports 18741–18745 free. `testUpdateAllReportsCurrentRatherThanFailing` also uses 18741. Run it separately even on another simulator.
+
+```sh
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${NK_UI_DERIVED:?}" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZMediaServerAuthTests test
+```
+
+Inspect the case assertions in `.xcresult` and loopback counts for each scenario. Keep the dummy token out of every request URL.
+
+| Port | Acceptance criteria |
+|---|---|
+| 18741 | Start playback from the server browser. Check sign-in, authenticated artwork and stream `GET` requests carrying `X-Emby-Authorization`. The server must finish sending a nonempty 206 response to at least one `GET` with `Range`. A `HEAD` probe alone is insufficient. |
+| 18742 → 18743 | The origin must receive a stream `GET` with `X-Emby-Authorization`. A request must reach the redirect target. Its headers must contain neither the token nor any of the names `X-Emby-Authorization`, `X-Emby-Token`, `X-MediaBrowser-Token` or `Authorization`. Zero arrivals fail the check. |
+| 18744 | The server must finish sending a 401 response to an authenticated stream `GET`. Check that subsequent requests never fall back to a query-string token. |
+| 18745 | Start playback in `MediaHubView`. Check authenticated artwork, a stream `GET` with `X-Emby-Authorization` and a fully sent, nonempty 206 `Range` response. Close the player and check progress reporting, then resume via `RexContinueWatching`. Relative to the counts after the first close, resuming must add an authenticated stream `GET` and closing again must add a progress report. |
+
+On 18745 only exact `POST /Users/u1/Items/item-7/UserData` requests count as reports. Each must carry `X-Emby-Authorization`. The count of parseable `PlaybackPositionTicks` values must equal the report count. The last value after the first close must be positive. The fixture seeds a resume position. A positive value, request arrival or visible player controls alone cannot prove playback advanced. Verify the playback clock against its starting position and compare the corresponding reported values separately. Real server persistence needs its own check.
+
+The cases attempt to remove only the row matching the new server’s stable ID. Check for `MEDIA_CLEANUP_SKIPPED` or leftovers. Avoid deleting other rows by name. Preserve results before disposing of this run’s dedicated simulator.
+
+### Legacy media shelf upgrade
+
+The [upgrade script](../scripts/check-media-shelf-upgrade.py) requires Python 3.10 or later. Its offline self-test checks synthetic shelf comparisons and device ownership rules without reading user files or launching the app or a simulator.
+
+```sh
+python3 scripts/check-media-shelf-upgrade.py --self-test
+```
+
+On Mac use the default CoreSimulator device set, full Xcode and `Debug-iphonesimulator/Nekularity.app` built above from the same revision. Copy a complete installed, compatible iOS 26 or newer runtime identifier from the list, for example `com.apple.CoreSimulator.SimRuntime.iOS-26-0`. Check compatibility with the default `com.apple.CoreSimulator.SimDeviceType.iPhone-16`. If needed, pass a compatible installed iPhone type’s full identifier via `--device-type`. The script installs and launches only on a simulator it creates itself. It accepts no existing device UDID.
+
+```sh
+xcrun simctl list runtimes
+printf 'Installed iOS runtime identifier > '
+read -r NK_SHELF_RUNTIME
+python3 scripts/check-media-shelf-upgrade.py \
+  --app "${NK_UI_DERIVED:?}/Build/Products/Debug-iphonesimulator/Nekularity.app" \
+  --runtime "${NK_SHELF_RUNTIME:?}"
+```
+
+- The script seeds a synthetic library and shelf in a fresh container without real sources, servers, accounts or user archives. Through normal startup, check removal of unsafe cover references, separate identities and progress for same-name servers, and retention of unbound legacy rows and ordinary favorites. After a cold launch check unchanged contents, file number and modification time, and confirm the default `shelf.json` was never created.
+- The optional immutable-file check verifies preservation on blocked writes and retry on the next launch after unlocking. Run `swift test --filter MediaArtworkPrivacyTests` separately for in-process filtering and `flush()` retry. `SKIP immutable-file=0` leaves the blocked-write case unverified. `SKIP app-log-evidence=0` means no log evidence for the launched processes. The log check looks for synthetic markers only in a limited window of app logs on the new simulator.
+- Inspect the exit status and the `owned-devices-deleted=1` cleanup receipt. Record `FAIL` or a nonzero exit as failure and list skips separately. The script deletes only a device with a creation receipt and verified ownership. If `unconfirmed-create=1` appears, verify ownership before cleanup. Never delete a device by name alone.
 
 ## What the workflows cover
 
