@@ -308,12 +308,26 @@ final class ZZMediaServerAuthTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    private func cleanLeftoverTestServers(_ app: XCUIApplication) {
+        for _ in 0..<20 {
+            let leftover = app.buttons
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.' AND (label CONTAINS '探测甲-' OR label CONTAINS '拒流-' OR label CONTAINS '跳转-' OR label CONTAINS '本地影库')"))
+                .firstMatch
+            guard leftover.exists else { return }
+            leftover.swipeLeft()
+            let del = app.buttons["移除"].firstMatch
+            if del.waitForExistence(timeout: 3) { del.tap() } else { return }
+        }
+    }
+
     private func openMediaServers(_ app: XCUIApplication) throws {
         let libraryTab = sectionControl(app, "资源库")
         XCTAssertTrue(libraryTab.waitForExistence(timeout: 30), "没有资源库标签")
         libraryTab.tap()
         let entry = try libraryAction(app, "library.serverSummary")
         entry.tap()
+        _ = app.navigationBars["媒体服务器"].waitForExistence(timeout: 15)
+        cleanLeftoverTestServers(app)
     }
 
     private func addServer(_ app: XCUIApplication, address: String, name: String) {
