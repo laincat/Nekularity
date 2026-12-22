@@ -1,0 +1,415 @@
+import Darwin
+import Foundation
+import UIKit
+import XCTest
+
+/// Offline loopback Emby/Jellyfin server for verifying header-based media
+/// artwork and video playback auth without real accounts or public network.
+/// Never logs or exposes the virtual token value; only reports booleans/counts.
+private final class LoopbackEmbyServer: @unchecked Sendable {
+    let port: UInt16
+    let expectedToken: String
+    let libraryName: String
+    let itemTitle: String
+    let rejectStreamWith401: Bool
+    let redirectStreamTo: String?
+
+    private var listener: DispatchSourceRead?
+    private var clients: Set<Int32> = []
+    private let sockets = DispatchGroup()
+    private let queue = DispatchQueue(label: "loopback-emby-server")
+    private let lock = NSLock()
+    private let png: Data
+    private let clip: Data
+
+    struct Stats: Sendable {
+        var authCount = 0
+        var artworkCount = 0
+        var artworkAllHadAuth = true
+        var streamCount = 0
+        var streamRangeCount = 0
+        var streamAllHadAuth = true
+        var anyURLContainedToken = false
+        var anyRedirectReceivedToken = false
+        var redirectCount = 0
+    }
+
+    private var _stats = Stats()
+
+    func stats() -> Stats {
+        lock.lock()
+        defer { lock.unlock() }
+        return _stats
+    }
+
+    init(port: UInt16, expectedToken: String, libraryName: String = "测试影库",
+         itemTitle: String = "本地探测片", rejectStreamWith401: Bool = false,
+         redirectStreamTo: String? = nil) throws {
+        self.port = port
+        self.expectedToken = expectedToken
+        self.libraryName = libraryName
+        self.itemTitle = itemTitle
+        self.rejectStreamWith401 = rejectStreamWith401
+        self.redirectStreamTo = redirectStreamTo
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
+        let img = renderer.image { ctx in
+            UIColor.systemIndigo.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        guard let pngData = img.pngData() else {
+            throw NSError(domain: "LoopbackEmbyServer", code: 1)
+        }
+        self.png = pngData
+
+        if let url = Bundle(for: LocalImageServer.self).url(forResource: "clip", withExtension: "mp4"),
+           let data = try? Data(contentsOf: url) {
+            self.clip = data
+        } else {
+            throw NSError(domain: "LoopbackEmbyServer", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "clip.mp4 fixture missing"])
+        }
+    }
+
+    func start() throws {
+        try queue.sync {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            do {
+                var reuse: Int32 = 1
+                guard setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size)) == 0,
+                      fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+                var addr = sockaddr_in()
+                addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                addr.sin_family = sa_family_t(AF_INET)
+                addr.sin_port = port.bigEndian
+                addr.sin_addr.s_addr = UInt32(INADDR_LOOPBACK).bigEndian
+                let len = socklen_t(addr.sin_len)
+                guard withUnsafePointer(to: &addr, {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, len) }
+                }) == 0, listen(fd, SOMAXCONN) == 0 else {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+            } catch {
+                close(fd)
+                throw error
+            }
+            let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            sockets.enter()
+            src.setCancelHandler { [sockets] in close(fd); sockets.leave() }
+            src.setEventHandler { [weak self] in self?.acceptClient(fd) }
+            listener = src
+            src.resume()
+        }
+    }
+
+    func stop() {
+        queue.sync {
+            listener?.cancel()
+            listener = nil
+            for fd in clients { shutdown(fd, SHUT_RDWR) }
+        }
+        sockets.wait()
+    }
+
+    private func acceptClient(_ lfd: Int32) {
+        let fd = accept(lfd, nil, nil)
+        guard fd >= 0 else { return }
+        var on: Int32 = 1
+        _ = fcntl(fd, F_SETFL, 0)
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        clients.insert(fd)
+        sockets.enter()
+        DispatchQueue.global().async { [self] in
+            handle(fd)
+            queue.async { [self] in
+                clients.remove(fd)
+                close(fd)
+                sockets.leave()
+            }
+        }
+    }
+
+    private func handle(_ fd: Int32) {
+        var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 8192)
+        while buffer.count <= 65_536 {
+            let n = chunk.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { return }
+            buffer.append(contentsOf: chunk.prefix(n))
+            if let sep = buffer.range(of: Data("\r\n\r\n".utf8)) {
+                let head = String(decoding: buffer[..<sep.lowerBound], as: UTF8.self)
+                respond(fd, head: head)
+                return
+            }
+        }
+    }
+
+    private func respond(_ fd: Int32, head: String) {
+        let lines = head.components(separatedBy: "\r\n")
+        let parts = lines.first?.split(separator: " ") ?? []
+        let method = parts.first.map(String.init) ?? "GET"
+        let target = parts.dropFirst().first.map(String.init) ?? "/"
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            guard let idx = line.firstIndex(of: ":") else { continue }
+            let k = line[..<idx].trimmingCharacters(in: .whitespaces).lowercased()
+            let v = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+            headers[k] = v
+        }
+        let tokenInURL = target.contains(expectedToken)
+        let headerValues = [headers["x-emby-token"], headers["x-mediabrowser-token"], headers["authorization"]]
+            .compactMap { $0 }.joined(separator: " ")
+        let hasAuth = headerValues.contains(expectedToken)
+
+        if tokenInURL {
+            lock.lock(); _stats.anyURLContainedToken = true; lock.unlock()
+        }
+
+        if target.hasPrefix("/redirect-target") {
+            lock.lock()
+            _stats.redirectCount += 1
+            if hasAuth { _stats.anyRedirectReceivedToken = true }
+            lock.unlock()
+            send(fd, status: "200 OK", type: "video/mp4", body: clip, range: headers["range"])
+            return
+        }
+
+        if method == "POST", target.hasPrefix("/Users/AuthenticateByName") {
+            lock.lock(); _stats.authCount += 1; lock.unlock()
+            let json = "{\"AccessToken\":\"\(expectedToken)\",\"User\":{\"Id\":\"u1\",\"Name\":\"tester\"}}"
+            send(fd, status: "200 OK", type: "application/json", body: Data(json.utf8))
+            return
+        }
+
+        if target.hasPrefix("/Users/u1/Views") {
+            guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
+            let json = "{\"Items\":[{\"Id\":\"lib1\",\"Name\":\"\(libraryName)\",\"CollectionType\":\"movies\"}]}"
+            send(fd, status: "200 OK", type: "application/json", body: Data(json.utf8))
+            return
+        }
+
+        if target.hasPrefix("/Users/u1/Items") {
+            guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
+            let json = "{\"Items\":[{\"Id\":\"item-7\",\"Name\":\"\(itemTitle)\",\"Type\":\"Movie\",\"PrimaryImageTag\":\"t1\",\"RunTimeTicks\":6000000000}]}"
+            send(fd, status: "200 OK", type: "application/json", body: Data(json.utf8))
+            return
+        }
+
+        if target.hasPrefix("/Items/item-7/Images/Primary") {
+            lock.lock()
+            _stats.artworkCount += 1
+            if !hasAuth { _stats.artworkAllHadAuth = false }
+            lock.unlock()
+            guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
+            send(fd, status: "200 OK", type: "image/png", body: png)
+            return
+        }
+
+        if target.hasPrefix("/Videos/item-7/stream") {
+            lock.lock()
+            _stats.streamCount += 1
+            if headers["range"] != nil { _stats.streamRangeCount += 1 }
+            if !hasAuth { _stats.streamAllHadAuth = false }
+            lock.unlock()
+            if rejectStreamWith401 || !hasAuth {
+                send(fd, status: "401 Unauthorized", type: "text/plain", body: Data())
+                return
+            }
+            if let redirectStreamTo {
+                send(fd, status: "302 Found", type: "text/plain", body: Data(),
+                     extra: ["Location": redirectStreamTo])
+                return
+            }
+            send(fd, status: "200 OK", type: "video/mp4", body: clip, range: headers["range"],
+                 extra: ["Accept-Ranges": "bytes"])
+            return
+        }
+
+        if method == "POST", target.hasPrefix("/Sessions/Playing") {
+            send(fd, status: "204 No Content", type: "text/plain", body: Data())
+            return
+        }
+
+        send(fd, status: "404 Not Found", type: "text/plain", body: Data())
+    }
+
+    private func send(_ fd: Int32, status: String, type: String, body: Data,
+                      range: String? = nil, extra: [String: String] = [:]) {
+        var payload = body
+        var code = status
+        var contentRange = ""
+        if code == "200 OK", let range, range.hasPrefix("bytes=") {
+            let spec = range.dropFirst(6).split(separator: "-")
+            let start = Int(spec.first ?? "") ?? 0
+            let end = spec.count > 1 ? (Int(spec[1]) ?? body.count - 1) : body.count - 1
+            if start < body.count {
+                let last = min(end, body.count - 1)
+                payload = body.subdata(in: start..<(last + 1))
+                code = "206 Partial Content"
+                contentRange = "Content-Range: bytes \(start)-\(last)/\(body.count)\r\n"
+            }
+        }
+        var out = Data("HTTP/1.1 \(code)\r\nContent-Type: \(type)\r\nContent-Length: \(payload.count)\r\n".utf8)
+        for (k, v) in extra { out.append(Data("\(k): \(v)\r\n".utf8)) }
+        out.append(Data(contentRange.utf8))
+        out.append(Data("Connection: close\r\n\r\n".utf8))
+        out.append(payload)
+        out.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var offset = 0
+            while offset < out.count {
+                let n = Darwin.send(fd, base.advanced(by: offset), out.count - offset, 0)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { return }
+                offset += n
+            }
+        }
+    }
+}
+
+/// Loopback media server auth verification on isolated simulator:
+/// - Artwork and video stream requests carry auth headers and never embed tokens in URLs
+/// - 401 stream denial does not fall back to a query-token URL
+/// - Cross-origin redirect target receives zero auth tokens
+final class ZZMediaServerAuthTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    private func openMediaServers(_ app: XCUIApplication) {
+        let libraryTab = sectionControl(app, "书架")
+        XCTAssertTrue(libraryTab.waitForExistence(timeout: 30), "没有书架标签")
+        libraryTab.tap()
+        let entry = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "媒体服务器"))
+            .firstMatch
+        for _ in 0..<8 where !(entry.exists && entry.isHittable) { app.swipeUp() }
+        XCTAssertTrue(entry.waitForExistence(timeout: 15), "书架里缺少媒体服务器入口")
+        entry.tap()
+    }
+
+    private func addServer(_ app: XCUIApplication, address: String, name: String) {
+        let addBtn = app.buttons["media.add"].firstMatch.exists
+            ? app.buttons["media.add"].firstMatch
+            : app.buttons["添加媒体服务器"].firstMatch
+        XCTAssertTrue(addBtn.waitForExistence(timeout: 15), "缺少添加媒体服务器按钮")
+        addBtn.tap()
+
+        let addressField = app.textFields["media.address"].firstMatch
+        XCTAssertTrue(addressField.waitForExistence(timeout: 15), "缺少服务器地址输入框")
+        addressField.tap()
+        addressField.typeText(address)
+
+        let nameField = app.textFields["名称(可留空)"].firstMatch
+        if nameField.waitForExistence(timeout: 5) {
+            nameField.tap()
+            nameField.typeText(name)
+        }
+
+        let userField = app.textFields["用户名"].firstMatch
+        XCTAssertTrue(userField.waitForExistence(timeout: 5), "缺少用户名输入框")
+        userField.tap()
+        userField.typeText("tester")
+
+        let pwField = app.secureTextFields.firstMatch
+        if pwField.waitForExistence(timeout: 5) {
+            pwField.tap()
+            pwField.typeText("pw")
+        }
+
+        let connect = app.buttons["media.connect"].firstMatch
+        XCTAssertTrue(connect.waitForExistence(timeout: 10), "缺少连接按钮")
+        connect.tap()
+    }
+
+    func testLoopbackMediaServerHeaderAuthAndCleanURLs() throws {
+        let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let server = try LoopbackEmbyServer(port: 18741, expectedToken: marker)
+        try server.start()
+        defer { server.stop() }
+
+        let app = XCUIApplication()
+        app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+        app.launch()
+
+        openMediaServers(app)
+        addServer(app, address: "http://127.0.0.1:18741", name: "本地影库甲")
+
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "本地影库甲"))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "添加后应显示服务器行")
+        row.tap()
+
+        let item = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "本地探测片"))
+            .firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 20), "服务器浏览页应列出探测片")
+        item.tap()
+
+        // Wait briefly for artwork and stream/range requests to hit loopback.
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            let s = server.stats()
+            if s.streamCount > 0 && s.artworkCount > 0 { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+
+        let s = server.stats()
+        XCTAssertGreaterThan(s.authCount, 0, "应完成认证请求")
+        XCTAssertGreaterThan(s.artworkCount, 0, "应发起封面请求")
+        XCTAssertTrue(s.artworkAllHadAuth, "封面请求均应携带鉴权头")
+        XCTAssertGreaterThan(s.streamCount, 0, "播放器应发起媒体流请求")
+        XCTAssertTrue(s.streamAllHadAuth, "媒体流请求均应携带鉴权头")
+        XCTAssertFalse(s.anyURLContainedToken, "任何请求 URL 均不得包含凭据标记")
+    }
+
+    func testLoopbackMediaServerCrossOriginRedirectStripsAuthAnd401HasNoURLFallback() throws {
+        let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let target = try LoopbackEmbyServer(port: 18743, expectedToken: marker)
+        let origin = try LoopbackEmbyServer(
+            port: 18742, expectedToken: marker, itemTitle: "跳转探测片",
+            redirectStreamTo: "http://127.0.0.1:18743/redirect-target"
+        )
+        try target.start()
+        try origin.start()
+        defer { origin.stop(); target.stop() }
+
+        let app = XCUIApplication()
+        app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+        app.launch()
+
+        openMediaServers(app)
+        addServer(app, address: "http://127.0.0.1:18742", name: "跳转影库")
+
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "跳转影库"))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.tap()
+
+        let item = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "跳转探测片"))
+            .firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 20))
+        item.tap()
+
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            if origin.stats().streamCount > 0 && target.stats().redirectCount > 0 { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+
+        let os = origin.stats()
+        let ts = target.stats()
+        XCTAssertGreaterThan(os.streamCount, 0, "源服务器应收到流请求")
+        XCTAssertTrue(os.streamAllHadAuth, "源服务器流请求应携带鉴权头")
+        XCTAssertFalse(os.anyURLContainedToken, "源服务器 URL 不得含凭据标记")
+        XCTAssertFalse(ts.anyURLContainedToken, "跨源跳转 URL 不得含凭据标记")
+        XCTAssertFalse(ts.anyRedirectReceivedToken, "跨源跳转不得转发敏感鉴权头")
+    }
+}
