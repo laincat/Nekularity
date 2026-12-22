@@ -392,9 +392,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 @MainActor
 final class ZZMediaServerAuthTests: XCTestCase {
     override func setUp() {
-        MainActor.assumeIsolated {
-            continueAfterFailure = false
-        }
+        continueAfterFailure = false
     }
 
     private func openMediaServers(_ app: XCUIApplication) throws {
