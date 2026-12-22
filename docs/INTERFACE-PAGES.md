@@ -56,7 +56,9 @@
 
 ## 导入、草稿和中断恢复
 
-[每环境的 Interface 目录](../Sources/NekularityKit/Interface/TideInterfaceStore.swift) 由 `TideInterfaceStore` 管理。单文本与 v1 界面包默认写 `texts/`，冲突分配新 ID，包先验证整批。文本和包导入限 1 MiB，部分出错文案仍写 256 KB。v1 清单包限 256 KiB，确认后只生成描述草稿，不安装源或插件，也不授权。
+[每环境的 Interface 目录](../Sources/NekularityKit/Interface/TideInterfaceStore.swift) 由 `TideInterfaceStore` 管理。单文本与 v1 界面包默认写 `texts/`，冲突分配新 ID，包先验证整批。现代界面文本和整个界面包的导入上限均为 1 MiB。文件大小元数据已表明超限时，工坊提示“未读取”。读取后按实际字节数发现超限时，提示“已读取但未导入”。这两条超限路径均保留当前首页、草稿和用户文本列表。
+
+v1 清单包和第一代页面各有独立的 256 KiB 上限。确认导入清单只生成描述草稿，不安装源或插件，也不授权。
 
 每环境有一个 `draft.json`。编辑器保留打开或上次保存返回的 `DraftRevision`，用 `saveDraft(_:expecting:)` 更新，用 `discardDraft(expecting:)` 丢弃，用 `commit(_:expectingDraft:)` 提交。无版本只能向空槽存草稿，独立应用不会消费已有草稿。过期、同 ID 重建或磁盘内容不符时重新打开。
 

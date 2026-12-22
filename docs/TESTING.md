@@ -95,9 +95,9 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 - [ZZSourcePromptTests](../UITests/ZZSourcePromptTests.swift) 将 `NK_SOURCE_PROMPT_TEST` 设为 `queue` 或 `verify`。[提示夹具](../App/SourcePromptFixture.swift) 使用正式弹层，检查连续应答、下拉取消和迟到回调。验证用例自行启动 `http://127.0.0.1:18731/login`，通过 WebView 检查旧会话的 Cookie 被拒绝、回滚后新会话可验证。夹具直接暂停和恢复提示队列，不覆盖真实站点登录或完整环境切换。
 - [ZZMagpieInteractionTests](../UITests/ZZMagpieInteractionTests.swift) 设置 `NK_MAGPIE_INTERACTION_TEST=1`。[本地供应商夹具](../App/MagpieInteractionFixture.swift) 将临时文件夹传给 `importPackage(at:)`，由真实 `CoreMagpie` 加载有效包。用内存假凭据检查登录、开关、退出、拒绝坏包后保留原包和成功替换后使用新运行器。重开在同一进程中重建 `MagpieAccounts`，复用内存凭据并从目录读取包和选项。系统文件选择器、真实供应商网络与账号、跨进程钥匙串恢复和真机行为需另验。
 
-## 复跑界面入口与草稿隔离
+## 复跑界面入口、草稿隔离与版本撤权
 
-在专用空白 iPhone 模拟器上沿用上文的 `NK_UI_DEVICE` 和 `RUNNER_TEMP`。两个 Debug 测试类都通过正式入口启动，各用例自行指定独立的 `NK_INTERFACE_DIR`，无需预装源。用完整类选择器串行运行。
+在专用空白 iPhone 模拟器上沿用上文的 `NK_UI_DEVICE` 和 `RUNNER_TEMP`。三个 Debug 测试类都通过正式入口启动，各用例自行指定独立的 `NK_INTERFACE_DIR`，无需预装源。先重跑 `xcodegen generate`，将新用例和草稿、撤权测试共用的 [TideStudioTestInput.swift](../UITests/TideStudioTestInput.swift) 纳入测试目标。助手逐键核对可视字段和规范化文本，必填字段清空时检查校验错误。用完整类选择器串行运行。
 
 ```sh
 xcodegen generate
@@ -106,11 +106,13 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
   -derivedDataPath "${RUNNER_TEMP:?}/studio-entry" -parallel-testing-enabled NO \
   -testLanguage zh-Hans -testRegion CN \
   -only-testing:NekularityUITests/ZZMineInterfaceSwitchTests \
-  -only-testing:NekularityUITests/ZZTideDraftIsolationTests test
+  -only-testing:NekularityUITests/ZZTideDraftIsolationTests \
+  -only-testing:NekularityUITests/ZZTideVersionRevocationTests test
 ```
 
 - [ZZMineInterfaceSwitchTests](../UITests/ZZMineInterfaceSwitchTests.swift) 检查足迹与设置进入同一工坊、辅助字号下按钮可达、直接返回不应用，以及应用《汐页》和恢复原首页后的首页状态。用例打开「设置 → 切换资料库」，按「环境」页唯一选中行的名称核对资料库，不新建或切换资料库。名称相同不能证明全部数据、更新或推送保持不变，这些需另验。
 - [ZZTideDraftIsolationTests](../UITests/ZZTideDraftIsolationTests.swift) 仅首次启动注入已保存文本，重启沿用原目录并移除 `NK_INTERFACE_SEED_TEXT`。拒绝或应用 B、重启、恢复原首页后，比对草稿 A 的完整规范化文本。另验应用同 ID 旧版时新草稿仍在，回到匹配的编辑器「保存并应用」后才清除草稿，重启核对新增文本节点和保存内容。
+- [ZZTideVersionRevocationTests](../UITests/ZZTideVersionRevocationTests.swift) 依次授权副本 B、A 的旧版和新版。在“权限与记录”用文本 ID 和可见的 12 位十六进制内容摘要前缀定位唯一一行，行内同一能力的撤销按钮也必须唯一。撤销旧版后新版仍可用，撤销新版后当前页降级。重启后核对两条撤销记录，应用 B 时不应再次弹出授权提示。界面用例不读取完整摘要或授权记录 UUID。用 `swift test --filter TideAuthorizationIsolationTests` 另核完整摘要与当前记录 ID，拒绝截短摘要和过期记录。
 
 另跑空库用例 `testDiscoverSectionOrderAndEmptyProfile` 时，使用与 `tide-visual` 不同的模拟器。空库用例会创建并清理临时资料库，视觉脚本会重装 App 并重建夹具。即使分设备，使用回环端口 18731 的视觉、阅读和登录验证用例也要串行。
 
@@ -128,11 +130,15 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 
 [启动入口](../App/NekularityApp.swift) 仅在 `DEBUG && targetEnvironment(simulator)` 下检查 `NK_SERVICE_SWITCH_TEST`。用例通过 `XCUIApplication.launchEnvironment` 分别设置 `install`、`remove` 或 `reject`，无需手动设置。[独立场景](../App/ServiceProfileSwitchFixture.swift) 使用临时目录、独立 defaults 和真实的 `ProfilesView`、`ServiceStore`、`ProfileStore`，在后台控制写入时机并调用 Core 校验和处理夹具包。核对等待目标、安装或移除完成后只切换一次、取消后原操作继续、新建环境仍可选，以及无效包被拒后显示原因并留在原环境。检查用例实际执行及清理结果。该场景绕过生产 `AppModel` 的完整切换流程，不覆盖系统文件选择器或真机行为。
 
+### 工坊导入大小边界
+
+运行 `swift test --filter TideInterfaceImportLimitTests`。[Kit 用例](../Tests/NekularityKitTests/TideInterfaceImportLimitTests.swift) 在有效 JSON 末尾补空格，核对现代文本与整包在 256 KiB 加 1 字节和恰好 1 MiB 时可导入且不自动应用。达到 1 MiB 加 1 字节时，即使请求应用，也应拒绝并在重开后保留原首页或已应用首页、草稿和用户文本。v1 清单包和旧页面分别检查恰好 256 KiB 与多一字节。用例只直接核对“未读取”的文案和已读数据的存储接口，未操作系统文件选择器。另用真实文件核对元数据预检、实际读取阶段和[超限提示](INTERFACE-PAGES.md#导入草稿和中断恢复)。
+
 ### 工坊启动注入的限制
 
 工坊的[启动注入](../Sources/NekularityKit/Interface/TideInterfaceLaunch.swift) 与上述场景独立。仅 Debug 接受 `NK_INTERFACE_DIR`、`NK_INTERFACE_SEED_TEXT` 和 `NK_INTERFACE_MANIFEST_DATA`。文本和清单输入使用 Base64。文本种子要求目录名以 `interface-` 开头、总长不超过 80 个字符，仅含字母、数字、短横线和下划线。[存储层](../Sources/NekularityKit/Interface/TideInterfaceStore.swift) 还会检查实际目录末段前缀和恢复状态。种子通过正式校验后只写用户文本，不自动应用。缺少或无效的目录名回退到 `Interface` 并拒绝种子写入。点按导入清单时，调试输入进入清单预览，仍需确认才能导入草稿。Release 忽略这些启动覆盖，即使直接构造启动配置也不会注入种子或清单。
 
-单独复跑预览时，在上一节的 `xcodebuild` 命令中将 `-only-testing:NekularityUITests/ZZServiceProfileSwitchTests` 替换为 `-only-testing:NekularityUITests/ZZInterfaceCapabilityTests/testRealPreviewZeroSideEffectsAndRenderIsolation`。[该用例](../UITests/ZZInterfaceCapabilityTests.swift) 自行设置 `NK_INTERFACE_TRACE_RUNS=1`。仅 Debug 的[渲染器](../App/TidePageRenderer.swift) 按节点 ID 在进程内累计脚本运行器调用次数，通过 `interface.script.node-live` 的辅助功能值读取。预览及旋转重绘应保持 0，确认应用后应为 1，拒绝另一份文本的权限后仍应为 1。计数只说明调用次数。分别核对传输层实际请求、预览前后的文件变动，以及授权记录和一次许可余量。权限页为空或脚本计数为零都不能单独证明这些副作用未发生。
+单独复跑预览时，在服务包切换用例的 `xcodebuild` 命令中将 `-only-testing:NekularityUITests/ZZServiceProfileSwitchTests` 替换为 `-only-testing:NekularityUITests/ZZInterfaceCapabilityTests/testRealPreviewZeroSideEffectsAndRenderIsolation`。[该用例](../UITests/ZZInterfaceCapabilityTests.swift) 自行设置 `NK_INTERFACE_TRACE_RUNS=1`。仅 Debug 的[渲染器](../App/TidePageRenderer.swift) 按节点 ID 在进程内累计脚本运行器调用次数，通过 `interface.script.node-live` 的辅助功能值读取。预览及旋转重绘应保持 0，确认应用后应为 1，拒绝另一份文本的权限后仍应为 1。计数只说明调用次数。分别核对传输层实际请求、预览前后的文件变动，以及授权记录和一次许可余量。权限页为空或脚本计数为零都不能单独证明这些副作用未发生。
 
 ### 复跑预览隔离与封面对照
 
@@ -189,12 +195,14 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 
 | 端口 | 验收判据 |
 |---|---|
-| 18741 | 从服务器浏览页开播。核对登录、鉴权封面和带 `X-Emby-Authorization` 的流 `GET`。带 `Range` 的 `GET` 至少有一次完整发送非空 206 响应，只有 `HEAD` 探测不够。 |
+| 18741 | 从服务器浏览页开播。核对登录和流 `GET`，封面与所有原站流请求均须通过 `X-Emby-Authorization` 携带测试令牌。带 `Range` 的 `GET` 至少有一次完整发送非空 206 响应，只有 `HEAD` 探测不够。 |
 | 18742 → 18743 | 原站收到带 `X-Emby-Authorization` 的流 `GET`，跳转目标必须实际收到请求。目标的请求头不得含令牌，也不得出现 `X-Emby-Authorization`、`X-Emby-Token`、`X-MediaBrowser-Token` 或 `Authorization` 这些头名。目标到达数为零不能通过。 |
-| 18744 | 服务器对带鉴权的流 `GET` 完整发出 401。检查后续请求没有回退到查询参数传令牌。 |
-| 18745 | 从媒体中心 `MediaHubView` 开播，核对鉴权封面、带 `X-Emby-Authorization` 的流 `GET` 和完整发送的非空 206 `Range` 响应。关闭后核对进度回写，再从 `RexContinueWatching` 继续观看。相对首次关闭后的计数，续播须新增鉴权流 `GET`，再次关闭须新增进度回写。 |
+| 18744 | 所有流请求须通过 `X-Emby-Authorization` 携带测试令牌，服务器须对流 `GET` 完整发出 401。检查后续请求没有回退到查询参数传令牌。 |
+| 18745 | 从媒体中心 `MediaHubView` 开播，核对封面和流请求的 `X-Emby-Authorization`、流 `GET`、非空 206 及关闭后的进度回写。在点击 `RexContinueWatching` 续播行前立即记录各项计数。相对此基线，续播须新增鉴权流 `GET` 和完整发送的非空 206 `Range` 响应，再次关闭后须新增进度回写。 |
 
-18745 只统计精确匹配 `POST /Users/u1/Items/item-7/UserData` 的回写。每次都应带 `X-Emby-Authorization`，可解析的 `PlaybackPositionTicks` 数量应与回写次数一致。首次关闭后的最后一个值须为正。夹具预置了续播位置，正值、请求到达或播放器控件出现均不能单独证明播放已推进。要确认推进，另核播放时钟相对起点的变化及对应回写值。真实服务器持久化需另验。
+18745 只统计精确匹配 `POST /Users/u1/Items/item-7/UserData` 的回写。每次都须带 `X-Emby-Authorization` 和非负整数值 `PlaybackPositionTicks`，布尔值不算。首次关闭后采到的最后一个值须严格大于夹具注入刻度，且低于测试片的 95% 片尾阈值。续播关闭后的最后一个值须不小于首轮值，允许相等。
+
+**单独核对播放诊断。** 18741 和 18745 用例设置 `NK_VIDEO_DIAGNOSTIC=1`。在上方类选择器末尾分别追加 `/testLoopbackMediaServerHeaderAuthAndCleanURLs` 和 `/testLoopbackMediaHubAndContinueWatchingWithProgressWriteback`，分两次运行。每次在下一次启动前单独留存该模拟器 App 容器内本次生成的 `Documents/engine.log`，按用例与启动时间核对来源并脱敏。日志缺失或无法确认属于本次启动时，记录为诊断证据不足。用例不自动核验日志。`PlaybackProgress.seconds(fromTicks:)` 将注入刻度换算并截到整秒，媒体中心还会比较本地续播位置。另核 `video.diagnostic` 的 `start`、引擎实际起播位置和 `video.elapsed` 随时间的变化。回写刻度和请求增量不能代替这些证据，真实服务器持久化也需另验。
 
 用例按新增服务器的稳定 ID 尝试移除对应行。检查是否有 `MEDIA_CLEANUP_SKIPPED` 或残留，勿按名称删除其他行。保留结果后清理本次专用模拟器。
 
