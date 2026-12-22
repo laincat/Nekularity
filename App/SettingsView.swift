@@ -86,11 +86,11 @@ struct SettingsView: View {
                     .accessibilityElement(children: .combine)
 
                     Button { showingProfiles = true } label: {
-                        CollectionRow(title: "当前环境", detail: profiles.active.name, symbol: "person.crop.circle")
+                        CollectionRow(title: "切换资料库", detail: profiles.active.name, symbol: "person.crop.circle")
                     }
                     .accessibilityIdentifier("settings.profiles")
                     if profiles.profiles.count > 1 {
-                        Text("共 \(profiles.profiles.count) 个环境").font(.caption).foregroundStyle(.secondary)
+                        Text("共 \(profiles.profiles.count) 个资料库").font(.caption).foregroundStyle(.secondary)
                     }
                 }
 

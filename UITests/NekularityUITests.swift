@@ -51,6 +51,15 @@ final class NekularityUITests: XCTestCase {
         button.tap()
     }
 
+    private func openLibraryProfiles(_ app: XCUIApplication) {
+        tab(app, "设置")
+        let switcher = app.buttons["settings.profiles"]
+        XCTAssertTrue(switcher.waitForExistence(timeout: 20))
+        XCTAssertTrue(scrollToHittable(app, switcher))
+        switcher.tap()
+        XCTAssertTrue(app.buttons["profile.create"].waitForExistence(timeout: 10))
+    }
+
     private func openShelf(_ app: XCUIApplication) throws {
         tab(app, "我的")
         let link = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '书架与收藏夹'")).firstMatch
@@ -2096,9 +2105,9 @@ final class NekularityUITests: XCTestCase {
         }
         func selectProfile(_ name: String) {
             tab(app, "我的")
-            require(app.buttons["profile.switch"])
+            require(app.buttons["mine.switchInterface"])
             if !app.staticTexts[name].exists {
-                app.buttons["profile.switch"].tap()
+                openLibraryProfiles(app)
                 let profile = app.buttons["profile." + name]
                 require(profile)
                 profile.tap()
@@ -2226,7 +2235,7 @@ final class NekularityUITests: XCTestCase {
 
         tab(app, "我的")
         require(app.staticTexts["山海书房"])
-        require(app.buttons["profile.switch"])
+        require(app.buttons["mine.switchInterface"])
         let dayVideo = app.buttons["history.video.visual_cinema/ridge"].firstMatch
         require(dayVideo)
         XCTAssertTrue(dayVideo.label.contains("0:12"), dayVideo.label)
@@ -2482,18 +2491,10 @@ final class NekularityUITests: XCTestCase {
     func testDiscoverSectionOrderAndEmptyProfile() throws {
         let app = launch()
         let name = "Discover-\(UUID().uuidString.prefix(8))"
-        let switcher = app.buttons["profile.switch"]
-        func openProfiles() {
-            tab(app, "我的")
-            XCTAssertTrue(switcher.waitForExistence(timeout: 20))
-            switcher.tap()
-            XCTAssertTrue(app.buttons["profile.create"].waitForExistence(timeout: 10))
-        }
-
         tab(app, "我的")
-        XCTAssertTrue(switcher.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["mine.switchInterface"].waitForExistence(timeout: 20))
         let mineLabels = Set(app.staticTexts.allElementsBoundByIndex.map { $0.label })
-        switcher.tap()
+        openLibraryProfiles(app)
         let create = app.buttons["profile.create"]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         let profiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'profile.'"))
@@ -2509,12 +2510,12 @@ final class NekularityUITests: XCTestCase {
         type(name, into: field, in: app)
         alert.buttons["创建"].tap()
         defer {
-            openProfiles()
+            openLibraryProfiles(app)
             let prior = app.buttons[original]
             XCTAssertTrue(prior.waitForExistence(timeout: 10))
             prior.tap()
             XCTAssertTrue(create.waitForNonExistence(timeout: 30))
-            openProfiles()
+            openLibraryProfiles(app)
             let temporary = app.buttons["profile." + name]
             temporary.swipeLeft()
             app.buttons["删除"].firstMatch.tap()

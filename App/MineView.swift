@@ -7,8 +7,6 @@ struct MineView: View {
     @Environment(\.tideTabVisibility) private var tabVisibility
     @Environment(DownloadStore.self) private var downloads
     @Environment(ProfileStore.self) private var profiles
-    @Environment(\.switchProfile) private var switchProfile
-    @State private var showingProfiles = false
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -42,9 +40,6 @@ struct MineView: View {
                 }
             }
             .themedPage()
-            .sheet(isPresented: $showingProfiles) {
-                ProfilesView(profiles: profiles, switchTo: switchProfile)
-            }
             .navigationDestination(for: ComicRoute.self) { ComicDetailView(route: $0) }
         }
     }
@@ -82,21 +77,29 @@ struct MineView: View {
         .glassCard()
     }
 
-    /// Which account everything below belongs to, and the way to another one.
+    /// Keep the library visible while choosing how its content is displayed.
     private var profileBar: some View {
-        HStack(spacing: 12) {
-            Circle()
-                .fill(.ultraThinMaterial)
-                .frame(width: 38, height: 38)
-                .overlay(Image(systemName: "person.crop.circle").foregroundStyle(.secondary))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(profiles.active.name).font(.subheadline.weight(.semibold))
-                Text("源、登录、书架与下载都只属于这个环境").font(.caption2).foregroundStyle(.secondary)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(.ultraThinMaterial)
+                    .frame(width: 38, height: 38)
+                    .overlay(Image(systemName: "person.crop.circle").foregroundStyle(.secondary))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(profiles.active.name).font(.subheadline.weight(.semibold))
+                    Text("切换界面只改变显示方式，不影响数据、更新和推送。")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Button("切换") { showingProfiles = true }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            NavigationLink("切换界面") { TideInterfaceStudioView() }
                 .buttonStyle(Pill())
-                .accessibilityIdentifier("profile.switch")
+                .fixedSize(horizontal: true, vertical: true)
+                .accessibilityIdentifier("mine.switchInterface")
         }
         .glassCard()
     }
