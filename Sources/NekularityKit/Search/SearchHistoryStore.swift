@@ -17,6 +17,7 @@ public final class SearchHistoryStore {
 
     private let url: URL
     private var inMemory = false
+    @ObservationIgnored var backupWriter: ((Data, URL) throws -> Void)?
 
     public init(directory: URL, filename: String = "searches.json") {
         self.url = directory.appendingPathComponent(filename)
@@ -44,24 +45,35 @@ public final class SearchHistoryStore {
     /// Adds keywords from an import, keeping local ones ahead of them.
     @discardableResult
     public func merge(_ imported: [String]) -> Int {
-        var added = 0
-        let capacity = max(0, Self.limit - queries.count)
-        // Imported text follows the same keyword boundary as newly submitted
-        // text. The source backup itself is never rewritten.
-        let valid = imported.compactMap { SearchKeyword($0)?.value }
-        // Appended, not inserted at the front: the newest-first list keeps what
-        // this device searched first, and the imported queries follow in their
-        // own order instead of arriving reversed.
-        for trimmed in valid {
-            guard added < capacity else { break }
-            if queries.contains(where: { $0.compare(trimmed, options: .caseInsensitive) == .orderedSame }) {
-                continue
-            }
-            queries.append(trimmed)
-            added += 1
+        let additions = importable(imported)
+        if !additions.isEmpty {
+            queries.append(contentsOf: additions)
+            save()
         }
-        if added > 0 { save() }
-        return added
+        return additions.count
+    }
+
+    /// A failed backup write must not put the proposed entries in memory:
+    /// that would make the next attempt incorrectly treat them as duplicates.
+    func mergeForBackup(_ imported: [String]) -> (saved: Int, retry: [String]) {
+        let additions = importable(imported)
+        guard !additions.isEmpty else { return (0, []) }
+        let candidate = queries + additions
+        guard persist(candidate, writer: backupWriter) else { return (0, additions) }
+        queries = candidate
+        return (additions.count, [])
+    }
+
+    private func importable(_ imported: [String]) -> [String] {
+        var additions: [String] = []
+        for raw in imported {
+            guard queries.count + additions.count < Self.limit else { break }
+            guard let word = SearchKeyword(raw)?.value,
+                  !queries.contains(where: { $0.compare(word, options: .caseInsensitive) == .orderedSame }),
+                  !additions.contains(where: { $0.compare(word, options: .caseInsensitive) == .orderedSame }) else { continue }
+            additions.append(word)
+        }
+        return additions
     }
 
     public func remove(_ query: String) {
@@ -100,18 +112,23 @@ public final class SearchHistoryStore {
         }
     }
 
-    private func save() {
-        guard !inMemory else { return }
+    private func save() { _ = persist(queries, writer: nil) }
+
+    private func persist(_ candidate: [String], writer: ((Data, URL) throws -> Void)?) -> Bool {
+        guard !inMemory else { return true }
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(File(queries: queries))
+            let data = try encoder.encode(File(queries: candidate))
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            if let writer { try writer(data, url) }
+            else { try data.write(to: url, options: .atomic) }
             lastError = nil
+            return true
         } catch {
             lastError = "writing searches.json: \(error.localizedDescription)"
+            return false
         }
     }
 }

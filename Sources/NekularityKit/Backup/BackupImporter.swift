@@ -47,13 +47,18 @@ public struct BackupImporter {
         /// Cookie rows written into source partitions. Zero unless the import
         /// asked for cookies; the old app had one jar and this client has none.
         public var cookiesAdded = 0
+        /// Included in cookiesAdded. Session cookies never go to disk.
+        public fileprivate(set) var sessionCookiesAdded = 0
         public fileprivate(set) var valueFailures: [String] = []
         public fileprivate(set) var storageFailures: [String] = []
         public var failures: [String] { sourcesFailed + valueFailures + storageFailures }
         public var canRetry: Bool {
             remaining.sources?.isEmpty == false || !values.isEmpty || shelfWrites != nil
+                || remaining.searchHistory?.isEmpty == false || !cookieGenerations.isEmpty || cookieCleanup != nil
         }
 
+        fileprivate var cookieGenerations: [String: Int] = [:]
+        fileprivate var cookieCleanup: CookieJars.BackupCleanup?
         fileprivate var owners: [ObjectIdentifier] = []
         fileprivate var remaining = BackupPlan()
         fileprivate var values: [Values] = []
@@ -111,6 +116,14 @@ public struct BackupImporter {
         out.storageFailures = []
         out.valueFailures = []
         out.values = []
+        // Capture target generations before source installation or declarations
+        // suspend. A removed/reinstalled source cannot inherit an old retry.
+        var expected = previous.cookieGenerations
+        if jars != nil, plan.cookies?.isEmpty == false {
+            for key in plan.cookieTargets ?? [] where expected[key] == nil {
+                expected[key] = library.core.host.cookies.generation(CookiePartition.comic(key))
+            }
+        }
         var pending = previous.values
         var failedInstalls: [BackupSource] = []
         var excludedTargets = Set<String>()
@@ -179,29 +192,78 @@ public struct BackupImporter {
             }
         }
         if let queries = plan.searchHistory, !queries.isEmpty {
-            let count = searches.merge(queries)
-            if count > 0, searches.lastError != nil {
-                out.storageFailures.append("搜索记录未能写入，请恢复存储后重新打开环境并重新导入。")
-            } else { out.searchesAdded += count }
+            let receipt = searches.mergeForBackup(queries)
+            out.searchesAdded += receipt.saved
+            if !receipt.retry.isEmpty {
+                out.remaining.searchHistory = receipt.retry
+                out.storageFailures.append("搜索记录未能写入，可重试保存 \(receipt.retry.count) 条。")
+            }
         }
-        if let jars, let cookies = plan.cookies, !cookies.isEmpty, let targets = plan.cookieTargets {
-            progress?("正在写入登录状态")
+        if let jars, !expected.isEmpty || out.cookieCleanup != nil {
             guard jars === library.core.host.cookies else {
                 out.storageFailures.append("登录状态的目标环境不匹配，未写入。")
+                out.cookieGenerations = expected
+                out.remaining.cookies = plan.cookies
+                out.remaining.cookieTargets = plan.cookieTargets
                 return out
             }
-            let present = Set(library.sources.map(\.key)).subtracting(excludedTargets)
-            let waiting = Set(failedInstalls.map(\.key))
-            var scoped = plan
-            scoped.cookieTargets = targets.filter { present.contains($0) && !waiting.contains($0) }
-            out.cookiesAdded += Self.restoreCookies(scoped, jars: jars)
-            let deferred = targets.filter { waiting.contains($0) }
-            if !deferred.isEmpty {
-                out.remaining.cookies = cookies
-                out.remaining.cookieTargets = deferred
-            }
+            progress?("正在写入登录状态")
+            restoreLogin(plan, jars: jars, expected: expected,
+                         present: Set(library.sources.map(\.key)).subtracting(excludedTargets),
+                         waiting: Set(failedInstalls.map(\.key)), result: &out)
+        } else if !previous.cookieGenerations.isEmpty || previous.cookieCleanup != nil {
+            out.remaining.cookies = plan.cookies
+            out.remaining.cookieTargets = plan.cookieTargets
+            out.storageFailures.append("未勾选恢复登录状态，未重试登录相关项目。")
         }
         return out
+    }
+
+    private func restoreLogin(_ plan: BackupPlan, jars: CookieJars, expected: [String: Int],
+                              present: Set<String>, waiting: Set<String>, result out: inout Result) {
+        if let cleanup = out.cookieCleanup {
+            do {
+                try jars.retryBackupCleanup(cleanup)
+                out.cookieCleanup = nil
+            } catch is CancellationError {
+                out.cookieCleanup = nil
+                out.storageFailures.append("登录状态存储已更换，未清理旧记录。")
+            } catch { /* Report once below if cleanup is still pending. */ }
+        }
+        out.cookieGenerations = [:]
+        let wire = Self.wireCookies(plan.cookies ?? [])
+        var seen = Set<String>()
+        for key in plan.cookieTargets ?? [] {
+            guard seen.insert(key).inserted, let generation = expected[key] else { continue }
+            if waiting.contains(key) {
+                out.cookieGenerations[key] = generation
+                continue
+            }
+            guard present.contains(key) else {
+                out.storageFailures.append("\(key) 来源不可用，未写入登录状态。")
+                continue
+            }
+            do {
+                let receipt = try jars.restoreForBackup(source: key, cookies: wire, generation: generation)
+                out.cookiesAdded += receipt.accepted
+                out.sessionCookiesAdded += receipt.sessions
+                // Each complete jar write also attempts all outstanding committed
+                // removal markers. A later success can finish earlier cleanup.
+                if receipt.wroteSnapshot { out.cookieCleanup = receipt.cleanup }
+            } catch is CancellationError {
+                out.storageFailures.append("\(key) 的来源或存储已变更，未写入登录状态。")
+            } catch {
+                out.cookieGenerations[key] = generation
+                out.storageFailures.append("\(key) 的登录状态写入失败，可重试。")
+            }
+        }
+        if !out.cookieGenerations.isEmpty {
+            out.remaining.cookies = plan.cookies
+            out.remaining.cookieTargets = plan.cookieTargets?.filter { out.cookieGenerations[$0] != nil }
+        }
+        if out.cookieCleanup != nil {
+            out.storageFailures.append("登录状态已保存，旧撤销记录清理失败。重试此项不会再次写入已保存的登录状态。")
+        }
     }
 
     private func mergeShelf(_ plan: BackupPlan, shelf: ShelfStore, result out: inout Result) {
@@ -302,16 +364,20 @@ public struct BackupImporter {
     public nonisolated static func restoreCookies(_ plan: BackupPlan, jars: CookieJars) -> Int {
         guard let cookies = plan.cookies, !cookies.isEmpty else { return 0 }
         guard let targets = plan.cookieTargets, !targets.isEmpty else { return 0 }
-        let wire = cookies.map {
-            WireCookie(name: $0.name, value: $0.value, domain: $0.domain, path: $0.path,
-                       expires: $0.expires, secure: $0.secure, httpOnly: $0.httpOnly)
-        }
+        let wire = wireCookies(cookies)
         var written = 0
         for target in targets {
             // The plan names sources; the jar adds the partition prefix itself.
             written += jars.restore(source: target, cookies: wire)
         }
         return written
+    }
+
+    private nonisolated static func wireCookies(_ cookies: [BackupCookie]) -> [WireCookie] {
+        cookies.map {
+            WireCookie(name: $0.name, value: $0.value, domain: $0.domain, path: $0.path,
+                       expires: $0.expires, secure: $0.secure, httpOnly: $0.httpOnly)
+        }
     }
 
     /// The kept pages a backup carries, in the official shape:

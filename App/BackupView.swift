@@ -246,6 +246,10 @@ struct BackupView: View {
             }
             if restored.result.cookiesAdded > 0 {
                 LabeledContent("登录状态", value: "\(restored.result.cookiesAdded) 条")
+                if restored.result.sessionCookiesAdded > 0 {
+                    Text("其中 \(restored.result.sessionCookiesAdded) 条仅在本次会话中有效。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             if restored.result.picturesSkipped > 0 || restored.result.pagesSkipped > 0 {
                 Text("跳过 \(restored.result.picturesSkipped) 部图片收藏、\(restored.result.pagesSkipped) 页图片:源或页面已经对不上。")
@@ -254,7 +258,7 @@ struct BackupView: View {
 
             if !restored.result.failures.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("以下内容未能恢复", systemImage: "exclamationmark.triangle")
+                    Label("以下项目需要处理", systemImage: "exclamationmark.triangle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Design.danger)
                     ForEach(Array(restored.result.failures.enumerated()), id: \.offset) { _, line in

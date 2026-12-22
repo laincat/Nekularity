@@ -294,11 +294,33 @@ public final class CookieJars: @unchecked Sendable {
     /// returned is what was actually stored.
     @discardableResult
     public func restore(source key: String, cookies: [WireCookie]) -> Int {
-        guard !cookies.isEmpty else { return 0 }
+        (try? restoreForBackup(source: key, cookies: cookies, generation: nil).accepted) ?? 0
+    }
+
+    /// Only the removal markers covered by a committed data snapshot may be
+    /// cleared on retry. A later deletion is a different generation.
+    struct BackupCleanup: Sendable {
+        fileprivate let owner: String
+        fileprivate let generations: [String: Int]
+    }
+
+    struct BackupReceipt: Sendable {
+        var accepted = 0
+        var sessions = 0
+        var wroteSnapshot = false
+        var cleanup: BackupCleanup?
+    }
+
+    /// Throw only before committing cookie data. Once the data writer succeeds,
+    /// a marker failure is reported separately and must not undo the live jar.
+    func restoreForBackup(source key: String, cookies: [WireCookie], generation: Int?) throws -> BackupReceipt {
+        guard !cookies.isEmpty else { return BackupReceipt() }
         let partition = CookiePartition.comic(key)
-        var stored = 0
         lock.lock(); defer { lock.unlock() }
-        guard ownsFile(), !removals.prepared.contains(partition), !removals.committed.contains(partition) else { return 0 }
+        guard ownsFile(), !unsafeReceipt, !removals.prepared.contains(partition),
+              !removals.committed.contains(partition), generation == nil || generation == (generations[partition] ?? 0)
+        else { throw CancellationError() }
+        var accepted = Set<Stored>()
         let before = jars[partition] ?? []
         let beforePersistent = persistentCookies(in: before)
         var jar = before
@@ -323,14 +345,41 @@ public final class CookieJars: @unchecked Sendable {
                              path: path.hasPrefix("/") ? path : "/" + path,
                              secure: c.secure ?? false, httpOnly: c.httpOnly ?? false, expiresAt: expiresAt)
             upsert(row, expired: false, into: &jar)
-            stored += 1
+            accepted.insert(row)
         }
-        guard jar != before else { return stored }
-        jars[partition] = jar.isEmpty ? nil : jar
-        if persistentCookies(in: jar) != beforePersistent {
-            persist()
+        let restored = jar.filter { accepted.contains($0) }
+        var receipt = BackupReceipt(accepted: restored.count, sessions: restored.filter { $0.expiresAt == nil }.count)
+        guard jar != before else { return receipt }
+        if let file, persistentCookies(in: jar) != beforePersistent {
+            var candidate = jars
+            candidate[partition] = jar
+            try writeSnapshot(candidate, to: file)
+            receipt.wroteSnapshot = true
+            jars = candidate
+            let completed = removals.committed.subtracting(preparing)
+            do { try clearCommitted(completed) }
+            catch {
+                if let ownerToken {
+                    let stamps = Dictionary(uniqueKeysWithValues: completed.map { ($0, generations[$0] ?? 0) })
+                    receipt.cleanup = BackupCleanup(owner: ownerToken, generations: stamps)
+                }
+            }
+        } else {
+            jars[partition] = jar
         }
-        return stored
+        return receipt
+    }
+
+    /// Retry only the receipt file. Never replay cookies or clear a marker for
+    /// a newer deletion, even when the source key has since been reused.
+    func retryBackupCleanup(_ cleanup: BackupCleanup) throws {
+        try lock.withLock {
+            guard ownsFile(), !unsafeReceipt, ownerToken == cleanup.owner else { throw CancellationError() }
+            let completed: Set<String> = removals.committed.subtracting(preparing).filter {
+                cleanup.generations[$0] == (generations[$0] ?? 0)
+            }
+            try clearCommitted(completed)
+        }
     }
 
     /// A domain a cookie could belong to, as opposed to junk such as `https://x`.
@@ -455,18 +504,24 @@ public final class CookieJars: @unchecked Sendable {
 
     private func persistChecked() throws {
         guard let file else { return }
+        try writeSnapshot(jars, to: file)
+        try clearCommitted(removals.committed.subtracting(preparing))
+    }
+
+    private func writeSnapshot(_ snapshot: [String: [Stored]], to file: URL) throws {
         guard !unsafeReceipt else { throw CocoaError(.fileReadCorruptFile) }
         guard ownsFile() else { throw CocoaError(.fileWriteNoPermission) }
-        let persistent = jars.mapValues { $0.filter { $0.expiresAt != nil } }.filter { !$0.value.isEmpty }
+        let persistent = snapshot.mapValues { $0.filter { $0.expiresAt != nil } }.filter { !$0.value.isEmpty }
         try writeCookies(JSONEncoder().encode(persistent), file)
         persistCount += 1
-        let completed = removals.committed.subtracting(preparing)
-        if !completed.isEmpty {
-            var next = removals
-            next.committed.subtract(completed)
-            try JSONEncoder().encode(next).write(to: file.appendingPathExtension("revoked"), options: .atomic)
-            removals = next
-        }
+    }
+
+    private func clearCommitted(_ completed: Set<String>) throws {
+        guard !completed.isEmpty else { return }
+        var next = removals
+        next.committed.subtract(completed)
+        try saveRemovals(next)
+        removals = next
     }
 
     static func pathMatches(_ request: String, _ cookie: String) -> Bool {
