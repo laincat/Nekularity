@@ -13,7 +13,10 @@ final class ZZTideVersionRevocationTests: XCTestCase {
     private struct EditorText: Decodable {
         struct Main: Decodable {
             struct Page: Decodable {
-                struct Node: Decodable { let title: String }
+                struct Node: Decodable {
+                    let id: String
+                    let title: String
+                }
                 let nodes: [Node]
             }
             struct Capability: Decodable { let id: String }
@@ -111,11 +114,13 @@ final class ZZTideVersionRevocationTests: XCTestCase {
         let editor = app.navigationBars["编辑界面文本"]
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         if !copying {
-            let field = app.textFields.matching(NSPredicate(format: "value == %@", oldTitle)).element
+            let field = app.textFields.matching(NSPredicate(format: "placeholderValue == '标题' OR label == '标题'")).element
             reach(field, in: app)
-            field.tap()
-            field.typeKey("a", modifierFlags: .command)
-            app.typeText(newTitle + "\n")
+            try TideStudioTestInput(field, in: app).replace(oldTitle, with: newTitle) { data in
+                let document = try JSONDecoder().decode(EditorText.self, from: data)
+                guard document.id == textID else { return nil }
+                return document.main.interfaces.first?.nodes.first { $0.id == "heading" }?.title
+            }
         }
         let source = app.textViews["interface.source"]
         XCTAssertTrue(source.waitForExistence(timeout: 15))
@@ -123,6 +128,7 @@ final class ZZTideVersionRevocationTests: XCTestCase {
         let actual = try JSONDecoder().decode(EditorText.self, from: Data(json.utf8))
         XCTAssertEqual(actual.id == textID, !copying)
         XCTAssertEqual(actual.main.capabilities.map(\.id), [capability])
+        XCTAssertEqual(actual.main.interfaces.first?.nodes.first?.id, "heading")
         XCTAssertEqual(actual.main.interfaces.first?.nodes.first?.title, copying ? oldTitle : newTitle)
         let commit = app.buttons["interface.saveApply"]
         reach(commit, in: app)

@@ -127,14 +127,6 @@ final class ZZTideDraftIsolationTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["界面主题与编排"].waitForExistence(timeout: 10))
     }
 
-    @MainActor private func replace(_ field: XCUIElement, in app: XCUIApplication, with value: String) {
-        reveal(field, in: app)
-        field.tap()
-        field.typeKey("a", modifierFlags: .command)
-        // The field query is bound to its old value, which changes on input.
-        app.typeText(value + "\n")
-    }
-
     @MainActor private func editAndSave(_ app: XCUIApplication) throws -> Draft {
         XCTAssertTrue(app.navigationBars["编辑界面文本"].waitForExistence(timeout: 15))
         let original = try JSONDecoder().decode(Document.self, from: Data(editorSource(app).utf8))
@@ -144,15 +136,30 @@ final class ZZTideDraftIsolationTests: XCTestCase {
         let name = String(Int.random(in: 100_000_000...499_999_999))
         let marker = String(Int.random(in: 500_000_000...999_999_999))
         let field = app.textFields["interface.name"]
-        replace(field, in: app, with: name)
+        reveal(field, in: app)
+        try TideStudioTestInput(field, in: app).replace(original.name, with: name) { data in
+            let document = try JSONDecoder().decode(Document.self, from: data)
+            return document.id == original.id ? document.name : nil
+        }
         XCTAssertEqual(field.value as? String, name)
         tap("interface.visual.add", in: app)
         let textNode = app.buttons["文本"].firstMatch
         XCTAssertTrue(textNode.waitForExistence(timeout: 10) && textNode.isHittable)
         textNode.tap()
-        let body = app.textFields.matching(NSPredicate(format: "value == %@", "文本")).element
+        let body = app.textFields.matching(NSPredicate(format: "placeholderValue == '文本' OR label == '文本'")).element
         XCTAssertTrue(body.waitForExistence(timeout: 10))
-        replace(body, in: app, with: marker)
+        reveal(body, in: app)
+        let inserted = try JSONDecoder().decode(Document.self, from: Data(editorSource(app).utf8))
+        let root = try XCTUnwrap(inserted.main.interfaces.first { $0.id == originalPage.id })
+        let node = try XCTUnwrap(root.nodes.last)
+        XCTAssertEqual(node.kind, "text")
+        XCTAssertFalse(originalPage.nodes.contains { $0.id == node.id })
+        try TideStudioTestInput(body, in: app).replace("文本", with: marker) { data in
+            let document = try JSONDecoder().decode(Document.self, from: data)
+            guard document.id == original.id, document.name == name else { return nil }
+            let page = document.main.interfaces.first { $0.id == originalPage.id }
+            return page?.nodes.first { $0.id == node.id }?.text
+        }
         let source = try editorSource(app)
         let updated = try JSONDecoder().decode(Document.self, from: Data(source.utf8))
         let page = try XCTUnwrap(updated.main.interfaces.first { $0.id == updated.main.root })
@@ -160,6 +167,7 @@ final class ZZTideDraftIsolationTests: XCTestCase {
         XCTAssertEqual(updated.name, name)
         XCTAssertEqual(page.nodes.count, originalPage.nodes.count + 1)
         let added = try XCTUnwrap(page.nodes.last)
+        XCTAssertEqual(added.id, node.id)
         XCTAssertEqual(added.kind, "text")
         XCTAssertEqual(added.text, marker)
         XCTAssertFalse(originalPage.nodes.contains { $0.id == added.id })
