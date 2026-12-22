@@ -249,23 +249,25 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             if isHead { _stats.streamHeadHits += 1 }
             else if isGet { _stats.streamGetHits += 1 }
             if !hasAuth { _stats.streamAllHadAuth = false }
-            if rejectStreamWith401 || !hasAuth { _stats.stream401Count += 1 }
             lock.unlock()
             if rejectStreamWith401 || !hasAuth {
-                send(fd, status: "401 Unauthorized", type: "text/plain", body: Data())
+                let sent = send(fd, status: "401 Unauthorized", type: "text/plain", body: Data())
+                if isGet && sent.completed {
+                    lock.lock(); _stats.stream401Count += 1; lock.unlock()
+                }
                 return
             }
             if let redirectStreamTo {
-                send(fd, status: "302 Found", type: "text/plain", body: Data(),
-                     extra: ["Location": redirectStreamTo])
+                _ = send(fd, status: "302 Found", type: "text/plain", body: Data(),
+                         extra: ["Location": redirectStreamTo])
                 return
             }
             let body = isHead ? Data() : clip
-            let sent206 = send(fd, status: "200 OK", type: "video/mp4", body: body,
-                               range: isHead ? nil : headers["range"],
-                               extra: ["Accept-Ranges": "bytes"],
-                               declaredLength: isHead ? clip.count : nil)
-            if isGet && hasRange && sent206 {
+            let sent = send(fd, status: "200 OK", type: "video/mp4", body: body,
+                            range: isHead ? nil : headers["range"],
+                            extra: ["Accept-Ranges": "bytes"],
+                            declaredLength: isHead ? clip.count : nil)
+            if isGet && hasRange && hasAuth && sent.completed && sent.sent206NonEmpty {
                 lock.lock(); _stats.streamGetRange206Count += 1; lock.unlock()
             }
             return
@@ -278,21 +280,25 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
     @discardableResult
     private func send(_ fd: Int32, status: String, type: String, body: Data,
                       range: String? = nil, extra: [String: String] = [:],
-                      declaredLength: Int? = nil) -> Bool {
+                      declaredLength: Int? = nil) -> (completed: Bool, sent206NonEmpty: Bool) {
         var payload = body
         var code = status
         var contentRange = ""
         var sent206NonEmpty = false
-        if code == "200 OK", let range, range.hasPrefix("bytes=") {
-            let spec = range.dropFirst(6).split(separator: "-")
-            let start = Int(spec.first ?? "") ?? 0
-            let end = spec.count > 1 ? (Int(spec[1]) ?? body.count - 1) : body.count - 1
-            if start < body.count {
-                let last = min(end, body.count - 1)
+        if code == "200 OK", let range, range.hasPrefix("bytes="), !body.isEmpty {
+            let spec = range.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+            let start = Int(spec.first ?? "") ?? -1
+            let requestedEnd = spec.count > 1 && !spec[1].isEmpty ? (Int(spec[1]) ?? -1) : (body.count - 1)
+            if start >= 0 && start < body.count && requestedEnd >= start {
+                let last = min(requestedEnd, body.count - 1)
                 payload = body.subdata(in: start..<(last + 1))
                 code = "206 Partial Content"
                 contentRange = "Content-Range: bytes \(start)-\(last)/\(body.count)\r\n"
                 sent206NonEmpty = !payload.isEmpty
+            } else {
+                payload = Data()
+                code = "416 Range Not Satisfiable"
+                contentRange = "Content-Range: bytes */\(body.count)\r\n"
             }
         }
         let length = declaredLength ?? payload.count
@@ -301,17 +307,18 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         out.append(Data(contentRange.utf8))
         out.append(Data("Connection: close\r\n\r\n".utf8))
         out.append(payload)
-        out.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
+        let completed: Bool = out.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return false }
             var offset = 0
             while offset < out.count {
                 let n = Darwin.send(fd, base.advanced(by: offset), out.count - offset, 0)
                 if n < 0 && errno == EINTR { continue }
-                guard n > 0 else { return }
+                guard n > 0 else { return false }
                 offset += n
             }
+            return true
         }
-        return sent206NonEmpty
+        return (completed, completed && sent206NonEmpty)
     }
 }
 
@@ -446,14 +453,13 @@ final class ZZMediaServerAuthTests: XCTestCase {
         for _ in 0..<5 {
             if app.buttons["media.add"].firstMatch.exists {
                 let cell = app.cells.containing(NSPredicate(format: "identifier == %@", stableID)).firstMatch
-                let row = app.buttons[stableID].firstMatch
-                if cell.exists {
-                    cell.swipeLeft()
-                    let del = cell.buttons["移除"].firstMatch
-                    if del.waitForExistence(timeout: 5) { del.tap() }
-                } else if row.exists {
-                    row.swipeLeft()
+                guard cell.exists else {
+                    print("MEDIA_CLEANUP_SKIPPED: target cell not found")
+                    return
                 }
+                cell.swipeLeft()
+                let del = cell.buttons["移除"].firstMatch
+                if del.waitForExistence(timeout: 5) { del.tap() }
                 return
             }
             let close = app.buttons["关闭"].firstMatch
