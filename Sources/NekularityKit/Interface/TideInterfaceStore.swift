@@ -155,8 +155,12 @@ public final class TideInterfaceStore {
             authorization.consumeOnce(textID: text.id, contentHash: hash, capabilityID: capabilityID)
         }
         active = text
-        draft = nil
-        try? FileManager.default.removeItem(at: draftURL)
+        // Only clear the draft when this apply commits that exact draft; an
+        // unrelated draft belonging to another text stays intact.
+        if draft?.id == text.id {
+            draft = nil
+            try? FileManager.default.removeItem(at: draftURL)
+        }
         lastError = nil
         recoveryNote = nil
         refreshUsers()

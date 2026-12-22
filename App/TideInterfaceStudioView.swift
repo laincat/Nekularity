@@ -512,6 +512,7 @@ struct TideInterfaceEditorView: View {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .strokeBorder(.primary.opacity(0.1), lineWidth: 0.75)
                     }
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("interface.preview")
                 if let message {
                     Text(message).font(.caption).foregroundStyle(Design.danger)
@@ -667,8 +668,9 @@ struct TideInterfaceEditorView: View {
             return
         }
         do {
-            try store.saveDraft(text)
-            let applied = try store.commitDraft()
+            // Apply directly without overwriting an unrelated draft first; if
+            // this text is the current draft, `apply` clears it upon success.
+            let applied = try store.apply(text)
             message = "已保存并应用「\(applied.name)」"
             diff = store.diff(applied, base: original)
         } catch let failure as TidePageFailure where failure.diagnostic?.capabilityID != nil {

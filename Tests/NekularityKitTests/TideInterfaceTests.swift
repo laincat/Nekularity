@@ -189,6 +189,25 @@ struct TideInterfaceTextTests {
         #expect(throws: TideScriptSandbox.Failure.self) {
             try sandbox.run(source: "return bridge({});", authorizedBridges: [])
         }
+        // Distinguish unauthorized bridge vs authorized-but-unsupported bridge.
+        do {
+            _ = try sandbox.run(source: "return 1;", authorizedBridges: [],
+                                bridges: [TideScriptSandbox.Bridge(name: "demo", value: nil)])
+            Issue.record("expected bridgeNotAuthorized")
+        } catch let failure as TideScriptSandbox.Failure {
+            if case .bridgeNotAuthorized("demo") = failure { } else {
+                Issue.record("expected bridgeNotAuthorized, got \(failure)")
+            }
+        }
+        do {
+            _ = try sandbox.run(source: "return 1;", authorizedBridges: ["demo"],
+                                bridges: [TideScriptSandbox.Bridge(name: "demo", value: nil)])
+            Issue.record("expected bridgeUnsupported")
+        } catch let failure as TideScriptSandbox.Failure {
+            if case .bridgeUnsupported("demo") = failure { } else {
+                Issue.record("expected bridgeUnsupported, got \(failure)")
+            }
+        }
         do {
             _ = try sandbox.run(source: "while (true) {} return 1;", authorizedBridges: [])
             Issue.record("expected timeout for endless while loop")
@@ -716,5 +735,61 @@ struct TideInterfaceStoreTests {
             try reopened.importManifestPackage(duplicateRaw, replaceExistingDraft: true)
         }
         #expect(reopened.draft?.id == imported.id)
+    }
+
+    @Test("applying or denying text B preserves unrelated draft A across relaunch, and scoped authorization records stay isolated")
+    func draftAndAuthorizationIsolationBetweenTexts() throws {
+        let root = directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TideInterfaceStore(directory: root)
+
+        var draftA = try TideInterfaceCodec.migrate(TidePageCodec.official())
+        draftA.id = "user.draft.a"
+        draftA.name = "草稿甲"
+        draftA.main.capabilities = [TideCapabilityRequest(id: "net", kind: .network,
+                                                          target: "a.example", purpose: "甲能力")]
+        try store.saveDraft(draftA)
+
+        var textB = try TideInterfaceCodec.migrate(TidePageCodec.official())
+        textB.id = "user.text.b"
+        textB.name = "文本乙"
+        textB.main.capabilities = [TideCapabilityRequest(id: "net", kind: .network,
+                                                         target: "b.example", purpose: "乙能力")]
+
+        // Denying or failing to apply B must keep draft A and active untouched.
+        #expect(throws: TidePageFailure.self) {
+            try store.apply(textB)
+        }
+        store.authorize(textB, capabilityID: "net", decision: .denied, detail: "拒绝乙")
+        #expect(store.draft == draftA)
+        #expect(store.active == nil)
+
+        // Scoped records for A must NOT change when B is denied, authorized, or revoked.
+        let baselineA = store.authorization.records(for: draftA)
+        store.authorize(textB, capabilityID: "net", decision: .always, detail: "允许乙")
+        #expect(store.authorization.records(for: draftA) == baselineA)
+
+        // Applying B must NOT clear unrelated draft A (including across relaunch).
+        try store.apply(textB)
+        #expect(store.active?.id == textB.id)
+        #expect(store.draft == draftA)
+
+        let reopened = TideInterfaceStore(directory: root)
+        #expect(reopened.active?.id == textB.id)
+        #expect(reopened.draft == draftA)
+
+        // Revoking B does not alter A's scoped records; authorizing & revoking A changes A's scoped records.
+        reopened.revoke(textID: textB.id, capabilityID: "net")
+        #expect(reopened.authorization.records(for: draftA) == baselineA)
+        reopened.authorize(draftA, capabilityID: "net", decision: .always, detail: "允许甲")
+        #expect(reopened.authorization.records(for: draftA).count == 1)
+        reopened.revoke(textID: draftA.id, capabilityID: "net")
+        #expect(reopened.authorization.records(for: draftA).isEmpty)
+
+        // Committing draft A explicitly DOES clear draft A once authorized.
+        reopened.authorize(draftA, capabilityID: "net", decision: .always, detail: "允许甲")
+        try reopened.commitDraft()
+        #expect(reopened.active?.id == draftA.id)
+        #expect(reopened.draft == nil)
     }
 }

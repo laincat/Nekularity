@@ -132,6 +132,11 @@ public final class TideAuthorizationStore {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    public func records(for text: TideInterfaceText) -> [TideAuthorizationRecord] {
+        let hash = Self.contentHash(text)
+        return records.filter { $0.textID == text.id && $0.contentHash == hash }
+    }
+
     public func decision(textID: String, contentHash: String,
                          capabilityID: String) -> TideAuthorizationDecision? {
         records.first { $0.textID == textID && $0.contentHash == contentHash

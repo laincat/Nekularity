@@ -19,6 +19,7 @@ public final class TideScriptSandbox {
         case timeout
         case memoryLimit
         case bridgeNotAuthorized(String)
+        case bridgeUnsupported(String)
         case bridgeFailed(String)
         case scriptError(String)
 
@@ -27,6 +28,7 @@ public final class TideScriptSandbox {
             case .timeout: "脚本超过时间上限"
             case .memoryLimit: "脚本超过内存上限"
             case .bridgeNotAuthorized(let name): "桥接 \(name) 未获授权"
+            case .bridgeUnsupported(let name): "桥接 \(name) 当前版本暂不支持"
             case .bridgeFailed(let message): "桥接执行失败：\(message)"
             case .scriptError(let message): "脚本报错：\(message)"
             }
@@ -100,7 +102,7 @@ public final class TideScriptSandbox {
                 throw Failure.bridgeNotAuthorized(bridge.name)
             }
             guard let handler = bridge.value else {
-                throw Failure.bridgeNotAuthorized(bridge.name)
+                throw Failure.bridgeUnsupported(bridge.name)
             }
             let block: @convention(block) (String) -> String = { payload in
                 guard let data = payload.data(using: .utf8),

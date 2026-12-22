@@ -21,8 +21,7 @@ struct TideInterfaceRenderer: View {
             do {
                 let value = try sandbox.run(source: source,
                                             authorizedBridges: authorized,
-                                            bridges: bridges.filter { authorized.contains($0) }
-                                                .map { TideScriptSandbox.Bridge(name: $0, value: nil) })
+                                            bridges: bridges.map { TideScriptSandbox.Bridge(name: $0, value: nil) })
                 return .value(value)
             } catch {
                 return .refused(TideInterfaceCodec.readable(error))
@@ -31,7 +30,7 @@ struct TideInterfaceRenderer: View {
     }
 
     private var authorizationSignature: [TideAuthorizationRecord] {
-        store?.authorization.records ?? []
+        store?.authorization.records(for: text) ?? []
     }
 
     var body: some View {
@@ -54,6 +53,7 @@ struct TideInterfaceRenderer: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.red.opacity(0.88), in: RoundedRectangle(cornerRadius: 10))
                     .padding(8)
+                    .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("interface.degraded")
                 }
             }

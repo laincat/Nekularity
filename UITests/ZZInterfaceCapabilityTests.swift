@@ -395,6 +395,9 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         let cancel = element("interface.manifest.cancel")
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
         cancel.tap()
+        XCTAssertTrue(app.navigationBars["界面主题与编排"].waitForExistence(timeout: 15), "取消后应回到界面工坊")
+        app.swipeDown()
+        app.swipeDown()
         XCTAssertTrue(element("interface.current").waitForExistence(timeout: 15))
         XCTAssertFalse(element("interface.continueDraft").exists, "取消清单预览后不应生成草稿")
 
