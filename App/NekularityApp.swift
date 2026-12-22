@@ -7,6 +7,10 @@ import SwiftUI
 enum NekularityLaunch {
     @MainActor static func main() {
         #if DEBUG && targetEnvironment(simulator)
+        if TideCollectionIsolationFixture.requested {
+            TideCollectionIsolationFixture.main()
+            return
+        }
         if SourceFixtureCheck.request == "self-test" {
             SourceFixtureSelfTest.main()
             return
