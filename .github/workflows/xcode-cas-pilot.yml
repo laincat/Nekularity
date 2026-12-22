@@ -17,7 +17,7 @@ jobs:
       CORE_MAC_VERIFY_ARGS: --build-only
       CORE_REV: fbf29ee30f11477e13b7092fb055aac7c0731f54
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # main
         with:
           ref: ${{ github.sha }}
           path: pilot/Nekularity

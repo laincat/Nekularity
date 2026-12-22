@@ -49,9 +49,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # main
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@41e2045f44d1441a8cb244d4c0502659aa3d7960 # main
         with:
           go-version: stable
 
@@ -112,7 +112,7 @@ jobs:
 
       - name: Keep the board drag comparison
         if: always() && inputs.drag_base != '' && steps.compare.outcome != 'skipped'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # main
         with:
           name: Nekularity-board-drag-comparison
           path: ${{ runner.temp }}/board-drag-comparison
@@ -151,7 +151,7 @@ jobs:
 
       - name: Keep the verified SwiftUI baseline
         if: always() && steps.screenshots.outcome == 'success'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # main
         with:
           name: Nekularity-SwiftUI-baseline-53-screens
           path: ${{ runner.temp }}/legacy-screenshots
@@ -159,7 +159,7 @@ jobs:
 
       - name: Keep screenshot diagnostics before running the shared suite
         if: always() && steps.capture.outcome != 'skipped'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # main
         with:
           name: Nekularity-SwiftUI-capture-diagnostics
           path: |
@@ -197,7 +197,7 @@ jobs:
 
       - name: Keep logs and result bundles
         if: always() && !inputs.drag_base
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # main
         with:
           name: Nekularity-UITests
           path: |

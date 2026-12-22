@@ -68,8 +68,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # main
+      - uses: actions/setup-go@41e2045f44d1441a8cb244d4c0502659aa3d7960 # main
         with:
           go-version: stable
       - name: Install XcodeGen
@@ -240,7 +240,7 @@ jobs:
           ls -l "$RUNNER_TEMP/live-screenshots" | head -40 || true
       - name: Keep the run's records
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # main
         with:
           name: Nekularity-ios-live-sources
           path: |
@@ -252,7 +252,7 @@ jobs:
           if-no-files-found: warn
       - name: Keep the build diagnostics when the build failed
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # main
         with:
           name: Nekularity-ios-live-build-diagnostics
           path: |
