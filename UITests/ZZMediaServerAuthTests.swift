@@ -494,11 +494,30 @@ final class ZZMediaServerAuthTests: XCTestCase {
                     return false
                 }
                 let cell = matchingCells.firstMatch
-                cell.swipeLeft()
-                // Full-swipe may already delete the row; only tap cell-scoped 移除 if still present.
+                let cellFrame = cell.frame
+                cell.swipeLeft(velocity: .slow)
+                // Full-swipe may already delete the row; otherwise tap ONLY a unique
+                // 移除 action inside this cell (or in the sibling UISwipeActionPullView
+                // geometrically aligned to this exact cell's vertical band).
                 if currentServerIDs(app).contains(stableID) {
-                    let del = cell.buttons["移除"].firstMatch
-                    if del.waitForExistence(timeout: 3) { del.tap() }
+                    let inCell = cell.buttons["移除"].firstMatch
+                    if inCell.waitForExistence(timeout: 2), inCell.isHittable {
+                        inCell.tap()
+                    } else {
+                        let aligned = app.buttons
+                            .matching(NSPredicate(format: "label == '移除'"))
+                            .allElementsBoundByIndex
+                            .filter { btn in
+                                btn.exists && btn.isHittable
+                                    && btn.frame.midY >= cellFrame.minY - 8
+                                    && btn.frame.midY <= cellFrame.maxY + 8
+                            }
+                        if aligned.count == 1 {
+                            aligned[0].tap()
+                        } else if strict {
+                            XCTFail("未找到与目标 Cell 对齐的唯一「移除」按钮（aligned=\(aligned.count)）")
+                        }
+                    }
                 }
                 let expectedAfter = before.subtracting([stableID])
                 let deadline = Date().addingTimeInterval(6)
