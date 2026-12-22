@@ -372,7 +372,22 @@ final class ZZMediaServerAuthTests: XCTestCase {
         libraryTab.tap()
         let entry = try libraryAction(app, "library.serverSummary")
         entry.tap()
-        _ = app.navigationBars["媒体服务器"].waitForExistence(timeout: 15)
+        XCTAssertTrue(app.navigationBars["媒体服务器"].waitForExistence(timeout: 15),
+                      "应真实进入媒体服务器页面")
+        XCTAssertTrue(app.buttons["media.add"].firstMatch.waitForExistence(timeout: 10),
+                      "媒体服务器页工具栏应加载完成")
+        // Confirm the list body has rendered either the empty state or at least one server row.
+        let readyDeadline = Date().addingTimeInterval(10)
+        var ready = false
+        while Date() < readyDeadline {
+            if app.staticTexts["还没有连接服务器"].exists
+                || app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.'")).count > 0 {
+                ready = true
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertTrue(ready, "媒体服务器列表应呈现空态或已有服务器行")
     }
 
     private func currentServerIDs(_ app: XCUIApplication) -> Set<String> {
@@ -482,42 +497,70 @@ final class ZZMediaServerAuthTests: XCTestCase {
     }
 
     @discardableResult
-    private func removeServer(_ app: XCUIApplication, stableID: String?, strict: Bool = false) -> Bool {
-        guard let stableID, !stableID.isEmpty else { return true }
+    private func removeServer(_ app: XCUIApplication, stableID: String?,
+                              expectedName: String? = nil, expectedAddress: String? = nil,
+                              strict: Bool = false) -> Bool {
+        guard let stableID, !stableID.isEmpty else { return !strict }
         for _ in 0..<6 {
-            if app.buttons["media.add"].firstMatch.exists {
+            if app.navigationBars["媒体服务器"].exists && app.buttons["media.add"].firstMatch.exists {
                 let before = currentServerIDs(app)
-                guard before.contains(stableID) else { return true }
-                let matchingCells = app.cells.containing(NSPredicate(format: "identifier == %@", stableID))
+                guard before.contains(stableID) else {
+                    if strict { XCTFail("严格清理前目标服务器行不在当前列表中") }
+                    return !strict
+                }
+                let list = app.collectionViews.firstMatch.exists
+                    ? app.collectionViews.firstMatch : app.tables.firstMatch
+                guard list.exists else {
+                    if strict { XCTFail("媒体服务器列表容器不存在") }
+                    return false
+                }
+                let matchingRows = list.buttons.matching(NSPredicate(format: "identifier == %@", stableID))
+                guard matchingRows.count == 1 else {
+                    if strict { XCTFail("列表内目标服务器行不唯一（count=\(matchingRows.count)）") }
+                    return false
+                }
+                let targetRow = matchingRows.element(boundBy: 0)
+                if let expectedName, !targetRow.label.contains(expectedName) {
+                    if strict { XCTFail("目标行名称与预期不符") }
+                    return false
+                }
+                if let expectedAddress, !targetRow.label.contains(expectedAddress) {
+                    if strict { XCTFail("目标行地址与预期不符") }
+                    return false
+                }
+                let matchingCells = list.cells.containing(NSPredicate(format: "identifier == %@", stableID))
                 guard matchingCells.count == 1 else {
                     if strict { XCTFail("待删除目标服务器 Cell 不唯一（count=\(matchingCells.count)）") }
                     return false
                 }
-                let cell = matchingCells.firstMatch
+                let cell = matchingCells.element(boundBy: 0)
                 let cellFrame = cell.frame
+                let listFrame = list.frame
                 cell.swipeLeft(velocity: .slow)
-                // Full-swipe may already delete the row; otherwise tap ONLY a unique
-                // 移除 action inside this cell (or in the sibling UISwipeActionPullView
-                // geometrically aligned to this exact cell's vertical band).
+                // Full-swipe may already delete the row; otherwise require a UNIQUE
+                // 移除 button inside this list whose frame overlaps this exact cell's
+                // vertical span and appears in the revealed trailing action area.
                 if currentServerIDs(app).contains(stableID) {
-                    let inCell = cell.buttons["移除"].firstMatch
-                    if inCell.waitForExistence(timeout: 2), inCell.isHittable {
-                        inCell.tap()
+                    let inCell = cell.buttons.matching(NSPredicate(format: "label == '移除'"))
+                        .allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+                    let candidates: [XCUIElement]
+                    if !inCell.isEmpty {
+                        candidates = inCell
                     } else {
-                        let aligned = app.buttons
-                            .matching(NSPredicate(format: "label == '移除'"))
-                            .allElementsBoundByIndex
-                            .filter { btn in
-                                btn.exists && btn.isHittable
-                                    && btn.frame.midY >= cellFrame.minY - 8
-                                    && btn.frame.midY <= cellFrame.maxY + 8
+                        candidates = list.buttons.matching(NSPredicate(format: "label == '移除'"))
+                            .allElementsBoundByIndex.filter { btn in
+                                guard btn.exists && btn.isHittable else { return false }
+                                let f = btn.frame
+                                let verticalOverlap = min(f.maxY, cellFrame.maxY) - max(f.minY, cellFrame.minY)
+                                let inTrailingBand = f.midX >= listFrame.midX && f.maxX <= listFrame.maxX + 4
+                                return verticalOverlap > 10 && inTrailingBand
                             }
-                        if aligned.count == 1 {
-                            aligned[0].tap()
-                        } else if strict {
-                            XCTFail("未找到与目标 Cell 对齐的唯一「移除」按钮（aligned=\(aligned.count)）")
-                        }
                     }
+                    guard candidates.count == 1 else {
+                        if strict { XCTFail("列表内目标行移除按钮不唯一（candidates=\(candidates.count)）") }
+                        return false
+                    }
+                    candidates[0].tap()
                 }
                 let expectedAfter = before.subtracting([stableID])
                 let deadline = Date().addingTimeInterval(6)
@@ -912,7 +955,8 @@ final class ZZMediaServerAuthTests: XCTestCase {
 
         // 1. Add both servers with the SAME display name, verify unique ID + display name + address before registering cleanup.
         try openMediaServers(app)
-        let beforeA = currentServerIDs(app)
+        let initialIDs = currentServerIDs(app)
+        let beforeA = initialIDs
         addServer(app, address: addrA, name: sharedName)
         let dA = Date().addingTimeInterval(20)
         var foundA: String?
@@ -1104,21 +1148,35 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertFalse(postResumeB_A.anyForbiddenTokenSeen, "服务器 A 不得在任何 URL 或请求头收到 B 的虚拟令牌")
         XCTAssertFalse(postResumeB_B.anyForbiddenTokenSeen, "服务器 B 不得在任何 URL 或请求头收到 A 的虚拟令牌")
 
-        // 4. Explicitly remove B (keeping A), then remove A, then relaunch to confirm neither test row remains.
-        XCTAssertTrue(removeServer(app, stableID: stableB, strict: true))
+        // 4. Return to MediaServersView, prove both A & B exist, remove B (keeping A),
+        // remove A (restoring initialIDs), then cold-relaunch and confirm list readiness + original set.
+        let backToList = app.navigationBars.buttons.element(boundBy: 0)
+        if !app.navigationBars["媒体服务器"].exists, backToList.waitForExistence(timeout: 10) {
+            backToList.tap()
+        }
+        XCTAssertTrue(app.navigationBars["媒体服务器"].waitForExistence(timeout: 15))
+        let beforeCleanup = currentServerIDs(app)
+        XCTAssertTrue(beforeCleanup.contains(stableA) && beforeCleanup.contains(stableB),
+                      "严格清理前应同时存在服务器 A 与 B")
+
+        XCTAssertTrue(removeServer(app, stableID: stableB, expectedName: sharedName,
+                                   expectedAddress: addrB, strict: true))
         idB = nil
-        XCTAssertTrue(currentServerIDs(app).contains(stableA), "删除 B 后 A 必须保留")
-        XCTAssertTrue(removeServer(app, stableID: stableA, strict: true))
+        XCTAssertEqual(currentServerIDs(app), initialIDs.union([stableA]), "删除 B 后应仅少 B 且保留 A 与原集合")
+        XCTAssertTrue(removeServer(app, stableID: stableA, expectedName: sharedName,
+                                   expectedAddress: addrA, strict: true))
         idA = nil
-        XCTAssertFalse(currentServerIDs(app).contains(stableA))
-        XCTAssertFalse(currentServerIDs(app).contains(stableB))
+        XCTAssertEqual(currentServerIDs(app), initialIDs, "删除 A 后应恢复原服务器集合")
 
         app.terminate()
         app.launch()
         try openMediaServers(app)
         let afterRelaunch = currentServerIDs(app)
-        XCTAssertFalse(afterRelaunch.contains(stableA), "重开后不应残留服务器 A")
-        XCTAssertFalse(afterRelaunch.contains(stableB), "重开后不应残留服务器 B")
+        XCTAssertEqual(afterRelaunch, initialIDs, "冷启后应恢复原服务器集合且无本轮行")
+        if initialIDs.isEmpty {
+            XCTAssertTrue(app.staticTexts["还没有连接服务器"].waitForExistence(timeout: 10),
+                          "原集合为空时冷启后应明确呈现空态")
+        }
 
         print("DUAL_SERVER_VERIFIED: startA=\(startA1 ?? -1)->\(startA2 ?? -1) clockA=\(clockA1 ?? -1)/\(clockA2 ?? -1) newTicksA2=\(newTicksA2) startB=\(startB1 ?? -1)->\(startB2 ?? -1) clockB=\(clockB1 ?? -1)/\(clockB2 ?? -1) newTicksB2=\(newTicksB2) userDataA=\(postResumeB_A.userDataHits) userDataB=\(postResumeB_B.userDataHits) crossTokenLeaked=false allAuthed=true urlClean=true")
     }
