@@ -18,6 +18,9 @@ public struct TidePageDocument: Codable, Sendable, Hashable, Identifiable {
     public var author: String?
     public var appearance: TidePageAppearance
     public var motion: TideMotionSpec
+    /// Optional presentation hints for the existing detail, reader and player
+    /// screens. nil keeps the app's own presentation.
+    public var presentation: TidePresentationSpec?
     public var startPage: Int
     public var pages: [TidePageSpec]
 
@@ -27,6 +30,7 @@ public struct TidePageDocument: Codable, Sendable, Hashable, Identifiable {
                 author: String? = nil,
                 appearance: TidePageAppearance = TidePageAppearance(),
                 motion: TideMotionSpec = TideMotionSpec(),
+                presentation: TidePresentationSpec? = nil,
                 startPage: Int = 0,
                 pages: [TidePageSpec]) {
         self.schemaVersion = schemaVersion
@@ -35,6 +39,7 @@ public struct TidePageDocument: Codable, Sendable, Hashable, Identifiable {
         self.author = author
         self.appearance = appearance
         self.motion = motion
+        self.presentation = presentation
         self.startPage = startPage
         self.pages = pages
     }
@@ -164,16 +169,24 @@ public struct TideAction: Codable, Sendable, Hashable {
         case openHistory
         case openStudio
         case goToPage
+        case openInterface
         case none
     }
 
     public var kind: Kind
     /// Only meaningful for `goToPage`; validated against the page count.
     public var page: Int?
+    /// Stable interface id for `openInterface`.
+    public var target: String?
+    /// Controlled parameter overrides for an internal link.
+    public var params: [String: String]?
 
-    public init(kind: Kind, page: Int? = nil) {
+    public init(kind: Kind, page: Int? = nil, target: String? = nil,
+                params: [String: String]? = nil) {
         self.kind = kind
         self.page = page
+        self.target = target
+        self.params = params
     }
 
     public static let openSelected = TideAction(kind: .openSelected)
@@ -183,6 +196,11 @@ public struct TideAction: Codable, Sendable, Hashable {
     public static let openHistory = TideAction(kind: .openHistory)
     public static let openStudio = TideAction(kind: .openStudio)
     public static let none = TideAction(kind: .none)
+
+    public static func openInterface(_ target: String,
+                                     params: [String: String]? = nil) -> TideAction {
+        TideAction(kind: .openInterface, target: target, params: params)
+    }
 
     public static func goToPage(_ index: Int) -> TideAction {
         TideAction(kind: .goToPage, page: index)
@@ -252,8 +270,15 @@ public struct TideComponent: Codable, Sendable, Hashable {
     public var gap: Int?
     public var style: String?
     public var card: TideCardStyle?
+    /// Controlled data settings carried by a legacy component.
+    public var sort: TideSort?
+    public var fields: [TideField]?
+    public var visible: Bool?
     /// Whether a deck or grid offers a favourite toggle on each work.
     public var showFavorite: Bool?
+    /// A restricted six-field layout expression. It is parsed by the kit's
+    /// whitelist interpreter and is never handed to a JavaScript runtime.
+    public var cardScript: String?
 
     public init(kind: Kind, id: String? = nil, title: String? = nil,
                 subtitle: String? = nil, text: String? = nil, icon: String? = nil,
@@ -262,7 +287,9 @@ public struct TideComponent: Codable, Sendable, Hashable {
                 action: TideAction? = nil, actions: [TideQuickAction]? = nil,
                 children: [TideComponent]? = nil, gap: Int? = nil,
                 style: String? = nil, card: TideCardStyle? = nil,
-                showFavorite: Bool? = nil) {
+                sort: TideSort? = nil, fields: [TideField]? = nil,
+                visible: Bool? = nil, showFavorite: Bool? = nil,
+                cardScript: String? = nil) {
         self.kind = kind
         self.id = id
         self.title = title
@@ -279,7 +306,11 @@ public struct TideComponent: Codable, Sendable, Hashable {
         self.gap = gap
         self.style = style
         self.card = card
+        self.sort = sort
+        self.fields = fields
+        self.visible = visible
         self.showFavorite = showFavorite
+        self.cardScript = cardScript
     }
 }
 
@@ -397,9 +428,9 @@ public enum TidePageCodec {
         let history = TidePageSpec(id: "history", name: "足迹", components: [
             TideComponent(kind: .header, title: "全部记录", subtitle: "最近打开"),
             TideComponent(kind: .posterGrid, source: .history, modules: [],
-                          limit: 12, action: .openSelected,
-                          card: TideCardStyle(columns: 2, span: 1, ratio: 0.72,
-                                              text: 0, radius: 14, gap: 10),
+                          limit: 9, action: .openSelected,
+                          card: TideCardStyle(columns: 3, span: 1, ratio: 0.72,
+                                              text: 0, radius: 12, gap: 8),
                           showFavorite: true)
         ])
         return TidePageDocument(id: TidePageDocument.officialID, name: "汐页",
@@ -438,6 +469,36 @@ public enum TidePageCodec {
 
     public static func newUserID() -> String {
         "user." + UUID().uuidString.lowercased()
+    }
+
+    /// Exports a whole document or only the named screens as a package.
+    public static func package(for document: TidePageDocument,
+                               pageIDs: [String]? = nil) throws -> TidePagePackage {
+        let wanted = pageIDs.map(Set.init)
+        let pages = document.pages.filter { page in
+            wanted.map { $0.contains(page.id) } ?? true
+        }
+        guard !pages.isEmpty else { throw TidePageFailure("没有可导出的屏") }
+        return TidePagePackage(name: document.name, pages: pages,
+                               appearance: document.appearance,
+                               motion: document.motion,
+                               presentation: document.presentation)
+    }
+
+    /// Builds a document from a package. A package never carries the official
+    /// id; the caller decides whether it is a new page or a merge target.
+    public static func document(from package: TidePagePackage, id: String,
+                                name: String? = nil) throws -> TidePageDocument {
+        let document = TidePageDocument(
+            id: id,
+            name: name ?? package.name,
+            appearance: package.appearance ?? TidePageAppearance(),
+            motion: package.motion ?? TideMotionSpec(),
+            presentation: package.presentation,
+            startPage: 0,
+            pages: package.pages)
+        try validate(document)
+        return document
     }
 
     public static func safeID(_ id: String) -> String {
@@ -507,6 +568,9 @@ public enum TidePageCodec {
         }
         if let style = component.style, !allowedStyles.contains(style) {
             throw TidePageFailure("未知样式 \(style)")
+        }
+        if let script = component.cardScript {
+            try TideStyleExpression.validate(script)
         }
         if let icon = component.icon {
             guard (1...40).contains(icon.count), icon.allSatisfy({ safeIconCharacters.contains($0) }) else {

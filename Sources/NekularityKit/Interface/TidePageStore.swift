@@ -155,6 +155,45 @@ public final class TidePageStore {
         try TidePageCodec.encode(document)
     }
 
+    /// Exports a whole page or only the named screens as a package file.
+    public func exportPackage(_ document: TidePageDocument,
+                              pageIDs: [String]? = nil) throws -> Data {
+        try TidePagePackageCodec.encode(try TidePageCodec.package(for: document, pageIDs: pageIDs))
+    }
+
+    /// Imports a package as a new user page, or merges its screens into an
+    /// existing user page. The official page is never overwritten.
+    @discardableResult
+    public func importPackage(_ data: Data, into documentID: String? = nil,
+                              apply: Bool = false) throws -> TidePageDocument {
+        let package = try TidePagePackageCodec.decode(data)
+        let document: TidePageDocument
+        if let documentID {
+            guard var target = userDocuments.first(where: { $0.id == documentID }) else {
+                throw TidePageFailure("找不到要合并的界面")
+            }
+            var pages = target.pages
+            for page in package.pages {
+                if let index = pages.firstIndex(where: { $0.id == page.id }) {
+                    pages[index] = page
+                } else {
+                    pages.append(page)
+                }
+            }
+            target.pages = pages
+            target.startPage = min(target.startPage, max(0, pages.count - 1))
+            try TidePageCodec.validate(target)
+            document = target
+        } else {
+            document = try TidePageCodec.document(from: package, id: TidePageCodec.newUserID())
+        }
+        try writeUser(document)
+        refreshUsers()
+        if apply { try applyUser(document) }
+        lastError = nil
+        return document
+    }
+
     public func remove(_ document: TidePageDocument) {
         guard document.id != TidePageDocument.officialID else { return }
         let url = userFile(document.id)

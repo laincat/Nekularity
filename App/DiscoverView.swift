@@ -12,7 +12,7 @@ struct DiscoverView: View {
     let openLibrary: () -> Void
     @State private var historyPresented = false
     @Environment(HomeLayout.self) private var layout
-    @Environment(TidePageStore.self) private var pages: TidePageStore?
+    @Environment(TideInterfaceStore.self) private var interfaces: TideInterfaceStore?
     @Environment(ProfileStore.self) private var profiles
     @Environment(ShelfStore.self) private var shelf
     @Environment(SearchHistoryStore.self) private var searches
@@ -52,8 +52,8 @@ struct DiscoverView: View {
     @State private var watchingSources = false
 
     var body: some View {
-        if let applied = pages?.applied {
-            TidePageAppliedHome(document: applied, magpie: magpie, openLibrary: openLibrary)
+        if let applied = interfaces?.active {
+            TidePageAppliedHome(text: applied, magpie: magpie, openLibrary: openLibrary)
         } else {
             legacyBody
         }

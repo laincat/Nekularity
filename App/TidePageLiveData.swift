@@ -21,19 +21,7 @@ enum TidePageLiveData {
 
         func put(_ work: TidePageWork) {
             if let old = merged[work.id] {
-                var next = old.updatedAt > work.updatedAt ? old : work
-                next.isFavorite = old.isFavorite || work.isFavorite
-                next.isFollowing = old.isFollowing || work.isFollowing
-                next.cover = next.cover ?? old.cover ?? work.cover
-                next.subtitle = next.subtitle ?? old.subtitle ?? work.subtitle
-                next.chapter = next.chapter ?? old.chapter ?? work.chapter
-                next.progressLabel = next.progressLabel ?? old.progressLabel ?? work.progressLabel
-                next.totalChapters = max(old.totalChapters, work.totalChapters)
-                // A reading record is more precise than a bare shelf item.
-                if work.updatedAt >= old.updatedAt {
-                    next.progress = max(old.progress, work.progress)
-                }
-                merged[work.id] = next
+                merged[work.id] = old.merged(with: work)
             } else {
                 merged[work.id] = work
             }

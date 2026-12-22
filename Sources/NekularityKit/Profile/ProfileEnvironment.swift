@@ -26,7 +26,8 @@ public struct ProfileEnvironment {
     public let local: LocalComicStore
     public let glossary: TagGlossaryStore
     public let home: HomeLayout
-    public let pages: TidePageStore
+    /// Canonical interface text, drafts, versions and seven-day diff history.
+    public let interfaces: TideInterfaceStore
     public let intros: IntroStore
 
     public init(profiles: ProfileStore, shelfFilename: String = "shelf.json") {
@@ -46,7 +47,9 @@ public struct ProfileEnvironment {
         local = LocalComicStore(directory: root)
         glossary = TagGlossaryStore(directory: root)
         home = HomeLayout()
-        pages = TidePageStore(directory: root.appending(path: "Interface", directoryHint: .isDirectory))
+        interfaces = TideInterfaceStore(
+            directory: root.appending(path: TideInterfaceStore.directoryName(
+                environment: ProcessInfo.processInfo.environment), directoryHint: .isDirectory))
         intros = IntroStore(directory: root)
     }
 }

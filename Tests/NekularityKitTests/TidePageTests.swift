@@ -91,6 +91,79 @@ struct TidePageProtocolTests {
         }
     }
 
+    @Test("the restricted six-field expression accepts the prototype grammar and rejects escapes")
+    func styleExpression() throws {
+        let sample = """
+        // 潮间拼贴
+        (i, type, width) => ({
+          columns: width < 350 ? 2 : 3,
+          span: i % 4 === 0 ? 2 : 1,
+          ratio: i % 4 === 0 ? 1.65 : 0.78,
+          text: i % 3 === 0 ? 1 : 0,
+          radius: type === 1 ? 8 : 18,
+          gap: 10
+        })
+        """
+        try TideStyleExpression.validate(sample)
+        let narrow = try TideStyleExpression.evaluate(sample, type: 0, width: 320)
+        let wide = try TideStyleExpression.evaluate(sample, type: 1, width: 390)
+        #expect(narrow.count == 9)
+        #expect(narrow[0].columns == 2)
+        #expect(narrow[0].span == 2)
+        #expect(wide[0].columns == 3)
+        #expect(wide[0].radius == 8)
+
+        for rejected in ["fetch('https://example.com')", "while (true) {}",
+                         "(i, type, width) => ({columns: 1, span: 1, ratio: 1, text: 0, radius: 1, gap: 4, extra: 1})",
+                         "(i, type, width) => ({columns: 5, span: 1, ratio: 1, text: 0, radius: 1, gap: 4})",
+                         "(i, type, width) => ({columns: 1, span: 1, ratio: 1 / 0, text: 0, radius: 1, gap: 4})"] {
+            #expect(throws: TidePageFailure.self) {
+                try TideStyleExpression.evaluate(rejected, type: 0, width: 390)
+            }
+        }
+        #expect(throws: TidePageFailure.self) {
+            try TideStyleExpression.validate(String(repeating: "x", count: TideStyleExpression.maximumBytes + 1))
+        }
+    }
+
+    @MainActor
+    @Test("presentation hints and packages are optional, validated and mergeable")
+    func presentationAndPackages() throws {
+        var document = TidePageCodec.official()
+        document.presentation = TidePresentationSpec(detail: TideSurfaceSpec(mode: .immersive),
+                                                      reader: TideSurfaceSpec(mode: .compact),
+                                                      player: TideSurfaceSpec(mode: .immersive),
+                                                      navigation: TideNavigationSpec(hidesTabBar: true))
+        let encoded = try TidePageCodec.encode(document)
+        #expect(try TidePageCodec.decode(encoded).presentation?.reader.mode == .compact)
+
+        // Older documents without presentation still decode.
+        let object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        var old = object ?? [:]
+        old.removeValue(forKey: "presentation")
+        let oldData = try JSONSerialization.data(withJSONObject: old)
+        #expect(try TidePageCodec.decode(oldData).presentation == nil)
+
+        let package = try TidePageCodec.package(for: document, pageIDs: ["history"])
+        #expect(package.pages.map(\.id) == ["history"])
+        let packageData = try TidePagePackageCodec.encode(package)
+        #expect(try TidePagePackageCodec.decode(packageData).pages.count == 1)
+
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "tide-package-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TidePageStore(directory: directory)
+        let target = try store.copy(TidePageCodec.official(), name: "目标")
+        let merged = try store.importPackage(packageData, into: target.id)
+        #expect(merged.pages.contains { $0.id == "history" })
+        #expect(merged.pages.count == target.pages.count)
+        #expect(store.userDocuments.contains { $0.id == target.id })
+        #expect(throws: TidePageFailure.self) {
+            try store.importPackage(Data("bad".utf8), into: target.id)
+        }
+        #expect(store.userDocuments.contains { $0.id == target.id })
+    }
+
     @Test("copies and blank pages get editable user ids without changing the original")
     func copiesAndBlank() throws {
         let official = TidePageCodec.official()
@@ -121,18 +194,28 @@ struct TidePageProtocolTests {
         let continueWatching = catalog.works(for: .continueWatching, modules: [])
         #expect(continueWatching.map(\.title) == ["在看"])
         let favorites = catalog.works(for: .favorites, modules: [])
-        #expect(favorites.map(\.title) == ["在看", "收藏"])
+        #expect(favorites.map(\.title) == ["在看", "读完", "收藏"])
+        #expect(favorites.contains { $0.kind == .video })
+        #expect(favorites.contains { $0.kind == .novel })
         let union = catalog.works(for: .all, modules: [.favorite, .resume], limit: 24)
-        #expect(Set(union.map(\.title)) == Set(["在读", "在看", "收藏"]))
-        #expect(union.count == 3)
-        #expect(!union.contains { $0.title == "读完" })
+        #expect(Set(union.map(\.title)) == Set(["在读", "读完", "在看", "收藏"]))
+        #expect(union.count == 4)
         let limited = catalog.works(for: .all, modules: [.recommend], limit: 2)
-        #expect(limited.map(\.title) == ["在看", "在读"])
+        #expect(limited.map(\.title) == ["在看", "读完"])
         let completedHistory = catalog.works(for: .history, modules: [])
         #expect(completedHistory.contains { $0.title == "读完" })
         #expect(completedHistory.map(\.title) == ["在看", "读完", "在读"])
         let library = catalog.works(for: .library, modules: [])
-        #expect(!library.contains { $0.title == "读完" })
+        #expect(library.contains { $0.title == "读完" })
+        // Catching up is not finishing: a followed work with progress stays in
+        // favourites and the mixed source until it is actually complete.
+        let caughtUp = TidePageWork(id: "comic.a/5", kind: .comic, itemID: "5", title: "追到最新",
+                                    sourceKey: "a", progress: 0.8, updatedAt: 400,
+                                    isFavorite: true, isFollowing: true)
+        let caughtUpCatalog = TidePageCatalog(works: [caughtUp])
+        #expect(caughtUpCatalog.works(for: .all, modules: []).map(\.title) == ["追到最新"])
+        #expect(caughtUpCatalog.works(for: .continueReading, modules: []).map(\.title) == ["追到最新"])
+        #expect(!caughtUp.isCompleted)
         #expect(finished.isCompleted)
         #expect(reading.actionTitle == "继续阅读")
         #expect(finished.actionTitle == "重新阅读")

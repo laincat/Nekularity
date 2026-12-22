@@ -400,6 +400,7 @@ struct VideoDetailView: View {
     @Environment(SourceLibrary.self) private var library
     @Environment(ShelfStore.self) private var shelf
     @Environment(ProfileStore.self) private var profiles
+    @Environment(\.tidePresentation) private var presentation
     @State private var details: VideoDetails?
     @State private var lineID = ""
     @State private var opening = false
@@ -541,6 +542,7 @@ struct VideoDetailView: View {
             }
         }
         .themedPage()
+        .tideDetailPresentation(presentation)
         .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: enabled) {

@@ -195,6 +195,7 @@ struct NovelDetailView: View {
     let title: String
     @Environment(SourceLibrary.self) private var library
     @Environment(NovelShelfStore.self) private var shelf
+    @Environment(\.tidePresentation) private var presentation
     @State private var reader: NovelReaderCoordinator?
     @State private var shelfNotice: String?
     private var enabled: Bool { library.novelSources.contains { $0.key == sourceKey && $0.enabled } }
@@ -210,6 +211,7 @@ struct NovelDetailView: View {
             }
         }
         .themedPage()
+        .tideDetailPresentation(presentation)
         .navigationTitle(reader?.detail?.title ?? title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: enabled) {

@@ -22,7 +22,7 @@ extension Color {
 struct SettingsView: View {
     let magpie: MagpieAccounts
     @Environment(ThemeStore.self) private var themes
-    @Environment(TidePageStore.self) private var pages: TidePageStore
+    @Environment(TideInterfaceStore.self) private var interfaces: TideInterfaceStore
     @Environment(\.tideTabVisibility) private var tabVisibility
     @Environment(DownloadStore.self) private var downloads
     @Environment(VideoLibraryStore.self) private var media
@@ -278,9 +278,9 @@ struct SettingsView: View {
 
                 Section("界面") {
                     NavigationLink {
-                        TidePageStudioView()
+                        TideInterfaceStudioView()
                     } label: {
-                        LabeledContent("界面主题与编排", value: pages.appliedTitle)
+                        LabeledContent("界面主题与编排", value: interfaces.appliedTitle)
                     }
                     .accessibilityIdentifier("settings.interface")
                     Text("官方《汐页》和用户界面共用同一渲染器；未应用时保持原首页。")

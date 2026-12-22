@@ -40,6 +40,9 @@ final class ZZInterfaceStudioTests: XCTestCase {
 
     func testCopyApplyPersistsAndRestoresLegacyHome() throws {
         app = XCUIApplication()
+        // Each case owns its interface directory, so an applied page can never
+        // leak into another case or the released default home.
+        app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
         app.launch()
 
         let legacyEdit = element("discover.edit")
@@ -58,30 +61,32 @@ final class ZZInterfaceStudioTests: XCTestCase {
         XCTAssertTrue(element("interface.saveApply").waitForExistence(timeout: 20), "复制后应进入编辑器")
         XCTAssertTrue(element("interface.name").exists, "编辑器应有名称字段")
 
-        // Invalid source keeps the preview and shows an error; regenerating recovers.
-        let sourceTab = app.buttons["源码"].firstMatch
-        XCTAssertTrue(sourceTab.waitForExistence(timeout: 10), "编辑器缺少源码页签")
-        sourceTab.tap()
+        // The canonical text is always visible; invalid text keeps the last
+        // valid preview and shows an error, and restoring it recovers.
         let source = element("interface.source")
-        XCTAssertTrue(source.waitForExistence(timeout: 10), "源码编辑器未出现")
+        XCTAssertTrue(source.waitForExistence(timeout: 10), "文本编辑器未出现")
+        XCTAssertTrue(element("interface.diff").exists, "编辑器缺少差异对比")
         source.tap()
         source.typeText("x")
-        XCTAssertTrue(element("interface.sourceError").waitForExistence(timeout: 10), "无效源码应显示错误")
+        XCTAssertTrue(element("interface.sourceError").waitForExistence(timeout: 10), "无效文本应显示错误")
         let regenerate = app.buttons["由编排生成"].firstMatch
-        XCTAssertTrue(regenerate.waitForExistence(timeout: 10), "缺少由编排生成按钮")
+        XCTAssertTrue(regenerate.waitForExistence(timeout: 10), "缺少恢复有效文本按钮")
         regenerate.tap()
-        XCTAssertFalse(element("interface.sourceError").exists, "恢复有效源码后错误应消失")
+        XCTAssertFalse(element("interface.sourceError").exists, "恢复有效文本后错误应消失")
+        XCTAssertTrue(element("interface.affected").exists, "编辑器缺少受影响界面")
 
-        let visualTab = app.buttons["编排"].firstMatch
-        XCTAssertTrue(visualTab.waitForExistence(timeout: 10))
-        visualTab.tap()
+        let draft = element("interface.saveDraft")
+        XCTAssertTrue(draft.waitForExistence(timeout: 10))
+        draft.tap()
+        XCTAssertTrue(element("interface.message").waitForExistence(timeout: 10), "存为草稿应显示结果")
+        XCTAssertFalse(element("interface.openStudio").exists, "草稿不应影响正在使用的界面")
 
         let save = element("interface.saveApply")
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         save.tap()
         let message = element("interface.message")
         XCTAssertTrue(message.waitForExistence(timeout: 20), "另存并应用后应显示结果")
-        XCTAssertTrue(message.label.contains("已另存并应用"), "实际提示：\(message.label)")
+        XCTAssertTrue(message.label.contains("已保存并应用"), "实际提示：\(message.label)")
 
         let closeEditor = app.buttons["关闭"].firstMatch
         XCTAssertTrue(closeEditor.waitForExistence(timeout: 10), "编辑器缺少关闭按钮")

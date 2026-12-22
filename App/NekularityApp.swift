@@ -38,7 +38,7 @@ struct NekularityApp: App {
                         .environment(env.local)
                         .environment(env.glossary)
                         .environment(env.home)
-                        .environment(env.pages)
+                        .environment(env.interfaces)
                         .environment(env.profiles)
                         .environment(env.bangumi)
                         .environment(env.services)
@@ -116,9 +116,9 @@ final class AppModel {
         /// Chinese names for the English tags sources report.
         let glossary: TagGlossaryStore
         let home: HomeLayout
-        /// Installed declarative interfaces and which one is applied, kept in
-        /// this profile's own directory so pages never cross environments.
-        let pages: TidePageStore
+        /// Canonical interface text and which text is applied, kept in this
+        /// profile's own directory so interfaces never cross environments.
+        let interfaces: TideInterfaceStore
         /// The signed-in environment this whole object graph belongs to.
         let profiles: ProfileStore
         /// Opens another environment. A closure because opening one means
@@ -254,7 +254,9 @@ final class AppModel {
                 local: LocalComicStore(directory: root),
                 glossary: TagGlossaryStore(directory: root),
                 home: HomeLayout(),
-                pages: TidePageStore(directory: root.appending(path: "Interface", directoryHint: .isDirectory)),
+                interfaces: TideInterfaceStore(
+                    directory: root.appending(path: TideInterfaceStore.directoryName(
+                        environment: ProcessInfo.processInfo.environment), directoryHint: .isDirectory)),
                 profiles: profiles,
                 switchProfile: { [weak self] id in await self?.switchProfile(to: id) },
                 bangumi: BangumiStore(

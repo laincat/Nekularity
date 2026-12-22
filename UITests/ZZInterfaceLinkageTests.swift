@@ -42,6 +42,7 @@ final class ZZInterfaceLinkageTests: XCTestCase {
 
         app = XCUIApplication()
         app.launchEnvironment["NK_SHELF_FILE"] = "interface-\(UUID().uuidString).json"
+        app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
         app.launch()
 
         tapTab("设置")

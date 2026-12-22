@@ -4,7 +4,7 @@ import SwiftUI
 /// Hosts an applied declarative page inside the same NavigationStack the home
 /// tab already uses. The original board remains one tap away in the studio.
 struct TidePageAppliedHome: View {
-    let document: TidePageDocument
+    let text: TideInterfaceText
     let magpie: MagpieAccounts
     let openLibrary: () -> Void
 
@@ -27,9 +27,10 @@ struct TidePageAppliedHome: View {
 
     var body: some View {
         NavigationStack {
-            TidePageRenderer(document: document, interactive: true, actions: actions)
+            TideInterfaceRenderer(text: text, interactive: true, actions: actions)
                 .themedPage()
-                .toolbar(tabVisibility, for: .tabBar)
+                .toolbar(text.presentation?.navigation.hidesTabBar == true ? .hidden : tabVisibility,
+                         for: .tabBar)
                 .overlay(alignment: .topTrailing) {
                     Button {
                         studio = true
@@ -54,7 +55,7 @@ struct TidePageAppliedHome: View {
                 }
                 .sheet(isPresented: $studio) {
                     NavigationStack {
-                        TidePageStudioView()
+                        TideInterfaceStudioView()
                             .toolbar {
                                 ToolbarItem(placement: .cancellationAction) {
                                     Button("关闭") { studio = false }

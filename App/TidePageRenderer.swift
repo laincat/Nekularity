@@ -99,6 +99,7 @@ private func runTideAction(_ action: TideAction, actions: TidePageActions) {
     case .openHistory: actions.openHistory()
     case .openStudio: actions.openStudio()
     case .goToPage: if let page = action.page { actions.goToPage(page) }
+    case .openInterface: break
     case .none: break
     }
 }
@@ -135,6 +136,7 @@ struct TidePageRenderer: View {
     @State private var pageID: String?
     @State private var opened: OpenDestination?
     @State private var dataRevision = 0
+    @State private var snapshot: TidePageCatalog?
 
     private struct OpenDestination: Identifiable {
         let id = UUID()
@@ -154,14 +156,35 @@ struct TidePageRenderer: View {
 
     private var theme: TidePageTheme { TidePageTheme(document: document) }
 
-    private var catalog: TidePageCatalog {
-        _ = dataRevision
+    private var catalog: TidePageCatalog { snapshot ?? liveCatalog }
+
+    private var liveCatalog: TidePageCatalog {
         guard let shelf, let novels, let searches, let downloads,
               let local, let media, let library else { return TidePageCatalog() }
         return TidePageLiveData.catalog(
             shelf: shelf, novels: novels, searches: searches,
             downloads: downloads, local: local, media: media, library: library,
             profileID: profiles?.activeID ?? "")
+    }
+
+    /// A cheap change signature. The full snapshot is rebuilt only when this
+    /// changes, instead of on every body evaluation.
+    private var catalogSignature: String {
+        let history = shelf?.history ?? []
+        let progress = novels?.progress ?? []
+        let folders = shelf?.folders ?? []
+        let profileID = profiles?.activeID ?? ""
+        let watchlist = UserDefaults.standard.data(forKey: "videoWatchlist." + profileID)
+        let historyPart = String(history.count) + ":" + String(history.map(\.time).max() ?? 0)
+        let shelfPart = String(folders.flatMap(\.items).count) + ":" + String(novels?.items.count ?? 0)
+        let progressPart = String(progress.count) + ":" + String(progress.map(\.updatedAt).max() ?? 0)
+        let searchPart = String(searches?.queries.count ?? 0)
+        let mediaPart = String(downloads?.chapters.count ?? 0) + ":"
+            + String(local?.comics.count ?? 0) + ":" + String(media?.items.count ?? 0)
+        let sourcePart = String(library?.sources.filter(\.enabled).count ?? 0)
+        let watchPart = String(watchlist?.count ?? 0)
+        return [historyPart, shelfPart, progressPart, searchPart, mediaPart,
+                sourcePart, profileID, watchPart, String(dataRevision)].joined(separator: "|")
     }
 
     private var startIndex: Int {
@@ -236,12 +259,15 @@ struct TidePageRenderer: View {
         }
         .background(theme.background.ignoresSafeArea())
         .environment(\.colorScheme, theme.dark.map { $0 ? .dark : .light } ?? colorScheme)
+        .environment(\.tidePresentation, document.presentation ?? TidePresentationSpec())
+        .environment(\.tideLiquidPress, TideMotionPolicy.press(document.motion, reduceMotion: reduceMotion))
         .navigationDestination(isPresented: Binding(get: { opened != nil },
                                                    set: { if !$0 { opened = nil } })) {
             if let opened {
                 TidePageDestination(work: opened.work, resume: opened.resume)
             }
         }
+        .task(id: catalogSignature) { snapshot = liveCatalog }
         .onChange(of: document.pages.map(\.id)) { _, ids in
             guard !ids.isEmpty else { return }
             if let pageID, ids.contains(pageID) { return }
@@ -254,6 +280,8 @@ struct TidePageRenderer: View {
                        actions: runtimeActions, interactive: interactive,
                        theme: theme, pageIndex: index, reduceMotion: reduceMotion)
             .frame(width: size.width, height: size.height)
+            .transition(TideMotionPolicy.morph(document.motion, reduceMotion: reduceMotion)
+                        ? .opacity.combined(with: .scale(scale: 0.985)) : .identity)
     }
 
     private func toggleFavorite(_ work: TidePageWork) {
@@ -351,6 +379,7 @@ struct TidePageCanvas: View {
     }
 
     private func render(_ component: TideComponent) -> AnyView {
+        if component.visible == false { return AnyView(EmptyView()) }
         switch component.kind {
         case .header:
             return AnyView(TidePageHeaderView(component: component, document: document,
@@ -563,8 +592,7 @@ struct TidePageEmptyView: View {
                         .foregroundStyle(.white)
                 }
                 TideLiquidButton(action: actions.openLibrary) {
-                    Label(catalog.enabledSources == 0 ? "连接内容源" : "打开书架",
-                          systemImage: catalog.enabledSources == 0 ? "plus" : "books.vertical")
+                    Label("打开书架", systemImage: "books.vertical")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 16).frame(minHeight: 44)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -652,9 +680,10 @@ struct TideFlipDeckView: View {
     private var works: [TidePageWork] {
         catalog.works(for: component.source ?? .all,
                       modules: component.modules ?? [],
-                      limit: component.limit ?? 8)
+                      limit: component.limit ?? 8,
+                      sort: component.sort ?? .recent)
     }
-    private var motionOn: Bool { document.motion.enabled && !reduceMotion }
+    private var motionOn: Bool { TideMotionPolicy.liquid(document.motion, reduceMotion: reduceMotion) }
 
     var body: some View {
         let items = works
@@ -825,9 +854,10 @@ struct TideStackDeckView: View {
     private var works: [TidePageWork] {
         catalog.works(for: component.source ?? .all,
                       modules: component.modules ?? [],
-                      limit: component.limit ?? 9)
+                      limit: component.limit ?? 9,
+                      sort: component.sort ?? .recent)
     }
-    private var motionOn: Bool { document.motion.enabled && !reduceMotion }
+    private var motionOn: Bool { TideMotionPolicy.liquid(document.motion, reduceMotion: reduceMotion) }
 
     var body: some View {
         let items = works
@@ -936,7 +966,8 @@ struct TideStackDeckView: View {
                     DragGesture(minimumDistance: 10)
                         .updating($drag) { value, state, _ in state = value.translation }
                         .onEnded { value in
-                            guard motionOn else { return }
+                            // Reduce Motion removes the animation, not the
+                            // selection itself.
                             let threshold = max(40, geo.size.width * 0.14)
                             guard abs(value.translation.width) > threshold else { return }
                             select(current + (value.translation.width < 0 ? 1 : -1), count: items.count)
@@ -1027,7 +1058,8 @@ struct TidePosterGridView: View {
     private var works: [TidePageWork] {
         catalog.works(for: component.source ?? .all,
                       modules: component.modules ?? [],
-                      limit: component.limit ?? 12)
+                      limit: component.limit ?? 12,
+                      sort: component.sort ?? .recent)
     }
 
     var body: some View {
@@ -1037,83 +1069,201 @@ struct TidePosterGridView: View {
         } else {
             let style = component.card ?? TideCardStyle()
             GeometryReader { geo in
-                let horizontal: CGFloat = 20
-                let available = max(1, geo.size.width - horizontal * 2)
-                let gap = CGFloat(style.gap)
-                let span = max(1, min(style.span, style.columns))
-                let rowsPerGrid = max(1, style.columns / span)
-                let baseCardW = (available - gap * CGFloat(style.columns - 1)) / CGFloat(max(1, style.columns))
-                let cardW = baseCardW * CGFloat(span) + gap * CGFloat(span - 1)
-                let cardH = cardW / CGFloat(max(0.6, style.ratio))
-                let labelH: CGFloat = 42
-                let rows = max(1, Int((geo.size.height - 8) / max(1, cardH + labelH + gap)))
-                let maxItems = rows * rowsPerGrid
-                let visible = Array(items.prefix(maxItems))
-                VStack(alignment: .leading, spacing: 6) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap, alignment: .top),
-                                             count: rowsPerGrid),
-                              spacing: gap) {
-                        ForEach(visible) { work in
-                            ZStack(alignment: .topTrailing) {
-                                Button {
-                                    runWorkAction(component.action ?? .openSelected, work: work, actions: actions)
-                                } label: {
-                                    tideCard(work, style: style, width: cardW, height: cardH)
-                                }
-                                .buttonStyle(TideLiquidButtonStyle(duration: document.motion.pressDuration))
-                                .accessibilityLabel("\(work.title)，\(work.progressLabel ?? work.kindTitle)")
-                                if component.showFavorite == true {
-                                    TideFavoriteButton(work: work, actions: actions,
-                                                       duration: document.motion.pressDuration)
-                                        .padding(4)
-                                }
-                            }
-                        }
-                    }
-                    if items.count > visible.count {
-                        Text("共 \(items.count) 部 · 已显示 \(visible.count) 部")
-                            .font(.caption2).foregroundStyle(.secondary)
-                            .padding(.horizontal, horizontal)
-                    }
-                    Spacer(minLength: 0)
+                let script = component.cardScript?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let plans = script.flatMap { source in
+                    try? TideStyleExpression.evaluate(source, type: scriptType, width: geo.size.width)
                 }
-                .padding(.horizontal, horizontal)
-                .padding(.top, 4)
+                if let plans {
+                    scriptGrid(items: items, plans: plans, geo: geo)
+                } else {
+                    standardGrid(items: items, style: style, geo: geo,
+                                 note: script?.isEmpty == false
+                                     ? "此尺寸样式无效，已回退默认拼贴。" : nil)
+                }
             }
         }
     }
 
+    private var scriptType: Int {
+        switch component.source {
+        case .continueWatching: 1
+        case .favorites: 2
+        default: 0
+        }
+    }
+
+    @ViewBuilder
+    private func standardGrid(items: [TidePageWork], style: TideCardStyle,
+                              geo: GeometryProxy, note: String?) -> some View {
+        let horizontal: CGFloat = 20
+        let available = max(1, geo.size.width - horizontal * 2)
+        let gap = CGFloat(style.gap)
+        let span = max(1, min(style.span, style.columns))
+        let rowsPerGrid = max(1, style.columns / span)
+        let baseCardW = (available - gap * CGFloat(style.columns - 1)) / CGFloat(max(1, style.columns))
+        let cardW = baseCardW * CGFloat(span) + gap * CGFloat(span - 1)
+        let cardH = cardW / CGFloat(max(0.6, style.ratio))
+        let labelH: CGFloat = 42
+        let rows = max(1, Int((geo.size.height - 8) / max(1, cardH + labelH + gap)))
+        let maxItems = rows * rowsPerGrid
+        let visible = Array(items.prefix(maxItems))
+        VStack(alignment: .leading, spacing: 6) {
+            if let note { Text(note).font(.caption2).foregroundStyle(.secondary) }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap, alignment: .top),
+                                     count: rowsPerGrid),
+                      spacing: gap) {
+                ForEach(visible) { work in
+                    ZStack(alignment: .topTrailing) {
+                        Button {
+                            runWorkAction(component.action ?? .openSelected, work: work, actions: actions)
+                        } label: {
+                            tideCard(work, style: style, width: cardW, height: cardH,
+                                     fields: component.fields ?? TideField.allCases)
+                        }
+                        .buttonStyle(TideLiquidButtonStyle(duration: document.motion.pressDuration))
+                        .accessibilityLabel("\(work.title)，\(work.progressLabel ?? work.kindTitle)")
+                        if component.showFavorite == true {
+                            TideFavoriteButton(work: work, actions: actions,
+                                               duration: document.motion.pressDuration)
+                                .padding(4)
+                        }
+                    }
+                }
+            }
+            if items.count > visible.count {
+                Text("共 \(items.count) 部 · 已显示 \(visible.count) 部")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, horizontal)
+        .padding(.top, 4)
+    }
+
+    private struct ScriptEntry: Identifiable {
+        let id: String
+        let work: TidePageWork
+        let style: TideCardStyle
+    }
+
+    private func scriptRows(items: [TidePageWork], plans: [TideCardStyle],
+                            columns: Int) -> [[ScriptEntry]] {
+        var rows: [[ScriptEntry]] = [[]]
+        var used = 0
+        for (index, work) in items.enumerated() {
+            let style = plans[index % plans.count]
+            let span = max(1, min(style.span, columns))
+            if used > 0, used + span > columns {
+                rows.append([])
+                used = 0
+            }
+            rows[rows.count - 1].append(ScriptEntry(id: work.id, work: work, style: style))
+            used += span
+        }
+        return rows
+    }
+
+    @ViewBuilder
+    private func scriptGrid(items: [TidePageWork], plans: [TideCardStyle],
+                            geo: GeometryProxy) -> some View {
+        let horizontal: CGFloat = 20
+        let available = max(1, geo.size.width - horizontal * 2)
+        let columns = max(1, plans.first?.columns ?? 1)
+        let gap = CGFloat(plans.first?.gap ?? 10)
+        let baseCardW = (available - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        let labelH: CGFloat = 42
+        let tallest = plans.map { (baseCardW * CGFloat($0.span) + gap * CGFloat($0.span - 1))
+            / CGFloat(max(0.6, $0.ratio)) }.max() ?? 120
+        let rows = max(1, Int((geo.size.height - 8) / max(1, tallest + labelH + gap)))
+        let maxItems = rows * columns
+        let visible = Array(items.prefix(maxItems))
+        let rowsOut = scriptRows(items: visible, plans: plans, columns: columns)
+        VStack(alignment: .leading, spacing: gap) {
+            ForEach(Array(rowsOut.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: gap) {
+                    ForEach(row) { entry in
+                        let span = max(1, min(entry.style.span, columns))
+                        let width = baseCardW * CGFloat(span) + gap * CGFloat(span - 1)
+                        ZStack(alignment: .topTrailing) {
+                            Button {
+                                runWorkAction(component.action ?? .openSelected,
+                                              work: entry.work, actions: actions)
+                            } label: {
+                                tideCard(entry.work, style: entry.style, width: width,
+                                         height: width / CGFloat(max(0.6, entry.style.ratio)),
+                                         fields: component.fields ?? TideField.allCases)
+                            }
+                            .buttonStyle(TideLiquidButtonStyle(duration: document.motion.pressDuration))
+                            .accessibilityLabel("\(entry.work.title)，\(entry.work.progressLabel ?? entry.work.kindTitle)")
+                            if component.showFavorite == true {
+                                TideFavoriteButton(work: entry.work, actions: actions,
+                                                   duration: document.motion.pressDuration)
+                                    .padding(4)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            if items.count > visible.count {
+                Text("共 \(items.count) 部 · 已显示 \(visible.count) 部")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, horizontal)
+        .padding(.top, 4)
+    }
+
     @ViewBuilder
     private func tideCard(_ work: TidePageWork, style: TideCardStyle,
-                          width: CGFloat, height: CGFloat) -> some View {
+                          width: CGFloat, height: CGFloat,
+                          fields: [TideField]) -> some View {
         let radius = CGFloat(style.radius)
+        let showsTitle = fields.contains(.title)
+        let showsDetail = fields.contains(.progress) || fields.contains(.chapter)
+            || fields.contains(.source) || fields.contains(.kind)
+        let detail = [work.progressLabel, work.sourceKey, work.kindTitle]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         let label = VStack(alignment: .leading, spacing: 2) {
-            Text(work.title).font(.footnote.weight(.semibold)).lineLimit(1)
-            Text(work.progressLabel ?? work.kindTitle)
-                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            if showsTitle { Text(work.title).font(.footnote.weight(.semibold)).lineLimit(1) }
+            if showsDetail {
+                Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
         if style.text == 0 {
             VStack(alignment: .leading, spacing: 5) {
-                TidePageArtwork(work: work)
-                    .frame(width: width, height: height)
-                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                if fields.contains(.cover) {
+                    TidePageArtwork(work: work)
+                        .frame(width: width, height: height)
+                        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                } else {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(.secondary.opacity(0.14)).frame(width: width, height: height)
+                }
                 label
             }
             .frame(width: width, alignment: .leading)
         } else {
             ZStack(alignment: style.text == 2 ? .topLeading : .bottomLeading) {
-                TidePageArtwork(work: work)
-                    .frame(width: width, height: height)
-                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                if fields.contains(.cover) {
+                    TidePageArtwork(work: work)
+                        .frame(width: width, height: height)
+                        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                } else {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(.secondary.opacity(0.14)).frame(width: width, height: height)
+                }
                 LinearGradient(colors: style.text == 2
                                ? [.black.opacity(0.55), .clear]
                                : [.clear, .black.opacity(0.72)],
                                startPoint: .top, endPoint: .bottom)
                     .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(work.title).font(.footnote.weight(.semibold)).lineLimit(1)
-                    Text(work.progressLabel ?? work.kindTitle)
-                        .font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                    if showsTitle { Text(work.title).font(.footnote.weight(.semibold)).lineLimit(1) }
+                    if showsDetail {
+                        Text(detail).font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                    }
                 }
                 .foregroundStyle(.white)
                 .padding(8)

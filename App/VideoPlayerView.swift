@@ -263,6 +263,7 @@ struct VideoPlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(IntroStore.self) private var intros
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.tidePresentation) private var presentation
     @State private var model = VideoPlayerModel()
     @State private var retryStart: Double?
     @State private var attempt = 0
@@ -341,6 +342,7 @@ struct VideoPlayerView: View {
             .tint(Color(red: 0.38, green: 0.88, blue: 0.82))
             .background(Color.black.ignoresSafeArea())
             .environment(\.colorScheme, .dark)
+            .tidePlayerPresentation(presentation)
             .onDisappear {
                 // Button dismissal and the sheet's swipe gesture share one exit.
                 // Capture progress before stopping the engine resets its clock.

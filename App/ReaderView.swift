@@ -12,6 +12,7 @@ struct ReaderView: View {
     @State private var loading = true
     @State private var chromeHidden = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tidePresentation) private var presentation
     @State private var lastPage = 0
     /// Result of the last "收藏本页", shown briefly in the toolbar.
     @State private var keptNote: String?
@@ -117,6 +118,11 @@ struct ReaderView: View {
             }
         }
         .statusBarHidden(chromeHidden)
+        .onAppear {
+            // An applied page may ask for an immersive reader; the default
+            // presentation keeps the existing visible chrome.
+            if presentation.reader.mode == .immersive { chromeHidden = true }
+        }
         .onTapGesture {
             if !images.isEmpty { withAnimation(reduceMotion ? nil : .default) { chromeHidden.toggle() } }
         }

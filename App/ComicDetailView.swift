@@ -46,6 +46,7 @@ struct ComicDetailView: View {
     @Environment(ShelfStore.self) private var shelf
     @Environment(TagGlossaryStore.self) private var glossary
     @Environment(DownloadStore.self) private var downloads
+    @Environment(\.tidePresentation) private var presentation
     @Environment(\.imageLoader) private var images
     @State private var details: ComicDetails?
     @State private var error: String?
@@ -94,6 +95,7 @@ struct ComicDetailView: View {
             }
         }
         .themedPage()
+        .tideDetailPresentation(presentation)
         .navigationTitle(route.comic.title.isEmpty ? details?.title ?? "作品详情" : route.comic.title)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $tagSearch) { request in

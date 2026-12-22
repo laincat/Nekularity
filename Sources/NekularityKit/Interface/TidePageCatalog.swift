@@ -50,6 +50,24 @@ public struct TidePageWork: Codable, Sendable, Hashable, Identifiable {
 
     public var isCompleted: Bool { progress >= 0.999 }
 
+    /// Merges two records for the same work. A newer record wins for progress
+    /// and time, while favourite/following flags and missing metadata are kept
+    /// from either side. This is the only merge rule the page data uses.
+    public func merged(with other: TidePageWork) -> TidePageWork {
+        var next = updatedAt > other.updatedAt ? self : other
+        next.isFavorite = isFavorite || other.isFavorite
+        next.isFollowing = isFollowing || other.isFollowing
+        next.cover = next.cover ?? cover ?? other.cover
+        next.subtitle = next.subtitle ?? subtitle ?? other.subtitle
+        next.chapter = next.chapter ?? chapter ?? other.chapter
+        next.progressLabel = next.progressLabel ?? progressLabel ?? other.progressLabel
+        next.totalChapters = max(totalChapters, other.totalChapters)
+        if other.updatedAt >= updatedAt {
+            next.progress = max(progress, other.progress)
+        }
+        return next
+    }
+
     public var kindTitle: String {
         switch kind {
         case .comic: "漫画"
@@ -95,36 +113,41 @@ public struct TidePageCatalog: Sendable, Hashable {
     /// module list means every work from the source. Completed works are left
     /// out of "continue" sources, because a finished title belongs in history.
     public func works(for source: TidePageSource, modules: [TidePageModule],
-                      limit: Int = 8) -> [TidePageWork] {
+                      limit: Int = 8, sort: TideSort = .recent) -> [TidePageWork] {
         let cap = min(24, max(1, limit))
         let wanted = Set(modules)
-        var out: [TidePageWork] = []
-        for work in works where matchesSource(work, source: source) {
-            if !wanted.isEmpty && !wanted.contains(where: { matches(work, module: $0) }) {
-                continue
-            }
-            out.append(work)
-            if out.count >= cap { break }
+        var out = works.filter { work in
+            guard matchesSource(work, source: source) else { return false }
+            return wanted.isEmpty || wanted.contains(where: { matches(work, module: $0) })
         }
-        return out
+        switch sort {
+        case .recent:
+            break
+        case .progress:
+            out.sort { $0.progress > $1.progress }
+        case .title:
+            out.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        }
+        return Array(out.prefix(cap))
     }
 
     private func matchesSource(_ work: TidePageWork, source: TidePageSource) -> Bool {
-        // A finished work belongs to history only: continue, favourites,
-        // library and the mixed "all" source stop offering it.
+        // Only the continue sources hide a finished work. Catching up is not
+        // the same as finishing, and a finished work must never be removed
+        // from favourites, the library or the mixed source.
         switch source {
         case .all:
-            return !work.isCompleted
+            return true
         case .continueReading:
             return work.kind != .video && work.progress > 0 && !work.isCompleted
         case .continueWatching:
             return work.kind == .video && work.progress > 0 && !work.isCompleted
         case .favorites:
-            return work.isFavorite && !work.isCompleted
+            return work.isFavorite
         case .history:
             return work.updatedAt > 0
         case .library:
-            return !work.isCompleted && (work.isFavorite || work.progress > 0 || work.updatedAt > 0)
+            return work.isFavorite || work.progress > 0 || work.updatedAt > 0
         }
     }
 
@@ -133,9 +156,9 @@ public struct TidePageCatalog: Sendable, Hashable {
         case .recommend, .updated:
             return true
         case .following:
-            return work.isFollowing && !work.isCompleted
+            return work.isFollowing
         case .favorite:
-            return work.isFavorite && !work.isCompleted
+            return work.isFavorite
         case .history:
             return work.updatedAt > 0
         case .resume:
