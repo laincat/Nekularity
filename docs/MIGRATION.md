@@ -41,9 +41,11 @@
 
 同目录同包调用互斥，安装和移除占用整个服务目录。移除已提交后仍须清理账号和运行器。清理失败时保留具体原因，不能把已移除的包当作仍在。降级前同步调整 UI 调用点并保留后台执行和授权复核。
 
-[SwitchProfileAction](../App/ProfileEnvironment.swift) 从只接收目标 ID 的异步闭包改为 `@MainActor (String, @MainActor (Bool) -> Void) async throws -> Void`。设置和足迹将同一入口传给 [ProfilesView](../App/ProfilesView.swift)。选择已有环境和创建成功后都调用 `try await switchTo(profile.id) { ... }`。回调只标记可取消的等待阶段，结束等待不代表切换成功。核对 `activeID` 后再关闭页面。
+[SwitchProfileAction](../App/ProfileEnvironment.swift) 从只接收目标 ID 的异步闭包改为 `@MainActor (String, @MainActor (Bool) -> Void) async throws -> Void`。[设置](../App/SettingsView.swift)的「切换资料库」按钮（`settings.profiles`）打开标题为「环境」的 [ProfilesView](../App/ProfilesView.swift)，将 `switchProfile` 传给 `switchTo`。入口改名保留原有账号和存储隔离，不迁移或合并资料库，服务包等待、取消和失败处理不变。选择已有环境和创建成功后都调用 `try await switchTo(profile.id) { ... }`。回调只标记可取消的等待阶段，结束等待不代表切换成功。核对 `activeID` 后再关闭页面。
 
-[AppModel](../App/NekularityApp.swift) 改为先调用 `ServiceStore.prepareForSwitch(valid:waiting:)`。只有当前实例正在安装或移除服务包时才等待这一次写入、相关清理与列表刷新，期间显示目标。取消只结束选择任务，保留新建环境和独立写入。操作失败时提示原因并留在原环境。两种情况都不会在后续写入时自动切换。
+[足迹](../App/MineView.swift)的「切换界面」（`mine.switchInterface`）和设置的「界面主题与编排」（`settings.interface`）都导航到 [TideInterfaceStudioView](../App/TideInterfaceStudioView.swift)。直接返回不应用更改。应用或恢复首页不调用 `switchProfile`，不改变资料库、源、插件、账号、书架、下载、更新或推送。
+
+切换资料库时，[AppModel](../App/NekularityApp.swift) 先调用 `ServiceStore.prepareForSwitch(valid:waiting:)`。只有当前实例正在安装或移除服务包时才等待这一次写入、相关清理与列表刷新，期间显示目标。取消只结束选择任务，保留新建环境和独立写入。操作失败时提示原因并留在原环境。两种情况都不会在后续写入时自动切换。
 
 等待成功后复核服务实例、打开代次、写入身份、原环境及目标有效性。没有服务包写入时直接继续。`prepareForSwitch` 内部调用 `suspendForSwitch()` 使旧服务结果失效。
 

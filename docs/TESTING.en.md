@@ -95,6 +95,25 @@ The [launch entry](../App/NekularityApp.swift) enables these isolated scenes onl
 - [ZZSourcePromptTests](../UITests/ZZSourcePromptTests.swift) sets `NK_SOURCE_PROMPT_TEST` to `queue` or `verify`. The [prompt fixture](../App/SourcePromptFixture.swift) exercises the production sheets for consecutive replies, swipe dismissal and late callbacks. The verification case serves `http://127.0.0.1:18731/login` itself. Check in the WebView that stale cookies are rejected and a fresh session can verify after rollback. The fixture suspends and resumes the prompt queue directly. Live site sign-in and the complete profile switch remain outside its scope.
 - [ZZMagpieInteractionTests](../UITests/ZZMagpieInteractionTests.swift) sets `NK_MAGPIE_INTERACTION_TEST=1`. The [local provider fixture](../App/MagpieInteractionFixture.swift) passes a temporary folder to `importPackage(at:)` and loads valid packages through the real `CoreMagpie`. Use dummy in-memory credentials to check sign-in, options, sign-out, retention after a rejected package and a new runner after successful replacement. Reopening rebuilds `MagpieAccounts` in the same process, reusing in-memory credentials and reading packages and options from disk. Verify the system file picker, provider network and real accounts, Keychain recovery across launches and physical devices separately.
 
+## Rerun Studio navigation and draft isolation
+
+Use the `NK_UI_DEVICE` and `RUNNER_TEMP` setup above with a dedicated blank iPhone simulator. Both Debug classes launch through the normal app entry. Each case supplies its own `NK_INTERFACE_DIR` and needs no preinstalled sources. Run the full class selectors serially.
+
+```sh
+xcodegen generate
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/studio-entry" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZMineInterfaceSwitchTests \
+  -only-testing:NekularityUITests/ZZTideDraftIsolationTests test
+```
+
+- [ZZMineInterfaceSwitchTests](../UITests/ZZMineInterfaceSwitchTests.swift) checks both routes to Studio, button reachability at accessibility text size, returning without applying and the home screen after applying 汐页 and restoring the original. It opens Settings → Switch library and checks the name of the single selected row on the Profiles (环境) page without creating or switching libraries. Matching names alone cannot establish that all data, updates and notifications are unchanged. Verify those separately.
+- [ZZTideDraftIsolationTests](../UITests/ZZTideDraftIsolationTests.swift) seeds a saved text only on first launch. Relaunches reuse the directory and remove `NK_INTERFACE_SEED_TEXT`. Compare the complete canonical draft A after denying or applying B, relaunching and restoring the original home. Also verify that applying an older version with the same ID retains the newer draft until Save and apply in the matching editor. Relaunch and check the added text node and saved contents.
+
+Run the separate empty-library case `testDiscoverSectionOrderAndEmptyProfile` on a different simulator from `tide-visual`. The empty-library case creates and cleans up a temporary library. The visual script reinstalls the app and rebuilds fixtures. Even on separate simulators, serialize visual, reader and login verification cases that use loopback port 18731.
+
 ## Run profile switching during service package writes in isolation
 
 Run [ZZServiceProfileSwitchTests](../UITests/ZZServiceProfileSwitchTests.swift) on the disposable simulator selected above. Keep `NK_UI_DEVICE` and `RUNNER_TEMP` in the same terminal. This command builds and runs the Debug cases directly without a source seed or loopback servers.

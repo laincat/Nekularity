@@ -4,7 +4,7 @@ English | [简体中文](APP-GUIDE.md) · [Development guide](DEVELOPMENT.en.md)
 
 ## Start with an empty library
 
-1. Check your profile in Settings. Open Comic and video sources → Add and use a trusted script link or enter a feed and read its index. Comic feeds include main, extension and MOD. Main takes precedence on duplicates. Third-party MOD entries start unchecked. Video uses a separate feed. Install only trusted code.
+1. In Settings, check the current library name on the Switch library row. Open Comic and video sources → Add and use a trusted script link or enter a feed and read its index. Comic feeds include main, extension and MOD. Main takes precedence on duplicates. Third-party MOD entries start unchecked. Video uses a separate feed. Install only trusted code.
 2. Enable the source. When required, sign in through its settings. Choose a scope in Search, submit a keyword and open a result and chapter. Categories, comments and remote favorites depend on the source. Library favorites and source favorites are separate.
 3. Turn a page, leave and reopen from Activity or Continue Reading. Check the page number. For offline reading, download a chapter, wait for completion and open it from Downloads in Library. Retry failed images and confirm usability before deleting a previous copy. See Settings → Reading preferences for reading direction, paging and novel type size.
 
@@ -25,13 +25,17 @@ To read local files, import a folder or `.cbz` in Library → Local comics. Chec
 
 ## Interface and profiles
 
-Import a theme file or install over HTTPS in Settings → Appearance. App-wide themes can affect other profiles. Edit the home screen under Settings → Interface → Interface Studio. Save a draft before deciding whether to apply it. Review or revoke grants in Permissions and records. Regular preview uses sample data. Explicit AI generation sends the current text. See the [Studio guide](INTERFACE-PAGES.en.md).
+**Switch interface** (切换界面) in Activity opens Interface Studio (界面主题与编排). Settings → Interface → Interface Studio opens the same editor. Going back without applying keeps the current interface. Applying an interface or restoring the original home changes only the display. The selected library, sources, plugins, accounts, shelf, downloads, updates and notifications stay unchanged.
 
-Select or create a profile under Settings → Current profile. If a service package is being installed or removed, the screen shows a waiting message and the target profile’s name. The app switches automatically when the operation succeeds. Tapping Cancel switch while waiting cancels only this switch. The package operation continues, and a newly created profile stays in the list for later selection.
+Import a theme file or install over HTTPS in Settings → Appearance. App-wide themes can affect other profiles. When editing the home screen in Studio, you can save a draft before deciding whether to apply it. Review or revoke grants in Permissions and records. Regular preview uses sample data. Explicit AI generation sends the current text. See the [Studio guide](INTERFACE-PAGES.en.md).
+
+**Switch library** (切换资料库) in Settings opens the Profiles page (环境). Select a library or tap New profile (新建环境). Switching leaves data in place without merging it.
+
+If a service package is being installed or removed, the screen shows a waiting message and the target profile’s name. The app switches automatically when the operation succeeds. Tapping Cancel switch while waiting cancels only this switch. The package operation continues, and a newly created profile stays in the list for later selection.
 
 If the package operation or the subsequent list refresh fails, the app stays in the original profile and explains why in an alert. Resolve the issue and select the target again. If saving fails, check available storage before retrying.
 
-Sources, library and accounts are scoped to profiles. Some addresses and selections persist across them. Save important data before deleting a profile. Recreating its name cannot reclaim credentials.
+Accounts and storage remain separate for each library. Each profile manages its own sources and shelf. Some addresses and selections persist across them. Save important data before deleting a profile. Recreating its name cannot reclaim credentials.
 
 ## Backup and troubleshooting
 

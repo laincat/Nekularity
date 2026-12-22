@@ -95,6 +95,25 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 - [ZZSourcePromptTests](../UITests/ZZSourcePromptTests.swift) 将 `NK_SOURCE_PROMPT_TEST` 设为 `queue` 或 `verify`。[提示夹具](../App/SourcePromptFixture.swift) 使用正式弹层，检查连续应答、下拉取消和迟到回调。验证用例自行启动 `http://127.0.0.1:18731/login`，通过 WebView 检查旧会话的 Cookie 被拒绝、回滚后新会话可验证。夹具直接暂停和恢复提示队列，不覆盖真实站点登录或完整环境切换。
 - [ZZMagpieInteractionTests](../UITests/ZZMagpieInteractionTests.swift) 设置 `NK_MAGPIE_INTERACTION_TEST=1`。[本地供应商夹具](../App/MagpieInteractionFixture.swift) 将临时文件夹传给 `importPackage(at:)`，由真实 `CoreMagpie` 加载有效包。用内存假凭据检查登录、开关、退出、拒绝坏包后保留原包和成功替换后使用新运行器。重开在同一进程中重建 `MagpieAccounts`，复用内存凭据并从目录读取包和选项。系统文件选择器、真实供应商网络与账号、跨进程钥匙串恢复和真机行为需另验。
 
+## 复跑界面入口与草稿隔离
+
+在专用空白 iPhone 模拟器上沿用上文的 `NK_UI_DEVICE` 和 `RUNNER_TEMP`。两个 Debug 测试类都通过正式入口启动，各用例自行指定独立的 `NK_INTERFACE_DIR`，无需预装源。用完整类选择器串行运行。
+
+```sh
+xcodegen generate
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/studio-entry" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZMineInterfaceSwitchTests \
+  -only-testing:NekularityUITests/ZZTideDraftIsolationTests test
+```
+
+- [ZZMineInterfaceSwitchTests](../UITests/ZZMineInterfaceSwitchTests.swift) 检查足迹与设置进入同一工坊、辅助字号下按钮可达、直接返回不应用，以及应用《汐页》和恢复原首页后的首页状态。用例打开「设置 → 切换资料库」，按「环境」页唯一选中行的名称核对资料库，不新建或切换资料库。名称相同不能证明全部数据、更新或推送保持不变，这些需另验。
+- [ZZTideDraftIsolationTests](../UITests/ZZTideDraftIsolationTests.swift) 仅首次启动注入已保存文本，重启沿用原目录并移除 `NK_INTERFACE_SEED_TEXT`。拒绝或应用 B、重启、恢复原首页后，比对草稿 A 的完整规范化文本。另验应用同 ID 旧版时新草稿仍在，回到匹配的编辑器「保存并应用」后才清除草稿，重启核对新增文本节点和保存内容。
+
+另跑空库用例 `testDiscoverSectionOrderAndEmptyProfile` 时，使用与 `tide-visual` 不同的模拟器。空库用例会创建并清理临时资料库，视觉脚本会重装 App 并重建夹具。即使分设备，使用回环端口 18731 的视觉、阅读和登录验证用例也要串行。
+
 ## 独立复跑服务包写入期间的环境切换
 
 在上文选定的独立模拟器上运行 [ZZServiceProfileSwitchTests](../UITests/ZZServiceProfileSwitchTests.swift)。沿用同一终端中的 `NK_UI_DEVICE` 和 `RUNNER_TEMP`。以下命令自行构建并运行 Debug 用例，无需注入源种子或启动回环服务。

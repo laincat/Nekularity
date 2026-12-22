@@ -4,7 +4,9 @@ English | [简体中文](INTERFACE-PAGES.md) · [Development guide](DEVELOPMENT.
 
 ## Start with a reversible edit
 
-In Settings → Interface → Interface Studio, copy the built-in 汐页 or save this example as UTF-8 JSON and import it as interface text. Copying opens an editing candidate. Importing writes a user entry. Neither replaces the home screen directly.
+Activity → Switch interface and Settings → Interface → Interface Studio open the same Studio. Going back without applying leaves the interface unchanged. Apply 汐页 and Restore original home change only how the current library is displayed. To select another library, use [Switch library in Settings](APP-GUIDE.en.md#interface-and-profiles).
+
+In Studio, copy the built-in 汐页 or save this example as UTF-8 JSON and import it as interface text. Copying opens an editing candidate. Importing writes a user entry. Neither replaces the home screen directly.
 
 ```json
 {
