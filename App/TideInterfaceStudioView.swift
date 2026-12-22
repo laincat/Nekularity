@@ -49,6 +49,7 @@ struct TideInterfaceStudioView: View {
     private struct EditingSession: Identifiable {
         let id = UUID()
         let text: TideInterfaceText
+        var openedFromDraft: TideInterfaceText? = nil
     }
 
     /// A manifest list plus the bytes it came from, so the preview and the
@@ -90,7 +91,9 @@ struct TideInterfaceStudioView: View {
                 .buttonStyle(.bordered)
                 if let draft = store.draft {
                     HStack(spacing: 10) {
-                        Button("继续草稿") { editing = EditingSession(text: draft) }
+                        Button("继续草稿") {
+                            editing = EditingSession(text: draft, openedFromDraft: draft)
+                        }
                             .accessibilityIdentifier("interface.continueDraft")
                         Button("丢弃草稿", role: .destructive) {
                             store.discardDraft()
@@ -202,7 +205,7 @@ struct TideInterfaceStudioView: View {
         .onDisappear { aiRequest.cancel() }
         .sheet(item: $editing) { session in
             NavigationStack {
-                TideInterfaceEditorView(text: session.text)
+                TideInterfaceEditorView(text: session.text, openedFromDraft: session.openedFromDraft)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("关闭") { editing = nil }
@@ -234,7 +237,7 @@ struct TideInterfaceStudioView: View {
         .sheet(item: $manifestPreview, onDismiss: {
             if let pending = manifestText {
                 manifestText = nil
-                editing = EditingSession(text: pending)
+                editing = EditingSession(text: pending, openedFromDraft: pending)
             }
         }) { preview in
             TideManifestPreviewView(preview: preview) {
@@ -481,6 +484,7 @@ struct TideInterfaceEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
     let original: TideInterfaceText
+    let openedFromDraft: TideInterfaceText?
     @State private var text: TideInterfaceText
     @State private var source: String
     @State private var lastValid: TideInterfaceText
@@ -492,9 +496,11 @@ struct TideInterfaceEditorView: View {
     @State private var exportDocument = TidePageFileDocument(data: Data())
     @State private var exportName = "tide-interface.json"
     @State private var capabilityText: TideInterfaceText?
+    @State private var sessionDraft: TideInterfaceText?
 
-    init(text: TideInterfaceText) {
+    init(text: TideInterfaceText, openedFromDraft: TideInterfaceText? = nil) {
         original = text
+        self.openedFromDraft = openedFromDraft
         _text = State(initialValue: text)
         _lastValid = State(initialValue: text)
         _preview = State(initialValue: text)
@@ -557,7 +563,8 @@ struct TideInterfaceEditorView: View {
                     Button("存为草稿") { saveDraft() }
                         .accessibilityIdentifier("interface.saveDraft")
                     Button("取消") {
-                        store.discardDraft(ifID: text.id)
+                        // Cancel only abandons this editing session; any draft
+                        // that already existed before opening the editor stays intact.
                         dismiss()
                     }
                     .accessibilityIdentifier("interface.cancel")
@@ -654,8 +661,14 @@ struct TideInterfaceEditorView: View {
             message = "当前文本未通过校验，未保存草稿（原草稿与正在使用的界面均未改变）。请修正文本或点“由编排生成”恢复。"
             return
         }
+        let expected = sessionDraft ?? openedFromDraft
+        if let existing = store.draft, existing != expected {
+            message = "已有其他未保存的草稿「\(existing.name)」，未覆盖；请先在工坊继续或丢弃原草稿。"
+            return
+        }
         do {
             try store.saveDraft(text)
+            sessionDraft = text
             message = "已存为草稿，正在使用的界面未改变"
         } catch {
             message = "草稿未保存：\(TideInterfaceCodec.readable(error))"
@@ -668,9 +681,10 @@ struct TideInterfaceEditorView: View {
             return
         }
         do {
-            // Apply directly without overwriting an unrelated draft first; if
-            // this text is the current draft, `apply` clears it upon success.
-            let applied = try store.apply(text)
+            // Apply directly and clear the stored draft ONLY if it matches the
+            // exact draft version opened or saved in this editing session.
+            let applied = try store.commit(text, replacingDraft: sessionDraft ?? openedFromDraft)
+            sessionDraft = nil
             message = "已保存并应用「\(applied.name)」"
             diff = store.diff(applied, base: original)
         } catch let failure as TidePageFailure where failure.diagnostic?.capabilityID != nil {

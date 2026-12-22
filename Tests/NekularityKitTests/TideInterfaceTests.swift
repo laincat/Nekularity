@@ -792,4 +792,61 @@ struct TideInterfaceStoreTests {
         #expect(reopened.active?.id == draftA.id)
         #expect(reopened.draft == nil)
     }
+
+    @Test("same-ID draft survives applying an older version, rolling back history, mismatched discard, and relaunch until matching commit")
+    func sameIDDraftVersionProtection() throws {
+        let root = directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TideInterfaceStore(directory: root)
+
+        // Apply v1 and v2 of the same id so history has an older version to roll back to.
+        var v1 = try TideInterfaceCodec.migrate(TidePageCodec.official())
+        v1.id = "user.sameid"
+        v1.name = "版本一"
+        try store.apply(v1)
+        let v1VersionID = try #require(store.versions.first?.id)
+
+        var v2 = v1
+        v2.name = "版本二"
+        try store.apply(v2)
+
+        // Create a newer modified draft with the SAME id.
+        var modifiedDraft = v2
+        modifiedDraft.name = "草稿三"
+        try store.saveDraft(modifiedDraft)
+        #expect(store.draft == modifiedDraft)
+
+        // 1. Applying the older saved v1 (same ID!) must NOT clear modifiedDraft.
+        try store.apply(v1)
+        #expect(store.active == v1)
+        #expect(store.draft == modifiedDraft)
+
+        // 2. Rolling back to historical version v1 (same ID!) must NOT clear modifiedDraft.
+        try store.rollback(to: v1VersionID)
+        #expect(store.active == v1)
+        #expect(store.draft == modifiedDraft)
+
+        // 3. Mismatched discardDraft(ifMatching:) with v1/v2 (same ID, older content) must NOT clear modifiedDraft.
+        store.discardDraft(ifMatching: v1)
+        store.discardDraft(ifMatching: v2)
+        #expect(store.draft == modifiedDraft)
+
+        // 4. Relaunch preserves both active (v1) and modifiedDraft.
+        let reopened = TideInterfaceStore(directory: root)
+        #expect(reopened.active == v1)
+        #expect(reopened.draft == modifiedDraft)
+
+        // 5. Committing v2 with an outdated expectedDraft does NOT clear modifiedDraft.
+        try reopened.commit(v2, replacingDraft: v1)
+        #expect(reopened.active == v2)
+        #expect(reopened.draft == modifiedDraft)
+
+        // 6. Explicitly committing the matching draft DOES clear it and persists across relaunch.
+        var editedFromDraft = modifiedDraft
+        editedFromDraft.name = "草稿三确认版"
+        try reopened.commit(editedFromDraft, replacingDraft: modifiedDraft)
+        #expect(reopened.active == editedFromDraft)
+        #expect(reopened.draft == nil)
+        #expect(TideInterfaceStore(directory: root).draft == nil)
+    }
 }

@@ -155,16 +155,26 @@ public final class TideInterfaceStore {
             authorization.consumeOnce(textID: text.id, contentHash: hash, capabilityID: capabilityID)
         }
         active = text
-        // Only clear the draft when this apply commits that exact draft; an
-        // unrelated draft belonging to another text stays intact.
-        if draft?.id == text.id {
-            draft = nil
-            try? FileManager.default.removeItem(at: draftURL)
-        }
         lastError = nil
         recoveryNote = nil
         refreshUsers()
         return text
+    }
+
+    /// Commits `text` and clears `draft` ONLY when the stored draft matches
+    /// either `text` itself or the exact `expectedDraft` content version that
+    /// was opened for editing. Plain `apply(_:)` and `rollback(to:)` never
+    /// clear a draft, even if it shares the same `id`.
+    @discardableResult
+    public func commit(_ text: TideInterfaceText,
+                       replacingDraft expectedDraft: TideInterfaceText? = nil) throws -> TideInterfaceText {
+        let applied = try apply(text)
+        if let current = draft,
+           current == text || (expectedDraft != nil && current == expectedDraft) {
+            draft = nil
+            try? FileManager.default.removeItem(at: draftURL)
+        }
+        return applied
     }
 
     public func apply(id: String) throws {
@@ -209,10 +219,17 @@ public final class TideInterfaceStore {
         try? FileManager.default.removeItem(at: draftURL)
     }
 
+    /// Discards the draft only when its exact content version matches `expected`.
+    public func discardDraft(ifMatching expected: TideInterfaceText) {
+        guard draft == expected else { return }
+        draft = nil
+        try? FileManager.default.removeItem(at: draftURL)
+    }
+
     @discardableResult
     public func commitDraft() throws -> TideInterfaceText {
-        guard let draft else { throw TidePageFailure("没有草稿可保存") }
-        return try apply(draft)
+        guard let current = draft else { throw TidePageFailure("没有草稿可保存") }
+        return try commit(current, replacingDraft: current)
     }
 
     public func pendingDiagnostics(_ text: TideInterfaceText) -> [TideDiagnostic] {
