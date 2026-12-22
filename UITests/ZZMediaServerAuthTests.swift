@@ -846,16 +846,19 @@ final class ZZMediaServerAuthTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
         XCTAssertLessThanOrEqual(rewoundSec, 2, "主动点击后退 15 秒后播放时钟应回退至 0-2s")
-        var advancedAfterRewind = rewoundSec
-        let advDeadline = Date().addingTimeInterval(4)
+        var advancedAfterRewind: Int?
+        let advDeadline = Date().addingTimeInterval(5)
         while Date() < advDeadline {
-            if let s = readElapsed(), s >= 1, s > rewoundSec || s >= 2 {
+            if let s = readElapsed(), s > rewoundSec, s >= 1 {
                 advancedAfterRewind = s
                 break
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
-        XCTAssertGreaterThanOrEqual(advancedAfterRewind, 1, "回退后应先观察到正向推进至 >= 1s 再关闭")
+        let confirmedAdvanced = try XCTUnwrap(
+            advancedAfterRewind,
+            "回退后必须观测到严格大于首读(\(rewoundSec)s)且 >= 1s 的第二个正向推进样本"
+        )
         closePlayer()
 
         let ud1Deadline = Date().addingTimeInterval(12)
@@ -942,7 +945,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertTrue(removeServer(app, stableID: createdID, expectedName: name,
                                    expectedAddress: address, strict: true))
         createdID = nil
-        print("MEDIA_REWIND_VERIFIED: start1=\(start1 ?? -1) clock1=\(clock1)s rewound=\(rewoundSec)s->\(advancedAfterRewind)s ticks1=\(rewoundTicks) start2=\(start2 ?? -1) reopenClock=\(reopenClock)s ticks2=\(secondReportedTicks) itemsAuthed=\(reloaded.itemsAuthed) userData=\(s2.userDataHits)/\(s2.userDataTicks.count) allAuthed=\(s2.streamAllHadEmbyAuth) urlClean=\(!s2.anyURLContainedToken)")
+        print("MEDIA_REWIND_VERIFIED: start1=\(start1 ?? -1) clock1=\(clock1)s rewound=\(rewoundSec)s->\(confirmedAdvanced)s ticks1=\(rewoundTicks) start2=\(start2 ?? -1) reopenClock=\(reopenClock)s ticks2=\(secondReportedTicks) itemsAuthed=\(reloaded.itemsAuthed) userData=\(s2.userDataHits)/\(s2.userDataTicks.count) allAuthed=\(s2.streamAllHadEmbyAuth) urlClean=\(!s2.anyURLContainedToken)")
     }
 
     func testLoopbackMediaServerCrossOriginRedirectNeverLeaksAuth() throws {

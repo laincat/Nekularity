@@ -94,7 +94,7 @@ struct MediaPlaybackSessionIsolationTests {
             #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 1)
             #expect(shelf.entry(serverID: serverB.id, id: "item-7") == nil)
             let calls = await endpoint.calls
-            #expect(calls.count == 2)
+            try #require(calls.count == 2)
             #expect(calls[0].url == "https://a.invalid/Users/u1/Items/item-7/UserData")
             #expect(calls[0].auth.contains("Token=\"TOK-A\""))
             #expect(calls[0].ticks == 65_000_000)
@@ -107,7 +107,7 @@ struct MediaPlaybackSessionIsolationTests {
             #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 7)
             #expect(shelf.entry(serverID: serverB.id, id: "item-7")?.seconds == 2)
             let calls = await endpoint.calls
-            #expect(calls.count == 2)
+            try #require(calls.count == 2)
             #expect(calls[0].url == "https://a.invalid/Users/u1/Items/item-7/UserData")
             #expect(calls[0].auth.contains("Token=\"TOK-A\""))
             #expect(calls[0].ticks == 65_000_000)
@@ -122,7 +122,7 @@ struct MediaPlaybackSessionIsolationTests {
             #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 0)
             #expect(shelf.entry(serverID: serverB.id, id: "item-7") == nil)
             let calls = await endpoint.calls
-            #expect(calls.count == 2)
+            try #require(calls.count == 2)
             #expect(calls[0].url == "https://a.invalid/Users/u1/Items/item-7/UserData")
             #expect(calls[0].auth.contains("Token=\"TOK-A\""))
             #expect(calls[0].ticks == 65_000_000)
