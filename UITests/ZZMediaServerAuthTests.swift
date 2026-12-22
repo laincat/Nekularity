@@ -431,9 +431,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertTrue(app.navigationBars[serverName].waitForExistence(timeout: 15),
                       "点击服务器行后应进入媒体浏览页 \(serverName)")
 
-        let item = app.buttons
-            .matching(NSPredicate(format: "label CONTAINS %@", itemTitle))
-            .firstMatch
+        let item = app.buttons["media.item.item-7"].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 20),
                       "服务器浏览页应列出影片 (viewsHits=\(server.stats().viewsHits), viewsAuthed=\(server.stats().viewsAuthed), itemsHits=\(server.stats().itemsHits), itemsAuthed=\(server.stats().itemsAuthed), 404=\(server.stats().notFoundCount))")
         let itemVisible = item.frame.intersection(app.frame)
@@ -444,7 +442,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
                 .withOffset(CGVector(dx: itemVisible.midX, dy: itemVisible.midY))
                 .tap()
         } else {
-            XCTFail("影片行不可见：\(item.frame)")
+            XCTFail("影片行不可见")
         }
     }
 
@@ -493,10 +491,12 @@ final class ZZMediaServerAuthTests: XCTestCase {
         while Date() < deadline {
             let s = server.stats()
             if s.streamGetHits > 0 && s.streamGetRange206Count > 0 && s.artworkHits > 0 { break }
+            if app.staticTexts["media.browser.failure"].firstMatch.exists { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
 
         let s = server.stats()
+        let hasBrowserFailure = app.staticTexts["media.browser.failure"].firstMatch.exists
         let hasClose = app.buttons["video.close"].firstMatch.exists
         let hasPlayPause = app.buttons["video.playPause"].firstMatch.exists
         let hasFailure = app.staticTexts["video.failure"].firstMatch.exists
@@ -505,7 +505,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertGreaterThan(s.artworkHits, 0, "应发起封面请求")
         XCTAssertTrue(s.artworkAllHadAuth, "封面请求均应携带鉴权头")
         XCTAssertGreaterThan(s.streamGetHits, 0,
-                             "播放器应发起 GET 媒体流请求 (art=\(s.artworkHits), head=\(s.streamHeadHits), 404=\(s.notFoundCount), close=\(hasClose), playPause=\(hasPlayPause), fail=\(hasFailure))")
+                             "播放器应发起 GET 媒体流请求 (art=\(s.artworkHits), head=\(s.streamHeadHits), 404=\(s.notFoundCount), browserFail=\(hasBrowserFailure), close=\(hasClose), playPause=\(hasPlayPause), fail=\(hasFailure), sheets=\(app.sheets.count))")
         XCTAssertGreaterThan(s.streamGetRange206Count, 0, "播放器应发起带 Range 的 GET 请求并收到非空 206")
         XCTAssertTrue(s.streamAllHadAuth, "首请求与 Range 请求均应携带鉴权头")
         XCTAssertFalse(s.anyURLContainedToken, "任何请求 URL 均不得包含凭据标记")

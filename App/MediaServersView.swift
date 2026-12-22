@@ -180,6 +180,7 @@ struct MediaBrowserView: View {
             if let failure {
                 Section {
                     Text(failure).font(.footnote).foregroundStyle(Design.danger)
+                        .accessibilityIdentifier("media.browser.failure")
                 }
             }
             if !libraries.isEmpty {
@@ -211,6 +212,7 @@ struct MediaBrowserView: View {
                             row(item)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("media.item.\(item.id)")
                     }
                 }
             }
