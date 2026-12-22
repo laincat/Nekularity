@@ -181,7 +181,7 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
 
 ### 媒体服务器回环
 
-按上文准备专用空白 iPhone 模拟器，保留默认模拟器签名以访问 Keychain，勿传 `CODE_SIGNING_ALLOWED=NO`。[ZZMediaServerAuthTests](../UITests/ZZMediaServerAuthTests.swift) 自行启动回环服务，使用虚拟令牌。确保 18741–18745 空闲。`testUpdateAllReportsCurrentRatherThanFailing` 也占用 18741，即使使用不同模拟器也要错开运行。
+按上文准备专用空白 iPhone 模拟器，保留默认模拟器签名以访问 Keychain，勿传 `CODE_SIGNING_ALLOWED=NO`。[ZZMediaServerAuthTests](../UITests/ZZMediaServerAuthTests.swift) 自行启动回环服务，使用虚拟令牌。运行整类时独占 18741–18747，双服务器用例同时使用 18746 和 18747。`testUpdateAllReportsCurrentRatherThanFailing` 也占用 18741，即使使用不同模拟器也要错开运行。
 
 ```sh
 xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
@@ -199,10 +199,27 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 | 18742 → 18743 | 原站收到带 `X-Emby-Authorization` 的流 `GET`，跳转目标必须实际收到请求。目标的请求头不得含令牌，也不得出现 `X-Emby-Authorization`、`X-Emby-Token`、`X-MediaBrowser-Token` 或 `Authorization` 这些头名。目标到达数为零不能通过。 |
 | 18744 | 所有流请求须通过 `X-Emby-Authorization` 携带测试令牌，服务器须对流 `GET` 完整发出 401。检查后续请求没有回退到查询参数传令牌。 |
 | 18745 | 从媒体中心 `MediaHubView` 开播，核对封面和流请求的 `X-Emby-Authorization`、流 `GET`、非空 206 及关闭后的进度回写。在点击 `RexContinueWatching` 续播行前立即记录各项计数。相对此基线，续播须新增鉴权流 `GET` 和完整发送的非空 206 `Range` 响应，再次关闭后须新增进度回写。 |
+| 18746 与 18747 | 两台本地服务器使用相同显示名和条目 ID `item-7`，各有独立的虚拟凭据和起点。每次添加后记录唯一新增行的稳定 ID，确认两者不同。首次播放和冷启动后都按稳定 ID 从服务器浏览页打开条目。 |
 
-18745 只统计精确匹配 `POST /Users/u1/Items/item-7/UserData` 的回写。每次都须带 `X-Emby-Authorization` 和非负整数值 `PlaybackPositionTicks`，布尔值不算。首次关闭后采到的最后一个值须严格大于夹具注入刻度，且低于测试片的 95% 片尾阈值。续播关闭后的最后一个值须不小于首轮值，允许相等。
+18745 只统计精确匹配 `POST /Users/u1/Items/item-7/UserData` 的回写。每次都须带 `X-Emby-Authorization` 和非负整数值 `PlaybackPositionTicks`，布尔值不算。首次关闭后采到的最后一个值须严格大于夹具注入刻度，且低于测试片的 95% 片尾阈值。续播关闭后的最后一个值须不小于首轮值，允许相等。媒体中心取服务器整秒位置与本地可续播位置中的较大值，继续观看使用本地历史。另核请求起点与 `video.elapsed` 的变化。
 
-**单独核对播放诊断。** 18741 和 18745 用例设置 `NK_VIDEO_DIAGNOSTIC=1`。在上方类选择器末尾分别追加 `/testLoopbackMediaServerHeaderAuthAndCleanURLs` 和 `/testLoopbackMediaHubAndContinueWatchingWithProgressWriteback`，分两次运行。每次在下一次启动前单独留存该模拟器 App 容器内本次生成的 `Documents/engine.log`，按用例与启动时间核对来源并脱敏。日志缺失或无法确认属于本次启动时，记录为诊断证据不足。用例不自动核验日志。`PlaybackProgress.seconds(fromTicks:)` 将注入刻度换算并截到整秒，媒体中心还会比较本地续播位置。另核 `video.diagnostic` 的 `start`、引擎实际起播位置和 `video.elapsed` 随时间的变化。回写刻度和请求增量不能代替这些证据，真实服务器持久化也需另验。
+**同名双服务器复验**
+
+上方类选择器已包含双服务器用例，单跑时用下方第三条选择器。保持模拟器和 App 容器不变，让用例自行终止并重启 App。18745 经媒体中心和 `RexContinueWatching` 续播，双服务器用例走服务器浏览页复开。分别核对以下三项。
+
+1. **请求起点**　从 `video.diagnostic` 读取 `start=`。`PlaybackProgress.seconds(fromTicks:)` 把各服务器的注入刻度换算并截到整秒。冷启动后，[浏览页](../App/MediaServersView.swift) 取服务器整秒位置和该服务器、该条目的本地可续播秒数中的较大值。用例将各端首轮最后一次 `PlaybackPositionTicks` 换算成秒并四舍五入，作为本地位置的预期值。另核[书架](../Sources/NekularityKit/Shelf/ShelfStore.swift)实际保存的整秒位置和可续播条件。回写刻度不等于直接读回本地记录。
+2. **播放时钟**　分别采样 `video.duration` 的辅助功能值（当前播放时间），核对引擎实际起播位置和时钟推进。当前双服务器用例首轮会等待时钟变化，超时后仍可继续，没有断言已到达目标时间。冷启动后的取流计数也不能证明时钟推进。起点、时钟和回写要分别取证。
+3. **两端流量**　轮流播放 A 和 B，每次打开前记录两端计数。目标端应新增流 `GET` 和关闭后的 `UserData` 回写，两者都须在 `X-Emby-Authorization` 中携带该端令牌。另一端这两项计数均不得增加。首轮检查目标端回写刻度超过该端截整后的起点，另核目标端 `GET` 增量。冷启动后用例分别断言两端的取流和回写增量。真实服务器持久化需另验。
+
+**逐次启动核对诊断**
+
+以下三个方法各自设置 `NK_VIDEO_DIAGNOSTIC=1`。分别用一条完整选择器替换上方类选择器，分三次运行。
+
+- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testLoopbackMediaServerHeaderAuthAndCleanURLs`
+- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testLoopbackMediaHubAndContinueWatchingWithProgressWriteback`
+- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testSameNameDualServersResumeAndWritebackIsolation`
+
+用例不自动检查 `Documents/engine.log`。按模拟器、方法和启动时间区分日志，每次启动前记录文件状态，下一次启动前确认本次有新写入、非空且可读，仅在本地扫描本次新增内容中的凭据标记。双服务器方法会重启进程，末次扫描不能证明首启。未能单独取证的启动标为证据不足。分开记录读取状态与命中数。缺失、空文件、无新写入或读取失败均不能算零命中。不要展示日志正文、凭据或测试标记。
 
 用例按新增服务器的稳定 ID 尝试移除对应行。检查是否有 `MEDIA_CLEANUP_SKIPPED` 或残留，勿按名称删除其他行。保留结果后清理本次专用模拟器。
 
