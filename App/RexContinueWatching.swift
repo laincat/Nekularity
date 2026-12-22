@@ -18,6 +18,7 @@ struct RexContinueWatching: View {
         let start: Double
         var local: VideoLibraryStore.Item?
         var server: MediaServer?
+        var serverPlayback: MediaServerStore.Playback?
     }
 
     private var client: MediaServerClient {
@@ -41,18 +42,22 @@ struct RexContinueWatching: View {
             VideoPlayerView(title: item.entry.title, play: item.play,
                             provider: item.server?.displayName ?? item.entry.source, showTitle: item.entry.title,
                             startPosition: item.start) { position, duration in
-                if let local = item.local { media.update(local, position: position, seconds: duration) }
-                if let server = item.server, let token = servers.token(for: server) {
-                    Task {
-                        try? await client.reportProgress(server: server, token: token, itemID: item.entry.id,
-                                                         seconds: position)
-                    }
+                if let playback = item.serverPlayback {
+                    guard servers.isCurrentPlayback(playback) else { return }
+                    shelf.recordVideo(provider: item.server?.displayName ?? item.entry.source,
+                                      videoID: item.entry.id, title: item.entry.title,
+                                      cover: nil,
+                                      episode: item.entry.chapter, serverID: item.server?.id,
+                                      seconds: position, duration: duration)
+                    servers.reportProgress(playback, seconds: position)
+                } else {
+                    if let local = item.local { media.update(local, position: position, seconds: duration) }
+                    shelf.recordVideo(provider: item.entry.source,
+                                      videoID: item.entry.id, title: item.entry.title,
+                                      cover: item.entry.cover,
+                                      episode: item.entry.chapter, serverID: nil,
+                                      seconds: position, duration: duration)
                 }
-                shelf.recordVideo(provider: item.server?.displayName ?? item.entry.source,
-                                  videoID: item.entry.id, title: item.entry.title,
-                                  cover: item.server == nil ? item.entry.cover : nil,
-                                  episode: item.entry.chapter, serverID: item.server?.id,
-                                  seconds: position, duration: duration)
             }
         }
         .alert(error ?? "", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -108,14 +113,14 @@ struct RexContinueWatching: View {
 
     private func openServer(_ entry: ShelfHistory) {
         guard let serverID = entry.serverID, let saved = shelf.entry(serverID: serverID, id: entry.id),
-              let server = servers.servers.first(where: { $0.id == serverID }),
-              let token = servers.token(for: server) else {
+              let server = servers.servers.first(where: { $0.id == serverID }) else {
             error = "原媒体服务器不可用，请检查连接和登录状态。"
             return
         }
         do {
-            let play = try client.play(server: server, token: token, itemID: saved.id)
-            playing = Playback(entry: saved, play: play, start: saved.resumeSeconds ?? 0, server: server)
+            let playback = try servers.openPlayback(server: server, itemID: saved.id, client: client)
+            playing = Playback(entry: saved, play: playback.play, start: saved.resumeSeconds ?? 0,
+                               server: server, serverPlayback: playback)
         } catch {
             self.error = error.localizedDescription
         }

@@ -169,7 +169,7 @@ struct MediaBrowserView: View {
     private struct Playing: Identifiable {
         let id = UUID()
         let item: MediaItem
-        let play: VideoPlay
+        let playback: MediaServerStore.Playback
         let start: Double
     }
 
@@ -221,22 +221,18 @@ struct MediaBrowserView: View {
         .task { await loadLibraries() }
         .sheet(item: $playing) { pending in
             VideoPlayerView(title: pending.item.title,
-                            play: pending.play,
+                            play: pending.playback.play,
                             provider: server.displayName,
                             showTitle: pending.item.series.isEmpty ? pending.item.title : pending.item.series,
                             startPosition: pending.start) { position, seconds in
+                guard servers.isCurrentPlayback(pending.playback) else { return }
                 // Watching from a server is watching: it belongs in the same
                 // history as everything else.
                 shelf.recordVideo(provider: server.displayName, videoID: pending.item.id,
                                   title: pending.item.title,
                                   episode: pending.item.series.isEmpty ? nil : pending.item.title,
                                   serverID: server.id, seconds: position, duration: seconds)
-                Task {
-                    guard let token = servers.token(for: server) else { return }
-                    try? await MediaServerClient.live(deviceID: deviceID)
-                        .reportProgress(server: server, token: token,
-                                        itemID: pending.item.id, seconds: position)
-                }
+                servers.reportProgress(pending.playback, seconds: position)
             }
         }
     }
@@ -298,10 +294,10 @@ struct MediaBrowserView: View {
     }
 
     private func open(_ item: MediaItem) {
-        guard let token = servers.token(for: server) else { return }
         do {
+            let playback = try servers.openPlayback(server: server, itemID: item.id, client: client)
             let remembered = shelf.playbackStart(serverID: server.id, videoID: item.id) ?? 0
-            playing = Playing(item: item, play: try client.play(server: server, token: token, itemID: item.id),
+            playing = Playing(item: item, playback: playback,
                               start: max(Double(item.position), remembered))
         } catch {
             failure = error.localizedDescription

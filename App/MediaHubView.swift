@@ -26,6 +26,7 @@ struct MediaHubView: View {
         let itemID: String
         let play: VideoPlay
         let start: Double
+        var playback: MediaServerStore.Playback? = nil
     }
 
     private var identifier: String {
@@ -101,23 +102,19 @@ struct MediaHubView: View {
             VideoPlayerView(title: pending.title, play: pending.play,
                             provider: pending.server, showTitle: pending.title,
                             startPosition: pending.start) { position, seconds in
-                // One history again: a film played from a server and one played
-                // from a file both have a position worth remembering.
-                shelf.recordVideo(provider: pending.server, videoID: pending.itemID,
-                                  title: pending.title, serverID: pending.serverID,
-                                  seconds: position, duration: seconds)
-                if pending.serverID == nil,
-                   let local = media.items.first(where: { $0.id == pending.itemID }) {
-                    media.update(local, position: position, seconds: seconds)
-                } else if let server = servers.servers.first(where: { $0.id == pending.serverID }),
-                          let token = servers.token(for: server) {
-                    // The server is what the user's other clients read: a position
-                    // kept only on this phone makes "continue watching" wrong
-                    // everywhere else.
-                    Task {
-                        try? await MediaServerClient.live(deviceID: identifier)
-                            .reportProgress(server: server, token: token,
-                                            itemID: pending.itemID, seconds: position)
+                if let playback = pending.playback {
+                    guard servers.isCurrentPlayback(playback) else { return }
+                    shelf.recordVideo(provider: pending.server, videoID: pending.itemID,
+                                      title: pending.title, serverID: pending.serverID,
+                                      seconds: position, duration: seconds)
+                    servers.reportProgress(playback, seconds: position)
+                } else {
+                    // Local file playback stays on the device history path.
+                    shelf.recordVideo(provider: pending.server, videoID: pending.itemID,
+                                      title: pending.title, serverID: nil,
+                                      seconds: position, duration: seconds)
+                    if let local = media.items.first(where: { $0.id == pending.itemID }) {
+                        media.update(local, position: position, seconds: seconds)
                     }
                 }
             }
@@ -168,17 +165,16 @@ struct MediaHubView: View {
                                          shelf.playbackStart(provider: "本机", videoID: item.id) ?? 0))
         case .server(let serverID, let itemID):
             guard let server = servers.servers.first(where: { $0.id == serverID }),
-                  let token = servers.token(for: server),
                   let item = serverRows.first(where: { $0.id == serverID })?
                       .items.first(where: { $0.id == itemID }) else { return }
             let client = MediaServerClient.live(deviceID: identifier)
-            guard let play = try? client.play(server: server, token: token, itemID: itemID) else { return }
+            guard let playback = try? servers.openPlayback(server: server, itemID: itemID, client: client) else { return }
             // The server knows where its own account stopped; this environment
             // knows where *this* device stopped. The further one wins, so
             // watching on the phone is not undone by a stale server position.
             let remembered = shelf.playbackStart(serverID: server.id, videoID: itemID) ?? 0
             playing = Playing(title: entry.title, server: server.displayName, serverID: server.id, itemID: itemID,
-                              play: play, start: max(Double(item.position), remembered))
+                              play: playback.play, start: max(Double(item.position), remembered), playback: playback)
         }
     }
 
