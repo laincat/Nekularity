@@ -13,9 +13,14 @@ struct SearchView: View {
     /// honouring it by overwriting the remembered preference would quietly move a
     /// user who always searches one source into the all-sources view for good.
     @State private var allSourcesThisVisit: Bool
+    private let onSearch: ((String) -> Void)?
 
-    init(startsInAllSources: Bool = false) {
+    init(startsInAllSources: Bool = false, initialQuery: String = "",
+         onSearch: ((String) -> Void)? = nil) {
+        self.onSearch = onSearch
         _allSourcesThisVisit = State(initialValue: startsInAllSources)
+        _query = State(initialValue: initialQuery)
+        _submitted = State(initialValue: SearchKeyword(initialQuery))
     }
     private var scope: SearchModel.Scope { allSourcesThisVisit ? .all : storedScope }
     private var scopeSelection: Binding<SearchModel.Scope> {
@@ -409,6 +414,7 @@ struct SearchView: View {
         if let keyword = SearchKeyword(input) {
             submitted = keyword
             searches.add(keyword.value)
+            onSearch?(keyword.value)
             revision += 1
         } else if !input.isEmpty {
             submitted = nil

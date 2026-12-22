@@ -158,6 +158,7 @@ public enum TidePageModule: String, Codable, CaseIterable, Sendable {
 public struct TideAction: Codable, Sendable, Hashable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case openSelected
+        case continueSelected
         case openSearch
         case openLibrary
         case openHistory
@@ -176,6 +177,7 @@ public struct TideAction: Codable, Sendable, Hashable {
     }
 
     public static let openSelected = TideAction(kind: .openSelected)
+    public static let continueSelected = TideAction(kind: .continueSelected)
     public static let openSearch = TideAction(kind: .openSearch)
     public static let openLibrary = TideAction(kind: .openLibrary)
     public static let openHistory = TideAction(kind: .openHistory)
@@ -204,6 +206,7 @@ public struct TideQuickAction: Codable, Sendable, Hashable {
 public struct TideComponent: Codable, Sendable, Hashable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case header
+        case searchBar
         case flipDeck
         case stackDeck
         case posterGrid
@@ -218,6 +221,7 @@ public struct TideComponent: Codable, Sendable, Hashable {
         public var title: String {
             switch self {
             case .header: "页眉"
+            case .searchBar: "搜索栏"
             case .flipDeck: "翻选海报"
             case .stackDeck: "立体叠片"
             case .posterGrid: "海报网格"
@@ -248,6 +252,8 @@ public struct TideComponent: Codable, Sendable, Hashable {
     public var gap: Int?
     public var style: String?
     public var card: TideCardStyle?
+    /// Whether a deck or grid offers a favourite toggle on each work.
+    public var showFavorite: Bool?
 
     public init(kind: Kind, id: String? = nil, title: String? = nil,
                 subtitle: String? = nil, text: String? = nil, icon: String? = nil,
@@ -255,7 +261,8 @@ public struct TideComponent: Codable, Sendable, Hashable {
                 filter: TidePageModule? = nil, limit: Int? = nil,
                 action: TideAction? = nil, actions: [TideQuickAction]? = nil,
                 children: [TideComponent]? = nil, gap: Int? = nil,
-                style: String? = nil, card: TideCardStyle? = nil) {
+                style: String? = nil, card: TideCardStyle? = nil,
+                showFavorite: Bool? = nil) {
         self.kind = kind
         self.id = id
         self.title = title
@@ -272,6 +279,7 @@ public struct TideComponent: Codable, Sendable, Hashable {
         self.gap = gap
         self.style = style
         self.card = card
+        self.showFavorite = showFavorite
     }
 }
 
@@ -370,9 +378,10 @@ public enum TidePageCodec {
     public static func official() -> TidePageDocument {
         let home = TidePageSpec(id: "home", name: "首页", components: [
             TideComponent(kind: .header, title: "汐页", subtitle: "我的阅读"),
+            TideComponent(kind: .searchBar, title: "搜索作品、小说、视频", limit: 3),
             TideComponent(kind: .flipDeck, source: .all,
                           modules: [.resume, .favorite, .history, .recommend],
-                          limit: 8, action: .openSelected),
+                          limit: 8, action: .continueSelected, showFavorite: true),
             TideComponent(kind: .quickActions, actions: [
                 TideQuickAction(title: "搜索", icon: "magnifyingglass", action: .openSearch),
                 TideQuickAction(title: "书架", icon: "books.vertical", action: .openLibrary),
@@ -383,14 +392,15 @@ public enum TidePageCodec {
             TideComponent(kind: .header, title: "书页", subtitle: "收藏与继续"),
             TideComponent(kind: .stackDeck, source: .all,
                           modules: [.favorite, .resume],
-                          limit: 9, action: .openSelected)
+                          limit: 9, action: .continueSelected, showFavorite: true)
         ])
         let history = TidePageSpec(id: "history", name: "足迹", components: [
             TideComponent(kind: .header, title: "全部记录", subtitle: "最近打开"),
             TideComponent(kind: .posterGrid, source: .history, modules: [],
                           limit: 12, action: .openSelected,
                           card: TideCardStyle(columns: 2, span: 1, ratio: 0.72,
-                                              text: 0, radius: 14, gap: 10))
+                                              text: 0, radius: 14, gap: 10),
+                          showFavorite: true)
         ])
         return TidePageDocument(id: TidePageDocument.officialID, name: "汐页",
                                 author: "Nekularity",
@@ -403,9 +413,10 @@ public enum TidePageCodec {
                              name: String = "我的界面") -> TidePageDocument {
         let home = TidePageSpec(id: "home", name: "首页", components: [
             TideComponent(kind: .header, title: name, subtitle: "我的阅读"),
+            TideComponent(kind: .searchBar, limit: 3),
             TideComponent(kind: .flipDeck, source: .all,
                           modules: [.resume, .favorite, .history],
-                          limit: 8, action: .openSelected),
+                          limit: 8, action: .continueSelected, showFavorite: true),
             TideComponent(kind: .quickActions, actions: [
                 TideQuickAction(title: "搜索", icon: "magnifyingglass", action: .openSearch),
                 TideQuickAction(title: "书架", icon: "books.vertical", action: .openLibrary),
@@ -521,6 +532,11 @@ public enum TidePageCodec {
         case .header:
             try checkText(component.title ?? "", field: "页眉标题", limit: 30)
             if let subtitle = component.subtitle { try checkOptionalText(subtitle, field: "副标题", limit: 60) }
+        case .searchBar:
+            if let title = component.title { try checkOptionalText(title, field: "搜索栏提示", limit: 30) }
+            if let limit = component.limit, !(0...6).contains(limit) {
+                throw TidePageFailure("搜索栏最近记录数需在 0–6 之间")
+            }
         case .flipDeck, .stackDeck, .posterGrid:
             guard component.source != nil else {
                 throw TidePageFailure("\(component.kind.title)缺少数据来源")

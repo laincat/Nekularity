@@ -10,11 +10,16 @@ struct TidePageAppliedHome: View {
 
     @Environment(\.tideTabVisibility) private var tabVisibility
     @State private var searching = false
+    @State private var searchQuery = ""
     @State private var historyPresented = false
     @State private var studio = false
 
     private var actions: TidePageActions {
         TidePageActions(openSearch: { searching = true },
+                        openSearchWith: { query in
+                            searchQuery = query
+                            searching = true
+                        },
                         openLibrary: openLibrary,
                         openHistory: { historyPresented = true },
                         openStudio: { studio = true })
@@ -40,7 +45,8 @@ struct TidePageAppliedHome: View {
                     .accessibilityIdentifier("interface.openStudio")
                 }
                 .navigationDestination(isPresented: $searching) {
-                    SearchView()
+                    SearchView(initialQuery: searchQuery,
+                               onSearch: { searchQuery = $0 })
                 }
                 .navigationDestination(isPresented: $historyPresented) {
                     TideResume(reading: true, watching: true, openHistory: {}, timeline: true)

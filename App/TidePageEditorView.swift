@@ -458,13 +458,14 @@ struct TidePageEditorView: View {
             TideComponent(kind: .header, title: "标题", subtitle: "副标题")
         case .flipDeck:
             TideComponent(kind: .flipDeck, source: .all, modules: [.resume, .favorite],
-                          limit: 8, action: .openSelected)
+                          limit: 8, action: .continueSelected, showFavorite: true)
         case .stackDeck:
-            TideComponent(kind: .stackDeck, source: .all, modules: [.favorite],
-                          limit: 9, action: .openSelected)
+            TideComponent(kind: .stackDeck, source: .all, modules: [.favorite, .resume],
+                          limit: 9, action: .continueSelected, showFavorite: true)
         case .posterGrid:
             TideComponent(kind: .posterGrid, source: .history, modules: [],
-                          limit: 12, action: .openSelected, card: TideCardStyle())
+                          limit: 12, action: .openSelected, card: TideCardStyle(),
+                          showFavorite: true)
         case .quickActions:
             TideComponent(kind: .quickActions, actions: [
                 TideQuickAction(title: "搜索", icon: "magnifyingglass", action: .openSearch)
@@ -474,6 +475,8 @@ struct TidePageEditorView: View {
                           action: .openSelected)
         case .text:
             TideComponent(kind: .text, text: "一段文字", style: "subtitle")
+        case .searchBar:
+            TideComponent(kind: .searchBar, limit: 3)
         case .spacer:
             TideComponent(kind: .spacer, gap: 12)
         case .divider:
@@ -493,7 +496,8 @@ struct TideComponentEditor: View {
     let pageCount: Int
 
     private var actionKinds: [TideAction.Kind] {
-        [.openSelected, .openSearch, .openLibrary, .openHistory, .openStudio, .goToPage, .none]
+        [.openSelected, .continueSelected, .openSearch, .openLibrary, .openHistory,
+         .openStudio, .goToPage, .none]
     }
 
     var body: some View {
@@ -505,6 +509,10 @@ struct TideComponentEditor: View {
             case .header:
                 textField("标题", binding: string(\.title))
                 textField("副标题", binding: string(\.subtitle))
+            case .searchBar:
+                textField("提示文字", binding: string(\.title))
+                Stepper("最近搜索 \(component.limit ?? 3)",
+                        value: int(\.limit, default: 3, range: 0...6), in: 0...6)
             case .flipDeck, .stackDeck, .posterGrid:
                 deckFields
             case .quickActions:
@@ -579,6 +587,9 @@ struct TideComponentEditor: View {
             }
             Stepper("数量 \(component.limit ?? 8)",
                     value: int(\.limit, default: 8, range: 1...24), in: 1...24)
+            Toggle("显示收藏按钮", isOn: Binding(get: { component.showFavorite == true }, set: { on in
+                component.showFavorite = on
+            }))
             if component.kind != .posterGrid {
                 actionPicker
             }

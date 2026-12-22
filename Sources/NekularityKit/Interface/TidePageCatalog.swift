@@ -110,19 +110,21 @@ public struct TidePageCatalog: Sendable, Hashable {
     }
 
     private func matchesSource(_ work: TidePageWork, source: TidePageSource) -> Bool {
+        // A finished work belongs to history only: continue, favourites,
+        // library and the mixed "all" source stop offering it.
         switch source {
         case .all:
-            return true
+            return !work.isCompleted
         case .continueReading:
             return work.kind != .video && work.progress > 0 && !work.isCompleted
         case .continueWatching:
             return work.kind == .video && work.progress > 0 && !work.isCompleted
         case .favorites:
-            return work.isFavorite
+            return work.isFavorite && !work.isCompleted
         case .history:
             return work.updatedAt > 0
         case .library:
-            return work.isFavorite || work.progress > 0 || work.updatedAt > 0
+            return !work.isCompleted && (work.isFavorite || work.progress > 0 || work.updatedAt > 0)
         }
     }
 
@@ -131,9 +133,9 @@ public struct TidePageCatalog: Sendable, Hashable {
         case .recommend, .updated:
             return true
         case .following:
-            return work.isFollowing
+            return work.isFollowing && !work.isCompleted
         case .favorite:
-            return work.isFavorite
+            return work.isFavorite && !work.isCompleted
         case .history:
             return work.updatedAt > 0
         case .resume:

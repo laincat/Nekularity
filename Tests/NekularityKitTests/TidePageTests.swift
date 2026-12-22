@@ -14,9 +14,13 @@ struct TidePageProtocolTests {
         #expect(decoded == official)
         #expect(decoded.id == TidePageDocument.officialID)
         #expect(decoded.pages.count == 3)
+        #expect(decoded.pages[0].components.contains { $0.kind == .searchBar })
         #expect(decoded.pages[0].components.contains { $0.kind == .flipDeck })
         #expect(decoded.pages[1].components.contains { $0.kind == .stackDeck })
         #expect(decoded.pages[2].components.contains { $0.kind == .posterGrid })
+        #expect(decoded.pages[0].components.contains {
+            $0.kind == .flipDeck && $0.action?.kind == .continueSelected && $0.showFavorite == true
+        })
         #expect(decoded.motion.enabled)
         #expect(decoded.motion.press && decoded.motion.ribbon && decoded.motion.split
                 && decoded.motion.morph && decoded.motion.mist)
@@ -59,6 +63,12 @@ struct TidePageProtocolTests {
             TideComponent(kind: .actionButton, title: "跳转", action: .goToPage(5))
         ]
         #expect(throws: TidePageFailure.self) { try TidePageCodec.validate(badJump) }
+
+        var badSearch = TidePageCodec.official()
+        badSearch.pages[0].components = [
+            TideComponent(kind: .searchBar, limit: 9)
+        ]
+        #expect(throws: TidePageFailure.self) { try TidePageCodec.validate(badSearch) }
 
         var badCard = TidePageCodec.official()
         badCard.pages[2].components = [
@@ -111,15 +121,22 @@ struct TidePageProtocolTests {
         let continueWatching = catalog.works(for: .continueWatching, modules: [])
         #expect(continueWatching.map(\.title) == ["在看"])
         let favorites = catalog.works(for: .favorites, modules: [])
-        #expect(favorites.map(\.title) == ["在看", "读完", "收藏"])
+        #expect(favorites.map(\.title) == ["在看", "收藏"])
         let union = catalog.works(for: .all, modules: [.favorite, .resume], limit: 24)
-        #expect(Set(union.map(\.title)) == Set(["在读", "读完", "在看", "收藏"]))
-        #expect(union.count == 4)
+        #expect(Set(union.map(\.title)) == Set(["在读", "在看", "收藏"]))
+        #expect(union.count == 3)
+        #expect(!union.contains { $0.title == "读完" })
         let limited = catalog.works(for: .all, modules: [.recommend], limit: 2)
-        #expect(limited.map(\.title) == ["在看", "读完"])
+        #expect(limited.map(\.title) == ["在看", "在读"])
         let completedHistory = catalog.works(for: .history, modules: [])
         #expect(completedHistory.contains { $0.title == "读完" })
+        #expect(completedHistory.map(\.title) == ["在看", "读完", "在读"])
+        let library = catalog.works(for: .library, modules: [])
+        #expect(!library.contains { $0.title == "读完" })
         #expect(finished.isCompleted)
+        #expect(reading.actionTitle == "继续阅读")
+        #expect(finished.actionTitle == "重新阅读")
+        #expect(watching.actionTitle == "继续观看")
     }
 }
 

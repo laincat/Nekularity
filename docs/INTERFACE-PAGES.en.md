@@ -34,6 +34,14 @@ The entry is “Settings → Interface → Interface themes and studio”: apply
 
 The five liquid motions are: softening press stretch with drag-out cancel, ribbon page indicator, split arrows, preview panel morph and page-change mist. System Reduce Motion disables all five while keeping state changes; the flip poster and stacked deck follow horizontal drags and cancel when released below the threshold.
 
+## Phase 2 linkage
+
+The home search bar opens the existing search screen and shows real recent searches; leaving search and returning restores the last keyword, and returning from a detail page keeps the results and input. Cards can show a favourite toggle: comics write to the existing folders, novels to the novel shelf and videos to the current profile's watchlist; the next render still comes from real storage. The primary button of the flip poster and stacked deck uses `continueSelected`: with progress it opens the existing reader or video resume entry directly, and without progress it falls back to the detail screen. Finished works leave continue, favourites, library and the mixed source and remain only in the history source.
+
+A whole document can be imported and exported; every screen can mix components, sources, modules, actions and the six-field card style. Visual arrangement and JSON source edit the same draft, and invalid source keeps the last valid preview. Applied pages still use semantic actions only, so a theme file has no credential, database, network or native-call capability.
+
 ## Verification and boundaries
 
-Windows runs documentation checks and Swift syntax parsing; Kit unit tests, App builds and simulator runs are verified on macOS. This phase covers home rendering, arranging, import/export, saving/recovery and real local data. Search, favorite toggling, player/reader resume linkage, detail/reader/player presentation layers and scripted six-field styles remain for later phases. The protocol executes no third-party scripts and contains no native-call, network or credential capability.
+Windows runs documentation checks and Swift syntax parsing; Kit unit tests, App builds and simulator runs are verified on macOS. The phase 2 interface case passed on an iPhone simulator for search, detail favourite, reading progress, the continue entry, search-state restoration and relaunch persistence; Kit cases cover finished works staying in history only. Phase 2 still has no per-item simulator measurement for Reduce Motion, landscape/320pt narrow widths, real touch cancellation or file-picker interaction.
+
+Later phases remain: detail/reader/player presentation and navigation parameters, controlled code expressions with resource limits, and AI natural-language generation with preview before apply; the current protocol executes no scripts and contains no native-call, network or credential capability.

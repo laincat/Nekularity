@@ -5,8 +5,12 @@ import SwiftUI
 /// name the whitelisted `TideAction` cases; the host decides what they do.
 struct TidePageActions {
     var openWork: (TidePageWork) -> Void = { _ in }
+    var continueWork: (TidePageWork) -> Void = { _ in }
+    var toggleFavorite: (TidePageWork) -> Void = { _ in }
     var openSelected: () -> Void = {}
+    var continueSelected: () -> Void = {}
     var openSearch: () -> Void = {}
+    var openSearchWith: (String) -> Void = { _ in }
     var openLibrary: () -> Void = {}
     var openHistory: () -> Void = {}
     var openStudio: () -> Void = {}
@@ -30,9 +34,40 @@ extension TidePageWork {
 
 struct TidePageDestination: View {
     let work: TidePageWork
+    var resume: Bool = false
 
-    var body: some View {
-        work.tideWork.destination
+    @Environment(ShelfStore.self) private var shelf: ShelfStore?
+    @Environment(NovelShelfStore.self) private var novels: NovelShelfStore?
+
+    @ViewBuilder var body: some View {
+        if resume {
+            switch work.kind {
+            case .comic:
+                if let saved = shelf?.entry(source: work.sourceKey, id: work.itemID), !saved.isVideo {
+                    ReadingDestination(entry: .comic(saved))
+                } else {
+                    work.tideWork.destination
+                }
+            case .novel:
+                if let saved = novels?.readingProgress(source: work.sourceKey, novelID: work.itemID) {
+                    ReadingDestination(entry: .novel(saved))
+                } else {
+                    work.tideWork.destination
+                }
+            case .video:
+                if let saved = shelf?.history.first(where: {
+                    $0.isVideo && $0.source == work.sourceKey && $0.id == work.itemID
+                }) {
+                    VideoDetailView(route: VideoRoute(key: work.sourceKey, id: work.itemID,
+                                                      title: work.title, cover: work.cover),
+                                    resume: saved)
+                } else {
+                    work.tideWork.destination
+                }
+            }
+        } else {
+            work.tideWork.destination
+        }
     }
 }
 
@@ -58,12 +93,22 @@ struct TidePageArtwork: View {
 private func runTideAction(_ action: TideAction, actions: TidePageActions) {
     switch action.kind {
     case .openSelected: actions.openSelected()
+    case .continueSelected: actions.continueSelected()
     case .openSearch: actions.openSearch()
     case .openLibrary: actions.openLibrary()
     case .openHistory: actions.openHistory()
     case .openStudio: actions.openStudio()
     case .goToPage: if let page = action.page { actions.goToPage(page) }
     case .none: break
+    }
+}
+
+@MainActor
+private func runWorkAction(_ action: TideAction, work: TidePageWork, actions: TidePageActions) {
+    switch action.kind {
+    case .continueSelected: actions.continueWork(work)
+    case .openSelected: actions.openWork(work)
+    default: runTideAction(action, actions: actions)
     }
 }
 
@@ -88,7 +133,14 @@ struct TidePageRenderer: View {
     @Environment(ProfileStore.self) private var profiles: ProfileStore?
 
     @State private var pageID: String?
-    @State private var opened: TidePageWork?
+    @State private var opened: OpenDestination?
+    @State private var dataRevision = 0
+
+    private struct OpenDestination: Identifiable {
+        let id = UUID()
+        let work: TidePageWork
+        let resume: Bool
+    }
 
     init(document: TidePageDocument, interactive: Bool = true,
          actions: TidePageActions = TidePageActions()) {
@@ -103,6 +155,7 @@ struct TidePageRenderer: View {
     private var theme: TidePageTheme { TidePageTheme(document: document) }
 
     private var catalog: TidePageCatalog {
+        _ = dataRevision
         guard let shelf, let novels, let searches, let downloads,
               let local, let media, let library else { return TidePageCatalog() }
         return TidePageLiveData.catalog(
@@ -124,11 +177,30 @@ struct TidePageRenderer: View {
         var runtime = actions
         runtime.openWork = { work in
             guard interactive else { return }
-            opened = work
+            opened = OpenDestination(work: work, resume: false)
+        }
+        runtime.continueWork = { work in
+            guard interactive else { return }
+            opened = OpenDestination(work: work, resume: true)
+        }
+        runtime.toggleFavorite = { work in
+            guard interactive else { return }
+            toggleFavorite(work)
         }
         runtime.openSelected = {
             guard interactive, let work = catalog.works.first else { return }
-            opened = work
+            opened = OpenDestination(work: work, resume: false)
+        }
+        runtime.continueSelected = {
+            guard interactive else { return }
+            let work = catalog.works(for: .all, modules: [.resume], limit: 1).first
+                ?? catalog.works.first
+            guard let work else { return }
+            opened = OpenDestination(work: work, resume: true)
+        }
+        runtime.openSearchWith = { query in
+            guard interactive else { return }
+            actions.openSearchWith(query)
         }
         if !interactive {
             runtime.openSearch = {}
@@ -166,7 +238,9 @@ struct TidePageRenderer: View {
         .environment(\.colorScheme, theme.dark.map { $0 ? .dark : .light } ?? colorScheme)
         .navigationDestination(isPresented: Binding(get: { opened != nil },
                                                    set: { if !$0 { opened = nil } })) {
-            if let opened { TidePageDestination(work: opened) }
+            if let opened {
+                TidePageDestination(work: opened.work, resume: opened.resume)
+            }
         }
         .onChange(of: document.pages.map(\.id)) { _, ids in
             guard !ids.isEmpty else { return }
@@ -180,6 +254,44 @@ struct TidePageRenderer: View {
                        actions: runtimeActions, interactive: interactive,
                        theme: theme, pageIndex: index, reduceMotion: reduceMotion)
             .frame(width: size.width, height: size.height)
+    }
+
+    private func toggleFavorite(_ work: TidePageWork) {
+        switch work.kind {
+        case .comic:
+            guard let shelf else { return }
+            let comic = ShelfComic(source: work.sourceKey, id: work.itemID, title: work.title,
+                                   author: work.subtitle, cover: work.cover)
+            if work.isFavorite {
+                _ = try? shelf.removeFromAllFolders([comic])
+            } else {
+                _ = shelf.add(comic)
+            }
+        case .novel:
+            guard let novels else { return }
+            if novels.contains(source: work.sourceKey, novelID: work.itemID) {
+                _ = novels.remove(source: work.sourceKey, novelID: work.itemID)
+            } else {
+                _ = novels.add(NovelShelfItem(source: work.sourceKey, novelID: work.itemID,
+                                              title: work.title, author: work.subtitle,
+                                              cover: work.cover))
+            }
+        case .video:
+            guard let profiles else { return }
+            let key = "videoWatchlist." + profiles.activeID
+            var list = (UserDefaults.standard.data(forKey: key))
+                .flatMap { try? JSONDecoder().decode([VideoRoute].self, from: $0) } ?? []
+            if let index = list.firstIndex(where: { $0.key == work.sourceKey && $0.id == work.itemID }) {
+                list.remove(at: index)
+            } else {
+                list.insert(VideoRoute(key: work.sourceKey, id: work.itemID,
+                                       title: work.title, cover: work.cover), at: 0)
+            }
+            if let data = try? JSONEncoder().encode(list) {
+                try? profiles.commitWatchlist(data, profile: profiles.activeID)
+            }
+        }
+        dataRevision += 1
     }
 
     @ViewBuilder
@@ -243,6 +355,10 @@ struct TidePageCanvas: View {
         case .header:
             return AnyView(TidePageHeaderView(component: component, document: document,
                                               actions: actions, duration: document.motion.pressDuration))
+        case .searchBar:
+            return AnyView(TideSearchBarView(component: component, catalog: catalog,
+                                             actions: actions, theme: theme,
+                                             duration: document.motion.pressDuration))
         case .flipDeck:
             return AnyView(TideFlipDeckView(component: component, document: document,
                                             catalog: catalog, actions: actions,
@@ -292,6 +408,72 @@ struct TidePageCanvas: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 4))
         }
+    }
+}
+
+struct TideFavoriteButton: View {
+    let work: TidePageWork
+    let actions: TidePageActions
+    let duration: Double
+
+    var body: some View {
+        TideLiquidButton(action: { actions.toggleFavorite(work) }, duration: duration) {
+            Image(systemName: work.isFavorite ? "heart.fill" : "heart")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(work.isFavorite ? Color.red : Color.primary)
+                .frame(width: 44, height: 44)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay { Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.75) }
+        }
+        .accessibilityIdentifier("tide.favorite." + work.id)
+        .accessibilityLabel(work.isFavorite ? "取消收藏" : "收藏")
+    }
+}
+
+struct TideSearchBarView: View {
+    let component: TideComponent
+    let catalog: TidePageCatalog
+    let actions: TidePageActions
+    let theme: TidePageTheme
+    let duration: Double
+
+    private var placeholder: String {
+        let title = (component.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "搜索作品、小说、视频" : title
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TideLiquidButton(action: actions.openSearch, duration: duration) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Text(placeholder).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 46)
+                .frame(maxWidth: .infinity)
+                .background(theme.surface, in: Capsule())
+                .overlay { Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
+            }
+            .accessibilityLabel(placeholder)
+            .accessibilityIdentifier("tide.search.entry")
+            let limit = component.limit ?? 3
+            if limit > 0, !catalog.searchQueries.isEmpty {
+                let words = Array(catalog.searchQueries.prefix(limit))
+                FlowRow(items: words) { word in
+                    TideLiquidButton(action: { actions.openSearchWith(word) }, duration: duration) {
+                        Text(word).font(.caption).lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 36)
+                            .background(theme.surface.opacity(0.75), in: Capsule())
+                    }
+                    .accessibilityLabel("搜索 \(word)")
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 4)
     }
 }
 
@@ -524,8 +706,9 @@ struct TideFlipDeckView: View {
                                 .accessibilityValue("\(Int((work.progress * 100).rounded()))%")
                         }
                         HStack(spacing: 12) {
-                            TideLiquidButton(action: { actions.openWork(work) },
-                                             duration: document.motion.pressDuration) {
+                            TideLiquidButton(action: {
+                                runWorkAction(component.action ?? .continueSelected, work: work, actions: actions)
+                            }, duration: document.motion.pressDuration) {
                                 Label(work.actionTitle, systemImage: "play.fill")
                                     .font(.subheadline.weight(.bold))
                                     .padding(.horizontal, 18)
@@ -535,6 +718,7 @@ struct TideFlipDeckView: View {
                                     .overlay { Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.75) }
                             }
                             .accessibilityLabel("\(work.title)，\(work.actionTitle)")
+                            .accessibilityIdentifier("tide.continue." + work.id)
                             Spacer(minLength: 4)
                             TideSplitArrows(canPrevious: items.count > 1, canNext: items.count > 1,
                                             split: document.motion.enabled && document.motion.split,
@@ -577,6 +761,13 @@ struct TideFlipDeckView: View {
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
                     .padding(.bottom, 18)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if component.showFavorite == true {
+                        TideFavoriteButton(work: work, actions: actions,
+                                           duration: document.motion.pressDuration)
+                            .padding(16)
+                    }
                 }
                 .contentShape(Rectangle())
                 .simultaneousGesture(
@@ -715,8 +906,9 @@ struct TideStackDeckView: View {
                                             duration: document.motion.pageDuration) { delta in
                                 select(current + delta, count: items.count)
                             }
-                            TideLiquidButton(action: { actions.openWork(work) },
-                                             duration: document.motion.pressDuration) {
+                            TideLiquidButton(action: {
+                                runWorkAction(component.action ?? .continueSelected, work: work, actions: actions)
+                            }, duration: document.motion.pressDuration) {
                                 Label(work.actionTitle, systemImage: "play.fill")
                                     .font(.subheadline.weight(.bold))
                                     .padding(.horizontal, 16)
@@ -724,11 +916,20 @@ struct TideStackDeckView: View {
                                     .foregroundStyle(theme.accentInk)
                                     .background(theme.accent, in: Capsule())
                             }
+                            .accessibilityLabel("\(work.title)，\(work.actionTitle)")
+                            .accessibilityIdentifier("tide.continue." + work.id)
                         }
                         .padding(.top, 2)
                     }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if component.showFavorite == true {
+                        TideFavoriteButton(work: work, actions: actions,
+                                           duration: document.motion.pressDuration)
+                            .padding(16)
+                    }
                 }
                 .contentShape(Rectangle())
                 .simultaneousGesture(
@@ -853,13 +1054,20 @@ struct TidePosterGridView: View {
                                              count: rowsPerGrid),
                               spacing: gap) {
                         ForEach(visible) { work in
-                            Button {
-                                actions.openWork(work)
-                            } label: {
-                                tideCard(work, style: style, width: cardW, height: cardH)
+                            ZStack(alignment: .topTrailing) {
+                                Button {
+                                    runWorkAction(component.action ?? .openSelected, work: work, actions: actions)
+                                } label: {
+                                    tideCard(work, style: style, width: cardW, height: cardH)
+                                }
+                                .buttonStyle(TideLiquidButtonStyle(duration: document.motion.pressDuration))
+                                .accessibilityLabel("\(work.title)，\(work.progressLabel ?? work.kindTitle)")
+                                if component.showFavorite == true {
+                                    TideFavoriteButton(work: work, actions: actions,
+                                                       duration: document.motion.pressDuration)
+                                        .padding(4)
+                                }
                             }
-                            .buttonStyle(TideLiquidButtonStyle(duration: document.motion.pressDuration))
-                            .accessibilityLabel("\(work.title)，\(work.progressLabel ?? work.kindTitle)")
                         }
                     }
                     if items.count > visible.count {
