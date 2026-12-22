@@ -13,6 +13,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
     let itemTitle: String
     let rejectStreamWith401: Bool
     let redirectStreamTo: String?
+    let initialPositionTicks: Int64
 
     private var listener: DispatchSourceRead?
     private var clients: Set<Int32> = []
@@ -56,13 +57,14 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 
     init(port: UInt16, expectedToken: String, libraryName: String = "测试影库",
          itemTitle: String = "本地探测片", rejectStreamWith401: Bool = false,
-         redirectStreamTo: String? = nil) throws {
+         redirectStreamTo: String? = nil, initialPositionTicks: Int64 = 0) throws {
         self.port = port
         self.expectedToken = expectedToken
         self.libraryName = libraryName
         self.itemTitle = itemTitle
         self.rejectStreamWith401 = rejectStreamWith401
         self.redirectStreamTo = redirectStreamTo
+        self.initialPositionTicks = initialPositionTicks
 
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
         let img = renderer.image { ctx in
@@ -245,7 +247,9 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         if method == "GET", target.hasPrefix("/Users/u1/Items"), !target.contains("/UserData") {
             lock.lock(); _stats.itemsHits += 1; if hasAuth { _stats.itemsAuthed += 1 }; lock.unlock()
             guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
-            let json = "{\"Items\":[{\"Id\":\"item-7\",\"Name\":\"\(itemTitle)\",\"Type\":\"Movie\",\"PrimaryImageTag\":\"t1\",\"RunTimeTicks\":6000000000}]}"
+            let userData = initialPositionTicks > 0
+                ? ",\"UserData\":{\"PlaybackPositionTicks\":\(initialPositionTicks)}" : ""
+            let json = "{\"Items\":[{\"Id\":\"item-7\",\"Name\":\"\(itemTitle)\",\"Type\":\"Movie\",\"PrimaryImageTag\":\"t1\",\"RunTimeTicks\":6000000000\(userData)}]}"
             send(fd, status: "200 OK", type: "application/json", body: Data(json.utf8))
             return
         }
@@ -616,7 +620,10 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let name = "中心-" + String(UUID().uuidString.prefix(4))
         let address = "http://127.0.0.1:18745"
-        let server = try LoopbackEmbyServer(port: 18745, expectedToken: marker, itemTitle: "中心探测片")
+        // Start at 6s (> PlaybackProgress.startGrace = 5s) so closing produces a
+        // resumable ShelfHistory entry visible in RexContinueWatching.
+        let server = try LoopbackEmbyServer(port: 18745, expectedToken: marker,
+                                            itemTitle: "中心探测片", initialPositionTicks: 60_000_000)
         try server.start()
         defer { server.stop() }
 
@@ -674,8 +681,8 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertTrue(s1.streamAllHadEmbyAuth, "MediaHubView 流请求应携带 X-Emby-Authorization")
         XCTAssertFalse(s1.anyURLContainedToken, "MediaHubView URL 不得含凭据标记")
 
-        // Let playback advance so PlaybackPositionTicks > 0, then close player to trigger UserData writeback.
-        RunLoop.current.run(until: Date().addingTimeInterval(3.0))
+        // Let playback advance briefly past 6s, then close player to trigger UserData writeback.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         let closeBtn = app.buttons["video.close"].firstMatch
         if !closeBtn.exists {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
