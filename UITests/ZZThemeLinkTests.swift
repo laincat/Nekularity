@@ -36,7 +36,7 @@ final class ZZThemeLinkTests: XCTestCase {
     private func requireFixture() throws {
         let missing = [18791, 18792].filter { !fixtureListening(port: UInt16($0)) }
         if !missing.isEmpty {
-            throw XCTSkip("Runtime prerequisite [host service]: theme fixture is not listening on 127.0.0.1:\(missing); see docs/UNVERIFIED.md")
+            throw XCTSkip("Runtime prerequisite [host service]: theme fixture is not listening on 127.0.0.1:\(missing); see docs/TESTING.md")
         }
     }
     /// The 设置 section, in whichever bar this idiom draws.

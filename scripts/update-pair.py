@@ -6,7 +6,7 @@
 The spec is:
 
     {
-      "pair": ["docs/STATUS.md", "docs/STATUS.en.md"],
+      "pair": ["docs/MIGRATION.md", "docs/MIGRATION.en.md"],
       "edits": [
         {"zh": {"old": "…", "new": "…"}, "en": {"old": "…", "new": "…"}}
       ]
