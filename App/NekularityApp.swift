@@ -4,6 +4,18 @@ import Observation
 import SwiftUI
 
 @main
+enum NekularityLaunch {
+    @MainActor static func main() {
+        #if DEBUG && targetEnvironment(simulator)
+        if ServiceProfileSwitchFixture.operation != nil {
+            ServiceProfileSwitchFixture.main()
+            return
+        }
+        #endif
+        NekularityApp.main()
+    }
+}
+
 struct NekularityApp: App {
     @State private var app = AppModel()
     @Environment(\.scenePhase) private var scenePhase
