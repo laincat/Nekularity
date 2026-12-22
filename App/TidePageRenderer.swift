@@ -156,10 +156,12 @@ struct TidePageRenderer: View {
     }
 
     init(document: TidePageDocument, interactive: Bool = true,
-         actions: TidePageActions = TidePageActions()) {
+         actions: TidePageActions = TidePageActions(),
+         scriptRunner: ((String, [String], String?) -> TideScriptSandbox.Outcome)? = nil) {
         self.document = document
         self.interactive = interactive
         self.actions = actions
+        self.scriptRunner = scriptRunner
         let start = document.pages.isEmpty ? ""
             : document.pages[min(max(document.startPage, 0), document.pages.count - 1)].id
         _pageID = State(initialValue: start)
