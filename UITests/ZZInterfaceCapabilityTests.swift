@@ -40,6 +40,15 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         return target
     }
 
+    private func scrollToTop(_ identifier: String, maxSwipes: Int = 14) -> XCUIElement {
+        let target = element(identifier)
+        for _ in 0..<maxSwipes {
+            if target.exists && target.isHittable { return target }
+            app.swipeDown()
+        }
+        return target
+    }
+
     private func attachScreenshot(_ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
@@ -141,10 +150,9 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         denyAll.tap()
 
         XCTAssertTrue(app.navigationBars["界面主题与编排"].waitForExistence(timeout: 15), "拒绝后应回到界面工坊")
-        app.swipeDown()
-        app.swipeDown()
-        XCTAssertTrue(element("interface.current").waitForExistence(timeout: 15), "拒绝后应回到界面工坊")
-        let status = element("interface.status")
+        let currentAfterDeny = scrollToTop("interface.current")
+        XCTAssertTrue(currentAfterDeny.waitForExistence(timeout: 15), "拒绝后应回到界面工坊")
+        let status = scrollToTop("interface.status")
         XCTAssertTrue(status.waitForExistence(timeout: 10), "拒绝后应提示拒绝原因")
         XCTAssertTrue(status.label.contains("已拒绝"), "状态应说明已拒绝：\(status.label)")
 
@@ -175,9 +183,8 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         XCTAssertTrue(closeEditor.waitForExistence(timeout: 10))
         closeEditor.tap()
 
-        app.swipeDown()
-        app.swipeDown()
-        XCTAssertTrue(element("interface.current").label.contains("原首页"), "无效文本操作后原首页不应改变")
+        let currentAfterInvalid = scrollToTop("interface.current")
+        XCTAssertTrue(currentAfterInvalid.label.contains("原首页"), "无效文本操作后原首页不应改变")
         XCTAssertFalse(element("interface.continueDraft").exists, "无效文本保存草稿后不应写入新草稿")
 
         // 回到设置 → 权限与记录，确认已记录拒绝结果与审计事件。
