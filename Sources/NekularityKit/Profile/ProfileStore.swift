@@ -226,19 +226,147 @@ public final class ProfileStore {
         refreshWatchlist()
     }
 
-    @ObservationIgnored var watchlistWriter: ((Data, URL) throws -> Void)?
-    private func refreshWatchlist() {
-        let file = activeDirectory.appending(path: "video-watchlist.json")
-        if let data = try? Data(contentsOf: file) { defaults.set(data, forKey: "videoWatchlist." + activeID) }
+    // MARK: - Watchlist
+
+    /// A read-only projection of the active profile's committed file. The
+    /// opening and revision never enter either the file or its defaults mirror.
+    public struct WatchlistSnapshot: Hashable, Sendable {
+        public let profile: String
+        public let data: Data?
+        public let error: String?
+        fileprivate let opening: UUID
+        fileprivate let revision = UUID()
     }
 
+    public struct WatchlistRemoval: Sendable {
+        public let removedKeys: [String]
+        fileprivate let original: [String]
+        fileprivate let rows: [JSONValue]
+        fileprivate let opening: UUID
+        fileprivate let ticket: ShelfUndo.Ticket
+    }
+
+    public private(set) var watchlistSnapshot = WatchlistSnapshot(profile: "", data: nil, error: nil, opening: UUID())
+    @ObservationIgnored private var watchlistOnDisk = false
+    @ObservationIgnored private var watchlistRemovals = ShelfUndo.Tickets()
+    @ObservationIgnored var watchlistWriter: ((Data, URL) throws -> Void)?
+
+    private var watchlistFile: URL { activeDirectory.appending(path: "video-watchlist.json") }
+    private var watchlistKey: String { "videoWatchlist." + activeID }
+
+    private func watchlistBytes() throws -> Data? {
+        do { return try Data(contentsOf: watchlistFile) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
+    }
+
+    private func watchlistRows(_ data: Data?) throws -> [JSONValue] {
+        guard let data else { return [] }
+        guard let text = String(data: data, encoding: .utf8), let rows = try JSONValue.parse(text).array else {
+            throw CoreError("待看列表格式无效，未覆盖原文件。")
+        }
+        return rows
+    }
+
+    private func refreshWatchlist() {
+        watchlistRemovals = ShelfUndo.Tickets()
+        watchlistOnDisk = false
+        do {
+            let file = try watchlistBytes()
+            let data = file ?? defaults.data(forKey: watchlistKey)
+            _ = try watchlistRows(data)
+            watchlistOnDisk = file != nil
+            watchlistSnapshot = WatchlistSnapshot(profile: activeID, data: data, error: nil, opening: UUID())
+            if let file { defaults.set(file, forKey: watchlistKey) }
+        } catch {
+            watchlistSnapshot = WatchlistSnapshot(profile: activeID, data: nil,
+                error: "待看列表无法读取，已保留原文件，请恢复后重新打开环境。", opening: UUID())
+        }
+    }
+
+    private func checkWatchlist(_ expected: WatchlistSnapshot) throws {
+        guard !switching, !invalidList, !recoveryRequired, expected.profile == activeID,
+              expected == watchlistSnapshot else { throw CoreError("待看列表或环境已变更，请刷新后重试。") }
+        if let reason = expected.error { throw CoreError(reason) }
+    }
+
+    /// Compatibility for current profile-scoped writers. A delayed editor
+    /// must pass its captured snapshot to the checked overload instead.
     public func commitWatchlist(_ data: Data, profile: String) throws {
-        guard !switching, profile == activeID, !invalidList else { throw CoreError("环境已切换，待看列表未更改。") }
-        let file = activeDirectory.appending(path: "video-watchlist.json")
+        guard profile == activeID else { throw CoreError("环境已切换，待看列表未更改。") }
+        try commitWatchlist(data, expecting: watchlistSnapshot)
+    }
+
+    @discardableResult
+    public func commitWatchlist(_ data: Data, expecting expected: WatchlistSnapshot) throws -> WatchlistSnapshot {
+        try checkWatchlist(expected)
+        let existing = try watchlistBytes()
+        guard existing == (watchlistOnDisk ? expected.data : nil),
+              watchlistOnDisk || defaults.data(forKey: watchlistKey) == expected.data else {
+            throw CoreError("待看列表文件已变更，未覆盖，请重新打开环境。")
+        }
+        if existing == data { return expected }
+        let rows = try watchlistRows(data)
+        let file = watchlistFile
         try FileManager.default.createDirectory(at: activeDirectory, withIntermediateDirectories: true)
         if let watchlistWriter { try watchlistWriter(data, file) }
         else { try data.write(to: file, options: .atomic) }
-        defaults.set(data, forKey: "videoWatchlist." + profile)
+        watchlistOnDisk = true
+        for row in rows {
+            if let key = Self.watchKey(row) { watchlistRemovals.invalidate(key) }
+        }
+        watchlistSnapshot = WatchlistSnapshot(profile: activeID, data: data, error: nil, opening: expected.opening)
+        defaults.set(data, forKey: watchlistKey)
+        return watchlistSnapshot
+    }
+
+    private static func watchKey(_ row: JSONValue) -> String? {
+        guard case .string(let key)? = row["key"], !key.isEmpty,
+              case .string(let id)? = row["id"], !id.isEmpty else { return nil }
+        return key + "/" + id
+    }
+
+    private func watchlistSelection() throws -> [(key: String, row: JSONValue)] {
+        var seen = Set<String>()
+        return try watchlistRows(watchlistSnapshot.data).map { row in
+            guard let key = Self.watchKey(row), seen.insert(key).inserted else {
+                throw CoreError("待看条目标识缺失或重复，列表未更改。")
+            }
+            return (key, row)
+        }
+    }
+
+    /// Keys are the source key followed by '/' and the item ID. Preserve the
+    /// original JSON fields and numeric tokens, including unknown metadata.
+    public func removeWatchlist(_ keys: Set<String>, expecting expected: WatchlistSnapshot) throws -> WatchlistRemoval {
+        try checkWatchlist(expected)
+        let rows = try watchlistSelection()
+        let removed = rows.filter { keys.contains($0.key) }
+        let receipt = WatchlistRemoval(removedKeys: removed.map { $0.key }, original: rows.map { $0.key },
+                                       rows: removed.map { $0.row }, opening: expected.opening, ticket: ShelfUndo.Ticket())
+        guard !removed.isEmpty else { return receipt }
+        let remaining = rows.filter { !keys.contains($0.key) }.map { $0.row }
+        try commitWatchlist(Data(JSONValue.array(remaining).jsonText.utf8), expecting: expected)
+        watchlistRemovals.record(receipt.removedKeys, ticket: receipt.ticket)
+        return receipt
+    }
+
+    @discardableResult
+    public func restoreWatchlist(_ receipt: WatchlistRemoval) throws -> WatchlistSnapshot {
+        let current = watchlistSnapshot
+        try checkWatchlist(current)
+        guard receipt.opening == current.opening else { throw CoreError("不能跨环境或重新打开后撤销待看移除。") }
+        let rows = try watchlistSelection()
+        let present = Set(rows.map { $0.key })
+        for key in receipt.removedKeys where !present.contains(key) {
+            guard watchlistRemovals.accepts(key, ticket: receipt.ticket) else {
+                throw CoreError("待看条目已再次变更，不能撤销旧操作。")
+            }
+        }
+        let items = rows.map { $0.row }
+        let restored = ShelfUndo.restore(original: receipt.original, removed: receipt.rows, current: items,
+                                         additionsAtFront: true, key: { Self.watchKey($0) ?? "" })
+        guard restored != items else { return current }
+        return try commitWatchlist(Data(JSONValue.array(restored).jsonText.utf8), expecting: current)
     }
 
     public var active: Profile {
