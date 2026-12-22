@@ -1,21 +1,38 @@
-# App and providers
+# Using Nekularity
 
-English | [简体中文](APP-GUIDE.md)
+English | [简体中文](APP-GUIDE.md) · [Development guide](DEVELOPMENT.en.md)
 
-## Status
+## Start with an empty library
 
-The main path is **add a comic source → search or browse → open a comic → read it → keep it on the shelf**. There is also a separate "AI providers" tab that runs Magpie provider plugin packages: installing (a folder or a `.zip`/`.tar.gz`), sign-in, usage, model lists, chat, check-in and the plugin's own switches. The two are unrelated — different packages, accounts and cookies, and AI credentials go to the Keychain only.
+1. Check your profile in Settings. Open Comic and video sources → Add and use a trusted script link or enter a feed and read its index. Comic feeds include main, extension and MOD. Main takes precedence on duplicates. Third-party MOD entries start unchecked. Video uses a separate feed. Install only trusted code.
+2. Enable the source. When required, sign in through its settings. Choose a scope in Search, submit a keyword and open a result and chapter. Categories, comments and remote favorites depend on the source. Library favorites and source favorites are separate.
+3. Turn a page, leave and reopen from Activity or Continue Reading. Check the page number. For offline reading, download a chapter, wait for completion and open it from Downloads in Library. Retry failed images and confirm usability before deleting a previous copy. See Settings → Reading preferences for reading direction, paging and novel type size.
 
-The latest run on macOS 27 / Xcode 27 / Swift 6.4: `swift test` passes **407 tests / 76 suites** (commit `9f15203`), Kit and App Swift 6 type checks and the iOS module pass, and the Core pin is `214e7782`. CI archives with `xcodebuild` and produces an unsigned IPA, and 0.2.9 (build 11) is published and verified; the simulator UI suite passes 26/26 at `5f15769`. What is **not** verified: signed installation, on-device behaviour, background and picture-in-picture, and real accounts. See [docs/STATUS.en.md](STATUS.en.md); the parts that need your device or account are listed in [docs/HANDOFF.en.md](HANDOFF.en.md). Every change still goes through `scripts/check-swift.sh`, which parses all Swift files.
+To read local files, import a folder or `.cbz` in Library → Local comics. Check page order and open a page. Local progress is stored separately from online sources.
 
-Using it: on the "AI providers" tab tap "Install package" and pick either an extracted folder or the `.zip`/`.tar.gz` you downloaded. The plugin declares how it signs in — a device code means opening the page it names and typing the code, an API key means filling in a form in the app (password fields are not shown in clear). After signing in you can read usage, fetch the model list, and pick a model on the chat screen. The stop button cancels the **request inside Core**, not just the view.
+## Novels, video and servers
 
-**Which AI provider packages install, up front:** of the community repository's 36 packages, the ones that actually run today are the original Copilot and `cloudflare-workers-ai`; most of the rest need Node built-ins and are refused with the reason named.
+- If Library → Novels has no source, add a novel source by script link. Browse or search, then open details and a chapter. Novel progress survives separately from favorites. Comic adaptation uses separate text and image settings, keys and budgets. Review content before sending it to a service.
+- In Library → Video choose a source, line and episode, or import a file under Local. A `sniff` result without a media URL or a result marked encrypted cannot play directly. Check resume on the same line and episode after leaving.
+- Library → Media servers connects to Jellyfin and Emby. Enter the server root including any proxy path, prefer HTTPS and enter credentials separately. Keep tokens out of URLs. On failure check the root and sign-in status. The native Plex protocol is not integrated.
 
-## Installing a provider package
+## Accounts and extensions
 
-The app ships no provider package. To try one, make your own: Core's `magpieplugin/testdata/openai-compatible/` and `anthropic-compatible/` are two packages that **run** (fetch only, no Node), and zipping either one is enough to install it from the AI providers screen. The contract and how to check your own are in Core's [docs/PROVIDER-TEMPLATE.en.md](https://github.com/laincat/VeneraCat-Core/blob/main/docs/PROVIDER-TEMPLATE.en.md). A package that is refused says why: TypeScript sources and packages needing Node built-ins get a sentence that tells you what to do, with Core's own text beside it; anything unrecognised is shown exactly as Core wrote it rather than guessed at.
+- Activity → Bangumi offers the public airing calendar. Generate a personal access token through the page link and connect. It is saved after verification. Switch between watching, planned, completed, on hold and dropped. Rate or mark episodes watched in details. Updates can be queued. Sync reminders in Settings and check notification permission.
+- Import service packages under Settings → Services. A single run and access by built-in features are separate decisions. Review account values, networking and credential access. Check grants again after replacement. See [extension contracts](KIT-EXTENSIONS.en.md).
+- Under Settings → AI providers and standard APIs, select OpenAI Chat, OpenAI Responses or Anthropic Messages. Check the endpoint, enter a model and save the key. Protocols from one vendor share its key. Verify the recipient before changing the address. List models, send a message or stop a reply. Billing after cancellation depends on the provider.
+- Install a Magpie provider from a directory, `.zip` or `.tar.gz` and follow its device-code or form sign-in. Models, usage, check-in and options depend on the package. For TypeScript or Node dependency errors, request a compatible build from the provider. Keep account data out of source scripts.
 
-## Network policy (for App Store review)
+## Interface and profiles
 
-`App/Info.plist` sets `NSAllowsArbitraryLoads = true`. The reason is not convenience: comic sources are installed by the user, so their host names cannot be known, and a per-host exception list cannot be written; refusing plain http would make some working sources unusable. The four real sources checked use https only, so what this allows is **a future http source**, not a present failure. `ITSAppUsesNonExemptEncryption = false` sits in the same file — the app uses only the system's own transport encryption.
+Import a theme file or install over HTTPS in Settings → Appearance. App-wide themes can affect other profiles. Edit the home screen under Settings → Interface → Interface Studio. Save a draft before deciding whether to apply it. Review or revoke grants in Permissions and records. Regular preview uses sample data. Explicit AI generation sends the current text. See the [Studio guide](INTERFACE-PAGES.en.md).
+
+Let important writes finish before switching. If saving fails, check storage and retry in the original profile. Sources, library and accounts are scoped to profiles. Some addresses and selections persist across them. Save important data before deleting a profile. Recreating its name cannot reclaim credentials.
+
+## Backup and troubleshooting
+
+Settings → Backup and restore exports `.venera`. The current exporter passes recent searches and stored comic-source values to Core. It includes source data and excludes the cookie jar. Private values may be sensitive. Protect the file. Do not rely on it to restore the entire shelf, downloads, media, Studio or Keychain. Keep important files separately and rehearse restoration in an isolated profile before upgrading.
+
+Decide whether to restore sign-in state before picking a trusted backup. The switch starts off. Review sources, history, favorites, saved pages, searches and missing sources before importing. Preview alone does not merge. An external backup can restore cookies to target sources only when selected. Retry unfinished items on this results screen. Only pending installations, fields, shelf writes, searches, sign-in data or cleanup are retried. Session cookies last only for this session. After leaving, select the file again, installing any missing sources first. See [import results and retries](MIGRATION.en.md#backup-write-receipts-and-retries).
+
+For empty results check profile, source type, enablement, query and sign-in. For network failures check HTTPS and verification prompts. Record version, build and Core from Settings → Diagnostics and include minimal reproduction steps. Redact accounts, tokens, cookies, private addresses and personal history before sharing.

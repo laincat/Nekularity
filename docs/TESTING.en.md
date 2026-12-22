@@ -1,0 +1,87 @@
+# Running tests, fixtures and verification limits
+
+English | [简体中文](TESTING.md) · [Development guide](DEVELOPMENT.en.md)
+
+If `ZZThemeLinkTests` reports a missing host service, boot a disposable simulator and rerun the theme command below. Investigate prerequisites for skipped cases and report them separately. Run these commands from the repository root after the [first build](DEVELOPMENT.en.md).
+
+## Select a focused regression
+
+On Mac run `swift test --no-parallel` for all Kit tests. For a focused run use `swift test --filter 'Backup|Profile|Cookie'` with a pattern from the table. Verify the actual suites selected. Report executions, failures and skips for Swift Testing and XCTest separately.
+
+| Kit filter | Positive and isolation checks |
+|---|---|
+| `SourceAPI`, `SourceLibrary`, `TransportLifecycle`, `CookieJars` | Restore an installation. Cancellation, deletion and cross-origin redirects must not expose credentials to another partition |
+| `Backup`, `Profile`, `SourcePromptQueue` | Import old data and cold-start. Test declined cookies, declaration errors, failed writes, interrupted switching and duplicate callbacks independently |
+| `ImageLoader`, `Download`, `Shelf`, `Novel` | Cancel one shared waiter without affecting another. Bad image bytes cannot complete a chapter. Late chapter responses cannot move the new position |
+| `Media`, `VideoModels`, `PlaybackProgress` | Keep separate histories for identically named servers. Test headers, denial, removal and stale results. Failed playback must not reset progress |
+| `Tide`, `Theme` | Migration, recovery, grant contention, pure preview, theme fallback and window thresholds. Check unrelated text state and call counts |
+| `StandardAI`, `Magpie`, `Service`, `Bangumi` | Streams and complete replies, header rejection, cancellation and sign-out. A → B → A must reject old requests |
+
+Give each test its own directory, keys, fake hosts and responses. Inject doubles at production boundaries and control when responses resume. Avoid resetting a shared table during parallel tests. Verify new cases actually ran.
+
+## Run on a selected simulator
+
+Use a disposable simulator. `run-swiftui.sh` uninstalls and reinstalls the app and seeds data. The theme fixture adds a test CA to that simulator’s trust store. Keep personal devices out of this procedure. Create an isolated simulator in Xcode, run the blocks in the same terminal and enter its actual UDID. Use Bash, Python 3, OpenSSL, curl and full Xcode.
+
+```sh
+xcrun simctl list devices available
+printf 'Simulator UDID > '
+read -r NK_UI_DEVICE
+export NK_UI_DEVICE
+export RUNNER_TEMP="$(mktemp -d)"
+export NK_UI_DERIVED="$RUNNER_TEMP/derived"
+xcrun simctl bootstatus "${NK_UI_DEVICE:?}" -b
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
+  -destination "platform=iOS Simulator,id=$NK_UI_DEVICE" \
+  -derivedDataPath "$NK_UI_DERIVED" build-for-testing
+```
+
+For theme links alone, this command uses HTTPS 18791 and HTTP 18792 to check successful installation, malformed content and cleartext rejection. It stops the servers and leaves the keychain and test root in place. Delete the disposable simulator when finished.
+
+```sh
+NK_DD="$NK_UI_DERIVED" sh scripts/theme-fixture.sh "$NK_UI_DEVICE"
+```
+
+For a focused page test install the Debug build and inject the [repository seed](../UITests/Fixtures/seed/README.en.md). If another seed exists the script preserves it and stops. Use a fresh simulator.
+
+```sh
+xcrun simctl install "$NK_UI_DEVICE" "$NK_UI_DERIVED/Build/Products/Debug-iphonesimulator/Nekularity.app"
+sh scripts/check-seed.sh UITests/Fixtures/seed/plugins.json
+sh scripts/seed-simulator.sh UITests/Fixtures/seed/plugins.json com.laincat.nekularity "$NK_UI_DEVICE"
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
+  -destination "platform=iOS Simulator,id=$NK_UI_DEVICE" \
+  -derivedDataPath "$NK_UI_DERIVED" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN test-without-building \
+  -only-testing:NekularityUITests/NekularityUITests/testReaderDrawsTheChaptersPage
+```
+
+[LocalImageServer](../UITests/LocalImageServer.swift) listens on 18731 in the test runner. Substitute `testDownloadedChapterReadsWithNoServer` to verify the page remains visible after shutdown, and `testDownloadedChapterBadImageFailsThenRetries` for bad bytes, retry and another offline read. Clean up chapters per case. HTTP 200, chapter titles and favorite controls do not prove an image is visible.
+
+## Shared tests and UI evidence
+
+Run after the preceding `build-for-testing` succeeds. Use a fresh output directory per run and keep simulator signing enabled for Keychain coverage.
+
+```sh
+bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity shared-ui
+result="$(head -n 1 "$RUNNER_TEMP/shared-ui/result-path")"
+xcrun xcresulttool get test-results summary --path "$result"
+xcrun xcresulttool get test-results tests --path "$result" > "$RUNNER_TEMP/cases.json"
+python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
+```
+
+- The shared script checks four fixture sources and starts the [standard AI service](../UITests/Fixtures/standard-ai/README.en.md) on 18796 plus the theme servers. Inspect `.xcresult` and service logs. `check-shared-ui.py` checks case identities and allowed skip reasons. To target other classes use full selectors such as `-only-testing:NekularityUITests/ZZInterfaceStudioTests` and prepare the services they require.
+- [Media server loopback](../UITests/ZZMediaServerAuthTests.swift) uses ports 18741–18743 and a dummy token. Select `-only-testing:NekularityUITests/ZZMediaServerAuthTests`. Verify actual artwork and stream requests, authentication at the origin, no cross-origin credential forwarding and no token in URLs. Distinguish a blocked redirect from a target reached without credentials.
+- Also check `ZZInterfaceVisualEditorTests`, `ZZInterfaceCapabilityTests`, `ZZInterfaceGeneratorTests` and `ZZInterfaceLinkageTests`. Verify focus and effects when replacing equal-count content, cancelling a prompt, revoking another revision, rotating and reopening.
+- Dedicated captures are excluded. `bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity tide-visual` rebuilds visual data and overrides the status bar. `testBoardDragOrderSurvivesRelaunch` verifies drag order. See [design review](DESIGN.en.md) for the full capture project and cleanup.
+- `NK_UI_TESTS=1` makes `verify-ios.sh` choose an iPhone automatically. `NK_UI_SEED` selects a seed. `NK_UI_ONLY` expands method names within the `NekularityUITests` class only. It cannot select `ZZ` classes.
+
+## What the workflows cover
+
+| Workflow | Trigger and scope |
+|---|---|
+| [kit-macos](../.github/workflows/kit-macos.yml) | Path-filtered pushes and PRs, schedule or manual. Builds Core and Kit and runs serial Kit tests. Live checks require manual `level_sources` |
+| [app-build](../.github/workflows/app-build.yml) | Path-filtered PRs or manual. Normally builds simulator tests, captures screens and runs shared cases. `drag_base` selects drag comparison |
+| [ios-live-sources](../.github/workflows/ios-live-sources.yml) | Manual public-network tests. Check install, search, details and reading with counts, dimensions and bytes from `source-probe.log` and `scripts/check-live-probe.py`. Report site failures individually |
+| [ios-release](../.github/workflows/ios-release.yml) | Device package and test compilation. UI execution is optional and tag refs can publish. See the [release guide](RELEASE.en.md) |
+
+With the default Core checkout, run `python3 scripts/fixtures/magpie-http/run.py build/core` for [Magpie loopback](../scripts/fixtures/magpie-http/README.en.md). Loopback, the [subtitle fixture](../UITests/Fixtures/media/hls-subs.en.md) and simulators cannot replace [device and authorized account checks](DEVICE-ACCEPTANCE.en.md).

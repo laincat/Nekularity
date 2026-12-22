@@ -1,0 +1,46 @@
+# 公开接口与存档迁移
+
+[English](MIGRATION.en.md) | 简体中文 · [开发指南](DEVELOPMENT.md)
+
+升级 Kit 时先搜索下列旧调用，再用隔离副本验证旧数据、写入、重启和降级。发布证据需取自[同一构建](RELEASE.md)。
+
+## 媒体身份和鉴权
+
+| 旧用法 | 当前调用 | 调用方要保留的语义 |
+|---|---|---|
+| `MediaServerClient.imageURL(base:id:token:)` 已移除 | `MediaServerStore.artwork(serverID:itemID:client:)` 异步返回 `Data`，视图用 `MediaServerArtwork(serverID:itemID:)` | `MediaItem.poster` 由客户端生成相对路径或 `nil`。按环境实例、服务器会话和作品区分图像，不拼接鉴权 URL |
+| `playURL(server:token:item:)` 已移除 | `MediaServerClient.play(server:token:itemID:) throws -> VideoPlay` | 整体传给播放器，保留 `requestHeaders` 中的 `X-Emby-Authorization`。只传 URL 会丢失授权，本机文件不得带该头 |
+| 按显示名查、删或续播服务器记录 | `ShelfStore.entry(serverID:id:)`、`forgetHistory(serverID:id:)`、`playbackStart(serverID:videoID:)` | 保存时携带 `serverID`。`ShelfHistory.key` 当作不透明标识。普通来源仍按来源和作品查，不匹配服务器行 |
+
+[媒体客户端](../Sources/NekularityKit/Media/MediaServer.swift) 接受含主机的 HTTP(S) 根地址和代理子路径，省略协议会补 HTTP。拒绝用户信息、查询和片段。优先填写 HTTPS。仅 Jellyfin 与 Emby 走这套接口。原生客户端只跟随协议、主机、端口相同且无用户信息的跳转。`InsecureIfLocalDelegate` 对本地主机有证书信任例外，须在可信网络核实目标。封面和连接检测须丢弃已换凭据或已移除会话的结果。401/403 后重新验证，另测引擎在跳转时是否保护播放请求头。
+
+[书架](../Sources/NekularityKit/Shelf/ShelfStore.swift) 沿用原 JSON 字段。服务器按 `serverID` 与作品 ID 去重，旧记录缺 ID 时不按同名服务器补全。读入可解码书架时清理服务器及可识别旧媒体封面的不安全引用，未知封面可能变占位图。写失败时检查 `hasPendingWrites`，修复存储后重试 `flush()` 并冷启核对。原备份、救援副本和无法解码的文件需另查，历史上已被覆盖的记录无法推断恢复。
+
+验证两台同名服务器、相同条目 ID、改名、删除、同名普通源、重启及虚拟令牌只出现在允许的请求头。运行 `swift test --filter 'ShelfServerHistory|MediaArtworkPrivacy|MediaSession|MediaServer'`。回退先撤消费者。若播放器不能安全传头，停用受影响的远端路径，保留本机播放和清理逻辑。
+
+## 环境、标准 AI 和待处理请求
+
+- `ProfileStore` 核对清单、凭据归属和迁移记录。重排或改名不能改变身份。删除重建、回放旧清单或归属无法确认时不得拿走旧凭据，可能需要重新登录。`recoveryRequired` 时保留原件，恢复一致的清单与归属记录后重开。不要删除一份记录来强迫认领。
+- `StandardAIKeyStore(service:)` 与 `StandardAISettingsStore(defaults:key:)` 取消了服务名和 defaults 的默认值。生产调用使用 [StandardAIProfile](../Sources/NekularityKit/AI/StandardAIStore.swift) 的 `init(root:service:opening:)`。`ProfileEnvironment.standardAI` 提供对应实例。按服务名与环境目录末段派生作用域，在 `StandardAI/<scope>.json` 写厂商配置，Keychain 按作用域和厂商存键。旧全局 `standardAI` 配置和共享密钥不自动接管。
+- 每次打开生成新的 `opening`。请求用 `StandardAIRequest.start(in:operation:receive:failure:)` 或 `startStream(in:operation:receive:delta:failure:)` 传当前实例。更换配置、密钥或 `retire()` 会使注册请求失效。配置损坏须先修复再访问密钥。降级不要把新凭据复制回共享槽。
+- `SourcePromptQueue.suspend()` 先停止接收再结束当前和排队回答。`resumeAfterFailedSwitch()` 只接收新提示。`BangumiStore.refresh(type:)` 核对账号和请求身份。用 `swift test --filter 'ProfileStore|ProfileUpgrade|StandardAIProfile|SourcePromptQueue|BangumiRefreshIsolation'` 覆盖切换失败、双提示、退出和反序回调。
+
+## 服务包调用方
+
+适配 [ServiceStore](../Sources/NekularityKit/Service/ServiceStore.swift) 的异步接口时，将旧的同步刷新与移除改成 `await services.reload()` 和 `await services.remove(id)`。展示运行面板前检查 `await store.describe(record)` 的布尔结果、Store 实例及任务取消状态。返回 `true` 表示这次描述仍适用，方法列表可能为空，仍需处理 `ping` 回退。
+
+同目录同包调用互斥，安装和移除占用整个服务目录。`suspendForSwitch()` 使旧结果失效，`resumeAfterFailedSwitch()` 只恢复接收。已经提交的移除仍须清理账号和运行器。区分移除失败与移除成功但账号清理失败。降级前同步调整 UI 调用点并保留后台执行和授权复核。
+
+## 备份导入的写入结果与重试
+
+[BackupView](../App/BackupView.swift) 导出时只向 `CoreClient.exportBackup` 传最近搜索和漫画源键，后者用 `SourceStore.allValues` 合并设置与私有数据，同名时私有数据优先，交 Core 生成源备份。没有把本地 `ShelfStore` 或 Cookie 罐交给导出器。导入器能接受外部备份的历史、收藏夹、页收藏和可选 Cookie，不能据此推断导出覆盖相同范围。
+
+1. `planBackup` 生成预览，确认后才调用 [BackupImporter.apply](../Sources/NekularityKit/Backup/BackupImporter.swift)。已安装源不覆盖。为新装且标识匹配的漫画源查询设置声明。成功的空声明允许写私有数据，查询失败则设置和数据都不写。部分失败只保留未完成字段。
+2. 书架批量合并，仍有待写项时重试 `flush()`，确认写入再计数。`SearchHistoryStore.mergeForBackup` 返回已保存数和待重试词，失败时不发布候选列表。Cookie 逐目标核对存储实例与源代次。`cookiesAdded` 包含 `sessionCookiesAdded`，后者不落盘。快照成功而旧撤销记录清理失败时只重试清理，不重复写 Cookie。
+3. 调用方读取 `Result.failures`、`canRetry` 和累计计数。在本次结果页将前一次结果交给 `retry(_:library:shelf:searches:jars:progress:)`，只处理剩余项。登录项仍需勾选。重试绑定原服务实例，离开页面或重开后应重新选文件。`pendingRows` 需要先补源再重新规划。用 `swift test --filter 'BackupRestoreFailure|BackupStorageReceipt|BackupCookieImport'` 检查写失败、重复重试和删除重装。
+
+## 界面与其他存储
+
+[工坊存储约定](INTERFACE-PAGES.md) 说明 `DraftRevision`、按记录撤权、旧版本读取和应用恢复。旧客户端可能读不懂新的授权快照，回退必须保留拒绝边界。在旧程序写入前先用副本检查同名服务器去重和草稿保留。
+
+`video-watchlist.json` 是环境内待看副本的写入起点。订阅地址 `lastIndexURL`、搜索选择 `searchSource`、小说选择 `novelSource` 及部分展示偏好仍用应用级 defaults。测试时同时检查根目录、凭据和界面选择，不要据此承诺所有偏好按环境隔离。

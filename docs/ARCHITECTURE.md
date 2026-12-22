@@ -1,87 +1,49 @@
-# Nekularity 架构
+# 架构、接口与状态归属
 
-[English](ARCHITECTURE.en.md) | 简体中文
+[English](ARCHITECTURE.en.md) | 简体中文 · [开发指南](DEVELOPMENT.md)
 
-日期:2026-10-30。本轮审查与清理见 [CODE-AUDIT.md](CODE-AUDIT.md)。
+## 从启动到一张页图
 
-## 目标
+[App/NekularityApp.swift](../App/NekularityApp.swift) 中的 `AppModel.start` 打开环境清单，`build` 以目标目录和 Keychain 服务名装配环境，后台创建 Core 并恢复源。`AppModel` 发布当前环境，`RootView` 管每个窗口的导航。下面沿一条阅读请求追踪调用。
 
-iOS/iPadOS 26 及以上的原生客户端,界面用 SwiftUI。业务逻辑都在 [VeneraCat Core](https://github.com/laincat/VeneraCat-Core) 中,客户端负责界面、网络、WebView、播放器和数据存储。
+1. `SearchView` 提交关键词与源范围。页面模型保留查询代次、结果和翻页游标。`ComicDetailView` 以来源和作品 ID 取得章节，`ReaderView` 选择章节和页。
+2. [CoreClient](../Sources/NekularityKit/Core/CoreClient.swift) 在后台队列调用 gomobile，支持取消的调用用 call ID 关联 Swift Task。Core 执行源脚本、构造请求和解析响应。界面只经 Kit 接口取值，`Mobile*` 留在适配层。用 `OrderedJSONDecoder` 或 `JSONValue.parse` 保留键序和数字原文。
+3. [CoreHost](../Sources/NekularityKit/Core/CoreHost.swift) 接收 Core 回调，将 HTTP 交给 `URLSessionTransport`，源值交给 `SourceStore`，提示交给 `SourceUI`。`CoreStreamHost` 管每条流的分块、缓冲和关闭。阻塞桥可能等待主线程上的用户回答，禁止从主线程同步进入。
+4. `ImageLoader.forDownloads` 注入离线读取。`ImageLoader` actor 合并可共享请求，区分来源、尺寸和联网许可，加载并解码图片。`DownloadStore` 持有归档字节，`ShelfStore` 写阅读位置。切章后即使页号相同也要核对路由，不能用按钮出现推断页图已解码。
 
-第一阶段只做一条主线:**安装漫画源 → 搜索 → 查看详情 → 阅读图片**。
+## 编译边界与依赖
 
-## 分层
+[SwiftPM](../Package.swift) 使用 Swift 6，`NekularityKit` 依赖本地二进制 `VeneraCatCore`，`NekularityKitTests` 依赖 Kit。macOS 平台用于宿主测试。仓库没有桌面 App 目标。[XcodeGen](../project.yml) 生成 iPhone 和 iPad 共用的 `Nekularity`、内嵌的 `TideWidgets` 以及 `NekularityUITests`，启用完整并发检查。扩展直接编译 `TideSnapshot.swift` 和 `TideWidgets.swift`，不链接整个 Kit。
 
-```
-App/                        SwiftUI 界面与平台桥接（NekularityKit、AetherEngine）
-│   NekularityApp           启动、依赖装配
-│   PromptCenter            源发起的提示、对话框、输入、选择、加载、人机验证
-│   SourcesView / SearchView / ComicDetailView / ReaderView
-Sources/NekularityKit/      不含界面,可用 swift test 测试
-├─ Core/       CoreClient(async 封装)、CoreHost(实现 MobileHostProtocol)、
-│              Models、JSONValue、OrderedJSONDecoder
-├─ Platform/   URLSessionTransport、CookieJars、VerificationSession(WKWebView)
-├─ AI/         StandardAI:内置 OpenAI/Anthropic 标准协议(密钥进钥匙串),与 Magpie 插件分开
-├─ Storage/    SourceStore:源数据、设置、插件记录
-└─ Library/    SourceLibrary(安装与订阅)、ImageLoader
-```
+[构建脚本](../scripts/fetch-core.sh) 默认跟随 Core `main`。App 在工程规格中跟随 AetherEngine `main`，由 SwiftPM 解析具体修订。[Dependabot](../.github/dependabot.yml) 管理 Actions。复现时同时记录客户端、Core、引擎与工具链。`CoreService` 和 `CoreMagpie` 各封装自己的桥。媒体服务器、Bangumi 与 TMDB 仍有原生协议路径。新增跨端规则优先在 Core 实现。
 
-规则:
+## 功能接口索引
 
-- 界面只调用 `CoreClient`,不直接接触 gomobile 生成的类型。
-- gomobile 方法是同步阻塞的,`CoreClient` 一律在后台执行,用 `async` 暴露给界面,不在主线程调用 Core。
-- 网络请求由 `URLSessionTransport` 发送,按 Core 给的 `partition` 为每个源使用独立的 Cookie 存储,源之间不共享登录状态。
-- Core 要求人机验证时,`WebViewVerifier` 在 `WKWebView` 中打开页面,等页面不再出现挑战特征、并且拿到 `cf_clearance` 后,把 WebView 的 User-Agent 返回给 Core。
-- `.venera` 备份不在这里解析。Core 的 `mobile.Core.ReadBackup(path, tempDir, knownKeysJSON)` 与 `PlanBackup(path, tempDir, knownKeysJSON, selectionJSON)` 已经把压缩包、sqlite 表、type hash 解析完,返回带 `history` / `folders` / `imageFavorites` / `searchHistory` / `sources` / `settingKeys` 的 JSON;客户端只负责把这份 JSON 落到自己的 `ShelfStore` 与 `SearchHistoryStore`(`merge` 已经就位),并按 `sources` 走正常安装流程。这样两端共用同一套解析,不会各自实现一份 zip/sqlite 逻辑。
+下表目录相对 [Sources/NekularityKit](../Sources/NekularityKit/)，视图位于 [App](../App/)。新增调用传最少的值、只读快照或命令。表中每个写入者只管理自己一域。
 
-## SwiftUI 客户端
+| 入口和模块 | 输入 → 结果 | 状态与副作用 |
+|---|---|---|
+| `SourcesView` · `Library/` `Storage/` | 订阅、脚本、选择 → 插件记录与安装错误 | `SourceLibrary` 串行化变更并发布列表，`SourceStore` 分开写记录、设置和私有值。替换失败核对原源仍可用 |
+| `DiscoverView` · `Home/` `Search/` | 模块顺序、筛选、已提交词或链接 → 看板、结果或目标 | `HomeLayout` 管布局，`SearchHistoryStore` 管环境内历史。输入草稿与链接解析不能广播成搜索 |
+| `ReaderView` · `Reader/` `Shelf/` | 章节 ID、方向、位置 → 显示页、续读、日历 | 视图持滚动状态，`ShelfStore` 合并高频写并 `flush()`。本地收藏和源端收藏分别确认 |
+| `DownloadsView` · `Download/` `Local/` | 页请求或本机归档 → 校验后的离线章节或本地书 | `DownloadStore` 管任务、临时目录和完成清单，重下失败保留旧完成版。`LocalComicStore` 管导入和本地位置 |
+| `NovelView` · `Novel/` | 源、章节、段落 → 目录、正文和续读 | `NovelCatalogCoordinator` 与 `NovelReaderCoordinator` 管请求，`NovelShelfStore` 管进度。改编由 `NovelAdaptCoordinator` 调度，`NovelAdaptStore` 写资源和检查点，密钥独立 |
+| `TideCollection` · `Profile/` `Shelf/` | 多选、移除、撤销 → 各域结果 | 漫画、小说各写自己的书架，视频待看经 `ProfileStore.commitWatchlist` 先写文件再更新镜像。部分成功只重试失败项 |
+| `VideoView` `MediaHubView` · `Video/` `Media/` | 线路与集、本机文件或服务器条目 → `VideoPlay` 和起点 | `VideoPlayerModel` 持有 AetherEngine。`VideoLibraryStore` 管本机文件和进度，`MediaServerStore` 管账号与连接。调用方按[媒体身份](MIGRATION.md#媒体身份和鉴权)记历史和上报 |
+| `BackupView` · `Backup/` | `.venera`、已知源、勾选 → Core 计划和逐项结果 | `BackupImporter` 编排安装与合并，各 Store 自写。归档和数据库格式留给 Core |
+| `ServicesView` · `Service/` `Metadata/` `Bangumi/` | 方法、账号、剧集 → 结构化结果和播出计划 | `ServiceStore` 管包调用与许可，`MetadataStore` 管缓存，`BangumiStore` 管账号与收藏，`AiringReminders` 对接系统通知 |
+| `StandardAIView` · `AI/` `Magpie/` `Module/` | 配置和消息 → 模型与回答。模块文本 → 有效设置 | `StandardAIProfile` 与 `MagpieAccounts` 分开管理。`VCModuleStore` 是 Kit 能力。见[扩展契约](KIT-EXTENSIONS.md) |
+| `TideInterfaceStudioView` · `Interface/` `Theme/` | 文本和操作 → 预览、差异或应用版本 | 编辑器持临时输入，`TideInterfaceStore` 持版本，`TideAuthorizationStore` 管授权，`ThemeStore` 管应用级外观。见[工坊](INTERFACE-PAGES.md) |
+| `TideWidgetBridge` · `Widgets/` | 进度、数量、时间和随机标记 → 快照、活动与入口 | App 写共享文件和许可，扩展只读。入口在当前环境解析，设备验证见[清单](DEVICE-ACCEPTANCE.md) |
 
-`Nekularity` 使用 `App/`、NekularityKit 和 AetherEngine。正式包标识为 `com.laincat.nekularity`。`NekularityUITests` 在同一目标上验证行为。`scripts/ScreenCatalog.swift` 为截图导出保留 53 个稳定标识，截图入口只在模拟器专用工程中注入。
+## 环境切换的提交点
 
-## Magpie 插件层的分层
+`ProfileStore` 持有 `profiles.json`、凭据归属和 `Profiles/<id>/` 的定位。`AppModel.switchProfile` 在首次等待前暂停源提示并停用标准 AI，随后撤下小组件发布。`prepareSwitch` 先刷新旧书架、小说和改编，使用候选目录与服务名构建新环境，检查取消与身份，再刷新并保存选择。只有成功后才让旧下载与改编失去写权并发布新环境。
 
-iOS 的 **Magpie 插件系统在 App 内集成并独立运行**,和漫画源的 `plugin.Registry` 完全分开,不共用任何注册表。它不依赖桌面端已安装的 Magpie、不要求访问桌面网关,也不以桌面 Bun 进程作为前置条件。桌面 Nekophage 首期连接本机安装版 Magpie,属于另一条接入路径。
+失败时恢复旧环境、小组件和提示接收，为原环境重建标准 AI 实例。`activate` 只切标记。Kit 的 `ProfileEnvironment` 读取当前环境，候选构建期间当前 ID 仍指向旧环境。测试需覆盖生产装配、切换失败和 A → B → A。成功、失败、进度和结束清理都要核对请求身份，主 actor 不能阻止等待期间的替换。
 
-当前目标是 **Core 内置 OpenAI Chat/Responses 与 Anthropic Messages 标准 API,其他供应商及路由、用量、内容脱敏等通过安装 Magpie 插件扩展**。Core 保留协议、流式/取消、插件宿主、事件和策略调用机制;具体业务策略不继续硬编码为标准调用的必经路径。详见 Core 的 [分层取舍](https://github.com/laincat/VeneraCat-Core/blob/main/docs/AI-CORE-BOUNDARY.md)。
+## 源分区与网络
 
-2026-11-04状态校正:标准API独立入口、三协议Core/gomobile路径及iOS夹具闭环已经实现并分别验证,供应商插件基础也已有定向证据。通用策略/中间件扩展与完整Magpie能力仍未接齐;magpierouting仍是原型。iOS标准AI页面当前按整包展示响应,不冒充界面流式:
+`Platform/CookieJars` 使用 Core 指定的分区和代次。漫画与小说使用 `comic:<key>`，视频使用 `video:<key>`。普通恢复用 `restore(source:cookies:)`，备份导入用 `restoreForBackup` 取得写入回执，同时断言正确分区有值、裸 key 和其他源无值。禁用、删除或重装后检查迟到响应。验证和登录使用非持久化 WebView，只向目标分区交回答案。`PromptCenter` 通过 `SourcePromptQueue` 管排队、取消和一次性完成。
 
-
-```
-Core(magpieplugin 包)        读包、校验路径与体积、起一个独立 JS 运行时、
-│                            实现 fetch/Headers/URL/AbortSignal/ReadableStream、
-│                            把 SSE 解成 EventText/EventReasoning/EventEnd/EventError
-│                            Core 不开任何连接,网络由客户端注入
-NekularityKit/Magpie/
-├─ CoreMagpie                对 gomobile MobileMagpie 的薄封装
-├─ MagpieAccounts            每个 provider 一个 runner + 声明缓存(同一次刷新不重复编译)
-├─ MagpieRunner              安装、登录、用量、模型、对话、打卡、选项
-├─ MagpieAuthStore(Keychain) 凭据原文存 Keychain,不重排键顺序、不改数字
-├─ MagpiePackageStore        一个 provider 一个包,重装替换,索引原子写
-│                           装包来源两种:已解开的文件夹,或下载来的 zip / tar.gz
-├─ MagpieSignIn              设备码/回调轮询、取消、超时
-├─ MagpieChat                事件流(AsyncThrowingStream)、停止即取消请求、超时
-└─ MagpieOptionStore         插件声明的开关,键为 provider|option
-App/                         「AI 供应商」页、登录页、用量页、选项页
-```
-
-规则:
-
-- **凭据只在客户端**:Core 通过 `client.auth.get/set` 拿到的是客户端给的字符串,它自己既不持久化也不跨 provider 复用;写入落 Keychain,按 provider 分键。
-- **解压归 Core**:`ReadArchive` 解开 zip 与 tar.gz,剥掉一层顶层目录,拒绝符号链接与目录穿越,限额与文件夹安装一致;客户端只把 Core 给的文件表存下来,不另写一份解压。
-- **包的请求走包自己的 loader/fetch**:Core 不复制供应商的刷新、鉴权逻辑,否则每加一个供应商就要改一次 Core。
-- **对话是拉取而不是推送**:gomobile 无法从 Go 回调 Swift,所以 `chatNext` 轮询;关闭 runner 会取消其中所有对话,避免往没人读的 channel 里写。
-- **未报告 ≠ 零**:用量的 share 缺失是 `null`,界面不画 0% 进度条;供应商拒绝(404/403)是错误,不是空列表。
-- **不在输出之后重试**:已经吐出文字就锁定,避免重复段落;输出之前的失败可以换端点。
-- **不支持的依赖必须显式失败**:Node 内建模块、npm 依赖、CLI 调用报 `ErrUnsupportedModule` 或能力错误,不做空壳。
-- **超时**:登录与对话都有上限,一个永远说「还没有」的包不能让界面无限转圈。
-
-## 依赖
-
-- `VeneraCatCore.xcframework`:由 `scripts/fetch-core.sh` 调用 Core 仓库的 `scripts/mac-verify.sh` 生成,放在 `Vendor/`,不提交到仓库。
-- `AetherEngine`:App 通过 project.yml 跟随上游 `main`，该分支要求 FFmpegBuild 4.0.0。
-- 后续编辑器/插件SDK等直接复用选型见[生态调研](../../VeneraCat%20Sources/docs/ECOSYSTEM.md);候选未自动加入生产依赖。
-
-## 验证
-
-早期“未在macOS编译”的记录已过时。0.3.4/16对应修复文件有Mac436 tests/81 suites、设备/模拟器编译和定向UI2/2证据,正式CI/IPA/AltStore也已核验;具体提交及范围见STATUS。后续网络生命周期修改另验,不继承旧结果。
+[ATS](../App/Info.plist) 关闭任意加载，允许本地网络，并为 `lrr.tvc-16.science` 及子域声明例外。[CleartextPolicy](../Sources/NekularityKit/Platform/CleartextPolicy.swift) 在使用它的路径另核本地地址，公网 HTTP 例外只匹配内容源分区和明列主机。主题要求全程 HTTPS。独立媒体客户端、播放器与界面网络门各自核查重定向和凭据，不能从一条路径推断另一条安全。

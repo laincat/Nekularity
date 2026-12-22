@@ -1,0 +1,46 @@
+# Public API and storage migration
+
+English | [简体中文](MIGRATION.md) · [Development guide](DEVELOPMENT.en.md)
+
+When upgrading Kit, search for the old calls below. Use separate copies to test old data, writes, relaunch and downgrade. Collect release evidence from the [same build](RELEASE.en.md).
+
+## Media identity and authentication
+
+| Previous usage | Current call | Caller obligations |
+|---|---|---|
+| Removed `MediaServerClient.imageURL(base:id:token:)` | `MediaServerStore.artwork(serverID:itemID:client:)` asynchronously returns `Data`. Views use `MediaServerArtwork(serverID:itemID:)` | The client produces a relative `MediaItem.poster` or `nil`. Scope images by profile instance, server session and item. Never assemble credential-bearing URLs |
+| Removed `playURL(server:token:item:)` | `MediaServerClient.play(server:token:itemID:) throws -> VideoPlay` | Pass the whole value to the player. Preserve `X-Emby-Authorization` in `requestHeaders`. Passing only the URL drops authorization. Omit this header for local files |
+| Looking up, deleting or resuming server history by name | `ShelfStore.entry(serverID:id:)`, `forgetHistory(serverID:id:)`, `playbackStart(serverID:videoID:)` | Save `serverID`. Treat `ShelfHistory.key` as opaque. Ordinary source and work lookups exclude server rows |
+
+The [media client](../Sources/NekularityKit/Media/MediaServer.swift) accepts an HTTP(S) root with a host and optional proxy path. A missing scheme defaults to HTTP. User information, query and fragment are rejected. Prefer explicit HTTPS. Only Jellyfin and Emby use this API. The native client follows redirects only for the same scheme, host and port without user information. `InsecureIfLocalDelegate` makes a server trust exception for local hosts. Verify the destination on a trusted network. Discard artwork and connection results from removed sessions or replaced credentials. Revalidate after 401/403 and separately check player header handling on redirects.
+
+The [shelf](../Sources/NekularityKit/Shelf/ShelfStore.swift) retains existing JSON fields. Server entries deduplicate by `serverID` and item ID. Never infer missing IDs from matching names. On a readable shelf, unsafe server and recognizable legacy artwork references are removed. Unknown artwork may become a placeholder. On failure check `hasPendingWrites`, restore storage access, retry `flush()` and cold-start. Check old backups, rescue copies and unreadable files separately. Overwritten history cannot be reconstructed by inference.
+
+Test two servers with identical names and item IDs, rename, removal, a matching ordinary source and relaunch. Verify that a dummy token occurs only in permitted headers. Run `swift test --filter 'ShelfServerHistory|MediaArtworkPrivacy|MediaSession|MediaServer'`. Roll back consumers first. If the player cannot forward headers safely, disable affected remote paths and retain local playback and cleanup.
+
+## Profiles, standard AI and pending requests
+
+- `ProfileStore` checks the list, credential ownership and migration records. Reordering and renaming must preserve identity. Recreating a deleted profile, replaying a list or losing ownership evidence must not expose old credentials. Sign-in may be required. On `recoveryRequired`, keep originals and reopen with consistent list and ownership records. Never delete one record to force adoption.
+- `StandardAIKeyStore(service:)` and `StandardAISettingsStore(defaults:key:)` now require the service and defaults explicitly. Production uses [StandardAIProfile](../Sources/NekularityKit/AI/StandardAIStore.swift) via `init(root:service:opening:)`. `ProfileEnvironment.standardAI` exposes its instance. The service and final profile directory component determine scope. Vendor configuration lives in `StandardAI/<scope>.json` and Keychain entries use scope and vendor. Legacy global `standardAI` settings and shared keys are not adopted automatically.
+- Generate a fresh `opening` each time. Pass the current instance to `StandardAIRequest.start(in:operation:receive:failure:)` or `startStream(in:operation:receive:delta:failure:)`. Configuration changes, key changes and `retire()` invalidate registered requests. Repair unreadable settings before accessing credentials. Never copy scoped credentials back into shared storage on downgrade.
+- `SourcePromptQueue.suspend()` closes admission before completing visible and queued requests. `resumeAfterFailedSwitch()` only admits new prompts. `BangumiStore.refresh(type:)` checks account and request identity. Run `swift test --filter 'ProfileStore|ProfileUpgrade|StandardAIProfile|SourcePromptQueue|BangumiRefreshIsolation'` for failed switches, queued prompts, sign-out and out-of-order callbacks.
+
+## Service package callers
+
+When adopting the asynchronous [ServiceStore](../Sources/NekularityKit/Service/ServiceStore.swift) API, replace synchronous refresh and removal with `await services.reload()` and `await services.remove(id)`. Before opening the run sheet check the Boolean from `await store.describe(record)`, store identity and task cancellation. A `true` result means the description is still applicable. The method list can be empty, so keep the `ping` fallback.
+
+Calls for the same package in one directory are mutually exclusive. Installation and removal reserve the directory. `suspendForSwitch()` invalidates old results and `resumeAfterFailedSwitch()` only resumes admission. After removal commits, account and runner cleanup still need to finish. Distinguish removal failure from successful removal with failed account cleanup. Update UI callers together before downgrading and preserve background execution and grant checks.
+
+## Backup write receipts and retries
+
+[BackupView](../App/BackupView.swift) passes only recent searches and comic-source keys to `CoreClient.exportBackup`, which uses `SourceStore.allValues` to merge settings and private data for Core. Private data wins on matching keys. The exporter receives neither the local `ShelfStore` nor the cookie jar. The importer can accept history, folders, saved pages and optional cookies from external archives. Export coverage is narrower.
+
+1. `planBackup` creates a preview. Call [BackupImporter.apply](../Sources/NekularityKit/Backup/BackupImporter.swift) after confirmation. Preserve existing sources. Query setting declarations for newly installed comic sources with matching identities. A successful empty declaration permits private data writes. A failed lookup writes neither settings nor data. Retain only unfinished fields after partial failure.
+2. Merge shelf changes in a batch. Retry pending writes with `flush()` and count after persistence. `SearchHistoryStore.mergeForBackup` returns saved count and queries to retry. Failure leaves the proposed list unpublished. Check storage instance and source generation for each cookie target. `cookiesAdded` includes `sessionCookiesAdded`, which never persists. When a snapshot succeeds but old revocation marker cleanup fails, retry cleanup alone without replaying cookies.
+3. Read `Result.failures`, `canRetry` and cumulative counts. On the current results screen pass the previous result to `retry(_:library:shelf:searches:jars:progress:)` for the remaining subset. Sign-in retries still require opt-in. Retry belongs to the original service instances. Select the file again after leaving the page or reopening. Install missing sources and replan for `pendingRows`. Run `swift test --filter 'BackupRestoreFailure|BackupStorageReceipt|BackupCookieImport'` for failed writes, repeated retries and reinstallation.
+
+## Interface and other stores
+
+The [Studio storage contract](INTERFACE-PAGES.en.md) covers `DraftRevision`, record-specific revocation, legacy reads and recovery. Older clients may not understand the grant snapshot. Preserve denials across rollback. Test same-name server deduplication and draft retention on a copy before allowing an older writer.
+
+`video-watchlist.json` is written before the watchlist mirror. Subscription address `lastIndexURL`, search selection `searchSource`, novel selection `novelSource` and some presentation preferences still use app defaults. Check directories, credentials and displayed selections independently. Profile isolation does not cover every preference.

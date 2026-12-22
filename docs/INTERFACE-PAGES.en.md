@@ -1,69 +1,63 @@
-# Declarative Interface Pages and Studio
+# Interface Studio and text protocol
 
-[简体中文](INTERFACE-PAGES.md) | English
+English | [简体中文](INTERFACE-PAGES.md) · [Development guide](DEVELOPMENT.en.md)
 
-## Scope
+## Start with a reversible edit
 
-The home screen and later interfaces are described by one canonical text. The official 《汐页》 and user texts share one SwiftUI renderer, one snapshot of real local data and one set of motion settings. The text describes interfaces, nested references, internal links and controlled data settings only: it never executes scripts, opens network connections, reads credentials or databases, or invokes arbitrary native calls.
+In Settings → Interface → Interface Studio, copy the built-in 汐页 or save this example as UTF-8 JSON and import it as interface text. Copying opens an editing candidate. Importing writes a user entry. Neither replaces the home screen directly.
 
-## Canonical text v3: main and look layers
+```json
+{
+  "schemaVersion": 3,
+  "id": "sample-home",
+  "name": "Sample",
+  "main": {
+    "root": "home",
+    "interfaces": [{
+      "id": "home",
+      "name": "Home",
+      "nodes": [{"id": "welcome", "kind": "text", "text": "Hello"}]
+    }]
+  }
+}
+```
 
-A text is UTF-8 JSON up to 1 MB and `schemaVersion` must be `3`. Saving uses a compact form with sorted keys and no whitespace; editing and diffs may format it, but saving never loses semantics. First-generation page JSON is migrated to v2 on launch, import or apply, and the migrated text is the only source of truth.
+Change the text of `welcome` in the [editor](../App/TideInterfaceStudioView.swift). Inspect the preview, text and semantic diffs and affected interfaces. Visual editing changes the same text. Break the root ID and verify the last valid preview remains while saving is blocked. Fix it, save a draft, reopen, review the diff and save and apply. Cancel abandons only unsaved edits. Restoring the original home removes current and previous active pointers. The built-in text remains available.
 
-| Item | Constraint |
+## Decode, validate and resolve
+
+In the [protocol definition](../Sources/NekularityKit/Interface/TideInterfaceText.swift), `TideInterfaceCodec.decode` checks size and validates. `encode` produces compact sorted keys. Decoding v2 creates v3 and moves legacy node appearance to `look`. First-generation pages use `TidePageCodec` and `migrate`. Legacy `pages/` remains readable. A successful read does not prove an on-disk rewrite. Reject future versions and compare semantics after saving and decoding migrated data again.
+
+| Field | Constraints and extension points |
 |---|---|
-| Interfaces | 1–64 stable ids; `root` names the entry; node ids are unique in the whole text |
-| Main layer | Structure, node kinds, nested references, internal links and parameters, actions and features, data binding, restricted expressions and sandbox scripts, capability declarations, manifests |
-| Look layer | Size, spacing, radius, font size and face, colours, light/dark, effects, the five motion switches and durations, transitions, delays, thresholds, per-node overrides |
-| Nodes | `header`, `searchBar`, `flipDeck`, `stackDeck`, `posterGrid`, `quickActions`, `actionButton`, `text`, `spacer`, `divider`, `vstack`, `hstack`, `reference`, `list`, `tagGroup`, `progress`, `toggle`, `imagePlaceholder`, `chart`, `splitPane` |
-| Nesting and links | `reference` names an interface id; `openInterface` links a target and may carry controlled parameters; cycles, duplicate ids, depth and node limits are checked |
-| Data settings | Source, filters, sort, fields, count, six-field layout and visibility; sources are read-only views of existing shelf, novel, video history, search, download and local media counts |
-| Quotas | 1 MB text, 128 interfaces, 2048 nodes, 24 levels of nesting, 16 levels of reference depth, 0–100 records per component |
-| Parameters | Only `source`, `filter`, `sort`, `limit` and `field`; values must match controlled enums or a count of 1–100 |
-| Actions | `openSelected`, `continueSelected`, `openSearch`, `openLibrary`, `openHistory`, `openStudio`, `openDownloads`, `openLocalComics`, `openLocalVideos`, `openSources`, `openInterface`, `none` |
-| New parts | List, tag group, progress, toggle, image placeholder, chart, split pane |
-| Capability requests | Each carries a purpose; network requests name a concrete domain; script bridges are declared one by one |
-| Manifests | Sources, plugins, extensions and themes share one `TideManifest` shape with the same main/look split |
-| Code expression | `cardScript` is parsed only by the Kit whitelist interpreter; sandbox JavaScript runs in JavaScriptCore under the same grant rules |
+| `main` | `root` names an existing interface. `interfaces`, `capabilities`, `scripts` and `manifests` carry structure and behavior. IDs use 1–64 ASCII letters, digits, dots, hyphens or underscores. Text limit 1 MiB, 1–128 interfaces, up to 2048 total nodes, node depth 24 and reference depth 16 |
+| `nodes` | Unique interface IDs and document-wide unique node IDs. `reference` embeds another interface with no cycles. `openInterface` navigates by target. See `TideNode.Kind` and validation branches for required fields |
+| `data` and `params` | Data count 0–100. Link parameters accept only `source`, `filter`, `sort`, `field` enum values and `limit` as a string from 1–100. A `TidePageSource` case needs an actual projection in `TidePageLiveData` |
+| `look` | `appearance`, `motion`, `presentation` and overrides keyed by node ID control presentation only. They cannot expand data or permissions. Preserve `cardScript` as a restricted layout expression evaluated by `TideStyleExpression` |
+| `network` | Top-level declarations specify ID, purpose, domain and optional path prefixes starting with `/`. They are checked separately from capability purposes in `main` and do not grant credentials, files, databases or arbitrary native calls |
 
+For a new node check decoding, validation, `TideInterfaceResolve.swift`, diffs, visual editing and `TidePageRenderer`, then test large type and Reduce Motion. Partial export follows `reference` dependencies. Check link targets and styles separately. Export the whole text for a full round trip. Kit’s `importInterfaces(_:into:)` replaces or appends interfaces by ID, validates the complete graph and writes only the existing user target.
 
-## Capability prompts
+## Preview, generation and application
 
-Every restriction, downgrade or requested capability produces a structured prompt: text name and id, interface id and name, node id and kind, field path, the intent, the impact and the choices (allow once / always for this text / deny / deny all).
+- **Preview** uses `interactive: false` and `TideRenderPolicy`. It may display static `previewSample`, placeholder artwork and read-only diagnostics. Rotation, redraws and node changes must not execute scripts, load live artwork, send requests, write data or consume one-time grants.
+- **AI preview generation** is an explicit request requiring the profile’s [standard API](KIT-EXTENSIONS.en.md), model and key. `StandardAI.reply` sends protocol instructions, the applied text or built-in fallback, and the description to the selected endpoint. Check the text itself for sensitive data first. Validate the response, assign a new ID and review before saving. Prompt instructions cannot replace authorization checks.
+- **Applied pages** use profile data and host actions for search, resume and favorites. Only continue sources exclude finished works. Catching up differs from finishing. History and favorites may retain both. `TidePageLiveData` currently supplies an empty `upcoming` array. `scriptValue` can run scripts without bridges. `TideScriptSandbox` creates a fresh JavaScriptCore context per run with a 32 KiB source limit. The renderer sets a 0.25 second budget. Loop instrumentation cannot guarantee interruption of arbitrary code. Current bridges have no handlers and reject invocation.
 
-- A grant is bound to the text's content hash: changing the main layer or a script invalidates it and asks again.
-- Grants can be reviewed and revoked in "Settings → Interface → Permissions and records"; every grant, denial and downgrade is recorded.
-- A denial degrades that node with a visible reason rather than showing nothing or failing.
-- Never offered, with the reason stated: credentials, keys, cookies, databases, arbitrary native calls, arbitrary file paths, silent grants, grants shared across texts, and one-time grants that last forever.
+## Authorization and revocation
 
-Sandbox scripts run in JavaScriptCore with no network, file system, credentials, DOM or native bridge by default. Bridges are declared one by one and authorized one by one, and a script has a 32 KB size limit, a 250 ms time budget and a loop timeout check.
+[Grants](../Sources/NekularityKit/Interface/TideCapability.swift) are keyed by text ID, canonical full-text digest and capability ID. Style changes can change the digest. The prompt stages decisions. Cancel writes none, deny-all overrides staged choices in this batch and allow-all preserves staged one-time choices. Pending requirements block new application. An applied page can display degradation diagnostics.
 
-## Saving, drafts and diffs
+One-time grants live in memory. Top-level and manifest declarations consume one-time grants after successful application. Claim runtime grants atomically before the first suspension. Kit’s `fetchNetwork(_:for:gate:)` verifies host, path and grant, rejects embedded user information and redirects, and rechecks the executing record on return. Two contenders send at most one request. Failure gives no refund. The app renderer does not call this method. A permission prompt proves no network access.
 
-The interface directory is isolated per profile: `texts/` stores user texts, `active.json` is the applied text, `active.previous.json` is the last valid text, `draft.json` is a draft, `versions/` stores rollback versions and `history/` stores diff records. Writes validate first and replace atomically; a corrupt active file falls back to the previous valid text, and a draft never changes the running interface. Only a confirmed save creates a new version and records a diff; cancel discards the draft. A diff shows line changes, semantic field changes and every affected interface. Diff records remain for 7 days and are then cleaned without deleting the current valid version.
+In Settings → Interface → Permissions and records, use `revoke(_:)` on a specific record. Legacy `revoke(textID:capabilityID:)` spans content versions. The versioned `authorizations/records.json` snapshot atomically saves persistent decisions and events and reads legacy arrays plus `events.json`. Failed writes add no grants. A failed revocation blocks the operation in this session, but reopening can restore old permissions. Check `hasPendingWrites` and `persistenceError`, use `retryPersistence()` and verify after relaunch. Unreadable records are preserved with capabilities disabled.
 
-Copying the official text creates a draft candidate and does not write it immediately. Import rejects by file size before reading and validating; an id collision gets a fresh user id and never overwrites the official or an installed text. Legacy `pages/` files remain readable through migration. The studio can also export only the entry interface and its referenced dependencies, and import by interface id into an existing text.
+## Imports, drafts and crash recovery
 
-## Entry and experience
+`TideInterfaceStore` owns the [per-profile Interface directory](../Sources/NekularityKit/Interface/TideInterfaceStore.swift). Single texts and v1 interface packages default to `texts/`. Conflicts get new IDs. Validate a whole package before writing. Text and package imports are limited to 1 MiB despite some messages saying 256 KB. A v1 manifest package is limited to 256 KiB. Confirmation creates a descriptive draft without installing sources or plugins or granting access.
 
-The entry is “Settings → Interface → Interface themes and studio”: apply the official 《汐页》, copy it as a draft, continue or discard a draft, import/export text and packages, inspect versions and recent diffs, and restore the official page or the original home in one action. The editor always shows canonical text, a live preview, text diff, semantic diff and affected interfaces; invalid text keeps the last valid preview and blocks saving. Visual selection and drag editing are paused; later operations must first produce a reviewable text diff.
+Each profile has one `draft.json`. Keep the `DraftRevision` from opening or the last save. Update with `saveDraft(_:expecting:)`, discard with `discardDraft(expecting:)` and commit with `commit(_:expectingDraft:)`. Saving without a revision requires an empty slot. Independent application keeps existing drafts. Reopen on stale revisions, same-ID recreation or disk mismatch.
 
-The five liquid motions are press stretch, ribbon page indicator, split arrows, panel morph and page-change mist. System Reduce Motion disables all five while keeping state changes; the stacked deck can still change by horizontal drag under Reduce Motion, and the flip poster and stack cancel when released below the threshold.
+Publication prepares `application-v1.undo`, then updates user text, a valid previous copy, `versions/`, `history/`, a matching draft and `active.json` as applicable. Removing the journal commits. Startup verifies and undoes incomplete writes first. On conflict or corruption `recoveryRequired` blocks further writes. Preserve originals and journal, check storage and reopen. Corrupt active data falls back to `active.previous.json` and then the original home. Diffs last 7 days. Versions are separate. Kit’s `rollback(to:)` reapplies a version with authorization checks.
 
-## Phase 2 linkage
-
-The search bar opens the existing search screen and shows real recent searches; leaving search and returning restores the last keyword, and returning from a detail page keeps input and results. Favourite buttons write to existing folders, the novel shelf or the current profile's watchlist. `continueSelected` opens the existing reader or video resume entry when progress exists and falls back to detail otherwise. Catching up is not finishing: only continue sources hide completed works, while history, favourites, library and the mixed source keep them; actually finishing never removes a favourite.
-
-## Visual editing (text draft)
-
-The studio's visual area edits only the v2 draft text: select interfaces and nodes, add/delete/move nodes, edit data source/filters/sort/fields/count/six-field layout/visibility, create or remove nested references, create openInterface links with controlled parameters, and adjust detail/reader/player presentation hints, navigation and the five motion parameters. Every operation immediately rewrites canonical text and updates the text diff, semantic diff and affected interfaces; active does not change until save, cancel or draft is chosen. Visual fields never overwrite `cardScript` source.
-
-## AI generation
-
-Studio generation is available only when the existing standard interface has a configured model and key; without them it explains the dependency and keeps the button disabled, sending no request. The prompt contains only the protocol description, the current text and the user's description, never shelf, history, cookies, credentials or databases. A generated result is an unsaved draft and must enter diff editing and be explicitly saved before it is written or applied.
-
-## Verification and boundaries
-
-Windows runs documentation checks and Swift syntax parsing; Kit unit tests, App builds and simulator runs are verified on macOS. Current Kit cases cover migration, normalization, cycles/links, parameters, drafts, confirm/cancel, seven-day cleanup, corrupt fallback, relaunch persistence, the restricted expression, data merging, cardScript preservation, gesture thresholds, 320pt geometry and completed-work semantics. Simulator cases cover text editing and diffs, visual add/move/delete/data/reference/link/presentation/motion operations, search state, favourites, continue, relaunch, the AI dependency message without a model, the real system Reduce Motion switch, file pickers, landscape and a below-threshold touch cancel; iPhone SE 3, iPad mini and iPad Pro 13 additionally run the visual path. A 320pt device cannot be created on the current iOS 27.3 runtime, so only the geometry test and a 375pt SE simulator are measured.
-
-Later phases remain: broader detail/reader/player presentation parameters and AI natural-language generation with preview before apply. Third-party text still has no credentials, database, network, arbitrary native capability or unisolated script execution; the App keeps its open-source and subscription boundary.
+Run `swift test --filter 'TideInterface|TideDraftRevision|TideAuthorizationIsolation'`. Inject write and recovery failures step by step. Relaunch after applying B with draft A preserved and verify that revoking B leaves A’s script count and navigation unchanged. See the [test guide](TESTING.en.md) for UI cases.

@@ -1,0 +1,87 @@
+# 测试复跑、夹具与验证边界
+
+[English](TESTING.en.md) | 简体中文 · [开发指南](DEVELOPMENT.md)
+
+`ZZThemeLinkTests` 提示缺少主机服务时，启动专用模拟器，按下文的主题命令重跑。测试被跳过时先查前置条件，不能算通过。以下命令接续[首次构建](DEVELOPMENT.md)，从仓库根目录执行。
+
+## 为改动选择最小回归
+
+在 Mac 上执行 `swift test --no-parallel` 跑完整 Kit。定向使用 `swift test --filter 'Backup|Profile|Cookie'`，把引号内的内容替换为下表对应表达式。查看实际命中的套件，分别记录 Swift Testing 和 XCTest 的运行、失败和跳过项。
+
+| Kit 过滤表达式 | 正向与隔离判据 |
+|---|---|
+| `SourceAPI`、`SourceLibrary`、`TransportLifecycle`、`CookieJars` | 安装后能恢复。取消、删源和跨域跳转不会把登录状态交给其他分区 |
+| `Backup`、`Profile`、`SourcePromptQueue` | 从旧档导入并冷启。拒绝 Cookie、声明读取错误、写失败、切换中断和重复回调分别观察 |
+| `ImageLoader`、`Download`、`Shelf`、`Novel` | 共享下载取消一个等待者不影响另一个，坏图不能完成。切章迟到不得改新位置 |
+| `Media`、`VideoModels`、`PlaybackProgress` | 同名不同服务器保留独立历史。验证鉴权头、拒绝、移除与迟到回调。起播失败不归零 |
+| `Tide`、`Theme` | 旧文迁移、应用恢复、授权竞争、纯预览、主题回退及窗口边界。检查另一个文本的状态与调用次数 |
+| `StandardAI`、`Magpie`、`Service`、`Bangumi` | 正常流式与整包、响应头拒绝、取消与退出。A → B → A 不得接受旧请求 |
+
+每例独占目录、键、假主机和响应表。通过正式入口注入替身并控制挂起与返回顺序。不要清空并行测试共用的全局表。构建后检查新用例确实执行。
+
+## 在指定模拟器复跑
+
+使用可丢弃的模拟器。`run-swiftui.sh` 会卸载并重装 App、注入数据，主题夹具会向该模拟器的信任库添加测试 CA。不要选日常使用的设备。先在 Xcode 创建独立模拟器，下面在同一终端逐段执行，按提示输入实际 UDID。需要 Bash、Python 3、OpenSSL、curl 和完整 Xcode。
+
+```sh
+xcrun simctl list devices available
+printf 'Simulator UDID > '
+read -r NK_UI_DEVICE
+export NK_UI_DEVICE
+export RUNNER_TEMP="$(mktemp -d)"
+export NK_UI_DERIVED="$RUNNER_TEMP/derived"
+xcrun simctl bootstatus "${NK_UI_DEVICE:?}" -b
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
+  -destination "platform=iOS Simulator,id=$NK_UI_DEVICE" \
+  -derivedDataPath "$NK_UI_DERIVED" build-for-testing
+```
+
+只复跑主题链接时，以下命令使用 HTTPS 18791 和 HTTP 18792，验证可安装、无效内容与明文拒绝。脚本停止服务但不会清空钥匙串或移除根证书，用毕删除这台专用模拟器。
+
+```sh
+NK_DD="$NK_UI_DERIVED" sh scripts/theme-fixture.sh "$NK_UI_DEVICE"
+```
+
+只看页图时，安装刚编译的 Debug 包并注入[仓内测试源](../UITests/Fixtures/seed/README.md)。如已有不同种子，脚本会保留它并退出，先换空模拟器。
+
+```sh
+xcrun simctl install "$NK_UI_DEVICE" "$NK_UI_DERIVED/Build/Products/Debug-iphonesimulator/Nekularity.app"
+sh scripts/check-seed.sh UITests/Fixtures/seed/plugins.json
+sh scripts/seed-simulator.sh UITests/Fixtures/seed/plugins.json com.laincat.nekularity "$NK_UI_DEVICE"
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
+  -destination "platform=iOS Simulator,id=$NK_UI_DEVICE" \
+  -derivedDataPath "$NK_UI_DERIVED" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN test-without-building \
+  -only-testing:NekularityUITests/NekularityUITests/testReaderDrawsTheChaptersPage
+```
+
+[LocalImageServer](../UITests/LocalImageServer.swift) 在测试进程监听 18731。换用 `testDownloadedChapterReadsWithNoServer` 验证停服后仍显示实际页图，`testDownloadedChapterBadImageFailsThenRetries` 验证坏字节、重试和再次离线。清理本例章节，防止旧下载误过。HTTP 200、章节名和收藏按钮都不能证明页图可见。
+
+## 共享套件和界面取证
+
+在上述 `build-for-testing` 成功后运行。每轮用新的输出目录，保留模拟器签名以覆盖 Keychain。
+
+```sh
+bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity shared-ui
+result="$(head -n 1 "$RUNNER_TEMP/shared-ui/result-path")"
+xcrun xcresulttool get test-results summary --path "$result"
+xcrun xcresulttool get test-results tests --path "$result" > "$RUNNER_TEMP/cases.json"
+python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
+```
+
+- 共享脚本核对四个夹具源，启动[标准 AI 服务](../UITests/Fixtures/standard-ai/README.md)（18796）和主题服务。查 `.xcresult` 与服务日志。`check-shared-ui.py` 核对用例身份与允许跳过的理由。需要别的类时用完整 `-only-testing:NekularityUITests/ZZInterfaceStudioTests` 等选择器，按用例准备服务。
+- [媒体服务器回环](../UITests/ZZMediaServerAuthTests.swift) 用 18741–18743 和虚拟令牌。选择 `-only-testing:NekularityUITests/ZZMediaServerAuthTests`，核对封面和流请求确实到达、原站有鉴权头、跨站不转交、URL 无令牌。跳转被阻止与到达目标后去头应分别记录。
+- 工坊另查 `ZZInterfaceVisualEditorTests`、`ZZInterfaceCapabilityTests`、`ZZInterfaceGeneratorTests` 和 `ZZInterfaceLinkageTests`。相同条数换内容、取消权限提示、撤销另一版本、旋转和重新打开都要核对焦点和副作用。
+- 共享套件排除专用截图。`bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity tide-visual` 重建视觉数据并覆盖状态栏，`testBoardDragOrderSurvivesRelaunch` 验证拖动顺序。完整截图工程和清理顺序见[设计复核](DESIGN.md)。
+- `NK_UI_TESTS=1` 让 `verify-ios.sh` 自动挑 iPhone，可指定 `NK_UI_SEED`。`NK_UI_ONLY` 只拼接 `NekularityUITests` 类下的方法名。不要用它筛选 `ZZ` 类。
+
+## 工作流能证明什么
+
+| 工作流 | 触发与实际范围 |
+|---|---|
+| [kit-macos](../.github/workflows/kit-macos.yml) | 匹配路径的推送、PR、定时或手动。构建 Core 和 Kit，串行跑 Kit。仅手动提供 `level_sources` 才增加真实源检查 |
+| [app-build](../.github/workflows/app-build.yml) | 匹配路径的 PR 或手动。常规路径编译模拟器测试、截图并跑共享套件。指定 `drag_base` 走拖动对比 |
+| [ios-live-sources](../.github/workflows/ios-live-sources.yml) | 手动公网测试。核对安装、搜索、详情、阅读，结合 `source-probe.log` 和 `scripts/check-live-probe.py` 检查数量、尺寸与字节。站点失败单独记录 |
+| [ios-release](../.github/workflows/ios-release.yml) | 设备包与测试编译。界面执行另选，标签路径可发布，见[发布指南](RELEASE.md) |
+
+默认 Core 检出可运行 `python3 scripts/fixtures/magpie-http/run.py build/core` 验证[Magpie 回环](../scripts/fixtures/magpie-http/README.md)。回环、[字幕夹具](../UITests/Fixtures/media/hls-subs.md)和模拟器不能替代[真机和授权账号验收](DEVICE-ACCEPTANCE.md)。

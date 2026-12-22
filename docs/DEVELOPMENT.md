@@ -2,101 +2,59 @@
 
 [English](DEVELOPMENT.en.md) | 简体中文
 
-## 桌面、锁屏与灵动岛
+首次运行从下面的模拟器步骤开始。修改已有功能前读[仓库约定](../AGENTS.md)，用[使用指南](APP-GUIDE.md)找到用户实际走的路径。
 
-重新生成 Xcode 工程。主程序 `com.laincat.nekularity` 和扩展 `com.laincat.nekularity.widgets` 需同一团队的独立签名描述文件，均授权 `TIDE_GROUP`（默认 `group.com.laincat.nekularity`）。侧载重签时同时替换两个 Bundle ID 和共享组，保持扩展 ID 以主程序 ID 加点开头。无组授权时构建可传 `TIDE_ENTITLEMENTS= TIDE_GROUP=`，两个目标都不申请组权限，小组件提供打开 App 的入口。发布包检查 `PlugIns/TideWidgets.appex`，未签名包不能证明设备已授权。
+## 在 Mac 上首次运行
 
-在桌面添加继续阅读、继续观看或书架进度，检查小、中、大尺寸以及锁屏行内、圆形和矩形。共享文件仅含百分比、数量、生成时间和随机标记，24 小时过期。锁屏不显示作品名。点按由当前环境查找最新记录，旧环境入口失效。系统决定刷新频率。使用真实多页下载核对锁屏实时活动与灵动岛，检查完成、失败、取消、切换环境和重启清理。系统禁用实时活动时下载照常运行，未申请额外后台执行时间。
-
-## 目录
-
-| 目录 | 内容 |
-|---|---|
-| `App/` | SwiftUI 界面:源管理、搜索、详情、阅读器、源发起的对话框与人机验证 |
-| `Sources/NekularityKit/` | 不含界面的部分:Core 封装、网络、Cookie、存储、图片加载 |
-| `Tests/` | NekularityKit 单元测试 |
-| `docs/` | 架构与状态 |
-| `scripts/` | 编译 Core、文档检查、Swift 语法检查 |
-
-## 模块边界与依赖方向
-
-每项新功能先确定谁拥有数据、谁可以修改、谁负责外部操作。依赖从界面指向功能服务，再指向所需的协议、模型和适配接口。由应用入口提供具体实现。多个功能需要协作时，使用明确的操作和返回值，避免互相持有对方的可变存储。
-
-| 边界 | 职责和依赖限制 |
-|---|---|
-| VeneraCat Core | 跨端业务规则、源脚本、订阅和数据解析。通过 `host` 接口请求宿主能力，保持独立于 SwiftUI 和 iOS 生命周期。 |
-| Core 适配与平台服务 | `CoreClient` 封装 gomobile 调用。宿主实现网络、Cookie 分区、验证、播放器和系统存储等能力。平台类型和 `Mobile*` 留在相应适配层。 |
-| 客户端功能 | 书架、搜索、阅读、下载等各自管理操作、状态及任务的取消。跨功能只传必要数据、标识或操作接口。切换环境时隔离旧任务的结果。 |
-| 界面协议与转换 | 文本、清单、兼容迁移、校验、差异和渲染模型转换保持纯数据处理，返回结构化错误。不得依赖视图、文件系统或脚本引擎。 |
-| 编辑与持久化 | 编辑器拥有未确认输入和预览。存储服务分别管理草稿、已应用版本和历史。只有明确提交或丢弃对应草稿才能清除它。 |
-| 授权与运行时 | 权限服务根据文本身份、内容和具体能力判定访问。受限操作在实际执行前取得授权，一次许可须在首次异步等待前原子占用。未支持的能力保持关闭。 |
-| SwiftUI 与主题 | 视图呈现相关状态、处理交互并调用功能接口。样式与行为分开。重绘不得触发受限操作，撤销授权要使相关旧结果失效。 |
-
-模块可以先在现有 target 内按职责分离。只有在需要编译期限制依赖、独立复用或有构建测量依据时，再拆 SwiftPM target。拆分前核对访问级别、并发隔离、XcodeGen 和测试依赖。
-
-### 变更验收
-
-1. 说明改动涉及的接口、状态作用域与副作用。涉及持久化或协议时，用旧版数据验证读取、再保存和恢复，写明迁移与回退方式。
-2. 为改动增加正向用例和隔离用例。例如《汐页》中，应用 B 后重启仍能恢复 A 的草稿。拒绝或取消 B 时原首页与草稿不变。撤销 B 的授权不应重建 A、重跑 A 的脚本或改变其导航位置。
-3. 涉及权限时，分别核对界面提示和实际执行次数。用离线替身证明获准操作可以执行，拒绝或撤销后没有发出请求，并发争用同一份一次许可时最多执行一次。注明产品入口是否实际接入。
-4. 记录所测提交、命令、设备、通过与失败结果及跳过项。按改动范围运行下方构建和测试。界面改动还要验证真实交互、宽窄屏与无障碍表现。仅通过语法检查不能证明构建或交互通过。
-
-## 编译
-
-需要 macOS、Xcode 26、Go(版本见 Core 的 `go.mod`)和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。
+使用完整 Xcode 和可用的 iOS 26 或更高版本模拟器。App 和发布工作流选择 Xcode 27.2，部署下限仍是 26.0。Kit 的宿主测试要求 macOS 26 或更高版本。准备 Git、[XcodeGen](https://github.com/yonaskolb/XcodeGen)、符合 [Core 的 go.mod](https://github.com/laincat/VeneraCat-Core/blob/main/go.mod) 的 Go。首次拉取 Core、Go 模块和播放器依赖需要联网。在仓库根目录执行各段命令。
 
 ```sh
-scripts/fetch-core.sh            # 编译 VeneraCatCore.xcframework 到 Vendor/
-swift test                       # NekularityKit 单元测试
-xcodegen generate                # 生成 Nekularity.xcodeproj
+xcodebuild -version
+xcrun simctl list devices available
+go version
+xcodegen --version
+sh scripts/fetch-core.sh
+swift test --no-parallel
+xcodegen generate
+xcodebuild -resolvePackageDependencies -project Nekularity.xcodeproj -scheme Nekularity
 open Nekularity.xcodeproj
 ```
 
-默认构建 Core 的上游 `main`。也可以传入本地 Core 目录:`scripts/fetch-core.sh '../VeneraCat Core'`。
+1. 在 Xcode 选 `Nekularity` 方案、Debug 和一台 iPhone 或 iPad 模拟器，运行。没有可选设备时先安装对应 runtime。若 `xcodebuild` 只找到 Command Line Tools，在 Xcode 的 Locations 里选择完整工具链。
+2. 打开「设置 → 自检」，核对版本、构建与 Core 修订。空环境可以先看「书架」和「设置」。想验证首张页图，无需真实账号，按[测试指南](TESTING.md)在独立模拟器运行阅读用例。
+3. 缺少二进制目标时检查 `Vendor/VeneraCatCore.xcframework`。脚本默认在 `build/core` 检出 `origin/main` 并替换框架，写出 `Vendor/CoreRevision.txt`。复现指定版本可改用 `sh scripts/fetch-core.sh ../VeneraCat-Core`，参数是已检出目标提交的 Core 仓库。更换后重新生成工程，保留真实修订和 `-dirty` 标记。
 
-### 多个工作树共享编译缓存（Xcode 27+）
+[Package.swift](../Package.swift) 定义 Kit 和测试。[project.yml](../project.yml) 定义 App、扩展和界面测试。修改文件归属、资源、签名或编译条件后重跑 `xcodegen generate`。不要提交 `Vendor/` 或手改生成工程来保存配置。
 
-把工作树放在 `A/Nekularity`、`B/Nekularity` 这样的路径下。SwiftPM 用真实目录名生成 `-package-name`，名字不同会让 Kit 和 App 缓存失效。先在各树准备同一版本的 Core 并运行 `xcodegen generate`。在第一棵树解析依赖，将生成的 `Nekularity.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` 复制到其他树的相同位置。
+## 从功能找到代码
+
+| 要做的事 | 从这里进入 | 交付前要能说明 |
+|---|---|---|
+| 改源、阅读、下载、书架或播放 | [架构与状态归属](ARCHITECTURE.md) | 哪个服务写入，取消或切环境后谁丢弃旧结果 |
+| 适配旧客户端或旧存档 | [公开接口与数据迁移](MIGRATION.md) | 旧值如何读、重存、重启和回退 |
+| 接服务、标准 AI、供应商或阅读模块 | [扩展契约](KIT-EXTENSIONS.md) | 凭据来源、最小权限、未接入与失败路径 |
+| 改界面文本、主题或导航 | [协议与工坊](INTERFACE-PAGES.md) · [设计依据](DESIGN.md) | 预览与应用差别，哪些变化需要用户确认，如何保持返回位置 |
+| 验证并交付 | [测试与夹具](TESTING.md) · [真机验收](DEVICE-ACCEPTANCE.md) · [发布与回退](RELEASE.md) | 实际执行范围、失败和跳过项、复现与撤回办法 |
+
+## 模块边界与变更顺序
+
+1. 先写出输入、返回值、依赖方向、状态作用域和唯一写入者。改旧功能先隔离本次涉及的共享状态与副作用。跨端规则在 Core 定义，客户端通过适配接口接入，在 App 入口组装实现。保持单向依赖，禁止跨模块私改文件、互持可变存储和循环调用。
+2. 例如增加一种首页数据筛选，先在 Kit 的 `Interface/` 校验字段并从 `TidePageCatalog` 派生结果，再由编辑器生成差异，渲染器展示结果。需要写收藏时向原功能提交意图。不要把 Store、令牌或网络客户端交给文本。
+3. 将样式、纯转换、请求执行、授权、持久化分开。预览和重绘不得触发受限操作。异步完成后核对当前环境、来源、版本和请求，只更新相关视图。保持现有目标划分，拆目标须有编译隔离、复用或构建测量依据。
+4. 在测试或调试入口注入独立目录、账号和可控制返回顺序的替身，经过正式校验。验证成功与失败，也验证无关环境、稿件、导航和请求次数不变。结构调整与功能变化分别提交，说明模块、兼容性、验证命令、未测项和回退顺序。
+
+## 本地检查与故障定位
 
 ```sh
-xcodebuild -resolvePackageDependencies -project Nekularity.xcodeproj -scheme Nekularity
-scripts/xcode-cas-build.sh
-NK_CONFIGURATION=Release scripts/xcode-cas-build.sh
-du -sh ~/Library/Caches/Nekularity/{CAS,DerivedData}
+sh scripts/check-docs.sh
+python3 scripts/check-swift.py
+git diff --check
 ```
 
-脚本默认以 Debug 编译 Nekularity 和对应的 UI 测试包，使用 iOS 模拟器目标，关闭索引和签名，不运行测试。可选 Release。`NK_CAS_PATH` 和 `NK_DERIVED_DATA` 接受绝对路径，默认共享上述 CAS，按工作树路径隔离 DerivedData。只在自己信任的代码之间复用 CAS，目录仅限本人读写。停止相关构建后可删除 `~/Library/Caches/Nekularity/CAS` 释放空间，下次编译会重建缓存。
+文档中英文成对、顶部互链。用 Python 3.10+ 执行 `python3 scripts/update-pair.py spec.json`，双语锚点格式见[脚本开头](../scripts/update-pair.py)，`pair` 填实际存在的中英文路径。结构检查只比较配对、根目录、二级标题和表格行数，另核链接、锚点和语义。
 
-## iPhone 与 iPad 窗口验证
+在独立 Python 环境安装 `python3 -m pip install tree-sitter tree-sitter-swift` 可启用语法解析。缺解析器时记录仅运行规则。已准备 Go 和 Core 源码时，`sh scripts/check-surface-offline.sh build/core` 用 gobind 核对 ObjC 选择器。两项都不能验证 Swift 类型、作用域与并发。
 
-目标为 iOS 和 iPadOS 26 及以上。iPhone 11 系列起覆盖 SE 2/3、mini、Plus、Pro Max、Air 和 Duo 等尺寸，iPad 覆盖 mini、标准、大屏和窄窗。按场景实际可用宽高和动态字号布局，设备名只用于选择验证样本。iPhone 支持竖屏和左右横屏，iPad 还支持倒置竖屏。短横屏保留系统导航。Duo 需要在折叠、展开、旋转时检查系统保留区、书架选择、阅读位置和播放连续性。
+Mac 上备好框架后运行 `sh scripts/verify-ios.sh`。查 `build/verify/` 的日志，核对 Kit 测试、未签名设备构建和成品 ATS。默认跳过界面执行。没有 XcodeGen 时默认失败，显式 `NK_TYPECHECK_ONLY=1` 才尝试降级，不能据此验收 App 资源。解包时间戳异常或依赖变化时用干净构建目录重验。
 
-运行 `swift test --filter TideLayoutTests` 检查边界。仅在独立模拟器安装测试包后运行 `python3 scripts/seed-visual-comparison.py UDID`，它会重建两个视觉夹具环境的测试数据。用 `-only-testing:NekularityUITests/NekularityUITests/testVisualComparison` 生成首页、书架、统计切换和宽屏收放的附件。`TEST_RUNNER_NK_VISUAL_ORIENTATION` 可指定 `portrait`、`landscape` 或 `current`。旧单本基线使用种子参数 `--single-book` 并设 `TEST_RUNNER_NK_VISUAL_SINGLE_BOOK=1`。完整 53 屏仍走 `scripts/legacy-capture-project.py` 和 `scripts/run-swiftui.sh`。脚本在临时 `Capture/` 生成独立入口；`project.yml` 的 Debug 配置为 App 与 UI 测试定义 `DEBUG`，截图工程继承。CI 生成后用 `scripts/check-capture-project.py` 校验入口已进入 Sources 阶段。用后删除 `Capture/` 并重新生成正式工程。排序回归用 `testBoardDragOrderSurvivesRelaunch`。
-
-## macOS 构建范围
-
-本仓库没有 macOS 应用目标:`project.yml` 只生成 iOS App和 iOS 界面测试。`Package.swift` 让 NekularityKit 同时声明 macOS,目的是让单测直接在构建 App 的 Mac 上运行。`.github/workflows/kit-macos.yml` 因此在 `macos-26` 上从源码构建 Core 的 macOS slice,执行 `swift build` 与 `swift test --no-parallel`。
-
-这是真实的 macOS 进程与真实的 Core 运行时,但**不是桌面版 App**:没有窗口、没有界面,也不能替代真机验收。需要桌面端时用 Nekophage。
-
-`kit-macos.yml` 只编译 `Sources/` 与测试,**不编译 `App/`**:改了界面代码而没人编译,只有发布作业或手动的 live-source 作业会发现。`.github/workflows/app-build.yml` 补上这一段——`xcodegen` + `xcodebuild build` 编到模拟器,不起模拟器、不跑用例、不签名,只在 `App/**` 或 `project.yml` 变化时跑。它**不覆盖界面测试**:`build` 不会编译 `UITests/`,那仍然只有 live-source 作业会碰到。
-
-为了不让文档改动排队等 macOS:push 与 PR 只在 `Sources/`、`Tests/`、`Package.swift`、构建 Core 的脚本和本 workflow 自身变化时触发;另有一次每天 02:30(Asia/Shanghai,18:30 UTC)的全量运行,`workflow_dispatch` 可手动跑。定时运行不受 path 过滤限制,所以上游 Core 变了、这一天没人提交,也照样跑一次。只改根目录或 `docs/` 的 Markdown 不会触发它。
-
-## iOS 模拟器上的真实源
-
-`.github/workflows/ios-live-sources.yml` 只手动触发，不属于 push/PR 门禁：一个站点周日挂了、或者关键词不再命中，不该决定一次提交是否合格。它构建 Core、App 与界面测试（Xcode 27 工具链，与发版一致 —— AetherEngine 的类型检查在 Xcode 26.6 上过不去），然后跑 `ZZLiveSourceTests`：三条声明 1.17.0 的 `photo_deck` 源按固定提交经 App 自己的「添加 → 脚本链接」装进去，再逐段搜索、详情、阅读，首图必须解码出宽高。一个源一个用例，一个站点被挡只停那一条。
-
-界面用例看不见 Core 返回了多少条、多少页、图片多少字节。所以 App 在 `NK_SOURCE_PROBE=1` 时把四段结果和耗时写进容器里的 `Documents/source-probe.log`，`scripts/check-live-probe.py` 把这份日志变成结论：缺一段、没有结果、章节没有页、解码没有尺寸或字节，作业就失败。这个开关在 Release 里恒为假。
-
-## 仓库
-
-本仓库是**私有**的:`https://github.com/laincat/Nekularity`。Core 与它不同,是公开的 —— 所以验证机器可以 clone Core,却需要凭据才能拿到这里的源码。
-
-## 在没有 Xcode 的机器上
-
-`scripts/check-swift.sh` 只解析语法,任何机器都能跑:`python3 scripts/check-swift.py`(不需要 Xcode,能抓未闭合的字符串、括号这类错误)。
-
-接口面也能在这里查:`scripts/check-surface-offline.sh` 用 gobind 生成 Core 的 ObjC 头,再跑与 Mac 同一份选择器清单,约十秒。它查的是**头文件**,不是记忆 —— 清单里写错一个选择器,以前要等一趟传输之后才会暴露。
-
-在另一台 Mac 上验证时优先直接拉取 Git 提交或跑 `.github/workflows/ios-release.yml`;无法直接 clone 远程时,用 `scripts/make-tree-transfer.sh` 打包并回验整棵 Git 树(带 `.git` 与完整工程配置)。
+可选的 `sh scripts/xcode-cas-build.sh` 要求 Xcode 27+ 和已解析的 `Package.resolved`，只编译模拟器测试产物。可信工作树间复用时保持相同目录末名与依赖修订，`NK_CAS_PATH` 和 `NK_DERIVED_DATA` 使用不同绝对路径，后者按树隔离。

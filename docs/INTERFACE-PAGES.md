@@ -1,71 +1,63 @@
-# 可自定义界面协议与界面工坊
+# 界面工坊与文本协议
 
-[English](INTERFACE-PAGES.en.md) | 简体中文
+[English](INTERFACE-PAGES.en.md) | 简体中文 · [开发指南](DEVELOPMENT.md)
 
-## 范围
+## 从一份可撤回的改动开始
 
-首页和后续界面使用一份规范化文本描述。官方《汐页》和用户文本走同一个 SwiftUI 渲染器、同一份真实本地数据快照和同一套动效设置。文本只描述界面、嵌套引用、内部链接和受控数据设置，不执行脚本、不联网、不读取凭据或数据库，也不接受任意原生调用。
+在「设置 → 界面 → 界面主题与编排」复制官方《汐页》，或把下例保存为 UTF-8 JSON 后导入界面文本。复制只创建编辑候选，导入会写入用户列表。两者都不会直接替换首页。
 
-## 规范化文本 v3：主次分层
+```json
+{
+  "schemaVersion": 3,
+  "id": "sample-home",
+  "name": "Sample",
+  "main": {
+    "root": "home",
+    "interfaces": [{
+      "id": "home",
+      "name": "Home",
+      "nodes": [{"id": "welcome", "kind": "text", "text": "Hello"}]
+    }]
+  }
+}
+```
 
-文本是 UTF-8 JSON，最大 1 MB，`schemaVersion` 必须为 `3`。保存使用排序键、无空白的紧凑形式；编辑和差异可以格式化，但保存不会丢失语义。v2 与第一代页面 JSON 会在启动、导入或应用时自动迁移为 v3，迁移后只保留一份文本。
+在[编辑器](../App/TideInterfaceStudioView.swift)改 `welcome` 的文字，查看预览、文本差异、语义差异和受影响界面。可视化编排也修改同一文本。故意写错入口 ID，应保留最近有效预览并阻止保存。修正后「存为草稿」，重开继续，确认差异后「保存并应用」。取消只放弃本次未保存输入。「恢复原首页」清除当前和前一应用指针，仍可重新应用官方文本。
 
-- **主层（`main`）**：界面与节点结构、节点种类、嵌套引用、内部链接与参数、动作与特性、数据绑定（来源/筛选/排序/字段/数量/布局/显隐）、受控表达式与沙盒脚本、能力声明、部件与清单挂载。主层改动是行为变更，必须走差异确认并标为“主层变更”。
-- **次层（`look`）**：尺寸、间距、圆角、字号、字体、颜色、明暗、效果与特效、五种液态动效的开关与时长、转场与延迟、阈值、逐节点覆盖与全局默认两级。次层永远不能授予能力、不能改变动作、不能扩大数据范围。
+## 读取、校验和转换
 
-| 项目 | 约束 |
+[协议定义](../Sources/NekularityKit/Interface/TideInterfaceText.swift) 中的 `TideInterfaceCodec.decode` 先限大小再校验，`encode` 输出键排序的紧凑文本。v2 旧结构解码时转为 v3，旧节点样式移到 `look`。第一代页面经 `TidePageCodec` 和 `migrate`，旧 `pages/` 仍可读。只读成功不能证明磁盘已重写。拒绝未来版本，迁移测试要再保存、再解码并比较语义。
+
+| 字段 | 约束与扩展点 |
 |---|---|
-| 体积 | 1 MB；界面 128 个；节点 2048 个；嵌套 24 层；引用深度 16 层；数据数量 0–100 |
-| 数据来源 | `all`、`continueReading`、`continueWatching`、`favorites`、`history`、`library`、`searches`、`downloads`、`localComics`、`localVideos`、`upcoming`、`sources`，只读现有真实记录 |
-| 动作 | `openSelected`、`continueSelected`、`openSearch`、`openLibrary`、`openHistory`、`openStudio`、`openDownloads`、`openLocalComics`、`openLocalVideos`、`openSources`、`openInterface`、`none` |
-| 新部件 | 列表、标签组、进度、开关、图片占位、图表、分割面板 |
-| 能力声明 | 每条带用途说明；联网必须写具体域名；脚本桥接逐条声明 |
-| 清单 | 源、插件、扩展、主题统一为 `TideManifest`，同样分主次并声明所需能力 |
-| 嵌套与链接 | `reference` 指向界面 id；`openInterface` 链接目标并可带受控参数；检测循环、重复 id、深度和节点上限 |
-| 参数 | 只允许 `source`、`filter`、`sort`、`limit`、`field`，值必须匹配受控枚举或 1–100 的数量 |
-| 代码表达 | `cardScript` 只由 Kit 的白名单解释器解析六字段表达式；沙盒 JS 走 JavaScriptCore 并受授权约束 |
-| 节点 | `header`、`searchBar`、`flipDeck`、`stackDeck`、`posterGrid`、`quickActions`、`actionButton`、`text`、`spacer`、`divider`、`vstack`、`hstack`、`reference`、`list`、`tagGroup`、`progress`、`toggle`、`imagePlaceholder`、`chart`、`splitPane` |
-| 嵌套与链接 | `reference` 指向界面 id；`openInterface` 链接目标并可带受控参数；检测循环、重复 id、深度和节点上限 |
-| 参数 | 只允许 `source`、`filter`、`sort`、`limit`、`field`，值必须匹配受控枚举或 1–100 的数量 |
-| 代码表达 | `cardScript` 只由 Kit 的白名单解释器解析六字段表达式；沙盒 JS 走 JavaScriptCore 并受授权约束 |
+| `main` | `root` 指向已有界面。`interfaces`、`capabilities`、`scripts`、`manifests` 承载结构和行为。ID 使用 ASCII 字母、数字、点、短横线或下划线，长度 1–64。文本上限 1 MiB，界面 1–128 个，节点总数最多 2048，节点深度 24，引用深度 16 |
+| `nodes` | 界面 ID 不重复，节点 ID 在整份文本唯一。`reference` 嵌套其他界面，引用图不能成环。`openInterface` 按目标跳转。类型和必填字段见 `TideNode.Kind` 与校验分支 |
+| `data` 和 `params` | 数据数量 0–100。链接只接受 `source`、`filter`、`sort`、`field` 的受控枚举及 `limit` 的 1–100 字符串值。`TidePageSource` 声明的数据类型仍须在 `TidePageLiveData` 有实际投影 |
+| `look` | `appearance`、`motion`、`presentation` 和按节点 ID 的覆盖只管显示，不能扩大数据或权限。`cardScript` 用 `TideStyleExpression` 受限表达式计算布局，保留原表达式 |
+| `network` | 顶层声明指定 ID、用途、域名和可选路径前缀，前缀须以 `/` 开头。它与 `main` 的能力用途说明分别校验，不能据此取得凭据、文件、数据库或任意原生调用 |
 
-## 能力提示系统
+新增节点要同步检查解码、校验、`TideInterfaceResolve.swift`、差异、可视化编辑和 `TidePageRenderer`，再验证大字号与减少动效。局部导出会追踪 `reference` 依赖。另查链接目标和样式是否完整，需完整往返时导出全文。`importInterfaces(_:into:)` 是 Kit 的合并操作，按界面 ID 替换或追加，整图校验后只写已有用户目标。
 
-任何被限制、降级或需要授权的地方都给出结构化提示：文本名与 id、界面 id 与名称、节点 id 与类型、字段路径、想做什么、影响什么、用户可选处理方式（允许这一次 / 对这份文本始终允许 / 拒绝 / 全部拒绝）。
+## 预览、生成和应用的区别
 
-- 授权与文本内容哈希绑定：主层或脚本内容变化后旧授权失效，需要重新确认。
-- 授权可在“设置 → 界面 → 权限与记录”查看和撤销；每次授权、拒绝、降级都写入历史记录。
-- 拒绝后的表现是“该节点降级并显示原因”，不是空白、不是崩溃、不是静默跳过。
-- 明确不开放（写明原因，不做弹窗）：凭据、密钥、Cookie、数据库、任意原生调用、任意文件路径、静默授权、跨文本共享授权、一次同意永久生效。
+- **预览**使用 `interactive: false` 和 `TideRenderPolicy`。静态 `previewSample`、占位图和只读诊断可以显示。旋转、重绘和切换节点不得运行脚本、加载真实封面、发请求、写入或占用一次许可。
+- **AI 生成预览**是单独发起的请求，依赖当前环境的[标准接口](KIT-EXTENSIONS.md)、模型和密钥。`StandardAI.reply` 会向所选端点发送协议说明、当前已应用文本（否则用官方文本）和描述。先检查文本本身是否含敏感信息。返回对象经协议校验并分配新 ID，仍需审阅与确认。提示词不能代替权限检查。
+- **应用后**使用当前环境的作品快照和宿主动作。搜索、继续和收藏复用已有入口。只有继续来源排除已完成作品，追到最新与读完分开处理，历史和收藏仍可保留。`TidePageLiveData` 当前为 `upcoming` 提供空数组。`scriptValue` 可运行无桥脚本，`TideScriptSandbox` 为每次运行创建 JavaScriptCore 上下文，源码上限 32 KiB。渲染器设置 0.25 秒预算，循环插桩不能保证强制中断任意代码。当前桥没有处理器，调用会被拒绝。
 
-沙盒脚本使用 JavaScriptCore：默认没有网络、文件、凭据、DOM 与原生桥；桥接逐条声明逐条授权；脚本有 32 KB 体积上限、250 ms 时间上限和循环超时检查。
+## 权限判定和撤销
 
-## 保存、草稿与差异
+[授权记录](../Sources/NekularityKit/Interface/TideCapability.swift) 以文本 ID、规范化全文摘要和能力 ID 为键。仅改样式也可能改变摘要。待决选择暂存在提示页，取消不提交，全部拒绝覆盖本批暂选，全部允许保留已选的一次许可。未满足的能力阻止新应用，已应用页可显示降级诊断。
 
-界面目录按环境隔离：`texts/` 保存用户文本，`active.json` 是当前应用文本，`active.previous.json` 是上一份有效文本，`draft.json` 是草稿，`versions/` 保存可回退版本，`history/` 保存差异记录。写入前先校验并原子替换；损坏的 active 回退上一份有效文本，草稿不影响正在使用的界面。确认保存才生成新版本并记录差异；取消会丢弃草稿。差异同时显示文本行变化、语义字段变化和所有受影响界面。差异记录保留 7 天，到期清理，不删除当前有效版本。
+一次许可只在内存有效。顶层与清单声明的一次许可在成功应用后消费。运行时权限须在首次异步等待前原子占用。Kit 的 `fetchNetwork(_:for:gate:)` 核域名、路径和授权，拒绝内嵌账号和重定向，执行后复核记录。两次并发竞争至多发出一次，失败不返还。App 渲染器未接入该方法，不能把允许提示当成已联网。
 
-复制官方文本只生成草稿候选，不立即落盘。导入先按文件大小拒绝，再读取并校验；id 冲突时生成新的用户 id，不覆盖官方文本或已有文本。旧 `pages/` 文件仍可迁移读取。工坊还可以只导出入口界面及其引用依赖，导入时按界面 id 合并到现有文本。
+在「设置 → 界面 → 权限与记录」按记录 `revoke(_:)`，旧 `revoke(textID:capabilityID:)` 会跨内容版本撤销。`authorizations/records.json` 的版本化快照原子保存持久决定与事件，兼读旧数组和 `events.json`。写失败不新增允许，撤权失败在本次会话阻止相关操作，重开仍可能读到旧许可。检查 `hasPendingWrites`、`persistenceError`，调用 `retryPersistence()` 后重启核对。不可读时保留文件并关闭能力。
 
-## 入口与体验
+## 导入、草稿和中断恢复
 
-入口在“设置 → 界面 → 界面主题与编排”：应用官方《汐页》、复制为草稿、继续或丢弃草稿、导入导出文本和界面包、查看版本与最近差异、一键恢复《汐页》或原首页。编辑器始终显示规范化文本、实时预览、文本差异、语义差异和受影响界面；无效文本保留上一次有效预览并阻止保存。可视化选择和拖拽编辑暂停，后续操作必须先生成可审查的文本差异。
+[每环境的 Interface 目录](../Sources/NekularityKit/Interface/TideInterfaceStore.swift) 由 `TideInterfaceStore` 管理。单文本与 v1 界面包默认写 `texts/`，冲突分配新 ID，包先验证整批。文本和包导入限 1 MiB，部分出错文案仍写 256 KB。v1 清单包限 256 KiB，确认后只生成描述草稿，不安装源或插件，也不授权。
 
-五种液态动效分别是按压拉伸、翻页丝带、分叉箭头、面板形变和翻屏雾化。系统“减少动态效果”开启时全部关闭，只保留状态变化；立体叠片在减动下仍可用横拖切换，翻选海报和叠片松开未过阈值即取消。
+每环境有一个 `draft.json`。编辑器保留打开或上次保存返回的 `DraftRevision`，用 `saveDraft(_:expecting:)` 更新，用 `discardDraft(expecting:)` 丢弃，用 `commit(_:expectingDraft:)` 提交。无版本只能向空槽存草稿，独立应用不会消费已有草稿。过期、同 ID 重建或磁盘内容不符时重新打开。
 
-## 第二阶段联动
+发布先准备 `application-v1.undo`，再改用户文本、有效前版、`versions/`、`history/`、匹配草稿和 `active.json`，移除恢复记录才算提交。启动先核对并撤回未提交写入。冲突或损坏时 `recoveryRequired` 阻止继续写，保留原件和恢复记录，检查存储后重开。当前文件损坏时尝试 `active.previous.json`，再回原首页。差异保留 7 天，版本单独保存。Kit 的 `rollback(to:)` 重新应用并复核授权。
 
-搜索栏打开现有搜索页并显示真实最近搜索；离开搜索再回来恢复上一次关键词，详情返回保留输入和结果。收藏按钮写入现有收藏夹、小说书架或当前环境待看列表。`continueSelected` 有进度时直接进入现有阅读器或视频续播入口，没有进度时回到详情。追更到最新不等于读完：只有“继续”来源隐藏已完成作品，历史、收藏、书架和混合来源都保留；真正读完也不会自动取消收藏。
-
-## 可视化编辑（文本草稿）
-
-文本工坊的可视化区只修改 v2 草稿文本：选择界面和节点、添加/删除/移动节点、编辑数据来源/筛选/排序/字段/数量/六字段布局/显隐、建立或解除嵌套 reference、创建 openInterface 链接及受控参数、调整 detail/reader/player 展示提示、导航和五种动效参数。每次操作立即重写规范化文本并更新文本差异、语义差异和受影响界面；保存、取消或存为草稿之前不会改变 active。可视化字段不会覆盖 `cardScript` 源码。
-
-## AI 生成
-
-工坊的 AI 生成只在已有标准接口配置了模型和密钥时可用；没有配置时显示依赖并保持按钮禁用，不发送请求。提示只包含协议说明、当前文本和用户描述，不包含书架、历史、Cookie、凭据或数据库。生成结果先成为未保存草稿，必须进入差异编辑并明确保存后才会写入或应用。
-
-## 验证与边界
-
-Windows 运行文档检查和 Swift 语法解析；Kit 单元测试、App 构建和模拟器运行以 macOS 结果为准。当前 Kit 用例覆盖迁移、规范化、循环/链接、参数、草稿、确认/取消、7 天清理、损坏回退、重启保留、受控表达式、数据合并、cardScript 保留、手势阈值、320pt 几何和已完成作品口径。模拟器用例覆盖文本编辑差异、可视化添加/移动/删除/数据/引用/链接/展示/动效、搜索状态、收藏、继续、重启、无模型 AI 依赖、真实系统减动、文件选择器、横屏和未过阈值触摸取消；iPhone SE 3、iPad mini 和 iPad Pro 13 另跑可视化主路径。320pt 真机/模拟器设备无法在当前 iOS 27.3 runtime 创建，只有几何单测和 375pt SE 模拟器实测。
-
-后续阶段仍待做：详情/阅读器/播放器展示层参数的更多覆盖、AI 自然语言生成预览后应用。第三方文本仍没有凭据、数据库、网络、任意原生能力或未隔离脚本执行；App 保持开源和订阅边界。
+验收用 `swift test --filter 'TideInterface|TideDraftRevision|TideAuthorizationIsolation'`。逐步注入写入及恢复故障，保留 A 草稿并应用 B 后重启，撤销 B 时核对 A 的脚本次数和返回位置不变。界面测试见[复跑指南](TESTING.md)。

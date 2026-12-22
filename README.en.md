@@ -7,25 +7,25 @@ English | [简体中文](README.md)
   <img src="docs/assets/brand/nekularity-banner.png" alt="Nekularity" width="720">
 </picture>
 
-A comic client for iOS/iPadOS with a SwiftUI interface (video comes later), licensed LGPL-3.0-or-later with the App Store / DRM Exception, matching the playback engine. Its logic comes from [VeneraCat Core](https://github.com/laincat/VeneraCat-Core), which is compatible with Venera comic-source scripts and their indexes.
+Nekularity is a SwiftUI client for iOS and iPadOS 26 or later. It reads comics and novels, plays video, and manages your library and downloads. [VeneraCat Core](https://github.com/laincat/VeneraCat-Core) runs source scripts and parses subscriptions.
 
 ## Quick start
 
-On macOS, install Xcode, Go and [XcodeGen](https://github.com/yonaskolb/XcodeGen). From the repository root, run
+Use a Mac with full Xcode. The app build workflow selects Xcode 27.2. Install Git, Go matching Core’s `go.mod` and [XcodeGen](https://github.com/yonaskolb/XcodeGen). Run these commands at the repository root.
 
 ```sh
-scripts/fetch-core.sh
+sh scripts/fetch-core.sh
 xcodegen generate
 open Nekularity.xcodeproj
 ```
 
+Run the `Nekularity` scheme on an iPhone or iPad simulator. Check the build under Settings → Diagnostics.
+
 ## Documentation
 
-- [App and providers](docs/APP-GUIDE.en.md)
-- [Development guide](docs/DEVELOPMENT.en.md)
-- [Device acceptance checklist](docs/DEVICE-ACCEPTANCE.en.md)
-- [External-condition handoff](docs/HANDOFF.en.md)
-- [Verification status](docs/STATUS.en.md)
+- [User guide](docs/APP-GUIDE.en.md) · [Interface Studio and permissions](docs/INTERFACE-PAGES.en.md)
+- [Development guide](docs/DEVELOPMENT.en.md) · [Architecture and module boundaries](docs/ARCHITECTURE.en.md) · [API migration](docs/MIGRATION.en.md)
+- [Tests and fixtures](docs/TESTING.en.md) · [Device acceptance](docs/DEVICE-ACCEPTANCE.en.md) · [Release and rollback](docs/RELEASE.en.md)
 
 ## Dependency maintenance
 

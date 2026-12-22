@@ -1,99 +1,49 @@
-# Nekularity architecture
+# Architecture, interfaces and state ownership
 
-English | [简体中文](ARCHITECTURE.md)
+English | [简体中文](ARCHITECTURE.md) · [Development guide](DEVELOPMENT.en.md)
 
-Date: 2026-10-30. See [CODE-AUDIT.en.md](CODE-AUDIT.en.md) for this audit and cleanup.
+## From launch to a decoded page
 
-## Goal
+In [App/NekularityApp.swift](../App/NekularityApp.swift), `AppModel.start` opens the profile list. `build` uses a target directory and Keychain service to assemble a profile, create Core off the main thread and restore sources. `AppModel` publishes the current environment. `RootView` owns each window’s navigation. Follow a reading request through these calls.
 
-A native client for iOS/iPadOS 26 and later, with a SwiftUI interface. Business logic lives in [VeneraCat Core](https://github.com/laincat/VeneraCat-Core); the client provides the interface, networking, WebViews, the player and storage.
+1. `SearchView` submits a query and source scope. The screen model holds the generation, results and cursor. `ComicDetailView` looks up chapters by source and work ID. `ReaderView` selects the chapter and page.
+2. [CoreClient](../Sources/NekularityKit/Core/CoreClient.swift) runs gomobile calls on a background queue and associates cancellable calls with Swift tasks through call IDs. Core runs scripts, builds requests and parses responses. Views consume Kit interfaces. Keep `Mobile*` in adapters and use `OrderedJSONDecoder` or `JSONValue.parse` to preserve key order and number spelling.
+3. [CoreHost](../Sources/NekularityKit/Core/CoreHost.swift) receives Core callbacks and delegates HTTP to `URLSessionTransport`, source values to `SourceStore` and prompts to `SourceUI`. `CoreStreamHost` owns chunks, buffering and closure per stream. A blocking bridge can wait for a main-thread UI answer. Keep synchronous entry off the main thread.
+4. `ImageLoader.forDownloads` injects archive access. The `ImageLoader` actor coalesces compatible requests, distinguishes source, size and network permission, and decodes images. `DownloadStore` owns archived bytes and `ShelfStore` writes reading positions. Recheck the route after changing chapters even when page numbers match. Verify a decoded image independently of controls.
 
-The first phase builds one path: **install a comic source → search → open a comic → read its images**.
+## Build boundaries and dependencies
 
-## Layers
+[SwiftPM](../Package.swift) uses Swift 6. `NekularityKit` depends on the local `VeneraCatCore` binary and `NekularityKitTests` depends on Kit. macOS supports host tests. There is no desktop app target. [XcodeGen](../project.yml) generates `Nekularity` for both iPhone and iPad, the embedded `TideWidgets` and `NekularityUITests` with complete concurrency checking. The extension compiles `TideSnapshot.swift` and `TideWidgets.swift` directly without linking all of Kit.
 
-```
-App/                        SwiftUI screens and platform bridges (NekularityKit, AetherEngine)
-│   NekularityApp           start-up, dependency wiring
-│   PromptCenter            source-driven toasts, dialogs, input, choices, loading, verification
-│   SourcesView / SearchView / ComicDetailView / ReaderView
-Sources/NekularityKit/      no UI; testable with swift test
-├─ Core/       CoreClient (async wrapper), CoreHost (implements MobileHostProtocol),
-│              Models, JSONValue, OrderedJSONDecoder
-├─ Platform/   URLSessionTransport, CookieJars, VerificationSession (WKWebView)
-├─ AI/         StandardAI: the built-in OpenAI/Anthropic protocols (key in the Keychain), separate from Magpie packages
-├─ Storage/    SourceStore: source data, settings, plugin records
-└─ Library/    SourceLibrary (installs and indexes), ImageLoader
-```
+The [build script](../scripts/fetch-core.sh) follows Core `main` by default. The app tracks AetherEngine `main` in the project spec and SwiftPM resolves a revision. [Dependabot](../.github/dependabot.yml) manages Actions. Record the client, Core, engine and toolchain together. `CoreService` and `CoreMagpie` wrap separate bridges. Media servers, Bangumi and TMDB also have native protocol paths. Implement new shared rules in Core first.
 
-Rules:
+## Feature interface index
 
-- Screens only call `CoreClient` and never touch the types gomobile generates.
-- gomobile methods block, so `CoreClient` always runs them in the background and exposes them to the interface as `async`; Core is never called on the main thread.
-- `URLSessionTransport` sends the requests and keeps a separate cookie store for each `partition` Core gives, so sources never share login state.
-- When Core asks for human verification, `WebViewVerifier` opens the page in a `WKWebView`, waits until the challenge markers are gone and `cf_clearance` is set, and returns the WebView's User-Agent to Core.
-- `.venera` backups are not parsed here. Core's `mobile.Core.ReadBackup(path, tempDir, knownKeysJSON)` and `PlanBackup(path, tempDir, knownKeysJSON, selectionJSON)` already unwind the archive, its sqlite tables and the type hashes, returning JSON with `history`, `folders`, `imageFavorites`, `searchHistory`, `sources` and `settingKeys`; the client only has to land that JSON in `ShelfStore` and `SearchHistoryStore` (both already have `merge`) and install the listed `sources` through the normal path. Both clients then share one parser instead of each growing its own zip/sqlite logic.
+Directories below are relative to [Sources/NekularityKit](../Sources/NekularityKit/). Views live in [App](../App/). Pass minimal values, read-only snapshots or commands. Each writer owns its own domain.
 
-## SwiftUI client
+| Entry and module | Input → result | State and effects |
+|---|---|---|
+| `SourcesView` · `Library/` `Storage/` | Feeds, scripts, choices → plugin records and install errors | `SourceLibrary` serializes mutations and publishes the list. `SourceStore` separates records, settings and private values. Verify the original survives failed replacement |
+| `DiscoverView` · `Home/` `Search/` | Block order, filters, query or link → board, results or destination | `HomeLayout` owns layout and `SearchHistoryStore` owns profile history. Drafts and link resolution must not trigger a broadcast search |
+| `ReaderView` · `Reader/` `Shelf/` | Chapter ID, direction, position → displayed page, resume, calendar | The view owns scrolling. `ShelfStore` batches writes and calls `flush()`. Confirm local and remote favorites independently |
+| `DownloadsView` · `Download/` `Local/` | Page requests or local archive → verified chapter or local book | `DownloadStore` owns tasks, staging and completed chapters. A failed replacement keeps the previous copy. `LocalComicStore` owns imports and local position |
+| `NovelView` · `Novel/` | Source, chapter, paragraph → catalog, text and resume | `NovelCatalogCoordinator` and `NovelReaderCoordinator` own requests. `NovelShelfStore` owns progress. `NovelAdaptCoordinator` schedules adaptation and `NovelAdaptStore` writes assets and checkpoints with separate credentials |
+| `TideCollection` · `Profile/` `Shelf/` | Selection, removal, undo → per-domain results | Comics and novels use their own shelves. `ProfileStore.commitWatchlist` writes video watchlist data before updating its mirror. Retry only failed items |
+| `VideoView` `MediaHubView` · `Video/` `Media/` | Line and episode, local file or server item → `VideoPlay` and start | `VideoPlayerModel` owns AetherEngine. `VideoLibraryStore` owns local files and positions. `MediaServerStore` owns accounts and connectivity. Callers persist and report progress by [media identity](MIGRATION.en.md#media-identity-and-authentication) |
+| `BackupView` · `Backup/` | `.venera`, known sources, selection → Core plan and item results | `BackupImporter` coordinates installation and merging. Stores write their own data. Core owns archive and database formats |
+| `ServicesView` · `Service/` `Metadata/` `Bangumi/` | Method, account, series → typed result and airing plan | `ServiceStore` manages package calls and access. `MetadataStore` owns caches, `BangumiStore` owns account and collections, and `AiringReminders` talks to system notifications |
+| `StandardAIView` · `AI/` `Magpie/` `Module/` | Configuration and messages → models and replies. Reader module text → effective settings | `StandardAIProfile` and `MagpieAccounts` are separate. `VCModuleStore` is a Kit API. See [extension contracts](KIT-EXTENSIONS.en.md) |
+| `TideInterfaceStudioView` · `Interface/` `Theme/` | Text and actions → preview, diff or applied version | The editor owns temporary input, `TideInterfaceStore` owns versions, `TideAuthorizationStore` owns grants and `ThemeStore` owns app appearance. See [Studio](INTERFACE-PAGES.en.md) |
+| `TideWidgetBridge` · `Widgets/` | Progress, count, time and random token → snapshot, activity and shortcut | The app writes shared files and grants. The extension only reads. Resolve shortcuts in the current profile. See the [device checklist](DEVICE-ACCEPTANCE.en.md) |
 
-`Nekularity` uses `App/`, NekularityKit and AetherEngine. The bundle ID is `com.laincat.nekularity`. `NekularityUITests` exercises that app. `scripts/ScreenCatalog.swift` preserves 53 stable screenshot IDs. Only the simulator capture project injects the screenshot entry point.
+## Profile switch commit point
 
-## Layers of the Magpie plugin system
+`ProfileStore` owns `profiles.json`, credential ownership and `Profiles/<id>/` resolution. `AppModel.switchProfile` suspends source prompts and retires standard AI before the first wait, then suspends widget publication. `prepareSwitch` flushes the old shelf, novels and adaptation, builds with the candidate directory and service, checks cancellation and identity, flushes again and saves the selection. Only success retires old download and adaptation writers and publishes the new environment.
 
-The iOS **Magpie plugin system is integrated into the app and runs independently**. It is separate from the comic-source `plugin.Registry` and shares no registry with it. It requires neither a desktop Magpie installation nor a desktop gateway or Bun process. Desktop Nekophage initially connects to a locally installed Magpie through a separate integration path.
+Failure restores the old graph, widget publication and prompt intake with a fresh standard AI instance. `activate` only changes selection. Kit’s `ProfileEnvironment` reads the active profile, which still identifies the old one during candidate construction. Test production assembly, switch failure and A → B → A. Check identity on success, failure, progress and cleanup. The main actor allows replacement across suspension.
 
-The current target is **built-in OpenAI Chat/Responses and Anthropic Messages standard APIs in Core, with other providers, routing, usage and content masking supplied through installed Magpie plugins**. Core retains protocols, streaming/cancellation, the plugin host, events and strategy execution. Business policies must not become mandatory hard-coded scheduling for standard calls. See Core's [boundary assessment](https://github.com/laincat/VeneraCat-Core/blob/main/docs/AI-CORE-BOUNDARY.en.md).
+## Source partitions and networking
 
-Status correction2026-11-04: independent standard API entry points,three-protocol Core/gomobile paths and iOS fixture flows are implemented with distinct evidence; provider-plugin foundations also have targeted coverage. Generic strategy/middleware and full Magpie capabilities remain incomplete; magpierouting is still a prototype. The standard AI page presents whole responses,not verified incremental UI streaming:
+`Platform/CookieJars` uses Core partitions and generations. Comics and novels use `comic:<key>`, videos use `video:<key>`. Use `restore(source:cookies:)` for general restore and `restoreForBackup` for backup receipts. Assert presence in the right partition and absence under the bare key and other sources. Test late responses after disable, deletion or reinstall. Verification and sign-in use nonpersistent web views and return answers only to the target partition. `PromptCenter` uses `SourcePromptQueue` for queuing, cancellation and single completion.
 
-
-```
-Core (package magpieplugin)  reads a package, validates paths and sizes, starts one
-│                            JavaScript runtime per account, implements fetch/Headers/
-│                            URL/AbortSignal/ReadableStream, and decodes SSE into
-│                            EventText/EventReasoning/EventEnd/EventError.
-│                            Core opens no connections: the client injects them.
-NekularityKit/Magpie/
-├─ CoreMagpie                a thin wrapper over the gomobile MobileMagpie
-├─ MagpieAccounts            one runner and one cached declaration per provider
-├─ MagpieRunner              install, sign-in, usage, models, chat, check-in, options
-├─ MagpieAuthStore(Keychain) credentials stored as the exact text given, not re-encoded
-├─ MagpiePackageStore        one package per provider, replaced on reinstall, atomic index;
-│                            a package arrives as an extracted folder or a zip/tar.gz
-├─ MagpieSignIn              device-code/callback polling, cancel, timeout
-├─ MagpieChat                events as AsyncThrowingStream; stopping cancels the request
-└─ MagpieOptionStore         the switches a package declares, keyed provider|option
-App/                         the "AI providers" tab, sign-in, usage and options screens
-```
-
-Rules:
-
-- **Credentials stay on the client.** Core receives strings from `client.auth.get/set`; it
-  persists nothing itself and never carries a value across provider ids. The client writes
-  to the Keychain per provider.
-- **Extraction belongs to Core.** `ReadArchive` unpacks zip and tar.gz, strips one enclosing
-  directory, refuses symlinks and traversal, and applies the same limits a folder install gets;
-  the client only stores the table Core produced instead of growing a second extractor.
-- **A package's requests go through its own loader/fetch.** Core does not reimplement a
-  vendor's refresh or sign-in, or every new provider would mean changing Core.
-- **Chat is pulled, not pushed.** gomobile cannot call back from Go into Swift, so `chatNext`
-  polls; closing a runner cancels the conversations it started rather than writing into a
-  channel nobody reads.
-- **Not reported is not zero.** A missing usage share is `null` and draws no 0% bar; a vendor
-  refusing a request is an error, not an empty list.
-- **No retry after output starts.** Once text has been sent the endpoint is locked, so a
-  fallback cannot duplicate a paragraph; failures before any output may move on.
-- **Unsupported dependencies fail loudly.** Node built-ins, npm dependencies and CLI calls
-  report `ErrUnsupportedModule` or a capability error instead of a hollow stub.
-- **Timeouts.** Sign-in and replies are both bounded, because a package that only ever says
-  "nothing yet" must not leave the screen spinning.
-
-## Dependencies
-
-- `VeneraCatCore.xcframework`: built by `scripts/fetch-core.sh`, which runs `scripts/mac-verify.sh` in the Core repository, and placed in `Vendor/`; it is not committed.
-- `AetherEngine`: the app tracks upstream `main` via project.yml; that branch requires FFmpegBuild 4.0.0.
-- See the[ecosystem survey](../../VeneraCat%20Sources/docs/ECOSYSTEM.en.md) for future editor/plugin SDK reuse;candidates are not automatically production dependencies.
-
-## Verification
-
-The early uncompiled-on-macOS statement is obsolete. Files corresponding to0.3.4/16 have Mac436 tests/81 suites,device/simulator compilation and targeted UI2/2 evidence; public CI/IPA/AltStore were verified separately. See STATUS for exact revisions and scope. Subsequent transport-lifetime changes require their own evidence.
+[ATS](../App/Info.plist) disables arbitrary loads, permits local networking and lists `lrr.tvc-16.science` and subdomains as an exception. Where applied, [CleartextPolicy](../Sources/NekularityKit/Platform/CleartextPolicy.swift) also checks locality and restricts the public HTTP exception to content partitions and the exact listed host. Theme downloads require HTTPS throughout. Review redirects and credentials separately in native media, the player and the interface gate. One path cannot establish another’s safety.

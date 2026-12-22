@@ -7,25 +7,25 @@
   <img src="docs/assets/brand/nekularity-banner.png" alt="Nekularity" width="720">
 </picture>
 
-iOS/iPadOS 漫画客户端(视频为后续阶段),界面使用 SwiftUI,许可证为 LGPL-3.0-or-later(附 App Store / DRM 例外,与播放引擎一致)。业务逻辑来自 [VeneraCat Core](https://github.com/laincat/VeneraCat-Core),兼容 Venera 的漫画源脚本和订阅索引。
+Nekularity 是面向 iOS 和 iPadOS 26 及以上的 SwiftUI 客户端，可阅读漫画和小说、播放视频、管理书架与下载。源脚本和订阅解析由 [VeneraCat Core](https://github.com/laincat/VeneraCat-Core) 提供。
 
 ## 快速开始
 
-在 macOS 安装 Xcode、Go 和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)，然后在仓库根目录运行
+使用配有完整 Xcode 的 Mac。App 构建工作流使用 Xcode 27.2。准备 Git、符合 Core `go.mod` 的 Go 和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)，在仓库根目录运行
 
 ```sh
-scripts/fetch-core.sh
+sh scripts/fetch-core.sh
 xcodegen generate
 open Nekularity.xcodeproj
 ```
 
+选择 `Nekularity` 方案和 iPhone 或 iPad 模拟器，运行后在「设置 → 自检」核对构建。
+
 ## 文档
 
-- [应用与供应商](docs/APP-GUIDE.md)
-- [开发指南](docs/DEVELOPMENT.md)
-- [真机验收清单](docs/DEVICE-ACCEPTANCE.md)
-- [外部条件交接](docs/HANDOFF.md)
-- [验证状态](docs/STATUS.md)
+- [使用指南](docs/APP-GUIDE.md) · [界面工坊与权限](docs/INTERFACE-PAGES.md)
+- [开发入口](docs/DEVELOPMENT.md) · [架构与模块边界](docs/ARCHITECTURE.md) · [接口迁移](docs/MIGRATION.md)
+- [测试与夹具](docs/TESTING.md) · [真机验收](docs/DEVICE-ACCEPTANCE.md) · [发布与回退](docs/RELEASE.md)
 
 ## 依赖维护
 
