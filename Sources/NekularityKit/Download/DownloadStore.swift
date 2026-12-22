@@ -170,7 +170,7 @@ public final class DownloadStore {
     /// every extra fetch is another way for a site to start refusing.
     private let parallel = 2
     /// Addresses already on disk, so the loader answers without touching a file.
-    private var index: [String: String] = [:]
+    private var index: [ImageLoader.Key: ArchivedPage] = [:]
 
     public init(root: URL) {
         self.root = root
@@ -244,23 +244,36 @@ public final class DownloadStore {
     /// Read on every page of the reader, so the hot path is a dictionary lookup;
     /// only a hit touches the disk.
     public func bytes(for key: ImageLoader.Key) -> Data? {
-        // Only reader pages are archived. A cover/thumbnail is a different
-        // request (its own handler and transform) and must not be answered with
-        // a page that happens to share its address.
-        guard !key.isThumbnail,
-              let comicID = key.comicID, let chapterID = key.chapterID,
-              let relative = index[Self.indexKey(source: key.source, comicID: comicID,
-                                                 chapterID: chapterID, url: key.url)]
-        else { return nil }
-        return try? Data(contentsOf: root.appending(path: relative))
+        try? index[key]?.read()?.bytes
     }
 
-    /// The identity of one archived page. The comic is part of it: two comics
-    /// in one source may reuse a chapter id and an image address, and an index
-    /// keyed by chapter alone would answer with the other comic's bytes.
-    private static func indexKey(source: String, comicID: String,
-                                 chapterID: String, url: String) -> String {
-        "\(source)\u{1F}\(comicID)\u{1F}\(chapterID)\u{1F}\(url)"
+    /// Snapshot only the lookup on the main actor. ImageLoader checks the
+    /// actual bytes off the main actor, even on a decoded cache hit.
+    struct ArchivedPage: Sendable, Equatable {
+        let file: URL
+        let expected: Data?
+
+        func read() throws -> (bytes: Data, digest: Data)? {
+            guard let bytes = try? Data(contentsOf: file) else { return nil }
+            let digest = Data(SHA256.hash(data: bytes))
+            if let expected, digest != expected { throw CoreError("下载页图已损坏，请重新下载。") }
+            return (bytes, digest)
+        }
+    }
+
+    func archivedPage(for key: ImageLoader.Key) -> ArchivedPage? { index[key] }
+
+    private func pageKey(_ chapter: Chapter, _ page: String) -> ImageLoader.Key {
+        .init(source: chapter.sourceKey, url: page, comicID: chapter.comicID,
+              chapterID: chapter.chapterID, isThumbnail: false)
+    }
+
+    private func indexPages(_ chapter: Chapter) {
+        for (offset, file) in chapter.files.enumerated() where chapter.pages.indices.contains(offset) {
+            // A short digest array is damaged. Only a missing array denotes a legacy archive.
+            let digest = chapter.digests.map { $0.indices.contains(offset) ? $0[offset] : Data() }
+            index[pageKey(chapter, chapter.pages[offset])] = ArchivedPage(file: root.appending(path: file), expected: digest)
+        }
     }
 
     /// Chapters archived for one comic, in the order they were downloaded.
@@ -615,10 +628,7 @@ public final class DownloadStore {
             let folder = root.appending(path: chapter.folder, directoryHint: .isDirectory)
             guard FileManager.default.fileExists(atPath: folder.path) else { continue }
             chapters[chapter.id] = chapter
-            for (page, file) in zip(chapter.pages, chapter.files) {
-                index[Self.indexKey(source: chapter.sourceKey, comicID: chapter.comicID,
-                                    chapterID: chapter.chapterID, url: page)] = file
-            }
+            indexPages(chapter)
         }
     }
 
@@ -696,15 +706,9 @@ public final class DownloadStore {
         candidate[id] = next
         try writeManifest(candidate)
         if let old {
-            for page in old.pages {
-                index[Self.indexKey(source: old.sourceKey, comicID: old.comicID, chapterID: old.chapterID, url: page)] = nil
-            }
+            for page in old.pages { index[pageKey(old, page)] = nil }
         }
-        if let next {
-            for (page, file) in zip(next.pages, next.files) {
-                index[Self.indexKey(source: next.sourceKey, comicID: next.comicID, chapterID: next.chapterID, url: page)] = file
-            }
-        }
+        if let next { indexPages(next) }
         if old?.revision != next?.revision {
             if let old { archiveHealth[old.id] = nil }
             if let next, next.id != old?.id { archiveHealth[next.id] = nil }

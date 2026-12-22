@@ -10,6 +10,7 @@ struct ReaderView: View {
     @State private var images: [String] = []
     @State private var error: String?
     @State private var loading = true
+    @State private var chapterAttempt = 0
     @State private var chromeHidden = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.tidePresentation) private var presentation
@@ -45,7 +46,7 @@ struct ReaderView: View {
             else if let error {
                 ContentUnavailableView {
                     Label("加载失败", systemImage: "exclamationmark.triangle")
-                } description: { Text(error) } actions: { Button("重试") { Task { await load() } } }
+                } description: { Text(error) } actions: { Button("重试") { chapterAttempt += 1 } }
             } else if images.isEmpty {
                 // A chapter can come back empty without being an error: the source
                 // answered, it just has no pages to show. An empty screen would read
@@ -53,7 +54,7 @@ struct ReaderView: View {
                 ContentUnavailableView {
                     Label("这一话没有可读的页面", systemImage: "photo.on.rectangle.angled")
                 } description: { Text("源没有返回图片，可以返回选择其他章节。") } actions: {
-                    Button("重试") { Task { await load() } }
+                    Button("重试") { chapterAttempt += 1 }
                     Button("返回") { dismiss() }
                 }
             }
@@ -133,18 +134,19 @@ struct ReaderView: View {
         }
         .onChange(of: route.index) { shelf.flush() }
         .onDisappear { shelf.flush() }
-        .task(id: route.index) { await load() }
+        .task(id: [route.index, chapterAttempt]) { await load() }
     }
 
     /// One page under the last: the long strip the app started with.
     @ViewBuilder
     private func vertical(_ geo: GeometryProxy) -> some View {
+        let chapter = route
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(images.enumerated()), id: \.offset) { i, url in
-                        ReaderPage(key: .init(source: route.source, url: url, comicID: route.comicID,
-                                              chapterID: route.chapterID, isThumbnail: false),
+                        ReaderPage(key: .init(source: chapter.source, url: url, comicID: chapter.comicID,
+                                              chapterID: chapter.chapterID, isThumbnail: false),
                                    width: geo.size.width, number: i + 1)
                             .id(i)
                     }
@@ -160,7 +162,7 @@ struct ReaderView: View {
                 if phase == .tracking || phase == .interacting { userScrolled = true }
             }
             .onChange(of: verticalPage) { _, page in
-                if userScrolled, let page { recordPage(page + 1) }
+                if chapter == route, userScrolled, let page { recordPage(page + 1) }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .onAppear { restorePosition(proxy) }
@@ -182,12 +184,14 @@ struct ReaderView: View {
     /// a swipe from the right edge goes forward, as printed manga reads.
     @ViewBuilder
     private func paged(_ geo: GeometryProxy) -> some View {
-        let order = rightToLeft ? Array(images.indices.reversed()) : Array(images.indices)
+        let pages = images
+        let chapter = route
+        let order = rightToLeft ? Array(pages.indices.reversed()) : Array(pages.indices)
         TabView(selection: $pagedNumber) {
             ForEach(order, id: \.self) { i in
                 VStack(spacing: 0) {
-                    ReaderPage(key: .init(source: route.source, url: images[i], comicID: route.comicID,
-                                          chapterID: route.chapterID, isThumbnail: false),
+                    ReaderPage(key: .init(source: chapter.source, url: pages[i], comicID: chapter.comicID,
+                                          chapterID: chapter.chapterID, isThumbnail: false),
                                width: geo.size.width, number: i + 1, pageHeight: geo.size.height)
                         .frame(maxHeight: .infinity, alignment: .center)
                     chapterFooter
@@ -196,8 +200,9 @@ struct ReaderView: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
+        .id(route)
         .onChange(of: pagedNumber) { old, new in
-            guard new != old else { return }
+            guard new != old, chapter == route else { return }
             recordPage(new)
         }
     }
@@ -206,11 +211,11 @@ struct ReaderView: View {
         if route.archive == nil {
         HStack {
             if ReaderNavigation.canGoPrevious(index: route.index) {
-                Button { route.index -= 1 } label: { Label("上一章", systemImage: "chevron.left") }
+                Button { changeChapter(to: route.index - 1) } label: { Label("上一章", systemImage: "chevron.left") }
             }
             Spacer()
             if ReaderNavigation.canGoNext(index: route.index, chapterCount: route.chapters.count) {
-                Button { route.index += 1 } label: { Label("下一章", systemImage: "chevron.right").labelStyle(TrailingIcon()) }
+                Button { changeChapter(to: route.index + 1) } label: { Label("下一章", systemImage: "chevron.right").labelStyle(TrailingIcon()) }
                     .buttonStyle(.borderedProminent)
             } else {
                 VStack(alignment: .trailing, spacing: 4) {
@@ -231,8 +236,17 @@ struct ReaderView: View {
         if let next = ReaderNavigation.autoNextIndex(autoNext: autoNext, pageCount: images.count,
                                                      lastPage: lastPage, index: route.index,
                                                      chapterCount: route.chapters.count) {
-            route.index = next
+            changeChapter(to: next)
         }
+    }
+
+    private func changeChapter(to index: Int) {
+        guard !loading, route.chapters.indices.contains(index) else { return }
+        // Never pair the new chapter ID with the previous chapter's URLs.
+        images = []
+        userScrolled = false
+        loading = true
+        route.index = index
     }
 
     /// Writes a page number to the shelf, for the paged reader.
@@ -289,6 +303,7 @@ struct ReaderView: View {
     }
 
     private func load() async {
+        guard !Task.isCancelled else { return }
         loading = true
         chromeHidden = false
         error = nil
@@ -376,20 +391,20 @@ private struct ReaderPage: View {
     var pageHeight: CGFloat? = nil
     @Environment(\.imageLoader) private var loader
     @Environment(\.displayScale) private var scale
-    @State private var image: CGImage?
-    @State private var failed = false
+    @State private var page = ReaderPageState()
     @State private var attempt = 0
 
     var body: some View {
+        let request = ReaderPageState.Request(key: key, maxWidth: Int(width * scale), attempt: attempt)
         VStack(spacing: 0) {
-            if let image {
+            if let image = page.image(for: request)?.image {
                 Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
                     .frame(width: width, height: pageHeight ?? (width * CGFloat(image.height) / CGFloat(max(1, image.width))))
                     .accessibilityLabel("第 \(number) 页")
                     .accessibilityIdentifier("reader.page.\(number)")
             } else {
                 ZStack {
-                    if failed {
+                    if page.failed(for: request) {
                         Button { attempt += 1 } label: {
                             Label("第 \(number) 页加载失败,点按重试", systemImage: "arrow.clockwise")
                         }
@@ -400,13 +415,12 @@ private struct ReaderPage: View {
                 .frame(width: width, height: width * 1.4)
             }
         }
-        .task(id: TaskKey(key: key, attempt: attempt)) {
-            failed = false
-            do {
-                image = try await loader?.image(key, maxWidth: Int(width * scale)).image
-            } catch { failed = !Task.isCancelled }
+        .task(id: request) {
+            guard !Task.isCancelled else { return }
+            let id = page.begin(request)
+            let image = try? await loader?.image(request.key, maxWidth: request.maxWidth)
+            page.finish(id, image: image)
         }
+        .onDisappear { page.close() }
     }
-
-    struct TaskKey: Hashable { let key: ImageLoader.Key; let attempt: Int }
 }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ImageIO
 import CoreGraphics
@@ -79,7 +80,8 @@ public actor ImageLoader {
     /// Where a downloaded copy may come from. Asked before the network, so a
     /// chapter that was downloaded opens with no connection at all.
     private let offline: (@Sendable (Key) async -> Data?)?
-    private let cache = NSCache<NSString, CGImageBox>()
+    private weak var downloads: DownloadStore?
+    private let cache = NSCache<DecodedKey, CGImageBox>()
     private var inFlight: [CacheKey: SharedLoad] = [:]
     private var nextID: Int64 = 1 << 40 // distinct from Core's request ids
 
@@ -102,6 +104,21 @@ public actor ImageLoader {
         var limit: Limit
         var allowNetwork: Bool
         var generation: Int = 0
+        var archiveDigest: Data?
+        var archiveFile: URL?
+    }
+
+    /// Network permission separates in-flight work. Already decoded pixels
+    /// can still be shared with an offline preview of the exact same page.
+    private final class DecodedKey: NSObject {
+        let value: CacheKey
+        init(_ request: CacheKey) {
+            var key = request
+            key.allowNetwork = false
+            value = key
+        }
+        override var hash: Int { value.hashValue }
+        override func isEqual(_ object: Any?) -> Bool { (object as? DecodedKey)?.value == value }
     }
 
     /// One download shared by every caller that asked for the same image.
@@ -110,6 +127,7 @@ public actor ImageLoader {
     /// the last one to give up cancels it. Cancelling it for one waiter would
     /// abort an image another visible cell is still waiting for.
     private final class SharedLoad {
+        let id = UUID()
         let task: Task<CGImageBox, Error>
         var waiters = 0
         init(task: Task<CGImageBox, Error>) { self.task = task }
@@ -123,8 +141,8 @@ public actor ImageLoader {
     }
 
     /// Decrements the waiter count and cancels the download when nobody is left.
-    private func release(_ ck: CacheKey) {
-        guard let shared = inFlight[ck] else { return }
+    private func release(_ ck: CacheKey, id: UUID) {
+        guard let shared = inFlight[ck], shared.id == id else { return }
         shared.waiters -= 1
         guard shared.waiters <= 0 else { return }
         inFlight[ck] = nil
@@ -136,11 +154,16 @@ public actor ImageLoader {
     /// the loader must therefore borrow the archive for offline reads.
     @MainActor
     public static func forDownloads(core: CoreClient, downloads: DownloadStore) -> ImageLoader {
-        let images = ImageLoader(core: core, offline: { [weak downloads] key in
-            await downloads?.bytes(for: key)
-        })
+        let images = ImageLoader(core: core, downloads: downloads)
         downloads.fallbackFetch = { try await images.raw($0) }
         return images
+    }
+
+    private init(core: CoreClient, downloads: DownloadStore) {
+        self.core = core
+        self.downloads = downloads
+        offline = nil
+        cache.totalCostLimit = 128 << 20
     }
 
     public init(core: CoreClient, memoryLimitBytes: Int = 128 << 20,
@@ -170,17 +193,29 @@ public actor ImageLoader {
     private func image(_ key: Key, limit: Limit, allowNetwork: Bool = true) async throws -> CGImageBox {
         let jars = core.host.cookies
         let generation = jars.generation(key.partition)
-        let ck = CacheKey(key: key, limit: limit, allowNetwork: allowNetwork, generation: generation)
-        let name = "\(generation)|\(key.cachePartition)|\(key.isThumbnail)|\(key.comicID ?? "")|\(key.chapterID ?? "")|\(key.url)|\(limit)" as NSString
+        try Task.checkCancellation()
+        let page: DownloadStore.ArchivedPage?
+        if key.isThumbnail { page = nil } else { page = await downloads?.archivedPage(for: key) }
+        let archived = try page?.read()
+        let saved: Data?
+        if let archived { saved = archived.bytes } else { saved = await offline?(key) }
+        try Task.checkCancellation()
+        guard jars.generation(key.partition) == generation else { throw CancellationError() }
+        let digest = archived?.digest ?? saved.map { Data(SHA256.hash(data: $0)) }
+        let ck = CacheKey(key: key, limit: limit, allowNetwork: allowNetwork, generation: generation,
+                          archiveDigest: digest, archiveFile: page?.file)
+        let name = DecodedKey(ck)
         if let hit = cache.object(forKey: name) { return hit }
         if let running = inFlight[ck] {
             running.waiters += 1
+            let id = running.id
             return try await withTaskCancellationHandler {
                 let box = try await running.task.value
+                try Task.checkCancellation()
                 guard jars.generation(key.partition) == generation else { throw CancellationError() }
                 return box
             } onCancel: {
-                Task { await self.giveUp(ck) }
+                Task { await self.release(ck, id: id) }
             }
         }
 
@@ -191,7 +226,7 @@ public actor ImageLoader {
         // about to happen, not to whatever the hook is set to when it finishes.
         let report = onDecode
         let task = Task<CGImageBox, Error> {
-            let saved = await offline?(key)
+            try Task.checkCancellation()
             guard allowNetwork || saved != nil else { throw CoreError("image is not available offline") }
             guard jars.generation(key.partition) == generation else { throw CancellationError() }
             if saved == nil && !jars.accepts(key.partition, generation: generation) { throw CancellationError() }
@@ -234,11 +269,17 @@ public actor ImageLoader {
                        let fixed = try await Self.pixelPass(req.modifyImage, decoded, source: key.source, core: core) {
                         image = fixed
                     }
+                    try Task.checkCancellation()
+                    if !key.isThumbnail, let downloads, await downloads.archivedPage(for: key) != page {
+                        throw CancellationError()
+                    }
+                    try Task.checkCancellation()
                     report?(key, image.width, image.height, body.count)
                     return CGImageBox(image)
                 } catch {
                     lastError = error
-                    guard jars.accepts(partition, generation: generation), allowNetwork, req.has("onLoadFailed"),
+                    guard !(error is CancellationError), !Task.isCancelled,
+                          jars.accepts(partition, generation: generation), allowNetwork, req.has("onLoadFailed"),
                           let next = try? await core.imageFallback(key: key.source, handle: req.handle) else { throw error }
                     req = next
                 }
@@ -248,12 +289,16 @@ public actor ImageLoader {
         let shared = SharedLoad(task: task)
         shared.waiters = 1
         inFlight[ck] = shared
+        let loadID = shared.id
         return try await withTaskCancellationHandler {
             do {
                 let box = try await task.value
-                guard jars.generation(key.partition) == generation else { throw CancellationError() }
-                cache.setObject(box, forKey: name, cost: box.image.bytesPerRow * box.image.height)
+                guard inFlight[ck] === shared, jars.generation(key.partition) == generation else { throw CancellationError() }
+                if !Task.isCancelled || shared.waiters > 1 {
+                    cache.setObject(box, forKey: name, cost: box.image.bytesPerRow * box.image.height)
+                }
                 clear(ck, shared)
+                try Task.checkCancellation()
                 return box
             } catch {
                 // A failure must not stay in the table: the entry would hand
@@ -264,14 +309,8 @@ public actor ImageLoader {
                 throw error
             }
         } onCancel: {
-            Task { await self.giveUp(ck) }
+            Task { await self.release(ck, id: loadID) }
         }
-    }
-
-    /// Called when a waiter's task is cancelled. The loader is an actor, so the
-    /// count is adjusted in one place whatever thread cancelled.
-    private func giveUp(_ ck: CacheKey) {
-        release(ck)
     }
 
     /// The bytes the source would hand the reader, without decoding them.
