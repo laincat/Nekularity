@@ -284,9 +284,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let libraryTab = sectionControl(app, "书架")
         XCTAssertTrue(libraryTab.waitForExistence(timeout: 30), "没有书架标签")
         libraryTab.tap()
-        let entry = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "媒体服务器"))
-            .firstMatch
+        let entry = app.buttons["library.serverSummary"].firstMatch
         for _ in 0..<8 where !(entry.exists && entry.isHittable) { app.swipeUp() }
         XCTAssertTrue(entry.waitForExistence(timeout: 15), "书架里缺少媒体服务器入口")
         entry.tap()
