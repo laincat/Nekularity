@@ -6,7 +6,6 @@ struct TideCollection: View {
     @Environment(NovelShelfStore.self) private var novels
     @Environment(\.tideLayout) private var layout
     @State private var contentWidth: CGFloat = 0
-    @AppStorage private var watchlist: Data
 
     private var columns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: layout.gap, alignment: .top), count: layout.columns(contentWidth: contentWidth))
@@ -21,23 +20,31 @@ struct TideCollection: View {
 
     init(profile: String) {
         self.profile = profile
-        _watchlist = AppStorage(wrappedValue: Data(), "videoWatchlist.\(profile)")
+    }
+
+    private var watchlistSnapshot: ProfileStore.WatchlistSnapshot? {
+        let current = profiles.watchlistSnapshot
+        return current.profile == profile ? current : nil
     }
 
     private var videos: [VideoRoute] {
-        (try? JSONDecoder().decode([VideoRoute].self, from: watchlist)) ?? []
+        guard let snapshot = watchlistSnapshot else { return [] }
+        return (try? TidePageLiveData.decodeWatchlist(snapshot)) ?? []
+    }
+
+    private var watchlistError: String? {
+        watchlistSnapshot?.error
     }
 
     private struct Removal {
         var comics: [ShelfStore.RemovedFavorite]
-        var books: [NovelShelfItem]
-        var films: [VideoRoute]
-        let bookOrder: [String]
-        let filmOrder: [String]
+        var books: NovelShelfStore.SelectionRemoval?
+        var films: ProfileStore.WatchlistRemoval?
         var ids: Set<String> {
-            Set(comics.map { "comic." + $0.workKey })
-                .union(books.map { TideWork.novel($0).id })
-                .union(films.map { TideWork.video($0).id })
+            let comicIDs = Set(comics.map { "comic." + $0.workKey })
+            let bookIDs = Set((books?.removed ?? []).map { TideWork.novel($0).id })
+            let filmIDs = Set((films?.removedKeys ?? []).map { "video." + $0 })
+            return comicIDs.union(bookIDs).union(filmIDs)
         }
         var count: Int { ids.count }
     }
@@ -67,7 +74,9 @@ struct TideCollection: View {
                         .accessibilityLabel("关闭提示")
                 }
             }
-            if let error = issue ?? shelf.lastError ?? novels.lastError { Text(error).foregroundStyle(Design.danger) }
+            if let error = issue ?? watchlistError ?? shelf.lastError ?? novels.lastError {
+                Text(error).foregroundStyle(Design.danger)
+            }
             if !retryIDs.isEmpty {
                 Button("重试未移除的作品") { selected = retryIDs; removeSelection() }
                     .accessibilityIdentifier("tide.retryRemoval")
@@ -116,62 +125,86 @@ struct TideCollection: View {
     }
 
     private func removeSelection() {
-        let comics = shelf.folders.flatMap(\.items).filter { selected.contains(TideWork.comic($0).id) }
-        let books = novels.items.filter { selected.contains(TideWork.novel($0).id) }
-        let current = videos
-        let films = current.filter { selected.contains(TideWork.video($0).id) }
-        var receipt = Removal(comics: [], books: [], films: [], bookOrder: novels.items.map(\.key),
-                              filmOrder: current.map { TideWork.video($0).id })
-        guard profiles.activeID == profile else { return }
+        guard profiles.activeID == profile else {
+            issue = "当前环境已切换，未移除任何作品。"
+            selecting = false
+            selected.removeAll()
+            return
+        }
+        let shelfSnapshot = shelf.catalogSnapshot
+        let novelSnapshot = novels.catalogSnapshot
+        let comics = shelfSnapshot.folders.flatMap(\.items).filter { selected.contains(TideWork.comic($0).id) }
+        let books = novelSnapshot.items.filter { selected.contains(TideWork.novel($0).id) }
+        let currentVideos = videos
+        let films = currentVideos.filter { selected.contains(TideWork.video($0).id) }
+        var receipt = Removal(comics: [], books: nil, films: nil)
+        var errors: [String] = []
         retryIDs.subtract(selected)
-        do { receipt.comics = try shelf.removeFromAllFolders(comics) }
-        catch { retryIDs.formUnion(comics.map { TideWork.comic($0).id }) }
+        if !comics.isEmpty {
+            do { receipt.comics = try shelf.removeFromAllFolders(comics) }
+            catch {
+                retryIDs.formUnion(comics.map { TideWork.comic($0).id })
+                errors.append(error.localizedDescription)
+            }
+        }
         if !books.isEmpty {
-            do {
-                try novels.replaceSelection(with: novels.items.filter { !selected.contains(TideWork.novel($0).id) })
-                receipt.books = books
-            } catch { retryIDs.formUnion(books.map { TideWork.novel($0).id }) }
+            do { receipt.books = try novels.removeSelection(books, expecting: novelSnapshot) }
+            catch {
+                retryIDs.formUnion(books.map { TideWork.novel($0).id })
+                errors.append(error.localizedDescription)
+            }
         }
         if !films.isEmpty {
-            do {
-                let data = try JSONEncoder().encode(current.filter { !selected.contains(TideWork.video($0).id) })
-                try profiles.commitWatchlist(data, profile: profile)
-                receipt.films = films
-            } catch { retryIDs.formUnion(films.map { TideWork.video($0).id }) }
+            if let expectedWatchlist = watchlistSnapshot {
+                do {
+                    let keys = Set(films.map { $0.key + "/" + $0.id })
+                    receipt.films = try profiles.removeWatchlist(keys, expecting: expectedWatchlist)
+                } catch {
+                    retryIDs.formUnion(films.map { TideWork.video($0).id })
+                    errors.append(error.localizedDescription)
+                }
+            } else {
+                retryIDs.formUnion(films.map { TideWork.video($0).id })
+                errors.append("待看列表不可用，未移除视频。")
+            }
         }
-        issue = retryIDs.isEmpty ? nil : "本次已移除 \(receipt.count) 部，仍有 \(retryIDs.count) 部未保存。"
+        if retryIDs.isEmpty {
+            issue = nil
+        } else {
+            let detail = errors.isEmpty ? "" : " " + errors.joined(separator: "、")
+            issue = "本次已移除 \(receipt.count) 部，仍有 \(retryIDs.count) 部未保存。\(detail)"
+        }
         if receipt.count > 0 { receipts.append(receipt) }
         selecting = false
         selected.removeAll()
     }
 
     private func restore() {
-        guard profiles.activeID == profile else { return }
+        guard profiles.activeID == profile else {
+            issue = "当前环境已切换，不能撤销旧移除。"
+            return
+        }
         let requested = Set(receipts.flatMap { $0.ids })
         let present = Set(TideWork.all(shelf, novels, videos).map(\.id))
         var pending: [Removal] = []
-        var current = videos
         var errors = Set<String>()
         var order = ShelfUndo.RetryOrder()
         for var item in receipts.reversed() {
-            if let error = order.attempt(.comics, { try shelf.restoreFavorites(item.comics); item.comics = [] }) {
+            if !item.comics.isEmpty,
+               let error = order.attempt(.comics, { try shelf.restoreFavorites(item.comics); item.comics = [] }) {
                 errors.insert(error.localizedDescription)
             }
-            if !item.books.isEmpty {
-                if order.attempt(.novels, {
-                    try novels.replaceSelection(with: ShelfUndo.restore(original: item.bookOrder, removed: item.books,
-                        current: novels.items, additionsAtFront: true, key: { $0.key }))
-                    item.books = []
-                }) != nil { errors.insert("小说书架未能保存") }
+            if let bookReceipt = item.books {
+                if let error = order.attempt(.novels, {
+                    _ = try novels.restoreSelection(bookReceipt)
+                    item.books = nil
+                }) { errors.insert(error.localizedDescription) }
             }
-            if !item.films.isEmpty {
-                if order.attempt(.videos, {
-                    let restored = ShelfUndo.restore(original: item.filmOrder, removed: item.films,
-                        current: current, additionsAtFront: true, key: { TideWork.video($0).id })
-                    try profiles.commitWatchlist(JSONEncoder().encode(restored), profile: profile)
-                    current = restored
-                    item.films = []
-                }) != nil { errors.insert("待看列表未能保存") }
+            if let filmReceipt = item.films {
+                if let error = order.attempt(.videos, {
+                    _ = try profiles.restoreWatchlist(filmReceipt)
+                    item.films = nil
+                }) { errors.insert(error.localizedDescription) }
             }
             if item.count > 0 { pending.append(item) }
         }

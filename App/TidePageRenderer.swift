@@ -189,8 +189,8 @@ struct TidePageRenderer: View {
 
     @State private var pageID: String?
     @State private var opened: OpenDestination?
-    @State private var dataRevision = 0
     @State private var snapshot: TidePageCatalog?
+    @State private var favoriteError: String?
 
     private struct OpenDestination: Identifiable {
         let id = UUID()
@@ -214,38 +214,24 @@ struct TidePageRenderer: View {
 
     private var theme: TidePageTheme { TidePageTheme(document: document) }
 
-    private var catalog: TidePageCatalog {
-        policy.allowsLiveCatalog ? (snapshot ?? liveCatalog) : .previewSample
-    }
-
-    private var liveCatalog: TidePageCatalog {
+    private var liveInput: TidePageLiveData.CatalogInput? {
         guard policy.allowsLiveCatalog, let shelf, let novels, let searches, let downloads,
-              let local, let media, let library else { return TidePageCatalog() }
-        return TidePageLiveData.catalog(
-            shelf: shelf, novels: novels, searches: searches,
-            downloads: downloads, local: local, media: media, library: library,
-            profileID: profiles?.activeID ?? "")
+              let local, let media, let library, let profiles else { return nil }
+        return TidePageLiveData.CatalogInput(
+            shelf: shelf.catalogSnapshot,
+            novels: novels.catalogSnapshot,
+            watchlist: profiles.watchlistSnapshot,
+            searches: searches.queries,
+            downloadsCount: downloads.chapters.count,
+            localComicsCount: local.comics.count,
+            localVideosCount: media.items.count,
+            enabledSources: library.sources.filter(\.enabled).count)
     }
 
-    /// A cheap change signature. The full snapshot is rebuilt only when this
-    /// changes, instead of on every body evaluation.
-    private var catalogSignature: String {
-        guard policy.allowsLiveCatalog else { return "preview" }
-        let history = shelf?.history ?? []
-        let progress = novels?.progress ?? []
-        let folders = shelf?.folders ?? []
-        let profileID = profiles?.activeID ?? ""
-        let watchlist = UserDefaults.standard.data(forKey: "videoWatchlist." + profileID)
-        let historyPart = String(history.count) + ":" + String(history.map(\.time).max() ?? 0)
-        let shelfPart = String(folders.flatMap(\.items).count) + ":" + String(novels?.items.count ?? 0)
-        let progressPart = String(progress.count) + ":" + String(progress.map(\.updatedAt).max() ?? 0)
-        let searchPart = String(searches?.queries.count ?? 0)
-        let mediaPart = String(downloads?.chapters.count ?? 0) + ":"
-            + String(local?.comics.count ?? 0) + ":" + String(media?.items.count ?? 0)
-        let sourcePart = String(library?.sources.filter(\.enabled).count ?? 0)
-        let watchPart = String(watchlist?.count ?? 0)
-        return [historyPart, shelfPart, progressPart, searchPart, mediaPart,
-                sourcePart, profileID, watchPart, String(dataRevision)].joined(separator: "|")
+    private var catalog: TidePageCatalog {
+        guard policy.allowsLiveCatalog else { return .previewSample }
+        if let snapshot { return snapshot }
+        return liveInput.map(TidePageLiveData.catalog(from:)) ?? TidePageCatalog()
     }
 
     private var startIndex: Int {
@@ -333,9 +319,21 @@ struct TidePageRenderer: View {
             }
         }
         .environment(\.tidePreviewMode, !policy.allowsLiveArtwork)
-        .task(id: catalogSignature) {
-            guard policy.allowsLiveCatalog else { return }
-            snapshot = liveCatalog
+        .overlay(alignment: .bottom) {
+            if let favoriteError {
+                HStack(spacing: 8) {
+                    Text(favoriteError).font(.caption).foregroundStyle(Design.danger)
+                    Button("关闭") { self.favoriteError = nil }.font(.caption.bold())
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.bottom, 12)
+                .accessibilityIdentifier("tide.favoriteError")
+            }
+        }
+        .task(id: liveInput) {
+            guard policy.allowsLiveCatalog, let liveInput else { return }
+            snapshot = TidePageLiveData.catalog(from: liveInput)
         }
         .onChange(of: document.pages.map(\.id)) { _, ids in
             guard !ids.isEmpty else { return }
@@ -356,41 +354,39 @@ struct TidePageRenderer: View {
 
     private func toggleFavorite(_ work: TidePageWork) {
         guard policy.allowsMutations else { return }
-        switch work.kind {
-        case .comic:
-            guard let shelf else { return }
-            let comic = ShelfComic(source: work.sourceKey, id: work.itemID, title: work.title,
-                                   author: work.subtitle, cover: work.cover)
-            if work.isFavorite {
-                _ = try? shelf.removeFromAllFolders([comic])
-            } else {
-                _ = shelf.add(comic)
+        favoriteError = nil
+        do {
+            switch work.kind {
+            case .comic:
+                guard let shelf else { return }
+                let comic = ShelfComic(source: work.sourceKey, id: work.itemID, title: work.title,
+                                       author: work.subtitle, cover: work.cover)
+                _ = try shelf.setFavorite(comic, kept: !work.isFavorite, expecting: shelf.catalogSnapshot)
+            case .novel:
+                guard let novels else { return }
+                let item = NovelShelfItem(source: work.sourceKey, novelID: work.itemID,
+                                          title: work.title, author: work.subtitle,
+                                          cover: work.cover, totalChapters: work.totalChapters)
+                _ = try novels.setFavorite(item, kept: !work.isFavorite, expecting: novels.catalogSnapshot)
+            case .video:
+                guard !work.isMediaServer, let profiles else { return }
+                let expected = profiles.watchlistSnapshot
+                guard expected.profile == profiles.activeID else {
+                    throw CoreError("环境已切换，待看列表未更改。")
+                }
+                var list = try TidePageLiveData.decodeWatchlist(expected)
+                if let index = list.firstIndex(where: { $0.key == work.sourceKey && $0.id == work.itemID }) {
+                    list.remove(at: index)
+                } else {
+                    list.insert(VideoRoute(key: work.sourceKey, id: work.itemID,
+                                           title: work.title, cover: work.cover), at: 0)
+                }
+                let data = try JSONEncoder().encode(list)
+                _ = try profiles.commitWatchlist(data, expecting: expected)
             }
-        case .novel:
-            guard let novels else { return }
-            if novels.contains(source: work.sourceKey, novelID: work.itemID) {
-                _ = novels.remove(source: work.sourceKey, novelID: work.itemID)
-            } else {
-                _ = novels.add(NovelShelfItem(source: work.sourceKey, novelID: work.itemID,
-                                              title: work.title, author: work.subtitle,
-                                              cover: work.cover))
-            }
-        case .video:
-            guard !work.isMediaServer, let profiles else { return }
-            let key = "videoWatchlist." + profiles.activeID
-            var list = (UserDefaults.standard.data(forKey: key))
-                .flatMap { try? JSONDecoder().decode([VideoRoute].self, from: $0) } ?? []
-            if let index = list.firstIndex(where: { $0.key == work.sourceKey && $0.id == work.itemID }) {
-                list.remove(at: index)
-            } else {
-                list.insert(VideoRoute(key: work.sourceKey, id: work.itemID,
-                                       title: work.title, cover: work.cover), at: 0)
-            }
-            if let data = try? JSONEncoder().encode(list) {
-                try? profiles.commitWatchlist(data, profile: profiles.activeID)
-            }
+        } catch {
+            favoriteError = error.localizedDescription
         }
-        dataRevision += 1
     }
 
     @ViewBuilder

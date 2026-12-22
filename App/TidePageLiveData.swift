@@ -2,19 +2,42 @@ import Foundation
 import NekularityKit
 
 /// Turns the app's existing stores into the read-only snapshot a declarative
-/// home page draws. It reads no network and no credentials: only records the
-/// app already has on this device and profile.
+/// home page draws. It reads no network and no credentials: only committed
+/// snapshots the app already has on this device and profile.
 @MainActor
 enum TidePageLiveData {
-    static func catalog(shelf: ShelfStore, novels: NovelShelfStore,
-                        searches: SearchHistoryStore, downloads: DownloadStore,
-                        local: LocalComicStore, media: VideoLibraryStore,
-                        library: SourceLibrary, profileID: String,
-                        defaults: UserDefaults = .standard) -> TidePageCatalog {
-        let videos: [VideoRoute] = {
-            guard let data = defaults.data(forKey: "videoWatchlist." + profileID) else { return [] }
-            return (try? JSONDecoder().decode([VideoRoute].self, from: data)) ?? []
-        }()
+    /// Complete value-comparable input for applied-page catalog projection.
+    /// Captures authoritative store snapshots and full search queries so
+    /// same-second progress updates, equal-length replacements and same-count
+    /// search query changes always refresh without resetting navigation.
+    struct CatalogInput: Equatable {
+        let shelf: ShelfStore.CatalogSnapshot
+        let novels: NovelShelfStore.CatalogSnapshot
+        let watchlist: ProfileStore.WatchlistSnapshot
+        let searches: [String]
+        let downloadsCount: Int
+        let localComicsCount: Int
+        let localVideosCount: Int
+        let enabledSources: Int
+    }
+
+    /// Decodes a `WatchlistSnapshot` strictly. Never treats a corrupt snapshot
+    /// or decoding error as an empty list, so callers cannot overwrite a
+    /// damaged watchlist file.
+    static func decodeWatchlist(_ snapshot: ProfileStore.WatchlistSnapshot) throws -> [VideoRoute] {
+        if let reason = snapshot.error {
+            throw CoreError(reason)
+        }
+        guard let data = snapshot.data else { return [] }
+        do {
+            return try JSONDecoder().decode([VideoRoute].self, from: data)
+        } catch {
+            throw CoreError("待看列表格式无效，未更改原文件。")
+        }
+    }
+
+    static func catalog(from input: CatalogInput) -> TidePageCatalog {
+        let videos: [VideoRoute] = (try? decodeWatchlist(input.watchlist)) ?? []
         let videoIDs = Set(videos.map { "video." + $0.key + "/" + $0.id })
 
         var merged: [String: TidePageWork] = [:]
@@ -28,7 +51,7 @@ enum TidePageLiveData {
         }
 
         // Comics: favorites first (they may have no history yet), then history.
-        for folder in shelf.folders {
+        for folder in input.shelf.folders {
             for item in folder.items {
                 put(TidePageWork(id: "comic." + item.key, kind: .comic, itemID: item.id,
                                  title: item.title, subtitle: item.author,
@@ -36,7 +59,7 @@ enum TidePageLiveData {
                                  isFavorite: true))
             }
         }
-        for entry in shelf.history where !entry.isVideo {
+        for entry in input.shelf.history where !entry.isVideo {
             let fraction = entry.workFraction
             let label: String? = {
                 if let chapter = entry.chapter, let page = entry.page, let total = entry.pageCount {
@@ -53,15 +76,22 @@ enum TidePageLiveData {
                              chapter: entry.chapter, totalChapters: entry.unitCount ?? 0,
                              progress: fraction, progressLabel: label,
                              updatedAt: TimeInterval(entry.time),
-                             isFavorite: shelf.folders.contains { folder in
+                             isFavorite: input.shelf.folders.contains { folder in
                                  folder.items.contains { $0.source == entry.source && $0.id == entry.id }
                              }))
         }
 
         // Novels: bookshelf entries plus reading progress (progress can exist
         // even when the title was removed from the shelf).
-        for item in novels.items {
-            let saved = novels.readingProgress(source: item.source, novelID: item.novelID)
+        let progressByKey: [String: NovelReadingProgress] = Dictionary(
+            input.novels.progress.map { ($0.source + "/" + $0.novelID, $0) },
+            uniquingKeysWith: { first, _ in first })
+        let itemsByKey: [String: NovelShelfItem] = Dictionary(
+            input.novels.items.map { ($0.key, $0) },
+            uniquingKeysWith: { first, _ in first })
+
+        for item in input.novels.items {
+            let saved = progressByKey[item.key]
             let fraction = ShelfProgress.fraction(index: saved?.chapterIndex ?? 0,
                                                   count: item.totalChapters > 0 ? item.totalChapters : nil,
                                                   within: saved?.progress ?? 0)
@@ -78,8 +108,8 @@ enum TidePageLiveData {
                              updatedAt: TimeInterval(max(item.updatedAt, saved?.updatedAt ?? 0)),
                              isFavorite: true))
         }
-        for progress in novels.progress {
-            let shelfItem = novels.item(source: progress.source, novelID: progress.novelID)
+        for progress in input.novels.progress {
+            let shelfItem = itemsByKey[progress.source + "/" + progress.novelID]
             let count = shelfItem?.totalChapters ?? 0
             let fraction = ShelfProgress.fraction(index: progress.chapterIndex,
                                                   count: count > 0 ? count : nil,
@@ -95,14 +125,15 @@ enum TidePageLiveData {
                              isFavorite: shelfItem != nil))
         }
 
-        // Videos: the watchlist and video history share one identity each.
+        // Videos: the watchlist and video history share one identity each;
+        // media-server records stay isolated by (serverID, itemID).
         for route in videos {
             put(TidePageWork(id: "video." + route.key + "/" + route.id, kind: .video,
                              itemID: route.id, title: route.title, subtitle: nil,
                              sourceKey: route.key, cover: route.cover,
                              isFavorite: true))
         }
-        for entry in shelf.history where entry.isVideo {
+        for entry in input.shelf.history where entry.isVideo {
             let label: String? = {
                 if let seconds = entry.seconds, let duration = entry.duration, duration > 0 {
                     return "\(Self.clock(seconds)) / \(Self.clock(duration))"
@@ -120,12 +151,12 @@ enum TidePageLiveData {
         }
         return TidePageCatalog(
             works: sorted,
-            searchQueries: searches.queries,
+            searchQueries: input.searches,
             upcoming: [],
-            downloadsCount: downloads.chapters.count,
-            localComicsCount: local.comics.count,
-            localVideosCount: media.items.count,
-            enabledSources: library.sources.filter(\.enabled).count)
+            downloadsCount: input.downloadsCount,
+            localComicsCount: input.localComicsCount,
+            localVideosCount: input.localVideosCount,
+            enabledSources: input.enabledSources)
     }
 
     private static func clock(_ seconds: Int) -> String {
