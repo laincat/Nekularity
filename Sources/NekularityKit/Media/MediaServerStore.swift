@@ -130,6 +130,132 @@ public final class MediaServerStore {
         try? tokens.load(id: server.id)
     }
 
+    // MARK: - Server playback
+
+    /// A transient player input and the authority for its progress callbacks.
+    /// Only this store can issue one. Reopening the item replaces that authority.
+    public final class Playback: Sendable {
+        public let play: VideoPlay
+        fileprivate let server: MediaServer
+        fileprivate let itemID: String
+        fileprivate let client: MediaServerClient
+        fileprivate let token: String
+
+        fileprivate init(play: VideoPlay, server: MediaServer, itemID: String, client: MediaServerClient, token: String) {
+            self.play = play
+            self.server = server
+            self.itemID = itemID
+            self.client = client
+            self.token = token
+        }
+    }
+
+    public enum ProgressResult: Sendable, Equatable { case sent, failed, discarded }
+
+    /// A re-login to the same remote account must wait for an already sent
+    /// write. Different accounts, servers and items have independent tails.
+    private struct ProgressKey: Hashable {
+        let serverID: String
+        let kind: MediaServer.Kind
+        let baseURL: String
+        let userID: String
+        let itemID: String
+
+        init(_ playback: Playback) {
+            serverID = playback.server.id
+            kind = playback.server.kind
+            baseURL = playback.server.baseURL
+            userID = playback.server.userID
+            itemID = playback.itemID
+        }
+    }
+    private struct CurrentPlayer { weak var playback: Playback? }
+    private struct Report {
+        let id: UUID
+        let task: Task<ProgressResult, Never>
+    }
+    @ObservationIgnored private var players: [ProgressKey: CurrentPlayer] = [:]
+    @ObservationIgnored private var reports: [ProgressKey: Report] = [:]
+    @ObservationIgnored private var reportsRetired = false
+
+    private func invalidatePlayers(_ serverID: String) {
+        players = players.filter { $0.key.serverID != serverID && $0.value.playback != nil }
+    }
+
+    /// Capture credentials once, at the same point as the playback request.
+    public func openPlayback(server: MediaServer, itemID: String, client: MediaServerClient) throws -> Playback {
+        guard !reportsRetired else { throw CancellationError() }
+        guard containsAccount(server), servers.filter({ $0.id == server.id }).count == 1 else {
+            throw MediaServerError("原媒体服务器不可用，请检查连接和登录状态。")
+        }
+        guard let token = token(for: server), !token.isEmpty else {
+            invalidatePlayers(server.id)
+            throw MediaServerError("没有保存的登录,请重新添加")
+        }
+        players = players.filter { entry in
+            guard let active = entry.value.playback else { return false }
+            return entry.key.serverID != server.id || active.token == token
+        }
+        let play = try client.play(server: server, token: token, itemID: itemID)
+        let playback = Playback(play: play, server: server, itemID: itemID, client: client, token: token)
+        players[ProgressKey(playback)] = CurrentPlayer(playback: playback)
+        return playback
+    }
+
+    /// The store never lends a newly saved credential to an old callback.
+    public func isCurrentPlayback(_ playback: Playback) -> Bool {
+        guard !reportsRetired, players[ProgressKey(playback)]?.playback === playback else { return false }
+        let server = playback.server
+        guard containsAccount(server), token(for: server) == playback.token else {
+            invalidatePlayers(server.id)
+            return false
+        }
+        return true
+    }
+
+    /// Call synchronously in the player callback, before starting any task.
+    /// The local call order, including a seek backwards or replay at zero,
+    /// determines the order of writes. A failure does not poison the next one.
+    @discardableResult
+    public func reportProgress(_ playback: Playback, seconds: Double) -> Task<ProgressResult, Never> {
+        guard isCurrentPlayback(playback) else { return Task { .discarded } }
+        guard seconds >= 0, (seconds * PlaybackProgress.ticksPerSecond).rounded() < Double(Int64.max) else {
+            return Task { .failed }
+        }
+        let key = ProgressKey(playback)
+        let prior = reports[key]?.task
+        let id = UUID()
+        let task = Task<ProgressResult, Never> { @MainActor [weak self] in
+            defer { if self?.reports[key]?.id == id { self?.reports[key] = nil } }
+            if let prior { _ = await prior.value }
+            guard !Task.isCancelled, self?.isCurrentPlayback(playback) == true else { return .discarded }
+            let result: ProgressResult
+            do {
+                try await playback.client.reportProgress(server: playback.server, token: playback.token,
+                                                         itemID: playback.itemID, seconds: seconds)
+                result = .sent
+            } catch {
+                result = .failed
+            }
+            guard !Task.isCancelled, self?.isCurrentPlayback(playback) == true else { return .discarded }
+            return result
+        }
+        reports[key] = Report(id: id, task: task)
+        return task
+    }
+
+    /// Revoke admission immediately. Before reopening the same environment,
+    /// the host can await the writes that already reached the transport.
+    public func retireProgressReports() {
+        reportsRetired = true
+        players.removeAll()
+    }
+
+    public func finishProgressReports() async {
+        let pending = reports.values.map(\.task)
+        for task in pending { _ = await task.value }
+    }
+
     /// A changed or revoked session invalidates both visible and in-flight artwork.
     private var artworkSessions: [String: UUID] = [:]
     private var deniedArtwork: Set<String> = []
@@ -185,6 +311,7 @@ public final class MediaServerStore {
         stored.userID = answer.userID
         if stored.name.isEmpty { stored.name = server.kind.title }
         try tokens.save(id: stored.id, token: answer.token)
+        invalidatePlayers(stored.id)
         artworkSessions[stored.id] = UUID()
         deniedArtwork.remove(stored.id)
         servers.append(stored)
@@ -224,6 +351,7 @@ public final class MediaServerStore {
     }
 
     public func remove(_ server: MediaServer) {
+        invalidatePlayers(server.id)
         probes[server.id] = nil
         artworkSessions[server.id] = nil
         deniedArtwork.remove(server.id)
