@@ -46,6 +46,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         var userDataAllAuthed = true
         var userDataTicks: [Int64] = []
         var notFoundCount = 0
+        var lastReturnedItemTicks: Int64 = 0
         var anyURLContainedToken = false
         var anyForbiddenTokenSeen = false
         var anyRedirectReceivedToken = false
@@ -274,6 +275,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             _stats.itemsHits += 1
             if hasAuth { _stats.itemsAuthed += 1 }
             let reportedTicks = _currentPositionTicks
+            if hasAuth { _stats.lastReturnedItemTicks = reportedTicks }
             lock.unlock()
             guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
             let userData = reportedTicks > 0
@@ -729,6 +731,9 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertTrue(s.streamAllHadEmbyAuth, "403 场景请求应明确携带 X-Emby-Authorization")
         XCTAssertFalse(s.anyURLContainedToken, "403 后不得回退到带凭据的 URL")
         XCTAssertEqual(s.notFoundCount, 0, "403 场景不应出现未知回退路径")
+        XCTAssertTrue(removeServer(app, stableID: createdID, expectedName: name,
+                                   expectedAddress: address, strict: true))
+        createdID = nil
         print("MEDIA_403_VERIFIED: stream403=\(s.stream403Count) allAuthed=\(s.streamAllHadEmbyAuth) urlClean=\(!s.anyURLContainedToken)")
     }
 
@@ -745,6 +750,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
 
         let app = XCUIApplication()
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+        app.launchEnvironment["NK_VIDEO_DIAGNOSTIC"] = "1"
         app.launch()
         var createdID: String?
         defer { removeServer(app, stableID: createdID) }
@@ -765,6 +771,18 @@ final class ZZMediaServerAuthTests: XCTestCase {
             return parseClockSeconds(el.label)
         }
 
+        func readRequestedStart() -> Double? {
+            let diag = app.staticTexts["video.diagnostic"].firstMatch
+            if !diag.exists {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            guard diag.waitForExistence(timeout: 6) else { return nil }
+            for token in diag.label.split(separator: " ") where token.hasPrefix("start=") {
+                if let val = Double(token.dropFirst(6)) { return val }
+            }
+            return nil
+        }
+
         func closePlayer() {
             let closeBtn = app.buttons["video.close"].firstMatch
             if !closeBtn.exists {
@@ -783,16 +801,21 @@ final class ZZMediaServerAuthTests: XCTestCase {
         openServerItem(app, beforeIDs: beforeIDs, serverName: name, address: address,
                        itemTitle: "回退探测片", server: server) { createdID = $0 }
 
-        // 1. Confirm playback begins at injected 6.5s position (>= 6s).
-        var startSec = -1
+        // 1. Confirm requestedStart=6.0 (truncated from 65_000_000 ticks), non-empty 206, and clock >= 6s.
+        var start1: Double?
+        var clock1 = -1
         let startDeadline = Date().addingTimeInterval(15)
         while Date() < startDeadline {
-            if let s = readElapsed(), s >= 6 { startSec = s; break }
+            if start1 == nil { start1 = readRequestedStart() }
+            if let c = readElapsed(), c >= 6 { clock1 = c }
+            if start1 != nil && clock1 >= 6 && server.stats().streamGetRange206Count > 0 { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
-        XCTAssertGreaterThanOrEqual(startSec, 6, "首轮应从注入点 6.5s 起播")
+        XCTAssertEqual(start1 ?? -1, 6.0, accuracy: 0.1, "首轮请求起点应为 6.0s（65_000_000 ticks 截断）")
+        XCTAssertGreaterThan(server.stats().streamGetRange206Count, 0, "首轮应收到非空 206 媒体流")
+        XCTAssertGreaterThanOrEqual(clock1, 6, "首轮播放时钟应越过 6s 起点")
 
-        // 2. Actively tap video.back15 (后退 15 秒) to rewind to start, confirm clock <= 2s, then close.
+        // 2. Actively tap video.back15 (后退 15 秒) to rewind, confirm clock <= 2s, then close.
         let back15 = app.buttons["video.back15"].firstMatch
         if !back15.exists {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -820,44 +843,56 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertLessThan(rewoundTicks, 40_000_000,
                           "回退后上报 ticks(\(rewoundTicks)) 应明显小于原 6.5s 起点")
 
-        // 3. Navigate back to MediaServersView and re-enter the server so MediaBrowserView
-        // fetches fresh UserData.PlaybackPositionTicks from the server, then reopen and verify
-        // playback starts at the rewound position (<= 3s, NOT stale 6.5s).
+        // 3. Navigate back to MediaServersView and re-enter the same stable-ID server so
+        // MediaBrowserView fetches a fresh authenticated directory returning the updated low ticks.
         let backToServers = app.navigationBars.buttons.element(boundBy: 0)
         XCTAssertTrue(backToServers.waitForExistence(timeout: 10), "应能从媒体浏览页返回服务器列表")
         backToServers.tap()
         XCTAssertTrue(app.navigationBars["媒体服务器"].waitForExistence(timeout: 15), "应返回媒体服务器列表")
         guard let stableID = createdID else { XCTFail("缺少服务器稳定 ID"); return }
         let itemsBeforeReenter = server.stats().itemsHits
+        let itemsAuthedBeforeReenter = server.stats().itemsAuthed
         let serverRow = app.buttons[stableID].firstMatch
         XCTAssertTrue(serverRow.waitForExistence(timeout: 10), "重新进入前应能找到目标服务器行")
         serverRow.tap()
 
         let reloadDeadline = Date().addingTimeInterval(15)
         while Date() < reloadDeadline {
-            if server.stats().itemsHits > itemsBeforeReenter { break }
+            let cur = server.stats()
+            if cur.itemsHits > itemsBeforeReenter && cur.itemsAuthed > itemsAuthedBeforeReenter { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
-        XCTAssertGreaterThan(server.stats().itemsHits, itemsBeforeReenter, "重进服务器应重新拉取最新影片列表与进度")
+        let reloaded = server.stats()
+        XCTAssertGreaterThan(reloaded.itemsHits, itemsBeforeReenter, "重进服务器应重新拉取目录")
+        XCTAssertGreaterThan(reloaded.itemsAuthed, itemsAuthedBeforeReenter, "重进目录请求须带鉴权头")
+        XCTAssertEqual(reloaded.lastReturnedItemTicks, rewoundTicks, "重进目录应返回刚回写的低位 ticks")
 
         let itemRow = app.buttons
             .matching(NSPredicate(format: "identifier BEGINSWITH 'media.item.' AND label CONTAINS %@", "回退探测片"))
             .firstMatch
         XCTAssertTrue(itemRow.waitForExistence(timeout: 15), "重进媒体浏览页后应能再次看到目标影片")
         let beforeReopen = server.stats()
+        let expectedReopenStart = Double(rewoundTicks / 10_000_000)
         itemRow.tap()
 
-        var reopenSec = 99
+        var start2: Double?
+        var reopenClock = -1
         let reopenDeadline = Date().addingTimeInterval(15)
         while Date() < reopenDeadline {
-            if server.stats().streamGetHits > beforeReopen.streamGetHits,
-               let s = readElapsed() {
-                reopenSec = s
-                break
+            let cur = server.stats()
+            if cur.streamGetHits > beforeReopen.streamGetHits && cur.streamGetRange206Count > beforeReopen.streamGetRange206Count {
+                if start2 == nil { start2 = readRequestedStart() }
+                if let c = readElapsed(), c >= Int(expectedReopenStart) { reopenClock = c }
+                if start2 != nil && reopenClock >= Int(expectedReopenStart) { break }
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
-        XCTAssertLessThanOrEqual(reopenSec, 3, "重开影片应从回退后位置起播，而非回到 6.5s")
+        XCTAssertEqual(start2 ?? -1, expectedReopenStart, accuracy: 0.1,
+                       "重开请求起点应等于低位 ticks 截断值(\(expectedReopenStart)s，且书架 5s 门槛不拉回 6.5s)")
+        XCTAssertGreaterThan(server.stats().streamGetHits, beforeReopen.streamGetHits, "重开应发起新增 GET 流请求")
+        XCTAssertGreaterThan(server.stats().streamGetRange206Count, beforeReopen.streamGetRange206Count, "重开应收到新增非空 206")
+        XCTAssertGreaterThanOrEqual(reopenClock, Int(expectedReopenStart), "重开播放时钟应正常推进")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
         closePlayer()
 
         let ud2Deadline = Date().addingTimeInterval(12)
@@ -873,7 +908,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertTrue(removeServer(app, stableID: createdID, expectedName: name,
                                    expectedAddress: address, strict: true))
         createdID = nil
-        print("MEDIA_REWIND_VERIFIED: start=\(startSec)s rewound=\(rewoundSec)s ticks=\(rewoundTicks) reopen=\(reopenSec)s userData=\(s2.userDataHits) allAuthed=\(s2.streamAllHadEmbyAuth) urlClean=\(!s2.anyURLContainedToken)")
+        print("MEDIA_REWIND_VERIFIED: start1=\(start1 ?? -1) clock1=\(clock1)s rewound=\(rewoundSec)s ticks=\(rewoundTicks) start2=\(start2 ?? -1) reopenClock=\(reopenClock)s itemsAuthed=\(reloaded.itemsAuthed) userData=\(s2.userDataHits) allAuthed=\(s2.streamAllHadEmbyAuth) urlClean=\(!s2.anyURLContainedToken)")
     }
 
     func testLoopbackMediaServerCrossOriginRedirectNeverLeaksAuth() throws {

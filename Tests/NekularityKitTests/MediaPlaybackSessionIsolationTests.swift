@@ -2,10 +2,9 @@ import Foundation
 import Testing
 @testable import NekularityKit
 
-/// Verifies the consumer-level media playback session isolation contract
-/// combining MediaServerStore (`isCurrentPlayback` / ordered `reportProgress`)
-/// with ShelfStore history recording (mirroring MediaServersView, MediaHubView,
-/// and RexContinueWatching without touching product files).
+/// Verifies the consumer-level media playback session isolation contract in Kit
+/// (mirroring MediaServersView, MediaHubView, and RexContinueWatching without
+/// touching product files; this is a Kit-layer consumer simulation, not real UI).
 @MainActor
 @Suite("Media playback session and shelf isolation", .timeLimit(.minutes(1)))
 struct MediaPlaybackSessionIsolationTests {
@@ -42,19 +41,23 @@ struct MediaPlaybackSessionIsolationTests {
         return (servers, shelf)
     }
 
-    /// Mirrors the App consumer callback: gate shelf write on `isCurrentPlayback`
-    /// and forward progress through `reportProgress`.
+    /// Mirrors the exact App consumer callback order in MediaServersView,
+    /// MediaHubView, and RexContinueWatching:
+    /// 1. Check `isCurrentPlayback(playback)` synchronously BEFORE writing ShelfStore;
+    /// 2. Synchronously `shelf.recordVideo(...)` only when still current;
+    /// 3. Forward progress through `reportProgress(playback, seconds:)` (which also
+    ///    independently returns `.discarded` for invalidated sessions).
     private func consumeProgress(servers: MediaServerStore, shelf: ShelfStore,
                                  server: MediaServer, itemID: String,
                                  playback: MediaServerStore.Playback, seconds: Double) async -> MediaServerStore.ProgressResult {
-        let report = await servers.reportProgress(playback, seconds: seconds).value
-        if servers.isCurrentPlayback(playback) {
-            shelf.recordVideo(provider: server.name, videoID: itemID,
-                              title: "探测片", episode: "第 1 集",
-                              serverID: server.id,
-                              seconds: seconds, duration: 10.0)
+        guard servers.isCurrentPlayback(playback) else {
+            return await servers.reportProgress(playback, seconds: seconds).value
         }
-        return report
+        shelf.recordVideo(provider: server.name, videoID: itemID,
+                          title: "探测片", episode: "第 1 集",
+                          serverID: server.id,
+                          seconds: seconds, duration: 10.0)
+        return await servers.reportProgress(playback, seconds: seconds).value
     }
 
     @Test(arguments: ["remove", "replace", "retire"])
