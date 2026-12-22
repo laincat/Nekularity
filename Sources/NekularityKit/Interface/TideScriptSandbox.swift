@@ -33,6 +33,26 @@ public final class TideScriptSandbox {
         }
     }
 
+    /// A script result the renderer can show: either the value or the reason
+    /// the script could not run.
+    public enum Outcome {
+        case value([String: Any])
+        case refused(String)
+
+        public var text: String {
+            switch self {
+            case .value(let value): return TideScriptSandbox.describe(value)
+            case .refused(let reason): return reason
+            }
+        }
+
+        public static func text(of value: [String: Any]) -> String {
+            if let text = value["text"] as? String { return text }
+            if let number = value["value"] as? NSNumber { return number.stringValue }
+            return String(describing: value.keys.sorted())
+        }
+    }
+
     /// One declared bridge. The value is produced by the host and handed to
     /// the script as a plain JSON-compatible value.
     public struct Bridge {

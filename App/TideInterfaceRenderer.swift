@@ -12,7 +12,7 @@ struct TideInterfaceRenderer: View {
     /// The sandbox runner for this text. Only bridges the reader authorized for
     /// this exact content are exposed; anything else is refused inside the
     /// sandbox and reported back as a degraded node.
-    private var runner: ((String, [String], String?) -> Result<[String: Any], String>)? {
+    private var runner: ((String, [String], String?) -> TideScriptSandbox.Outcome)? {
         guard let store else { return nil }
         let sandbox = TideScriptSandbox(timeout: 0.25)
         return { source, bridges, nodeID in
@@ -23,9 +23,9 @@ struct TideInterfaceRenderer: View {
                                             authorizedBridges: authorized,
                                             bridges: bridges.filter { authorized.contains($0) }
                                                 .map { TideScriptSandbox.Bridge(name: $0, value: nil) })
-                return .success(value)
+                return .value(value)
             } catch {
-                return .failure(TideInterfaceCodec.readable(error))
+                return .refused(TideInterfaceCodec.readable(error))
             }
         }
     }

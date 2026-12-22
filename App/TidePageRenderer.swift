@@ -131,7 +131,7 @@ struct TidePageRenderer: View {
     var actions = TidePageActions()
     /// Runs a main-layer sandbox script. The closure decides what is allowed;
     /// the renderer only shows the value or the reason it could not run.
-    var scriptRunner: ((String, [String], String?) -> Result<[String: Any], String>)? = nil
+    var scriptRunner: ((String, [String], String?) -> TideScriptSandbox.Outcome)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -644,7 +644,7 @@ struct TideChartComponentView: View {
 /// the node says so instead of showing nothing.
 struct TideScriptValueView: View {
     let component: TideComponent
-    let runner: ((String, [String], String?) -> Result<[String: Any], String>)?
+    let runner: ((String, [String], String?) -> TideScriptSandbox.Outcome)?
 
     @State private var result: String?
     @State private var failure: String?
@@ -675,19 +675,13 @@ struct TideScriptValueView: View {
             return
         }
         switch runner(script, component.scriptBridges ?? [], component.id) {
-        case .success(let value):
-            result = Self.describe(value)
+        case .value(let value):
+            result = TideScriptSandbox.Outcome.text(of: value)
             failure = nil
-        case .failure(let message):
+        case .refused(let reason):
             result = nil
-            failure = message
+            failure = reason
         }
-    }
-
-    private static func describe(_ value: [String: Any]) -> String {
-        if let text = value["text"] as? String { return text }
-        if let number = value["value"] as? NSNumber { return number.stringValue }
-        return String(describing: value.keys.sorted())
     }
 }
 
