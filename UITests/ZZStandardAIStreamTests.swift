@@ -34,11 +34,25 @@ final class ZZStandardAIStreamTests: XCTestCase {
 
     // MARK: - Fixture
 
-    private func fixtureEvents() -> [[String: Any]] {
+    private func fixtureEvents() throws -> [[String: Any]] {
         guard let url = URL(string: "http://127.0.0.1:\(port)/events"),
               let data = try? Data(contentsOf: url),
-              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw BehaviorFailure("fixture events unavailable")
+        }
         return list
+    }
+
+    // The loopback fixture rejects an incorrect credential before streaming.
+    // A masked field's value cannot prove that the intended credential arrived.
+    private func checkStream(since offset: Int, terminal: String) throws {
+        let events = try fixtureEvents().dropFirst(offset)
+        let requests = events.filter { $0["event"] as? String == "request" }
+        guard requests.count == 1, let request = requests.first, let id = request["id"] as? Int,
+              request["endpoint"] as? String == "chat/completions", request["authorized"] as? Bool == true,
+              request["cookie_present"] as? Bool == false else { throw BehaviorFailure("fixture request unverified") }
+        let completed = events.contains { $0["event"] as? String == terminal && $0["id"] as? Int == id }
+        XCTAssertTrue(completed, "missing terminal event for this fixture request")
     }
 
     private func requireFixture() throws {
@@ -185,10 +199,13 @@ final class ZZStandardAIStreamTests: XCTestCase {
         return value.isEmpty || value == field.placeholderValue
     }
 
-    private func checkFields(_ state: FixtureState) throws {
-        let chat = app.buttons.matching(NSPredicate(format:
+    private func chatPicker(in container: XCUIElement) -> XCUIElementQuery {
+        container.buttons.matching(NSPredicate(format:
             "label == 'OpenAI Chat' OR value == 'OpenAI Chat' OR label IN {'接口、OpenAI Chat','接口, OpenAI Chat','接口，OpenAI Chat'}"))
-        _ = try one(chat, "unexpected standard protocol")
+    }
+
+    private func checkFields(_ state: FixtureState) throws {
+        _ = try one(chatPicker(in: app), "unexpected standard protocol")
         let address = try one(app.textFields.matching(identifier: "standardAI.baseURL"), "endpoint unavailable")
         let model = try one(app.textFields.matching(identifier: "standardAI.model"), "model unavailable")
         let reset = try one(resetButtons, "reset unavailable")
@@ -216,6 +233,53 @@ final class ZZStandardAIStreamTests: XCTestCase {
         _ = try reveal(app.textFields.matching(identifier: "standardAI.baseURL"), "endpoint unavailable", towardTop: true)
     }
 
+    // The underlying settings screen can expose another SecureField. Scope
+    // the query to the verified standard form before counting exact matches.
+    private func storeFixtureKey() throws {
+        let tables = app.tables.containing(.button, identifier: "standardAI.resetEndpoint")
+            .containing(.textField, identifier: "standardAI.model")
+        let grids = app.collectionViews.containing(.button, identifier: "standardAI.resetEndpoint")
+            .containing(.textField, identifier: "standardAI.model")
+        let t = tables.count, g = grids.count
+        guard fixture == .model, app.navigationBars["标准接口"].exists, app.alerts.count == 0,
+              t + g == 1 else { throw BehaviorFailure("standard-key-form-unverified") }
+        let form = t == 1 ? tables.element : grids.element
+        guard chatPicker(in: form).count == 1 else { throw BehaviorFailure("standard-key-protocol-unverified") }
+        let keys = form.secureTextFields.matching(NSPredicate(format:
+            "label == 'OpenAI API 密钥' OR placeholderValue == 'OpenAI API 密钥'"))
+        let saves = form.buttons.matching(NSPredicate(format: "label == '保存密钥'"))
+        // The key follows the reset control. Only scroll this form while
+        // that anchor is visible. A duplicate is never resolved by scrolling.
+        for _ in 0..<2 {
+            let count = keys.count
+            guard count <= 1 else { throw BehaviorFailure("standard-key-ambiguous") }
+            if count == 1, keys.element.isHittable { break }
+            guard app.alerts.count == 0, form.buttons["standardAI.resetEndpoint"].isHittable else { break }
+            form.swipeUp(velocity: .slow)
+        }
+        guard tables.count == t, grids.count == g, app.navigationBars["标准接口"].exists,
+              app.alerts.count == 0 else { throw BehaviorFailure("standard-key-form-unverified") }
+        let count = keys.count
+        guard count > 0 else { throw BehaviorFailure("standard-key-missing") }
+        guard count == 1 else { throw BehaviorFailure("standard-key-ambiguous") }
+        let key = keys.element
+        guard key.identifier != "settings.tmdbKey" else { throw BehaviorFailure("standard-key-form-unverified") }
+        let save = try one(saves, "standard-key-save-unverified")
+        try settle(key, "standard-key-not-hittable", actionable: true)
+        guard keys.count == 1, saves.count == 1, !save.isEnabled, clearButtons.count == 0 else {
+            throw BehaviorFailure("standard-key-state-changed")
+        }
+        key.tap()
+        key.typeText("fixture-key")
+        guard saves.count == 1, save.isEnabled, clearButtons.count == 0 else {
+            throw BehaviorFailure("fixture key input not accepted")
+        }
+        let visibleSave = try reveal(saves, "save unavailable after input", towardTop: false)
+        try tap(visibleSave, "save unavailable after input")
+        _ = try one(clearButtons, "fixture key was not stored")
+        fixture = .saved
+    }
+
     private func configure() throws {
         try checkFields(.untouched)
         try checkUnconfiguredKey()
@@ -229,19 +293,7 @@ final class ZZStandardAIStreamTests: XCTestCase {
         model.typeText("fixture-model")
         guard model.value as? String == "fixture-model" else { throw BehaviorFailure("fixture model not accepted") }
         fixture = .model
-        let key = try reveal(app.secureTextFields, "key field unavailable", towardTop: false)
-        let save = try one(saveButtons, "save unavailable")
-        guard key.label == "OpenAI API 密钥" || key.placeholderValue == "OpenAI API 密钥",
-              clearButtons.count == 0, !save.isEnabled else { throw BehaviorFailure("credential state changed") }
-        try tap(key, "key field not ready")
-        key.typeText("fixture-key")
-        guard (key.value as? String ?? "").isEmpty == false, save.exists, save.isEnabled, clearButtons.count == 0 else {
-            throw BehaviorFailure("fixture key input not accepted")
-        }
-        let visibleSave = try reveal(saveButtons, "save unavailable after input", towardTop: false)
-        try tap(visibleSave, "save unavailable after input")
-        _ = try one(clearButtons, "fixture key was not stored")
-        fixture = .saved
+        try storeFixtureKey()
     }
 
     private func ask(_ text: String) {
@@ -296,6 +348,7 @@ final class ZZStandardAIStreamTests: XCTestCase {
         defer { restore(); app.terminate() }
         try openStandardScreen()
         try configure()
+        let start = try fixtureEvents().count
         ask("说一段")
 
         // Mid-answer: the fixture sends a piece every 1.2 s, so the writing row
@@ -317,6 +370,7 @@ final class ZZStandardAIStreamTests: XCTestCase {
         XCTAssertEqual(bodies.count, 1, "the fixture saw \(bodies.count) requests for one question")
         XCTAssertTrue(bodies.first?["stream"] as? Bool == true, "the app did not ask for a stream")
         XCTAssertTrue(bodies.first?["model"] as? String == "fixture-model", "unexpected fixture model")
+        try checkStream(since: start, terminal: "stream_complete")
     }
 
     func testStreamCutoff() throws {
@@ -326,6 +380,7 @@ final class ZZStandardAIStreamTests: XCTestCase {
         defer { restore(); app.terminate() }
         try openStandardScreen()
         try configure()
+        let start = try fixtureEvents().count
         // The fixture cuts a stream when the prompt says 断流, so both cases use
         // one root and the address field is never rewritten mid-run.
         ask("断流：说一段")
@@ -336,7 +391,6 @@ final class ZZStandardAIStreamTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["流式"].exists, "a cut-short stream was labelled 流式, as if complete")
         XCTAssertFalse(app.staticTexts["standardAI.streaming"].exists, "the writing row stayed after the failure")
         XCTAssertFalse(staticText(containing: "第一段").exists, "the half answer was kept as if it were finished")
-        let cut = fixtureEvents().contains { ($0["event"] as? String) == "stream_cut" }
-        XCTAssertTrue(cut, "the fixture never cut a stream, so this case proved nothing")
+        try checkStream(since: start, terminal: "stream_cut")
     }
 }
