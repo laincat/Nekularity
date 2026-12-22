@@ -75,6 +75,7 @@ private struct PreviewIsolationPanel: View {
                 .overlay(alignment: .bottomTrailing) {
                     Text(proxy.size.width > proxy.size.height ? "wide" : "tall")
                         .font(.caption2).accessibilityIdentifier("isolation.geometry")
+                        .allowsHitTesting(false)
                 }
             }
             Text(verbatim: receipt).font(.caption.monospaced())
@@ -212,18 +213,23 @@ private final class PreviewIsolationData {
             TideNode(id: "covers", kind: .list, data: TideDataSpec(source: .all, fields: [.cover, .title], limit: 3)),
             TideNode(id: "to-second", kind: .actionButton, title: "Enter second", action: .openInterface("second"))
         ])
+        // Identical top insets keep both title anchors clear of window chrome
+        // and make their settled positions comparable across real page turns.
         let second = TideInterface(id: "second", name: "Second", nodes: [
+            TideNode(id: "second-inset", kind: .spacer),
             TideNode(id: "second-title", kind: .text, text: "Second page"),
             TideNode(id: "to-anchor", kind: .actionButton, title: "Next anchor", action: .openInterface("anchor"))
         ])
         let anchor = TideInterface(id: "anchor", name: "Anchor", nodes: [
+            TideNode(id: "anchor-inset", kind: .spacer),
             TideNode(id: "anchor-title", kind: .text, text: "Third page anchor"),
             TideNode(id: "trace", kind: .scriptValue, script: "return {text:'Anchor script'};"),
             TideNode(id: "return", kind: .actionButton, title: "Back to first", action: .openInterface("home"))
         ])
         let document = TideInterfaceText(id: "user.isolation", name: "Isolation A", main: TideMain(
             root: home.id, interfaces: [home, second, anchor],
-            capabilities: [TideCapabilityRequest(id: "fixture-data", kind: .data, purpose: "展示临时数据")]))
+            capabilities: [TideCapabilityRequest(id: "fixture-data", kind: .data, purpose: "展示临时数据")]),
+            look: TideLook(nodes: ["second-inset": TideNodeLook(gap: 24), "anchor-inset": TideNodeLook(gap: 24)]))
         text = document
         let interfaces = TideInterfaceStore(directory: directory.appending(path: "Interface"))
         store = interfaces

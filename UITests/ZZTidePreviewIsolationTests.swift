@@ -138,6 +138,84 @@ final class ZZTidePreviewIsolationTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).element
     }
 
+    @MainActor private func link(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).element
+    }
+
+    private struct UnsettledPage: Error {}
+
+    /// LazyVStack can expose the next page before the current one has settled.
+    /// Require two stable samples of its title and tappable control in the
+    /// actual scrolling viewport, not just an element in the accessibility tree.
+    @MainActor private func settledPage(_ app: XCUIApplication, title: String, button: XCUIElement,
+                                       leaving previous: XCUIElement) throws -> (deck: XCUIElement, view: CGRect, top: CGFloat) {
+        let heading = app.staticTexts[title]
+        let deck = app.scrollViews.containing(NSPredicate(format: "label == %@", title)).element
+        let footer = app.staticTexts["isolation.receipt"]
+        let geometry = app.staticTexts["isolation.geometry"]
+        let deadline = Date().addingTimeInterval(10)
+        var last: (CGRect, CGRect, CGRect)?
+        var details = ""
+        defer {
+            let frames = XCTAttachment(string: details)
+            frames.name = "Paging geometry - " + title
+            frames.lifetime = .keepAlways
+            add(frames)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "Paging viewport - " + title
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        repeat {
+            let bounds = app.frame
+            let viewport = deck.exists ? deck.frame.intersection(bounds) : .zero
+            let headingFrame = heading.exists ? heading.frame : .zero
+            let control = button.exists ? button.frame : .zero
+            let headingHit = heading.exists && heading.isHittable
+            let buttonHit = button.exists && button.isHittable
+            let priorHit = previous.exists && previous.isHittable
+            let receipt = footer.frame
+            let overlay = geometry.frame
+            // The renderer reserves 38 points at the bottom for its ribbon.
+            // Keep the fixture's geometry label and receipt outside the gesture.
+            let lower = min(viewport.maxY - 38, receipt.minY, overlay.minY)
+            let area = CGRect(x: viewport.minX, y: viewport.minY, width: viewport.width,
+                              height: max(0, lower - viewport.minY))
+            details = "app=\(bounds) deck=\(viewport) usable=\(area) receipt=\(receipt) overlay=\(overlay) "
+                + "heading=\(headingFrame) hit=\(headingHit) control=\(control) hit=\(buttonHit) previousHit=\(priorHit)"
+            if headingHit, buttonHit, !priorHit, area.height > 200, !headingFrame.isEmpty, !control.isEmpty,
+               area.contains(headingFrame), area.contains(control), headingFrame.minY < area.minY + 64,
+               control.midY > headingFrame.midY {
+                if let last, last.0 == viewport, abs(last.1.minY - headingFrame.minY) <= 0.5,
+                   abs(last.2.midY - control.midY) <= 0.5 {
+                    return (deck, area, headingFrame.minY)
+                }
+                last = (viewport, headingFrame, control)
+            } else { last = nil }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        } while Date() < deadline
+        XCTFail("Page did not settle on \(title). \(details)")
+        throw UnsettledPage()
+    }
+
+    @MainActor private func swipeToThird(_ deck: XCUIElement, in area: CGRect, avoiding link: XCUIElement) {
+        let frame = deck.frame
+        let origin = deck.coordinate(withNormalizedOffset: .zero)
+        let x = area.minX + area.width * 0.75
+        let start = CGPoint(x: x, y: area.maxY - 16)
+        let end = CGPoint(x: x, y: area.minY + area.height * 0.14)
+        let from = origin.withOffset(CGVector(dx: start.x - frame.minX, dy: start.y - frame.minY))
+        let to = origin.withOffset(CGVector(dx: end.x - frame.minX, dy: end.y - frame.minY))
+        let path = XCTAttachment(string: "deck=\(frame) usable=\(area) link=\(link.frame) start=\(from.screenPoint) end=\(to.screenPoint)")
+        path.name = "Second to third page gesture"
+        path.lifetime = .keepAlways
+        add(path)
+        XCTAssertTrue(area.contains(from.screenPoint) && area.contains(to.screenPoint))
+        XCTAssertFalse(link.frame.contains(from.screenPoint) || link.frame.contains(to.screenPoint))
+        XCTAssertGreaterThan(from.screenPoint.y - to.screenPoint.y, frame.height * 0.6)
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
     @MainActor func testPreviewThenLiveTransportAndUnrelatedAuthorizationsKeepTheScrolledPage() throws {
         continueAfterFailure = false
         let png = UIGraphicsImageRenderer(size: CGSize(width: 18, height: 24)).pngData { context in
@@ -214,19 +292,23 @@ final class ZZTidePreviewIsolationTests: XCTestCase {
 
         // Use the real internal link first, then scroll the renderer's paging
         // ScrollView to the third page. A remount would return to page one.
-        let first = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Enter second")).element
+        let first = link(app, "Enter second")
+        let next = link(app, "Next anchor")
+        let back = link(app, "Back to first")
         visible(first)
+        XCTAssertFalse(next.exists && next.isHittable)
         first.tap()
-        visible(app.staticTexts["Second page"])
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.68))
-        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.15))
-        from.press(forDuration: 0.05, thenDragTo: to)
-        let back = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Back to first")).element
+        let second = try settledPage(app, title: "Second page", button: next, leaving: first)
+        XCTAssertFalse(back.exists && back.isHittable)
+        swipeToThird(second.deck, in: second.view, avoiding: next)
+        let third = try settledPage(app, title: "Third page anchor", button: back, leaving: next)
+        XCTAssertEqual(third.top, second.top, accuracy: 2)
         visible(back)
         let anchor = script(app, node: "trace", contains: "Anchor script", count: "1")
         visible(app.staticTexts["Third page anchor"])
         let position = anchor.frame
         XCTAssertTrue(app.frame.contains(position) && !position.isEmpty)
+        XCTAssertTrue(third.view.contains(position))
         for (id, label, eventCount) in [("other", "B granted", "3"), ("version", "A2 granted", "4")] {
             app.buttons["isolation." + id].tap()
             waitForLabel(app, "receipt", label)
@@ -236,12 +318,15 @@ final class ZZTidePreviewIsolationTests: XCTestCase {
             visible(back)
             visible(app.staticTexts["Third page anchor"])
             let stillHere = script(app, node: "trace", contains: "Anchor script", count: "1")
+            XCTAssertTrue(third.view.contains(stillHere.frame) && third.view.contains(back.frame))
             XCTAssertEqual(stillHere.frame.midY, position.midY, accuracy: 2)
             XCTAssertEqual(stillHere.frame.midX, position.midX, accuracy: 2)
             XCTAssertFalse(first.exists && first.isHittable)
         }
         back.tap()
         visible(first)
+        visible(work(app, "Live comic"))
+        XCTAssertFalse(back.exists && back.isHittable)
         app.buttons["isolation.cleanup"].tap()
         XCTAssertTrue(app.staticTexts["isolation.cleaned"].waitForExistence(timeout: 10))
     }
