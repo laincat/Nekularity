@@ -321,7 +321,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
         Set(app.buttons
             .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.'"))
             .allElementsBoundByIndex
-            .map(\.identifier))
+            .map { $0.identifier })
     }
 
     private func addServer(_ app: XCUIApplication, address: String, name: String) {
