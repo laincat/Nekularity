@@ -15,6 +15,10 @@ enum NekularityLaunch {
             MagpieInteractionFixture.main()
             return
         }
+        if TidePreviewIsolationFixture.requested {
+            TidePreviewIsolationFixture.main()
+            return
+        }
         if ServiceProfileSwitchFixture.operation != nil {
             ServiceProfileSwitchFixture.main()
             return
