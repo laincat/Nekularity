@@ -1,7 +1,8 @@
 import XCTest
 
-/// 能力提示与授权：拒绝后降级并说明原因、撤销后行为变化、脚本超时降级、
-/// 联网授权被拒的表现，以及清单导入流程。
+/// 能力提示与授权：拒绝后降级并说明原因、先授权再撤销后的行为变化、
+/// 脚本超时降级、按域联网声明被拒后的降级与审计，以及清单预览→取消无写入→
+/// 确认只生成草稿→编辑器应用触发权限确认的完整链路。
 final class ZZInterfaceCapabilityTests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -20,26 +21,65 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
             .firstMatch
     }
 
-    private func openStudio() {
-        let settings = sectionControl(app, "设置")
-        XCTAssertTrue(settings.waitForExistence(timeout: 30), "没有设置标签")
-        settings.tap()
-        let entry = element("settings.interface")
-        for _ in 0..<12 where !(entry.exists && entry.isHittable) { app.swipeUp() }
-        XCTAssertTrue(entry.exists, "设置里应有界面主题与编排入口")
-        entry.tap()
+    private func scrollTo(_ identifier: String, maxSwipes: Int = 14) -> XCUIElement {
+        let target = element(identifier)
+        for _ in 0..<maxSwipes {
+            if target.exists && target.isHittable { return target }
+            app.swipeUp()
+        }
+        return target
     }
 
-    /// Writes a text with a capability request into the environment, so the
-    /// test can install it without going through the editor.
-    private func seed(_ document: String) {
+    private func tapTab(_ title: String) {
+        let control = sectionControl(app, title)
+        XCTAssertTrue(control.waitForExistence(timeout: 30), "没有 \(title) 标签")
+        if !control.isHittable { app.swipeDown() }
+        control.tap()
+    }
+
+    private func openSettings() {
+        tapTab("设置")
+    }
+
+    private func openStudio() {
+        openSettings()
+        let entry = scrollTo("settings.interface")
+        XCTAssertTrue(entry.exists, "设置里应有界面主题与编排入口")
+        entry.tap()
+        XCTAssertTrue(element("interface.current").waitForExistence(timeout: 20), "界面工坊没有打开")
+    }
+
+    private func backToSettings() {
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        if back.waitForExistence(timeout: 5), back.isHittable {
+            back.tap()
+        }
+    }
+
+    private func openPermissionCenterFromSettings() {
+        let permissions = scrollTo("settings.interfacePermissions")
+        XCTAssertTrue(permissions.exists, "设置里应有权限与记录入口")
+        permissions.tap()
+        XCTAssertTrue(app.navigationBars["权限与记录"].waitForExistence(timeout: 20),
+                      "权限与记录页没有打开")
+    }
+
+    private func seedText(_ document: String) {
         app.launchEnvironment["NK_INTERFACE_SEED_TEXT"] = Data(document.utf8).base64EncodedString()
     }
 
-    func testDeniedCapabilityShowsReasonAndDegrades() throws {
+    private func seedManifest(_ document: String) {
+        app.launchEnvironment["NK_INTERFACE_MANIFEST_DATA"] = Data(document.utf8).base64EncodedString()
+    }
+
+    private func launchIsolated() {
         app = XCUIApplication()
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
-        seed("""
+    }
+
+    func testDeniedCapabilityShowsReasonAndDegrades() throws {
+        launchIsolated()
+        seedText("""
         {
           "schemaVersion": 3,
           "id": "user.denied",
@@ -47,51 +87,147 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
           "main": {
             "root": "home",
             "interfaces": [
-              { "id": "home", "name": "首页", "nodes": [
-                { "id": "node-header", "kind": "header", "title": "受限文本" }
-              ] }
+              {
+                "id": "home",
+                "name": "首页",
+                "nodes": [
+                  { "id": "node-header", "kind": "header", "title": "受限文本" }
+                ]
+              }
             ],
             "capabilities": [
               { "id": "net", "kind": "network", "target": "example.com", "purpose": "读取封面信息" }
-            ]
+            ],
+            "scripts": [],
+            "manifests": []
           },
-          "look": {},
+          "look": {
+            "appearance": { "accent": "#0A7EA4", "radius": 18 },
+            "motion": { "press": true, "morph": true, "liquid": true, "pressDuration": 0.16, "pageDuration": 0.34 },
+            "nodes": {}
+          },
           "network": []
         }
         """)
         app.launch()
         openStudio()
 
-        // Applying a text with an unapproved capability must not apply it; the
-        // studio has to show the structured prompt instead.
-        let official = element("interface.apply.official.tide")
-        for _ in 0..<14 where !(official.exists && official.isHittable) { app.swipeUp() }
-        XCTAssertTrue(official.exists, "工坊缺少官方《汐页》应用入口")
+        let applyButton = scrollTo("interface.apply.user.denied")
+        XCTAssertTrue(applyButton.exists, "工坊里应能看到种子文本「受限文本」的应用按钮")
+        applyButton.tap()
 
-        let permissions = element("settings.interfacePermissions")
-        for _ in 0..<12 where !(permissions.exists && permissions.isHittable) { app.swipeUp() }
-        XCTAssertTrue(permissions.exists, "应有权限与记录入口")
-        permissions.tap()
-        XCTAssertTrue(app.navigationBars["权限与记录"].waitForExistence(timeout: 20),
-                      "权限与记录页没有打开")
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15),
+                      "应用含未授权能力的文本时应弹出权限确认")
+        let reasonText = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "读取封面信息", "example.com")
+        ).firstMatch
+        XCTAssertTrue(reasonText.waitForExistence(timeout: 10), "权限确认应说明用途与域名影响")
+
+        let denyAll = scrollTo("capability.denyAll")
+        XCTAssertTrue(denyAll.exists, "权限确认缺少全部拒绝按钮")
+        denyAll.tap()
+
+        XCTAssertTrue(element("interface.current").waitForExistence(timeout: 15), "拒绝后应回到界面工坊")
+        let status = element("interface.status")
+        XCTAssertTrue(status.waitForExistence(timeout: 10), "拒绝后应提示拒绝原因")
+        XCTAssertTrue(status.label.contains("已拒绝"), "状态应说明已拒绝：\(status.label)")
+
+        // 打开编辑预览，确认未授权文本在渲染器中降级并展示原因。
+        let editButton = scrollTo("interface.edit.user.denied")
+        XCTAssertTrue(editButton.exists, "应能打开受限文本的编辑器")
+        editButton.tap()
+        let degraded = element("interface.degraded")
+        XCTAssertTrue(degraded.waitForExistence(timeout: 15), "预览中应展示降级提示")
+        let closeEditor = app.buttons["关闭"].firstMatch
+        XCTAssertTrue(closeEditor.waitForExistence(timeout: 10))
+        closeEditor.tap()
+
+        // 回到设置 → 权限与记录，确认已记录拒绝结果与审计事件。
+        backToSettings()
+        openPermissionCenterFromSettings()
         XCTAssertTrue(app.staticTexts["当前授权"].exists)
         XCTAssertTrue(app.staticTexts["授权、降级与撤销记录"].exists)
+        let deniedEvent = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "denied · net")
+        ).firstMatch
+        XCTAssertTrue(deniedEvent.waitForExistence(timeout: 10), "权限与记录应记录 denied · net 事件")
     }
 
-    func testManifestImportShowsEntriesBeforeImporting() throws {
-        app = XCUIApplication()
-        app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+    func testGrantThenRevokeChangesBehavior() throws {
+        launchIsolated()
+        seedText("""
+        {
+          "schemaVersion": 3,
+          "id": "user.grant",
+          "name": "授权文本",
+          "main": {
+            "root": "home",
+            "interfaces": [
+              {
+                "id": "home",
+                "name": "首页",
+                "nodes": [
+                  { "id": "node-header", "kind": "header", "title": "授权文本" }
+                ]
+              }
+            ],
+            "capabilities": [
+              { "id": "net", "kind": "network", "target": "example.com", "purpose": "读取封面信息" }
+            ],
+            "scripts": [],
+            "manifests": []
+          },
+          "look": {
+            "appearance": { "accent": "#0A7EA4", "radius": 18 },
+            "motion": { "press": true, "morph": true, "liquid": true, "pressDuration": 0.16, "pageDuration": 0.34 },
+            "nodes": {}
+          },
+          "network": []
+        }
+        """)
         app.launch()
         openStudio()
-        let importManifest = element("interface.importManifest")
-        for _ in 0..<14 where !(importManifest.exists && importManifest.isHittable) { app.swipeUp() }
-        XCTAssertTrue(importManifest.exists, "工坊缺少清单导入入口")
+
+        let applyButton = scrollTo("interface.apply.user.grant")
+        XCTAssertTrue(applyButton.exists, "工坊里应能看到「授权文本」应用按钮")
+        applyButton.tap()
+
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15))
+        let allowAlways = element("capability.allowAlways.net")
+        XCTAssertTrue(allowAlways.waitForExistence(timeout: 10), "缺少始终允许按钮")
+        allowAlways.tap()
+
+        let status = element("interface.status")
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        XCTAssertTrue(status.label.contains("已应用"), "授权后应成功应用：\(status.label)")
+
+        // 切到发现页：已授权文本正常渲染，无降级横幅。
+        tapTab("发现")
+        XCTAssertTrue(element("interface.openStudio").waitForExistence(timeout: 20), "发现页应渲染已应用的声明式界面")
+        XCTAssertFalse(element("interface.degraded").exists, "已授权时不应出现降级横幅")
+
+        // 切回设置 → 权限与记录，撤销 net 授权。
+        openSettings()
+        backToSettings()
+        openPermissionCenterFromSettings()
+        let revokeButton = scrollTo("permission.revoke.net")
+        XCTAssertTrue(revokeButton.exists, "权限与记录里应有 net 的撤销按钮")
+        revokeButton.tap()
+
+        let revokedEvent = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "revoked · net")
+        ).firstMatch
+        XCTAssertTrue(revokedEvent.waitForExistence(timeout: 10), "撤销后应记录 revoked · net 事件")
+
+        // 切回发现页：撤销后立即出现降级提示。
+        tapTab("发现")
+        XCTAssertTrue(element("interface.degraded").waitForExistence(timeout: 20),
+                      "撤销授权后已应用界面应立即降级并展示原因")
     }
 
-    func testScriptNodeDegradesWithReasonWhenTheScriptFails() throws {
-        app = XCUIApplication()
-        app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
-        seed("""
+    func testScriptTimeoutDegradesWithReason() throws {
+        launchIsolated()
+        seedText("""
         {
           "schemaVersion": 3,
           "id": "user.script",
@@ -99,24 +235,208 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
           "main": {
             "root": "home",
             "interfaces": [
-              { "id": "home", "name": "首页", "nodes": [
-                { "id": "node-header", "kind": "header", "title": "脚本文本" },
-                { "id": "node-script", "kind": "scriptValue",
-                  "script": "while (true) {} return 1;" }
-              ] }
+              {
+                "id": "home",
+                "name": "首页",
+                "nodes": [
+                  { "id": "node-header", "kind": "header", "title": "脚本文本" },
+                  { "id": "node-script", "kind": "scriptValue", "script": "while (true) {} return 1;" }
+                ]
+              }
             ],
             "capabilities": [],
-            "scripts": []
+            "scripts": [],
+            "manifests": []
           },
-          "look": {},
+          "look": {
+            "appearance": { "accent": "#0A7EA4", "radius": 18 },
+            "motion": { "press": true, "morph": true, "liquid": true, "pressDuration": 0.16, "pageDuration": 0.34 },
+            "nodes": {}
+          },
           "network": []
         }
         """)
         app.launch()
         openStudio()
 
-        let edit = element("interface.edit.user.script")
-        for _ in 0..<14 where !(edit.exists && edit.isHittable) { app.swipeUp() }
-        XCTAssertTrue(edit.exists, "工坊里应能看到导入的脚本文本")
+        let applyButton = scrollTo("interface.apply.user.script")
+        XCTAssertTrue(applyButton.exists, "工坊里应能看到「脚本文本」应用按钮")
+        applyButton.tap()
+
+        let status = element("interface.status")
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        XCTAssertTrue(status.label.contains("已应用"), "无额外能力的脚本文本应可直接应用")
+
+        tapTab("发现")
+        XCTAssertTrue(element("interface.openStudio").waitForExistence(timeout: 20))
+        let scriptNode = element("interface.script.node-script")
+        XCTAssertTrue(scriptNode.waitForExistence(timeout: 20), "发现页应渲染脚本节点")
+        XCTAssertTrue(scriptNode.label.contains("脚本超过时间上限"),
+                      "死循环脚本应降级显示超时原因，实际：\(scriptNode.label)")
+    }
+
+    func testDeniedPerDomainNetworkRefusesApplyAndDegrades() throws {
+        launchIsolated()
+        seedText("""
+        {
+          "schemaVersion": 3,
+          "id": "user.netdomain",
+          "name": "按域联网文本",
+          "main": {
+            "root": "home",
+            "interfaces": [
+              {
+                "id": "home",
+                "name": "首页",
+                "nodes": [
+                  { "id": "node-header", "kind": "header", "title": "按域联网文本" }
+                ]
+              }
+            ],
+            "capabilities": [],
+            "scripts": [],
+            "manifests": []
+          },
+          "look": {
+            "appearance": { "accent": "#0A7EA4", "radius": 18 },
+            "motion": { "press": true, "morph": true, "liquid": true, "pressDuration": 0.16, "pageDuration": 0.34 },
+            "nodes": {}
+          },
+          "network": [
+            { "id": "local", "domain": "127.0.0.1", "purpose": "读取本地探测接口", "paths": ["/v1/"] }
+          ]
+        }
+        """)
+        app.launch()
+        openStudio()
+
+        let applyButton = scrollTo("interface.apply.user.netdomain")
+        XCTAssertTrue(applyButton.exists, "工坊里应能看到「按域联网文本」应用按钮")
+        applyButton.tap()
+
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15))
+        let domainHint = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "127.0.0.1", "读取本地探测接口")
+        ).firstMatch
+        XCTAssertTrue(domainHint.waitForExistence(timeout: 10), "按域联网弹窗应写明域名与用途")
+
+        let denyAll = scrollTo("capability.denyAll")
+        XCTAssertTrue(denyAll.exists)
+        denyAll.tap()
+
+        let status = element("interface.status")
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        XCTAssertTrue(status.label.contains("已拒绝"))
+
+        let editButton = scrollTo("interface.edit.user.netdomain")
+        XCTAssertTrue(editButton.exists)
+        editButton.tap()
+        XCTAssertTrue(element("interface.degraded").waitForExistence(timeout: 15),
+                      "按域联网被拒后预览应展示降级提示")
+        app.buttons["关闭"].firstMatch.tap()
+
+        backToSettings()
+        openPermissionCenterFromSettings()
+        let deniedNet = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "denied · network:127.0.0.1")
+        ).firstMatch
+        XCTAssertTrue(deniedNet.waitForExistence(timeout: 10), "权限与记录应记录按域联网拒绝事件")
+    }
+
+    func testManifestImportPreviewCancelDraftAndEditorCapabilityFlow() throws {
+        launchIsolated()
+        seedManifest("""
+        {
+          "schemaVersion": 1,
+          "name": "测试清单包",
+          "manifests": [
+            {
+              "id": "source.alpha",
+              "kind": "source",
+              "name": "测试源甲",
+              "version": "1.0.0",
+              "main": "主层：提供目录与搜索",
+              "look": "次层：海雾蓝外观",
+              "capabilities": [
+                { "id": "net", "kind": "network", "target": "alpha.example", "purpose": "拉取源目录" }
+              ]
+            }
+          ]
+        }
+        """)
+        app.launch()
+        openStudio()
+
+        // 1. 打开清单预览，确认展示清单内容与所需能力。
+        let importManifest = scrollTo("interface.importManifest")
+        XCTAssertTrue(importManifest.exists, "工坊缺少清单导入入口")
+        importManifest.tap()
+
+        XCTAssertTrue(app.navigationBars["清单预览"].waitForExistence(timeout: 15), "应打开清单预览页")
+        XCTAssertTrue(app.staticTexts["测试清单包"].exists, "预览应显示清单包名称")
+        XCTAssertTrue(app.staticTexts["测试源甲"].exists, "预览应显示条目名称")
+        XCTAssertTrue(app.staticTexts["拉取源目录"].exists, "预览应显示所需能力用途")
+        XCTAssertTrue(app.staticTexts["alpha.example"].exists, "预览应显示所需能力目标域名")
+
+        // 2. 点击取消：不应写入草稿、不应用、不授权。
+        let cancel = element("interface.manifest.cancel")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        XCTAssertTrue(element("interface.current").waitForExistence(timeout: 15))
+        XCTAssertFalse(element("interface.continueDraft").exists, "取消清单预览后不应生成草稿")
+
+        // 3. 再次打开并点击「导入为草稿」：只生成草稿，不自动应用也不自动授权。
+        let importAgain = scrollTo("interface.importManifest")
+        XCTAssertTrue(importAgain.exists)
+        importAgain.tap()
+        let confirm = element("interface.manifest.confirm")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15))
+        confirm.tap()
+
+        // 导入后自动打开编辑器审查草稿；先关闭，验证未应用也未授权。
+        XCTAssertTrue(element("interface.saveApply").waitForExistence(timeout: 20), "确认导入后应进入草稿编辑器")
+        let closeEditor = app.buttons["关闭"].firstMatch
+        XCTAssertTrue(closeEditor.waitForExistence(timeout: 10))
+        closeEditor.tap()
+
+        app.swipeDown()
+        app.swipeDown()
+        XCTAssertTrue(element("interface.continueDraft").waitForExistence(timeout: 15),
+                      "确认导入后应生成可继续编辑的草稿")
+        let current = element("interface.current")
+        XCTAssertTrue(current.label.contains("原首页"), "导入草稿不应自动应用：\(current.label)")
+
+        backToSettings()
+        openPermissionCenterFromSettings()
+        XCTAssertTrue(app.staticTexts["还没有授权记录"].waitForExistence(timeout: 10),
+                      "导入清单草稿不应自动授予任何权限")
+
+        // 4. 回到工坊继续草稿 → 在编辑器点击「保存并应用」→ 触发权限确认 → 允许后生效。
+        backToSettings()
+        let entry = scrollTo("settings.interface")
+        entry.tap()
+        let continueDraft = element("interface.continueDraft")
+        XCTAssertTrue(continueDraft.waitForExistence(timeout: 15))
+        continueDraft.tap()
+
+        let saveApply = scrollTo("interface.saveApply")
+        XCTAssertTrue(saveApply.exists)
+        saveApply.tap()
+
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15),
+                      "编辑器内保存并应用含能力的清单草稿时应弹出权限确认")
+        let allowAll = scrollTo("capability.allowAll")
+        XCTAssertTrue(allowAll.exists)
+        allowAll.tap()
+
+        let editorMessage = element("interface.message")
+        XCTAssertTrue(editorMessage.waitForExistence(timeout: 15), "允许后编辑器应提示应用成功")
+        XCTAssertTrue(editorMessage.label.contains("已保存并应用"), "实际提示：\(editorMessage.label)")
+        app.buttons["关闭"].firstMatch.tap()
+
+        tapTab("发现")
+        XCTAssertTrue(element("interface.openStudio").waitForExistence(timeout: 20),
+                      "授权并应用清单草稿后发现页应切换为声明式界面")
+        XCTAssertFalse(element("interface.degraded").exists, "已授权应用的清单界面不应降级")
     }
 }

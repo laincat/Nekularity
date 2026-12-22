@@ -53,6 +53,7 @@ struct TideManifestPreviewView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
+                        .accessibilityIdentifier("interface.manifest.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("导入为草稿") {

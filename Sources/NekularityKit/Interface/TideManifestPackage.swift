@@ -25,6 +25,11 @@ public enum TideManifestPackageCodec {
             throw TidePageFailure("不支持的清单版本 \(package.schemaVersion)")
         }
         guard !package.manifests.isEmpty else { throw TidePageFailure("清单文件里没有任何条目") }
+        let trimmedName = package.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, package.name.count <= 60 else {
+            throw TidePageFailure("清单名称需为 1–60 个字符")
+        }
+        try TideInterfaceCodec.validate(manifests: package.manifests)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(package)
@@ -49,10 +54,12 @@ public enum TideManifestPackageCodec {
         guard package.schemaVersion == TideManifestPackage.currentVersion else {
             throw TidePageFailure("不支持的清单版本 \(package.schemaVersion)")
         }
-        guard !package.manifests.isEmpty else { throw TidePageFailure("清单文件里没有任何条目") }
-        for manifest in package.manifests {
-            try TideInterfaceCodec.validate(manifests: [manifest])
+        let trimmedName = package.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, package.name.count <= 60 else {
+            throw TidePageFailure("清单名称需为 1–60 个字符")
         }
+        guard !package.manifests.isEmpty else { throw TidePageFailure("清单文件里没有任何条目") }
+        try TideInterfaceCodec.validate(manifests: package.manifests)
         return package
     }
 }

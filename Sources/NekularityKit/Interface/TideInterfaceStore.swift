@@ -140,6 +140,10 @@ public final class TideInterfaceStore {
         try persistActive(text)
         try recordVersion(text)
         recordHistory(from: old, to: text)
+        let hash = TideAuthorizationStore.contentHash(text)
+        for capabilityID in TideAuthorizationStore.capabilityIDs(for: text) {
+            authorization.consumeOnce(textID: text.id, contentHash: hash, capabilityID: capabilityID)
+        }
         active = text
         draft = nil
         try? FileManager.default.removeItem(at: draftURL)
@@ -208,14 +212,16 @@ public final class TideInterfaceStore {
         var result = Set<String>()
         for request in text.main.scripts {
             for bridge in request.bridges where authorization.isAuthorized(
-                textID: text.id, contentHash: hash, capabilityID: "\(request.id).\(bridge)") {
+                textID: text.id, contentHash: hash,
+                capabilityID: TideAuthorizationStore.scriptCapabilityID(scriptID: request.id, bridge: bridge)) {
                 result.insert(bridge)
             }
         }
         // A node's own script names its bridges per node.
         for node in TideAuthorizationStore.nodes(in: text) {
             for bridge in node.scriptBridges ?? [] where authorization.isAuthorized(
-                textID: text.id, contentHash: hash, capabilityID: "script.\(node.id).\(bridge)") {
+                textID: text.id, contentHash: hash,
+                capabilityID: TideAuthorizationStore.nodeScriptCapabilityID(nodeID: node.id, bridge: bridge)) {
                 result.insert(bridge)
             }
         }
@@ -228,7 +234,8 @@ public final class TideInterfaceStore {
         var result = Set<String>()
         for node in TideAuthorizationStore.nodes(in: text) where node.id == nodeID {
             for bridge in node.scriptBridges ?? [] where authorization.isAuthorized(
-                textID: text.id, contentHash: hash, capabilityID: "script.\(node.id).\(bridge)") {
+                textID: text.id, contentHash: hash,
+                capabilityID: TideAuthorizationStore.nodeScriptCapabilityID(nodeID: node.id, bridge: bridge)) {
                 result.insert(bridge)
             }
         }
@@ -240,10 +247,26 @@ public final class TideInterfaceStore {
         let hash = TideAuthorizationStore.contentHash(text)
         var result = Set<String>()
         for grant in text.network where authorization.isAuthorized(
-            textID: text.id, contentHash: hash, capabilityID: "network.\(grant.domain)") {
+            textID: text.id, contentHash: hash,
+            capabilityID: TideAuthorizationStore.networkCapabilityID(domain: grant.domain)) {
             result.insert(grant.domain)
         }
         return result
+    }
+
+    /// Executes a per-domain network request for `text` through `TideNetworkGate`.
+    /// Refuses before touching the transport when the domain is undeclared,
+    /// denied, or revoked; consumes a `.once` grant after one successful call.
+    public func fetchNetwork(_ url: URL, for text: TideInterfaceText,
+                             gate: TideNetworkGate = TideNetworkGate()) async throws -> Data {
+        let domain = try TideNetworkGate.canRequest(url, grants: text.network,
+                                                    authorizedDomains: authorizedDomains(for: text))
+        let data = try await gate.request(url, grants: text.network,
+                                          authorizedDomains: [domain])
+        let hash = TideAuthorizationStore.contentHash(text)
+        authorization.consumeOnce(textID: text.id, contentHash: hash,
+                                  capabilityID: TideAuthorizationStore.networkCapabilityID(domain: domain))
+        return data
     }
 
     /// Grants every capability a text asks for with one decision. This is the
@@ -251,16 +274,7 @@ public final class TideInterfaceStore {
     public func authorizeAll(_ text: TideInterfaceText,
                               decision: TideAuthorizationDecision, detail: String) {
         let hash = TideAuthorizationStore.contentHash(text)
-        var ids = text.main.capabilities.map(\.id)
-        ids += text.main.manifests.flatMap { $0.capabilities.map(\.id) }
-        for script in text.main.scripts {
-            for bridge in script.bridges { ids.append("\(script.id).\(bridge)") }
-        }
-        ids += text.network.map { "network.\($0.domain)" }
-        for node in TideAuthorizationStore.nodes(in: text) {
-            for bridge in node.scriptBridges ?? [] { ids.append("script.\(node.id).\(bridge)") }
-        }
-        for id in ids {
+        for id in TideAuthorizationStore.capabilityIDs(for: text) {
             authorization.record(textID: text.id, contentHash: hash, capabilityID: id,
                                 decision: decision, detail: detail)
         }
@@ -367,47 +381,75 @@ public final class TideInterfaceStore {
     }
 
     /// Stores a manifest list as a draft interface text. The manifest becomes
-    /// an interface whose nodes describe each entry, so the reader can review
-    /// and edit it like any other text before applying it.
+    /// an interface whose nodes describe each entry, while the structured
+    /// `manifests` array stays intact in `main.manifests`. Importing never
+    /// applies the draft, grants any capability, or silently overwrites an
+    /// existing unrelated draft unless `replaceExistingDraft` is explicitly true.
     @discardableResult
-    public func importManifestPackage(_ data: Data) throws -> TideInterfaceText {
+    public func importManifestPackage(_ data: Data, replaceExistingDraft: Bool = false) throws -> TideInterfaceText {
         let package = try readManifestPackage(data)
+        if let existing = draft, !replaceExistingDraft {
+            throw TidePageFailure("已有未保存的草稿「\(existing.name)」，请先处理或丢弃后再导入清单")
+        }
         var interfaces: [TideInterface] = []
-        var used = Set<String>()
+        var usedInterfaces = Set<String>()
+        var usedNodes = Set<String>()
         for manifest in package.manifests {
-            let interfaceID = TideInterfaceCodec.safeID(manifest.id)
+            let interfaceID = uniqueID(TideInterfaceCodec.safeID(manifest.id), limit: 48, used: &usedInterfaces)
+            let displayName = clipped(manifest.name, limit: 30)
+            let subtitle = clipped("\(manifest.kind.rawValue) · \(manifest.version)", limit: 60)
             var nodes: [TideNode] = [
-                TideNode(id: "header-\(interfaceID)", kind: .header,
-                         title: manifest.name,
-                         subtitle: "\(manifest.kind.rawValue) · \(manifest.version)")
+                TideNode(id: uniqueID("header-\(interfaceID)", limit: 64, used: &usedNodes),
+                         kind: .header, title: displayName, subtitle: subtitle)
             ]
             for capability in manifest.capabilities {
-                nodes.append(TideNode(id: "cap-\(interfaceID)-\(capability.id)", kind: .text,
-                                      text: "需要能力：\(capability.purpose)",
-                                      data: TideDataSpec(visible: true)))
+                nodes.append(TideNode(
+                    id: uniqueID("cap-\(interfaceID)-\(TideInterfaceCodec.safeID(capability.id))",
+                                 limit: 64, used: &usedNodes),
+                    kind: .text,
+                    text: clipped("需要能力：\(capability.purpose)", limit: 280),
+                    data: TideDataSpec(visible: true)))
             }
-            if !manifest.main.isEmpty {
-                nodes.append(TideNode(id: "main-\(interfaceID)", kind: .text,
-                                      text: manifest.main))
+            let mainSummary = clipped(manifest.main, limit: 280)
+            if !mainSummary.isEmpty {
+                nodes.append(TideNode(id: uniqueID("main-\(interfaceID)", limit: 64, used: &usedNodes),
+                                      kind: .text, text: mainSummary))
             }
-            if !manifest.look.isEmpty {
-                nodes.append(TideNode(id: "look-\(interfaceID)", kind: .text,
-                                      text: manifest.look))
+            let lookSummary = clipped(manifest.look, limit: 280)
+            if !lookSummary.isEmpty {
+                nodes.append(TideNode(id: uniqueID("look-\(interfaceID)", limit: 64, used: &usedNodes),
+                                      kind: .text, text: lookSummary))
             }
-            interfaces.append(TideInterface(id: interfaceID, name: manifest.name, nodes: nodes))
-            used.insert(interfaceID)
+            interfaces.append(TideInterface(id: interfaceID, name: displayName, nodes: nodes))
         }
-        let capabilities = package.manifests.flatMap(\.capabilities)
         let text = TideInterfaceText(id: TideInterfaceCodec.newUserID(),
-                                     name: package.name,
+                                     name: clipped(package.name, limit: 40),
                                      main: TideMain(root: interfaces.first?.id ?? "manifest",
                                                     interfaces: interfaces,
-                                                    capabilities: capabilities),
+                                                    capabilities: [],
+                                                    scripts: [],
+                                                    manifests: package.manifests),
                                      look: TideLook())
-        try TideInterfaceCodec.validate(text)
-        try writeUser(text)
-        refreshUsers()
+        try saveDraft(text)
         return text
+    }
+
+    private func uniqueID(_ raw: String, limit: Int, used: inout Set<String>) -> String {
+        let cleaned = raw.isEmpty ? "id" : String(raw.prefix(limit))
+        if used.insert(cleaned).inserted { return cleaned }
+        var suffix = 2
+        while true {
+            let tail = "-\(suffix)"
+            let base = String(cleaned.prefix(max(1, limit - tail.count)))
+            let candidate = base + tail
+            if used.insert(candidate).inserted { return candidate }
+            suffix += 1
+        }
+    }
+
+    private func clipped(_ raw: String, limit: Int) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.prefix(limit))
     }
 
     public func exportPackage(_ texts: [TideInterfaceText]) throws -> Data {

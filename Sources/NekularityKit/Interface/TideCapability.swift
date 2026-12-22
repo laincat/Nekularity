@@ -199,30 +199,70 @@ public final class TideAuthorizationStore {
         return result
     }
 
-    public func diagnostics(text: TideInterfaceText) -> [TideDiagnostic] {
-        let hash = Self.contentHash(text)
-        var requests = text.main.capabilities + text.main.manifests.flatMap(\.capabilities)
-        for script in text.main.scripts {
-            for bridge in script.bridges {
-                requests.append(TideCapabilityRequest(id: "\(script.id).\(bridge)",
-                                                    kind: .scriptBridge, target: bridge,
-                                                    purpose: script.purpose))
+    public static func topLevelCapabilityID(_ id: String) -> String { id }
+
+    public static func manifestCapabilityID(manifestID: String, capabilityID: String) -> String {
+        "manifest:\(manifestID):\(capabilityID)"
+    }
+
+    public static func scriptCapabilityID(scriptID: String, bridge: String) -> String {
+        "script:\(scriptID):\(bridge)"
+    }
+
+    public static func nodeScriptCapabilityID(nodeID: String, bridge: String) -> String {
+        "node-script:\(nodeID):\(bridge)"
+    }
+
+    public static func networkCapabilityID(domain: String) -> String {
+        "network:\(domain)"
+    }
+
+    public static func capabilityRequests(for text: TideInterfaceText) -> [TideCapabilityRequest] {
+        var requests = text.main.capabilities.map { request in
+            TideCapabilityRequest(id: topLevelCapabilityID(request.id),
+                                  kind: request.kind, target: request.target,
+                                  purpose: request.purpose)
+        }
+        for manifest in text.main.manifests {
+            for capability in manifest.capabilities {
+                requests.append(TideCapabilityRequest(
+                    id: manifestCapabilityID(manifestID: manifest.id, capabilityID: capability.id),
+                    kind: capability.kind, target: capability.target,
+                    purpose: "清单 \(manifest.name)：\(capability.purpose)"))
             }
         }
-        // A node's own script needs the same treatment: its bridges are named
-        // per node, so a grant belongs to that node and that content.
+        for script in text.main.scripts {
+            for bridge in script.bridges {
+                requests.append(TideCapabilityRequest(
+                    id: scriptCapabilityID(scriptID: script.id, bridge: bridge),
+                    kind: .scriptBridge, target: bridge,
+                    purpose: script.purpose))
+            }
+        }
         for node in Self.nodes(in: text) {
             for bridge in node.scriptBridges ?? [] {
-                requests.append(TideCapabilityRequest(id: "script.\(node.id).\(bridge)",
-                                                    kind: .scriptBridge, target: bridge,
-                                                    purpose: "节点 \(node.id) 的脚本需要桥接 \(bridge)"))
+                requests.append(TideCapabilityRequest(
+                    id: nodeScriptCapabilityID(nodeID: node.id, bridge: bridge),
+                    kind: .scriptBridge, target: bridge,
+                    purpose: "节点 \(node.id) 的脚本需要桥接 \(bridge)"))
             }
         }
         for grant in text.network {
-            requests.append(TideCapabilityRequest(id: "network.\(grant.domain)",
-                                                kind: .network, target: grant.domain,
-                                                purpose: grant.purpose))
+            requests.append(TideCapabilityRequest(
+                id: networkCapabilityID(domain: grant.domain),
+                kind: .network, target: grant.domain,
+                purpose: grant.purpose))
         }
+        return requests
+    }
+
+    public static func capabilityIDs(for text: TideInterfaceText) -> [String] {
+        capabilityRequests(for: text).map(\.id)
+    }
+
+    public func diagnostics(text: TideInterfaceText) -> [TideDiagnostic] {
+        let hash = Self.contentHash(text)
+        let requests = Self.capabilityRequests(for: text)
         return requests.compactMap { request in
             guard !isAuthorized(textID: text.id, contentHash: hash, capabilityID: request.id) else {
                 return nil
@@ -255,5 +295,80 @@ public final class TideAuthorizationStore {
         if let data = try? Data(contentsOf: directory.appending(path: "events.json")) {
             events = (try? decoder.decode([TideAuthorizationEvent].self, from: data)) ?? []
         }
+    }
+}
+
+/// Credential-free, per-domain network gate for interface texts.
+/// Only domains explicitly declared in `text.network` and authorized for this
+/// exact content hash may be requested. Denied or unauthorized domains,
+/// embedded credentials, and redirects are refused so a granted domain cannot
+/// pivot to another host.
+public struct TideNetworkGate: Sendable {
+    public typealias Fetch = @Sendable (URL) async throws -> (Data, URLResponse)
+
+    private let fetch: Fetch
+
+    public init(fetch: @escaping Fetch = TideNetworkGate.defaultFetch) {
+        self.fetch = fetch
+    }
+
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    public static func defaultFetch(_ url: URL) async throws -> (Data, URLResponse) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 10
+        let delegate = NoRedirectDelegate()
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(from: url)
+        if let http = response as? HTTPURLResponse, (300...399).contains(http.statusCode) {
+            throw TidePageFailure("按域联网已禁用自动重定向，未跟随跳转")
+        }
+        return (data, response)
+    }
+
+    public static func canRequest(_ url: URL, grants: [TideNetworkGrant],
+                                  authorizedDomains: Set<String>) throws -> String {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host?.lowercased(), !host.isEmpty else {
+            throw TidePageFailure("联网请求必须使用合法的域名地址")
+        }
+        guard url.user == nil, url.password == nil else {
+            throw TidePageFailure("联网请求不得包含内嵌凭据，未发出请求")
+        }
+        guard let grant = grants.first(where: { $0.domain.lowercased() == host }) else {
+            throw TidePageFailure("域名 \(host) 未在文本的联网声明中，未发出请求")
+        }
+        guard authorizedDomains.contains(grant.domain) else {
+            throw TidePageFailure("域名 \(grant.domain) 未获联网授权，未发出请求")
+        }
+        if !grant.paths.isEmpty {
+            let path = url.path.isEmpty ? "/" : url.path
+            guard grant.paths.contains(where: { path.hasPrefix($0) }) else {
+                throw TidePageFailure("路径 \(path) 不在域名 \(grant.domain) 的授权范围内，未发出请求")
+            }
+        }
+        return grant.domain
+    }
+
+    public func request(_ url: URL, grants: [TideNetworkGrant],
+                        authorizedDomains: Set<String>) async throws -> Data {
+        _ = try Self.canRequest(url, grants: grants, authorizedDomains: authorizedDomains)
+        let (data, response) = try await fetch(url)
+        if let http = response as? HTTPURLResponse, (300...399).contains(http.statusCode) {
+            throw TidePageFailure("按域联网已禁用自动重定向，未跟随跳转")
+        }
+        return data
     }
 }

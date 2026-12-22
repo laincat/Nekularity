@@ -189,12 +189,185 @@ struct TideInterfaceTextTests {
         #expect(throws: TideScriptSandbox.Failure.self) {
             try sandbox.run(source: "return bridge({});", authorizedBridges: [])
         }
-        #expect(throws: TideScriptSandbox.Failure.self) {
-            try sandbox.run(source: "while (true) {} return 1;", authorizedBridges: [])
+        do {
+            _ = try sandbox.run(source: "while (true) {} return 1;", authorizedBridges: [])
+            Issue.record("expected timeout for endless while loop")
+        } catch let failure as TideScriptSandbox.Failure {
+            if case .timeout = failure { } else {
+                Issue.record("expected .timeout, got \(failure)")
+            }
         }
+        do {
+            _ = try sandbox.run(source: "for (;;) {} return 1;", authorizedBridges: [])
+            Issue.record("expected timeout for endless for loop")
+        } catch let failure as TideScriptSandbox.Failure {
+            if case .timeout = failure { } else {
+                Issue.record("expected .timeout, got \(failure)")
+            }
+        }
+        let loopSum = try sandbox.run(
+            source: "let s = 0; for (let i = 0; i < 10; i++) { s += i; } return s;",
+            authorizedBridges: [])
+        #expect(loopSum["value"] as? Int == 45)
         #expect(throws: TideScriptSandbox.Failure.self) {
             try sandbox.run(source: "throw new Error('boom');", authorizedBridges: [])
         }
+    }
+
+    @Test("manifest package codec validates the whole package before preview")
+    func manifestPackageValidation() throws {
+        // Feed raw JSON directly to decode so we prove decode (not encode) rejects duplicates.
+        let rawDuplicateJSON = """
+        {
+          "schemaVersion": 1,
+          "name": "重复清单",
+          "manifests": [
+            {
+              "id": "source.alpha",
+              "kind": "source",
+              "name": "源甲",
+              "version": "1.0.0",
+              "main": "主层描述",
+              "look": "次层描述",
+              "capabilities": [
+                { "id": "net", "kind": "network", "target": "alpha.example", "purpose": "读取目录" }
+              ]
+            },
+            {
+              "id": "source.alpha",
+              "kind": "plugin",
+              "name": "重名插件",
+              "version": "2.0.0",
+              "main": "冲突条目",
+              "look": "",
+              "capabilities": []
+            }
+          ]
+        }
+        """
+        #expect(throws: TidePageFailure.self) {
+            try TideManifestPackageCodec.decode(Data(rawDuplicateJSON.utf8))
+        }
+
+        let first = TideManifest(id: "source.alpha", kind: .source, name: "源甲", version: "1.0.0",
+                                 main: "主层描述", look: "次层描述",
+                                 capabilities: [TideCapabilityRequest(id: "net", kind: .network,
+                                                                      target: "alpha.example",
+                                                                      purpose: "读取目录")])
+        let second = TideManifest(id: "theme.beta", kind: .theme, name: "主题乙", version: "1.2.0",
+                                  main: "主题主层", look: "深蓝配色")
+        let validPackage = TideManifestPackage(name: "合集清单", manifests: [first, second])
+        let encoded = try TideManifestPackageCodec.encode(validPackage)
+        let decoded = try TideManifestPackageCodec.decode(encoded)
+        #expect(decoded == validPackage)
+
+        // A single unwrapped manifest is also accepted.
+        let singleData = try JSONEncoder().encode(first)
+        let singleDecoded = try TideManifestPackageCodec.decode(singleData)
+        #expect(singleDecoded.manifests == [first])
+    }
+
+    @Test("per-domain network gate refuses unauthorized, denied, embedded-credential, redirect or revoked requests with zero sends")
+    @MainActor
+    func networkGateEnforcement() async throws {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func increment() { lock.lock(); value += 1; lock.unlock() }
+            var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let counter = Counter()
+        let gate = TideNetworkGate { url in
+            counter.increment()
+            let code = url.path == "/v1/redirect" ? 302 : 200
+            let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)!
+            return (Data("ok".utf8), response)
+        }
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "tide-net-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TideInterfaceStore(directory: root)
+        var doc = try text()
+        doc.id = "user.netgate"
+        doc.network = [TideNetworkGrant(id: "g1", domain: "api.example.com",
+                                        purpose: "拉取目录", paths: ["/v1/"])]
+        let capID = TideAuthorizationStore.networkCapabilityID(domain: "api.example.com")
+        let allowedURL = URL(string: "https://api.example.com/v1/list")!
+        let credentialURL = URL(string: "https://user:pass@api.example.com/v1/list")!
+        let redirectURL = URL(string: "https://api.example.com/v1/redirect")!
+        let otherPathURL = URL(string: "https://api.example.com/v2/secret")!
+        let otherHostURL = URL(string: "https://evil.example.com/v1/list")!
+
+        // Unauthorized before any decision: zero requests sent.
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await store.fetchNetwork(allowedURL, for: doc, gate: gate)
+        }
+        #expect(counter.count == 0)
+
+        // Explicitly denied: still zero requests sent.
+        store.authorize(doc, capabilityID: capID, decision: .denied, detail: "拒绝")
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await store.fetchNetwork(allowedURL, for: doc, gate: gate)
+        }
+        #expect(counter.count == 0)
+
+        // Once grant allows exactly one request, then is consumed and refuses the next.
+        store.authorize(doc, capabilityID: capID, decision: .once, detail: "允许一次")
+        let firstPayload = try await store.fetchNetwork(allowedURL, for: doc, gate: gate)
+        #expect(String(decoding: firstPayload, as: UTF8.self) == "ok")
+        #expect(counter.count == 1)
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await store.fetchNetwork(allowedURL, for: doc, gate: gate)
+        }
+        #expect(counter.count == 1)
+
+        // Always grant allows matching host/path, refuses embedded credentials, other path/host, and redirects.
+        store.authorize(doc, capabilityID: capID, decision: .always, detail: "始终允许")
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await store.fetchNetwork(credentialURL, for: doc, gate: gate)
+        }
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await store.fetchNetwork(otherPathURL, for: doc, gate: gate)
+        }
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await store.fetchNetwork(otherHostURL, for: doc, gate: gate)
+        }
+        #expect(counter.count == 1)
+
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await store.fetchNetwork(redirectURL, for: doc, gate: gate)
+        }
+        #expect(counter.count == 2)
+
+        // Revoked: zero further requests sent.
+        store.revoke(textID: doc.id, capabilityID: capID)
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await store.fetchNetwork(allowedURL, for: doc, gate: gate)
+        }
+        #expect(counter.count == 2)
+    }
+
+    @Test("once authorization is consumed on apply and cannot be reused")
+    @MainActor
+    func onceGrantIsConsumedOnApply() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "tide-once-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TideInterfaceStore(directory: root)
+        var doc = try text()
+        doc.id = "user.once"
+        doc.main.capabilities = [TideCapabilityRequest(id: "net", kind: .network,
+                                                       target: "example.com",
+                                                       purpose: "一次性读取")]
+        store.authorize(doc, capabilityID: "net", decision: .once, detail: "允许这一次")
+        try store.apply(doc)
+        #expect(store.active?.id == doc.id)
+        // Re-applying must require a fresh decision because `.once` was consumed.
+        #expect(throws: TidePageFailure.self) {
+            try store.apply(doc)
+        }
+        let reopened = TideInterfaceStore(directory: root)
+        #expect(reopened.pendingDiagnostics(doc).count == 1)
     }
 
     @Test("motion policy and work merging keep the documented rules")
@@ -372,5 +545,100 @@ struct TideInterfaceStoreTests {
             try store.importText(Data(futureJSON.utf8))
         }
         #expect(store.active?.schemaVersion == TideInterfaceText.currentVersion)
+    }
+
+    @Test("manifest import preserves structured manifests as a draft without applying or authorizing")
+    func manifestImportPreservesManifestsAndHandlesConflicts() throws {
+        let root = directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TideInterfaceStore(directory: root)
+
+        // Two manifests sharing a local capability id ("net") and long colliding prefixes.
+        let longPrefix = String(repeating: "a", count: 52)
+        let m1 = TideManifest(
+            id: longPrefix + ".one",
+            kind: .source,
+            name: String(repeating: "甲", count: 45),
+            version: "1.0.0",
+            main: String(repeating: "主", count: 320),
+            look: String(repeating: "次", count: 320),
+            capabilities: [TideCapabilityRequest(id: "net", kind: .network,
+                                                 target: "one.example", purpose: "拉取源甲")])
+        let m2 = TideManifest(
+            id: longPrefix + ".two",
+            kind: .plugin,
+            name: "插件乙",
+            version: "2.1.0",
+            main: "   ",
+            look: "清晰外观",
+            capabilities: [TideCapabilityRequest(id: "net", kind: .network,
+                                                 target: "two.example", purpose: "拉取插件乙")])
+        let package = TideManifestPackage(name: "多条目清单包", manifests: [m1, m2])
+        let data = try TideManifestPackageCodec.encode(package)
+
+        let imported = try store.importManifestPackage(data)
+        #expect(imported.main.manifests == [m1, m2])
+        #expect(store.draft == imported)
+        #expect(store.active == nil)
+        #expect(store.userTexts.isEmpty)
+        #expect(store.authorization.records.isEmpty)
+
+        // Structured manifests survive disk persistence and reload.
+        let reopened = TideInterfaceStore(directory: root)
+        #expect(reopened.draft?.main.manifests == [m1, m2])
+        #expect(reopened.active == nil)
+        #expect(reopened.authorization.records.isEmpty)
+
+        // Each manifest's capability stays distinct and requires explicit approval.
+        let cap1 = TideAuthorizationStore.manifestCapabilityID(manifestID: m1.id, capabilityID: "net")
+        let cap2 = TideAuthorizationStore.manifestCapabilityID(manifestID: m2.id, capabilityID: "net")
+        let diagnostics = reopened.pendingDiagnostics(imported)
+        #expect(diagnostics.count == 2)
+        #expect(Set(diagnostics.compactMap(\.capabilityID)) == [cap1, cap2])
+
+        // Dotted manifest/capability ids (a.b + c vs a + b.c) stay isolated on grant and revoke.
+        let dotA = TideManifest(id: "a.b", kind: .source, name: "甲", version: "1.0",
+                                main: "甲", capabilities: [
+                                    TideCapabilityRequest(id: "c", kind: .network,
+                                                          target: "a.example", purpose: "甲能力")
+                                ])
+        let dotB = TideManifest(id: "a", kind: .plugin, name: "乙", version: "1.0",
+                                main: "乙", capabilities: [
+                                    TideCapabilityRequest(id: "b.c", kind: .network,
+                                                          target: "b.example", purpose: "乙能力")
+                                ])
+        let dotText = TideInterfaceText(id: "user.dotted", name: "点号隔离",
+                                        main: TideMain(root: "home",
+                                                       interfaces: [TideInterface(id: "home", name: "首页",
+                                                                                  nodes: [TideNode(id: "h", kind: .header, title: "首页")])],
+                                                       capabilities: [TideCapabilityRequest(id: "manifest.a.b.c", kind: .data,
+                                                                                            purpose: "顶层能力")],
+                                                       manifests: [dotA, dotB]))
+        let idA = TideAuthorizationStore.manifestCapabilityID(manifestID: "a.b", capabilityID: "c")
+        let idB = TideAuthorizationStore.manifestCapabilityID(manifestID: "a", capabilityID: "b.c")
+        #expect(idA != idB)
+        #expect(Set(reopened.pendingDiagnostics(dotText).compactMap(\.capabilityID)) == ["manifest.a.b.c", idA, idB])
+        reopened.authorize(dotText, capabilityID: idA, decision: .always, detail: "允许甲")
+        #expect(Set(reopened.pendingDiagnostics(dotText).compactMap(\.capabilityID)) == ["manifest.a.b.c", idB])
+        reopened.authorize(dotText, capabilityID: idB, decision: .always, detail: "允许乙")
+        #expect(Set(reopened.pendingDiagnostics(dotText).compactMap(\.capabilityID)) == ["manifest.a.b.c"])
+        reopened.revoke(textID: dotText.id, capabilityID: idA)
+        #expect(Set(reopened.pendingDiagnostics(dotText).compactMap(\.capabilityID)) == ["manifest.a.b.c", idA])
+
+        // Importing another manifest does not silently overwrite an existing unrelated draft.
+        let anotherData = try TideManifestPackageCodec.encode(
+            TideManifestPackage(name: "新清单", manifests: [dotA]))
+        #expect(throws: TidePageFailure.self) {
+            try reopened.importManifestPackage(anotherData)
+        }
+        #expect(reopened.draft?.id == imported.id)
+
+        // A package with duplicate manifest IDs is rejected and leaves the existing draft untouched.
+        let duplicateRaw = try JSONEncoder().encode(
+            TideManifestPackage(name: "冲突包", manifests: [m1, m1]))
+        #expect(throws: TidePageFailure.self) {
+            try reopened.importManifestPackage(duplicateRaw, replaceExistingDraft: true)
+        }
+        #expect(reopened.draft?.id == imported.id)
     }
 }

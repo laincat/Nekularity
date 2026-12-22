@@ -30,11 +30,16 @@ struct TideInterfaceRenderer: View {
         }
     }
 
+    private var authorizationSignature: [TideAuthorizationRecord] {
+        store?.authorization.records ?? []
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             TidePageRenderer(document: text.resolvedDocument(), interactive: interactive,
                              actions: actions, scriptRunner: runner)
                 .id(text)
+                .id(authorizationSignature)
             if let store {
                 let diagnostics = store.pendingDiagnostics(text)
                 if !diagnostics.isEmpty {

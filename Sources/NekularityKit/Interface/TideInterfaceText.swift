@@ -176,6 +176,19 @@ public struct TideMain: Codable, Sendable, Hashable {
         self.manifests = manifests
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case root, interfaces, capabilities, scripts, manifests
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        root = try container.decode(String.self, forKey: .root)
+        interfaces = try container.decode([TideInterface].self, forKey: .interfaces)
+        capabilities = try container.decodeIfPresent([TideCapabilityRequest].self, forKey: .capabilities) ?? []
+        scripts = try container.decodeIfPresent([TideScript].self, forKey: .scripts) ?? []
+        manifests = try container.decodeIfPresent([TideManifest].self, forKey: .manifests) ?? []
+    }
+
     func canonical() -> TideMain {
         TideMain(root: root, interfaces: interfaces.map { interface in
             TideInterface(id: interface.id, name: interface.name,
@@ -198,6 +211,18 @@ public struct TideLook: Codable, Sendable, Hashable {
         self.motion = motion
         self.presentation = presentation
         self.nodes = nodes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case appearance, motion, presentation, nodes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        appearance = try container.decodeIfPresent(TidePageAppearance.self, forKey: .appearance) ?? TidePageAppearance()
+        motion = try container.decodeIfPresent(TideMotionSpec.self, forKey: .motion) ?? TideMotionSpec()
+        presentation = try container.decodeIfPresent(TidePresentationSpec.self, forKey: .presentation)
+        nodes = try container.decodeIfPresent([String: TideNodeLook].self, forKey: .nodes) ?? [:]
     }
 }
 
@@ -617,6 +642,7 @@ public enum TideInterfaceCodec {
 
     public static func readable(_ error: Error) -> String {
         if let failure = error as? TidePageFailure { return failure.message }
+        if let sandbox = error as? TideScriptSandbox.Failure { return sandbox.description }
         return error.localizedDescription
     }
 

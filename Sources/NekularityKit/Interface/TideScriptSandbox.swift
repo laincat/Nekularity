@@ -15,7 +15,7 @@ public final class TideScriptSandbox {
     /// How many bytes of source a script may have.
     public static let maximumSourceBytes = 32 * 1024
 
-    public enum Failure: Error, CustomStringConvertible {
+    public enum Failure: Error, LocalizedError, CustomStringConvertible {
         case timeout
         case memoryLimit
         case bridgeNotAuthorized(String)
@@ -31,6 +31,8 @@ public final class TideScriptSandbox {
             case .scriptError(let message): "脚本报错：\(message)"
             }
         }
+
+        public var errorDescription: String? { description }
     }
 
     /// A script result the renderer can show: either the value or the reason
@@ -126,6 +128,7 @@ public final class TideScriptSandbox {
           const __deadline = \(deadline.timeIntervalSince1970 * 1000);
           const __tick = () => {
             if (Date.now() > __deadline) { throw new Error('sandbox timeout'); }
+            return true;
           };
           const __result = (function() { \(instrumented) })();
           return JSON.stringify(__result === undefined ? null : __result);
@@ -149,7 +152,7 @@ public final class TideScriptSandbox {
         case .success(let value?):
             guard let text = (value as? JSValue)?.toString(),
                   let data = text.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) else {
+                  let json = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
                 throw Failure.scriptError("脚本结果不是 JSON")
             }
             if let dictionary = json as? [String: Any] { return dictionary }
@@ -202,10 +205,39 @@ public final class TideScriptSandbox {
                 index = source.index(after: index)
                 continue
             }
-            let condition = String(source[conditionStart..<scan])
-            out += "\(word) ((\(condition)) && (__tick()))"
+            let header = String(source[conditionStart..<scan])
+            if word == "for" {
+                let parts = splitTopLevelSemicolons(header)
+                if parts.count == 3 {
+                    let condition = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                    let guardExpr = condition.isEmpty ? "true" : condition
+                    out += "for (\(parts[0]); (\(guardExpr)) && (__tick()); \(parts[2]))"
+                } else {
+                    out += "for (\(header))"
+                }
+            } else {
+                out += "while ((\(header)) && (__tick()))"
+            }
             index = source.index(after: scan)
         }
         return out
+    }
+
+    private static func splitTopLevelSemicolons(_ text: String) -> [String] {
+        var parts: [String] = []
+        var current = ""
+        var depth = 0
+        for character in text {
+            if character == "(" || character == "[" || character == "{" { depth += 1 }
+            else if character == ")" || character == "]" || character == "}" { depth = max(0, depth - 1) }
+            if character == ";" && depth == 0 {
+                parts.append(current)
+                current = ""
+            } else {
+                current.append(character)
+            }
+        }
+        parts.append(current)
+        return parts
     }
 }

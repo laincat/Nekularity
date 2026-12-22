@@ -6,6 +6,7 @@ import SwiftUI
 struct TideCapabilityPrompt: View {
     let text: TideInterfaceText
     let retry: () -> Void
+    var onDenied: ((String) -> Void)? = nil
     @Environment(TideInterfaceStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var diagnostics: [TideDiagnostic] = []
@@ -20,8 +21,11 @@ struct TideCapabilityPrompt: View {
                             if let capabilityID = diagnostic.capabilityID {
                                 HStack(spacing: 8) {
                                     Button("允许这一次") { decide(diagnostic, .once, capabilityID) }
+                                        .accessibilityIdentifier("capability.allowOnce.\(capabilityID)")
                                     Button("始终允许这份文本") { decide(diagnostic, .always, capabilityID) }
+                                        .accessibilityIdentifier("capability.allowAlways.\(capabilityID)")
                                     Button("拒绝", role: .destructive) { decide(diagnostic, .denied, capabilityID) }
+                                        .accessibilityIdentifier("capability.deny.\(capabilityID)")
                                 }
                                 .font(.caption)
                                 .buttonStyle(.bordered)
@@ -32,8 +36,11 @@ struct TideCapabilityPrompt: View {
                 }
                 Section {
                     Button("允许这份文本的全部能力") { allowAll() }
+                        .accessibilityIdentifier("capability.allowAll")
                     Button("全部拒绝", role: .destructive) { denyAll() }
+                        .accessibilityIdentifier("capability.denyAll")
                     Button("取消") { dismiss() }
+                        .accessibilityIdentifier("capability.cancel")
                 }
             }
             .navigationTitle("权限确认")
@@ -49,6 +56,19 @@ struct TideCapabilityPrompt: View {
         if diagnostics.isEmpty {
             dismiss()
             retry()
+            return
+        }
+        if decision == .denied {
+            let hash = TideAuthorizationStore.contentHash(text)
+            let allDecided = diagnostics.allSatisfy { item in
+                guard let id = item.capabilityID else { return true }
+                return store.authorization.decision(textID: text.id, contentHash: hash,
+                                                    capabilityID: id) == .denied
+            }
+            if allDecided {
+                onDenied?("已拒绝能力「\(capabilityID)」，原界面保持不变")
+                dismiss()
+            }
         }
     }
 
@@ -64,6 +84,7 @@ struct TideCapabilityPrompt: View {
             store.authorize(text, capabilityID: capabilityID, decision: .denied,
                             detail: "全部拒绝：" + diagnostic.message)
         }
+        onDenied?("已拒绝全部请求的能力，原界面保持不变")
         dismiss()
     }
 }
@@ -89,6 +110,7 @@ struct TidePermissionCenterView: View {
                             store.revoke(textID: record.textID, capabilityID: record.capabilityID)
                         }
                         .font(.caption)
+                        .accessibilityIdentifier("permission.revoke.\(record.capabilityID)")
                     }
                 }
             }

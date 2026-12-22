@@ -164,6 +164,13 @@ struct TideInterfaceStudioView: View {
                 }
                 .accessibilityIdentifier("interface.importPackage")
                 Button {
+#if DEBUG
+                    if let encoded = ProcessInfo.processInfo.environment["NK_INTERFACE_MANIFEST_DATA"],
+                       let data = Data(base64Encoded: encoded) {
+                        previewManifestData(data)
+                        return
+                    }
+#endif
                     manifestImporting = true
                 } label: {
                     Label("导入清单（源/插件/扩展/主题）…", systemImage: "list.bullet.rectangle")
@@ -204,14 +211,16 @@ struct TideInterfaceStudioView: View {
             }
         }
         .sheet(item: $pendingApply) { text in
-            TideCapabilityPrompt(text: text) {
+            TideCapabilityPrompt(text: text, retry: {
                 do {
                     try store.apply(text)
                     status = "已应用「\(text.name)」"
                 } catch {
                     status = "应用失败，原界面保持不变：\(TideInterfaceCodec.readable(error))"
                 }
-            }
+            }, onDenied: { reason in
+                status = reason
+            })
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             importFile(result, package: false)
@@ -222,13 +231,17 @@ struct TideInterfaceStudioView: View {
         .fileImporter(isPresented: $manifestImporting, allowedContentTypes: [.json]) { result in
             importManifest(result)
         }
-        .sheet(item: $manifestPreview) { preview in
+        .sheet(item: $manifestPreview, onDismiss: {
+            if let pending = manifestText {
+                manifestText = nil
+                editing = EditingSession(text: pending)
+            }
+        }) { preview in
             TideManifestPreviewView(preview: preview) {
                 do {
                     let text = try store.importManifestPackage(preview.data)
                     manifestText = text
-                    status = "已导入清单「\(text.name)」，尚未应用"
-                    editing = EditingSession(text: text)
+                    status = "已导入清单草稿「\(text.name)」，尚未应用"
                 } catch {
                     status = "清单导入失败：\(TideInterfaceCodec.readable(error))"
                 }
@@ -352,16 +365,24 @@ struct TideInterfaceStudioView: View {
                     throw TidePageFailure("清单文件超过 256 KB，未读取")
                 }
                 let data = try Data(contentsOf: url)
-                guard data.count <= TideManifestPackage.maximumBytes else {
-                    throw TidePageFailure("清单文件超过 256 KB，未读取")
-                }
-                let package = try store.readManifestPackage(data)
-                manifestPreview = ManifestPreview(package: package, data: data)
+                previewManifestData(data)
             } catch {
                 status = "清单导入失败：\(TideInterfaceCodec.readable(error))"
             }
         case .failure(let error):
             status = "清单导入失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func previewManifestData(_ data: Data) {
+        do {
+            guard data.count <= TideManifestPackage.maximumBytes else {
+                throw TidePageFailure("清单文件超过 256 KB，未读取")
+            }
+            let package = try store.readManifestPackage(data)
+            manifestPreview = ManifestPreview(package: package, data: data)
+        } catch {
+            status = "清单导入失败：\(TideInterfaceCodec.readable(error))"
         }
     }
 
@@ -557,6 +578,13 @@ struct TideInterfaceEditorView: View {
         }
         .navigationTitle("编辑界面文本")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $capabilityText) { pending in
+            TideCapabilityPrompt(text: pending, retry: {
+                commit()
+            }, onDenied: { reason in
+                message = reason
+            })
+        }
         .fileExporter(isPresented: $exporting, document: exportDocument,
                       contentType: .json, defaultFilename: exportName) { result in
             switch result {

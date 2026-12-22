@@ -666,6 +666,8 @@ struct TideScriptValueView: View {
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("interface.script.\(component.id ?? "node")")
         .task(id: component.script) { run() }
     }
 
