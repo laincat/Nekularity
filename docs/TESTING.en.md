@@ -365,18 +365,23 @@ Inspect the case assertions in `.xcresult` and loopback counts for each scenario
 | 18745 | Start playback in `MediaHubView`. Check `X-Emby-Authorization` on artwork and streams, a stream `GET`, a nonempty 206 and progress reporting after closing. Record fresh counts immediately before tapping the `RexContinueWatching` row. Relative to that baseline, resuming must add an authenticated stream `GET` and a fully sent, nonempty 206 `Range` response. Closing again must add a progress report. |
 | 18746 and 18747 | Two loopback servers share a display name and item ID `item-7` but use distinct dummy credentials and starting positions. Record the single new row’s stable ID after each addition and confirm the IDs differ. Open each item by stable server ID through the server browser both initially and after a cold launch. |
 | 18748 | Stream requests must carry the test token in `X-Emby-Authorization`. The loopback server should finish sending a 403 response to a stream `GET`. Check for no miscounted 401, no unknown fallback route and no credentials in retry URLs. |
-| 18749 | To check active rewind and replay, record `video.elapsed`, tap `video.back15` and observe the clock move back. Close and check whether the authenticated `UserData` report falls below the injected position in ticks. In the same process, return to the server list, record `itemsHits` and re-enter the server by its original stable ID. Require a new catalog request and wait for the item row to reappear before reopening the same item. Check for a new authenticated stream `GET`, the displayed time after rewind and a new report after closing again. Tapping the original unrefreshed row does not exercise this path. |
+| 18749 | Rewind in the server browser, close the player and check the report. Re-enter the server by stable ID to refresh the catalog, then reopen the same item. Check requested start, playback clock, nonempty 206 and authenticated report separately for both plays. |
 
 On 18745 only exact `POST /Users/u1/Items/item-7/UserData` requests count as reports. Each must carry `X-Emby-Authorization` and a nonnegative integer value for `PlaybackPositionTicks`. Booleans are invalid. The last value sampled after the first close must strictly exceed the injected ticks and remain below the test clip’s 95% end threshold. The last value after closing resumed playback must be at least the first round’s value. Equality is allowed. The hub takes the greater of the server’s whole-second position and the eligible local position. Continue Watching uses local history. Check the requested start and changes in `video.elapsed` separately.
 
-To run 18748 or 18749 alone, replace the class selector above with the corresponding method selector below. The 18749 case reads the playback clock. Verify the requested `start=`, the order in which the app handles progress callbacks and real server persistence separately. Neither the clock nor loopback request counts establish them.
+For 18748 alone, replace the class selector above with `-only-testing:NekularityUITests/ZZMediaServerAuthTests/test403StreamRefusalDoesNotFallbackToURLToken`. For both 18748 and 18749, check cleanup against the newly added server’s stable ID, name and address.
 
-- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/test403StreamRefusalDoesNotFallbackToURLToken`
-- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testActiveRewindAndReplayPersistsAndReopensAtRewoundPosition`
+**18749 rewind and reopen**
+
+1. On first play, read the requested `start=` from `video.diagnostic` and compare it with the injected catalog ticks converted to whole seconds by truncation. Separately read `video.elapsed` and verify the clock reaches that start. Check that the server finishes sending a nonempty 206 for an authenticated stream `GET` with `Range`.
+2. Tap `video.back15` and check that the clock returns to 2 seconds or less. After closing, check `POST /Users/u1/Items/item-7/UserData` with `X-Emby-Authorization` and verify that the rewound `PlaybackPositionTicks` is below 40,000,000 (4 seconds). Return to the server list, record `itemsHits` and `itemsAuthed`, then re-enter by the same stable ID. Both counts must increase. The fixture’s `lastReturnedItemTicks` for the refreshed catalog must match the preceding report.
+3. When the item row reappears, record stream, nonempty 206 and report counts before tapping it. Reopening must add an authenticated stream `GET` and a nonempty 206. Read `start=` again and compare it with the refreshed catalog ticks divided by `10_000_000` and truncated to whole seconds. The 5-second threshold applies only to shelf resume. A lower catalog position can still yield a nonzero start. Separately verify that `video.elapsed` reaches at least the reopened start and closing adds an authenticated report.
+
+Both `start=` comparisons allow a tolerance of 0.1 seconds. Both clock checks allow equality with the start. They do not establish further playback. This case refreshes the catalog in the same process. It leaves direct reuse of an unrefreshed row, cross-profile conflicts and external server persistence untested.
 
 **Same-name server checks**
 
-The class selector above includes the dual-server case. Use the third selector in the diagnostics list below to run it alone. Keep the simulator and app container intact. Play A then B, let the case relaunch the app, then reopen A and B in order by their original stable IDs through the [server browser](../App/MediaServersView.swift). Check requested start, observed whole-second clock and progress reports on all four passes. Port 18745 exercises `RexContinueWatching` separately.
+The class selector above includes the dual-server case. To run it alone, use the dual-server method selector in the diagnostics list below. Keep the simulator and app container intact. Play A then B, let the case relaunch the app, then reopen A and B in order by their original stable IDs through the [server browser](../App/MediaServersView.swift). Check requested start, observed whole-second clock and progress reports on all four passes. Port 18745 exercises `RexContinueWatching` separately.
 
 1. **Initial playback.** The `start=` value in `video.diagnostic` must equal the server’s injected ticks converted to whole seconds by truncation via `PlaybackProgress.seconds(fromTicks:)`. The accessibility value of `video.duration` gives current playback time rounded to the nearest second. Both servers must yield a clock reading above their respective starts. Missing the threshold by the deadline fails the assertion.
 2. **Resume points.** Each server’s last initial `PlaybackPositionTicks` must strictly exceed its original injected ticks. Convert the reported ticks to seconds and round to the nearest second to derive the expected [shelf](../Sources/NekularityKit/Shelf/ShelfStore.swift) position. The two positions must differ. Each must exceed its truncated start and remain below the clip’s 95% end threshold to qualify for resume. Whole-second readings cannot replace the raw tick comparison.
@@ -385,15 +390,29 @@ The class selector above includes the dual-server case. Use the third selector i
 
 **Verify diagnostics for each launch**
 
-Each method below sets `NK_VIDEO_DIAGNOSTIC=1`. Run them separately, replacing the class selector above with one full selector per run.
+The following four methods cover 18741, 18745, the 18746/18747 pair and 18749 respectively. They explicitly set `NK_VIDEO_DIAGNOSTIC=1` to request engine logging. Run them separately, replacing the class selector above with one full selector per run.
 
 - `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testLoopbackMediaServerHeaderAuthAndCleanURLs`
 - `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testLoopbackMediaHubAndContinueWatchingWithProgressWriteback`
 - `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testSameNameDualServersResumeAndWritebackIsolation`
+- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testActiveRewindAndReplayPersistsAndReopensAtRewoundPosition`
 
-The cases do not automatically inspect `Documents/engine.log`. Identify logs by simulator, method and launch time. Record file state before each launch. Before the next launch confirm new, nonempty, readable output and scan only that launch’s new content locally for credential markers. The dual-server case plays media on the initial and cold launches, then relaunches again after cleanup to inspect the list. A final scan cannot establish what the two playback launches logged. Mark any launch lacking separate evidence as inconclusive. Report read status separately from hit counts. Missing, empty, unchanged or unreadable logs cannot count as zero hits. Never display log contents, credentials or test markers.
+The cases do not automatically inspect `Documents/engine.log`. Identify logs by simulator, method and launch time. Record file state before each launch. Before the next launch confirm new, nonempty, readable output and scan only that launch’s new content locally for credential markers. The dual-server case plays media on the initial and cold launches, then relaunches again after cleanup to inspect the list. A final scan cannot establish what the two playback launches logged. Mark any launch lacking separate evidence as inconclusive. Report read status separately from hit counts. Disabled diagnostics and missing, empty, unchanged or unreadable logs cannot count as zero hits. Never display log contents, credentials or test markers.
 
 **Verify cleanup.** The dual-server case checks each uniquely added row’s stable ID, shared name and address before registering it for cleanup. On the normal path remove B by ID, confirm A remains, then remove A. For each target still present, verify that the ID set loses only that target. Once both IDs are absent, relaunch the app and check that neither returns in the server list. Fallback removal after an interrupted run lacks these checks. Inspect leftovers separately. Preserve results before disposing of this run’s dedicated simulator.
+
+**Kit playback sessions and report ordering**
+
+Run from the repository root on a Mac with Core ready.
+
+```sh
+swift test --no-parallel --filter 'MediaPlaybackSessionIsolationTests|MediaProgressReportTests'
+```
+
+- [MediaPlaybackSessionIsolationTests](../Tests/NekularityKitTests/MediaPlaybackSessionIsolationTests.swift) simulates player callbacks with in-memory tokens and shelf plus a recording endpoint. Check `isCurrentPlayback(_:)` before recording shelf progress and reporting a valid session. After server removal, token replacement or manual retirement, a stale callback should return `.discarded` without changing the shelf or sending a new request. Use a fresh session as a positive control.
+- [MediaProgressReportTests](../Tests/NekularityKitTests/MediaProgressReportTests.swift) uses an endpoint that can hold the first response. Check same-account, same-item ordering, rewind, replay at zero, continued reporting after failure, reopening and account changes. Compare received and completed requests separately. A sent write may finish after session invalidation.
+
+Both suites call `retireProgressReports()` and `finishProgressReports()` directly without launching a player or contacting a real server. The current `AppModel` profile switch does not call these APIs. Manual retirement tests cannot establish production switching behavior.
 
 ### Legacy media shelf upgrade
 

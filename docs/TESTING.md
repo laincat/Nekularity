@@ -365,18 +365,23 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 | 18745 | 从媒体中心 `MediaHubView` 开播，核对封面和流请求的 `X-Emby-Authorization`、流 `GET`、非空 206 及关闭后的进度回写。在点击 `RexContinueWatching` 续播行前立即记录各项计数。相对此基线，续播须新增鉴权流 `GET` 和完整发送的非空 206 `Range` 响应，再次关闭后须新增进度回写。 |
 | 18746 与 18747 | 两台本地服务器使用相同显示名和条目 ID `item-7`，各有独立的虚拟凭据和起点。每次添加后记录唯一新增行的稳定 ID，确认两者不同。首次播放和冷启动后都按稳定 ID 从服务器浏览页打开条目。 |
 | 18748 | 流请求须通过 `X-Emby-Authorization` 携带测试令牌，回环端应对流 `GET` 完整发出 403。检查没有误计 401、没有未知回退路径，重试不把凭据放进 URL。 |
-| 18749 | 主动回退与重播的复验入口。记录 `video.elapsed`，点按 `video.back15` 后观察时钟回退，关闭并核对鉴权 `UserData` 回写中的刻度是否低于注入值。在同一进程返回服务器列表，记录 `itemsHits`，按原稳定 ID 重进服务器。确认新增目录请求并等目标行重新出现，再打开同一条目，核对新增鉴权流 `GET`、回退后的时钟读数和再次关闭后的新增回写。直接点未刷新的原行不覆盖这条路径。 |
+| 18749 | 在服务器浏览页主动回退，关闭播放器并核对回写。按稳定 ID 重进服务器刷新目录，再开同一条目。两次分别核对请求起点、播放时钟、非空 206 和鉴权回写。 |
 
 18745 只统计精确匹配 `POST /Users/u1/Items/item-7/UserData` 的回写。每次都须带 `X-Emby-Authorization` 和非负整数值 `PlaybackPositionTicks`，布尔值不算。首次关闭后采到的最后一个值须严格大于夹具注入刻度，且低于测试片的 95% 片尾阈值。续播关闭后的最后一个值须不小于首轮值，允许相等。媒体中心取服务器整秒位置与本地可续播位置中的较大值，继续观看使用本地历史。另核请求起点与 `video.elapsed` 的变化。
 
-单跑 18748 或 18749 时，用下列对应方法选择器替换上方类选择器。18749 读取的是播放时钟。请求起点 `start=`、应用端处理进度回调的顺序和真实服务器持久化都需另验，不能从时钟或回环请求数推断。
+单跑 18748 时，把上方类选择器换成 `-only-testing:NekularityUITests/ZZMediaServerAuthTests/test403StreamRefusalDoesNotFallbackToURLToken`。18748 和 18749 都要按新增服务器的稳定 ID、名称和地址检查清理结果。
 
-- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/test403StreamRefusalDoesNotFallbackToURLToken`
-- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testActiveRewindAndReplayPersistsAndReopensAtRewoundPosition`
+**18749 回退后重开**
+
+1. 首次开播，从 `video.diagnostic` 读取请求起点 `start=`，与注入的目录刻度截到整秒后的值比对。另读 `video.elapsed`，确认时钟达到该起点，并检查鉴权流 `GET` 的 `Range` 请求收到完整发送的非空 206 响应。
+2. 点 `video.back15`，核对时钟回到 2 秒以内。关闭后核对带 `X-Emby-Authorization` 的 `POST /Users/u1/Items/item-7/UserData`，确认回退后的 `PlaybackPositionTicks` 小于 40,000,000（4 秒）。返回服务器列表，记录 `itemsHits` 和 `itemsAuthed`，按同一稳定 ID 重进。两项计数都须增加，夹具为新目录记录的 `lastReturnedItemTicks` 须等于刚才的回写刻度。
+3. 目标行重新出现后，点击前记录取流、非空 206 和回写计数。重开须新增鉴权流 `GET` 和非空 206。再次读取 `start=`，与新目录刻度除以 `10_000_000` 后截取的整秒值比对。5 秒门槛只限制书架续播，不能把较小的目录起点一律当作零。另核 `video.elapsed` 至少达到重开起点，关闭后再核新增鉴权回写。
+
+两轮 `start=` 都按 0.1 秒容差比对。时钟断言均允许等于起点，不能据此断言播放已越过起点。该用例在同一进程刷新目录，不覆盖直接点击未刷新的原行、跨资料库冲突或外部服务器持久化。
 
 **同名双服务器复验**
 
-上方类选择器已包含双服务器用例，单跑时用下方诊断列表中的第三条选择器。保持模拟器和 App 容器不变。先依次播放 A、B，再由用例重启 App，按原稳定 ID 从[服务器浏览页](../App/MediaServersView.swift)依次复开 A、B。四轮都要核对请求起点、实际观测的整秒时钟和回写。18745 的 `RexContinueWatching` 入口另测。
+上方类选择器已包含双服务器用例，单跑时用下方诊断列表中的双服务器方法选择器。保持模拟器和 App 容器不变。先依次播放 A、B，再由用例重启 App，按原稳定 ID 从[服务器浏览页](../App/MediaServersView.swift)依次复开 A、B。四轮都要核对请求起点、实际观测的整秒时钟和回写。18745 的 `RexContinueWatching` 入口另测。
 
 1. **首次播放**　`video.diagnostic` 的 `start=` 应等于该端注入刻度经 `PlaybackProgress.seconds(fromTicks:)` 截取的整秒值。`video.duration` 的辅助功能值是当前播放时间四舍五入后的整秒读数。两端都必须观测到读数高于各自起点，超时未达标则断言失败。
 2. **保存点**　每端首轮最后一次 `PlaybackPositionTicks` 须严格高于该端原始注入刻度。将回写刻度换算为秒并四舍五入，得到预期的[书架](../Sources/NekularityKit/Shelf/ShelfStore.swift)保存点。两个保存点须彼此不同，各自高于截整起点且低于测试片的 95% 片尾阈值，确保仍可续播。整秒读数不能替代原始刻度比较。
@@ -385,15 +390,29 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 
 **逐次启动核对诊断**
 
-以下三个方法各自设置 `NK_VIDEO_DIAGNOSTIC=1`。分别用一条完整选择器替换上方类选择器，分三次运行。
+以下四个方法分别覆盖 18741、18745、双服务器（18746 和 18747）及 18749。它们主动设置 `NK_VIDEO_DIAGNOSTIC=1`，请求启用引擎日志。每次用一条完整选择器替换上方类选择器，分别运行。
 
 - `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testLoopbackMediaServerHeaderAuthAndCleanURLs`
 - `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testLoopbackMediaHubAndContinueWatchingWithProgressWriteback`
 - `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testSameNameDualServersResumeAndWritebackIsolation`
+- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testActiveRewindAndReplayPersistsAndReopensAtRewoundPosition`
 
-用例不自动检查 `Documents/engine.log`。按模拟器、方法和启动时间区分日志，每次启动前记录文件状态，下一次启动前确认本次有新写入、非空且可读，仅在本地扫描本次新增内容中的凭据标记。双服务器方法分别在首启和冷启动时播放，清理后还会再次启动检查列表。按次区分日志，末次扫描不能证明前两次播放的日志情况。未能单独取证的启动标为证据不足。分开记录读取状态与命中数。缺失、空文件、无新写入或读取失败均不能算零命中。不要展示日志正文、凭据或测试标记。
+用例不自动检查 `Documents/engine.log`。按模拟器、方法和启动时间区分日志，每次启动前记录文件状态，下一次启动前确认本次有新写入、非空且可读，仅在本地扫描本次新增内容中的凭据标记。双服务器方法分别在首启和冷启动时播放，清理后还会再次启动检查列表。按次区分日志，末次扫描不能证明前两次播放的日志情况。未能单独取证的启动标为证据不足。分开记录读取状态与命中数。未开启诊断、文件缺失、为空、无新写入或读取失败均不能算零命中。不要展示日志正文、凭据或测试标记。
 
 **核对清理结果**　双服务器用例先核对每次唯一新增行的稳定 ID、共享名称和对应地址，再登记清理目标。正常结束时按 ID 先移除 B 并确认 A 仍在，再移除 A。对仍在列表中的目标，核对移除后 ID 集合只少该目标。确认两个 ID 都消失后，再重启 App 回到服务器列表，核对两者均未恢复。中途失败时的兜底移除不具备同等验证，需另查残留。保留结果后清理本次专用模拟器。
+
+**Kit 播放会话与上报顺序**
+
+在备好 Core 的 Mac 上从仓库根目录运行。
+
+```sh
+swift test --no-parallel --filter 'MediaPlaybackSessionIsolationTests|MediaProgressReportTests'
+```
+
+- [MediaPlaybackSessionIsolationTests](../Tests/NekularityKitTests/MediaPlaybackSessionIsolationTests.swift) 用内存令牌、内存书架和记录请求的替身模拟播放器回调。先核 `isCurrentPlayback(_:)`，有效时才记书架并上报。移除服务器、换令牌或手动退役后，旧回调应返回 `.discarded`，不改书架、不新增发送。另用新会话作正向对照。
+- [MediaProgressReportTests](../Tests/NekularityKitTests/MediaProgressReportTests.swift) 用可挂起首个响应的替身检查同账号同条目的上报顺序、回退、归零、失败后继续发送、重开与换账号。分别核对收到和完成的请求，已发送的写入可能在会话失效后才完成。
+
+两套测试直接调用 `retireProgressReports()` 和 `finishProgressReports()`，不启动播放器或访问真实服务器。当前 `AppModel` 切库流程未调用这两个接口，手动退役用例不能证明生产切库行为。
 
 ### 旧媒体书架升级
 
