@@ -1,0 +1,916 @@
+import NekularityKit
+import SwiftUI
+
+/// The semantic callbacks a rendered page may trigger. The document can only
+/// name the whitelisted `TideAction` cases; the host decides what they do.
+struct TidePageActions {
+    var openWork: (TidePageWork) -> Void = { _ in }
+    var openSelected: () -> Void = {}
+    var openSearch: () -> Void = {}
+    var openLibrary: () -> Void = {}
+    var openHistory: () -> Void = {}
+    var openStudio: () -> Void = {}
+    var goToPage: (Int) -> Void = { _ in }
+}
+
+extension TidePageWork {
+    var tideWork: TideWork {
+        switch kind {
+        case .comic:
+            .comic(ShelfComic(source: sourceKey, id: itemID, title: title,
+                              author: subtitle, cover: cover))
+        case .novel:
+            .novel(NovelShelfItem(source: sourceKey, novelID: itemID, title: title,
+                                  author: subtitle, cover: cover, totalChapters: totalChapters))
+        case .video:
+            .video(VideoRoute(key: sourceKey, id: itemID, title: title, cover: cover))
+        }
+    }
+}
+
+struct TidePageDestination: View {
+    let work: TidePageWork
+
+    var body: some View {
+        work.tideWork.destination
+    }
+}
+
+struct TidePageArtwork: View {
+    let work: TidePageWork
+
+    var body: some View {
+        switch work.kind {
+        case .comic:
+            DiscoverArtwork(comicSource: work.sourceKey, cover: work.cover,
+                            symbol: "book.closed", maxPixel: 600)
+        case .novel:
+            DiscoverArtwork(comicSource: nil, cover: work.cover,
+                            symbol: "text.book.closed", novelSource: work.sourceKey, maxPixel: 600)
+        case .video:
+            DiscoverArtwork(comicSource: nil, cover: work.cover,
+                            symbol: "film", videoSource: work.sourceKey, maxPixel: 600)
+        }
+    }
+}
+
+@MainActor
+private func runTideAction(_ action: TideAction, actions: TidePageActions) {
+    switch action.kind {
+    case .openSelected: actions.openSelected()
+    case .openSearch: actions.openSearch()
+    case .openLibrary: actions.openLibrary()
+    case .openHistory: actions.openHistory()
+    case .openStudio: actions.openStudio()
+    case .goToPage: if let page = action.page { actions.goToPage(page) }
+    case .none: break
+    }
+}
+
+/// One SwiftUI renderer for every declarative page: the official 《汐页》 and
+/// user pages take the same path, the same data snapshot and the same motion
+/// settings. It never interprets strings as code or navigates to arbitrary
+/// URLs.
+struct TidePageRenderer: View {
+    let document: TidePageDocument
+    var interactive = true
+    var actions = TidePageActions()
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(ShelfStore.self) private var shelf: ShelfStore?
+    @Environment(NovelShelfStore.self) private var novels: NovelShelfStore?
+    @Environment(SearchHistoryStore.self) private var searches: SearchHistoryStore?
+    @Environment(DownloadStore.self) private var downloads: DownloadStore?
+    @Environment(LocalComicStore.self) private var local: LocalComicStore?
+    @Environment(VideoLibraryStore.self) private var media: VideoLibraryStore?
+    @Environment(SourceLibrary.self) private var library: SourceLibrary?
+    @Environment(ProfileStore.self) private var profiles: ProfileStore?
+
+    @State private var pageID: String?
+    @State private var opened: TidePageWork?
+
+    init(document: TidePageDocument, interactive: Bool = true,
+         actions: TidePageActions = TidePageActions()) {
+        self.document = document
+        self.interactive = interactive
+        self.actions = actions
+        let start = document.pages.isEmpty ? ""
+            : document.pages[min(max(document.startPage, 0), document.pages.count - 1)].id
+        _pageID = State(initialValue: start)
+    }
+
+    private var theme: TidePageTheme { TidePageTheme(document: document) }
+
+    private var catalog: TidePageCatalog {
+        guard let shelf, let novels, let searches, let downloads,
+              let local, let media, let library else { return TidePageCatalog() }
+        return TidePageLiveData.catalog(
+            shelf: shelf, novels: novels, searches: searches,
+            downloads: downloads, local: local, media: media, library: library,
+            profileID: profiles?.activeID ?? "")
+    }
+
+    private var startIndex: Int {
+        min(max(document.startPage, 0), max(0, document.pages.count - 1))
+    }
+
+    private var activeIndex: Int {
+        guard let pageID else { return startIndex }
+        return document.pages.firstIndex { $0.id == pageID } ?? startIndex
+    }
+
+    private var runtimeActions: TidePageActions {
+        var runtime = actions
+        runtime.openWork = { work in
+            guard interactive else { return }
+            opened = work
+        }
+        runtime.openSelected = {
+            guard interactive, let work = catalog.works.first else { return }
+            opened = work
+        }
+        if !interactive {
+            runtime.openSearch = {}
+            runtime.openLibrary = {}
+            runtime.openHistory = {}
+            runtime.openStudio = {}
+            runtime.goToPage = { _ in }
+        } else {
+            runtime.goToPage = { target in
+                guard document.pages.indices.contains(target) else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: document.motion.pageDuration)) {
+                    pageID = document.pages[target].id
+                }
+            }
+        }
+        return runtime
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            Group {
+                if document.pages.isEmpty {
+                    TidePageEmptyView(document: document, catalog: catalog,
+                                      actions: runtimeActions)
+                } else if document.pages.count == 1 {
+                    pageView(document.pages[startIndex], index: startIndex, size: proxy.size)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                } else {
+                    pageDeck(size: proxy.size)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .background(theme.background.ignoresSafeArea())
+        .environment(\.colorScheme, theme.dark.map { $0 ? .dark : .light } ?? colorScheme)
+        .navigationDestination(isPresented: Binding(get: { opened != nil },
+                                                   set: { if !$0 { opened = nil } })) {
+            if let opened { TidePageDestination(work: opened) }
+        }
+        .onChange(of: document.pages.map(\.id)) { _, ids in
+            guard !ids.isEmpty else { return }
+            if let pageID, ids.contains(pageID) { return }
+            pageID = ids.indices.contains(document.startPage) ? ids[document.startPage] : ids.first
+        }
+    }
+
+    private func pageView(_ page: TidePageSpec, index: Int, size: CGSize) -> some View {
+        TidePageCanvas(document: document, page: page, catalog: catalog,
+                       actions: runtimeActions, interactive: interactive,
+                       theme: theme, pageIndex: index, reduceMotion: reduceMotion)
+            .frame(width: size.width, height: size.height)
+    }
+
+    @ViewBuilder
+    private func pageDeck(size: CGSize) -> some View {
+        let mistOn = document.motion.enabled && document.motion.mist && !reduceMotion
+        ZStack(alignment: .bottom) {
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(document.pages.enumerated()), id: \.element.id) { index, item in
+                        pageView(item, index: index, size: size)
+                            .frame(width: size.width, height: size.height)
+                            .clipped()
+                            .id(item.id)
+                            .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                                content
+                                    .opacity(mistOn ? 1 - Double(min(0.34, abs(phase.value) * 0.34)) : 1)
+                                    .blur(radius: mistOn ? CGFloat(min(1, abs(phase.value))) * 5 : 0)
+                                    .offset(y: mistOn ? -CGFloat(min(1, abs(phase.value))) * 10 : 0)
+                            }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $pageID)
+            .scrollIndicators(.hidden)
+            .background(theme.background)
+            TideRibbonIndicator(count: document.pages.count, index: activeIndex,
+                                duration: document.motion.pageDuration,
+                                enabled: document.motion.enabled && document.motion.ribbon)
+                .padding(.bottom, 10)
+                .allowsHitTesting(false)
+        }
+    }
+
+}
+
+struct TidePageCanvas: View {
+    let document: TidePageDocument
+    let page: TidePageSpec
+    let catalog: TidePageCatalog
+    let actions: TidePageActions
+    let interactive: Bool
+    let theme: TidePageTheme
+    let pageIndex: Int
+    let reduceMotion: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(page.components.enumerated()), id: \.offset) { _, component in
+                render(component)
+            }
+        }
+        .padding(.bottom, document.pages.count > 1 ? 38 : 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.background)
+    }
+
+    private func render(_ component: TideComponent) -> AnyView {
+        switch component.kind {
+        case .header:
+            return AnyView(TidePageHeaderView(component: component, document: document,
+                                              actions: actions, duration: document.motion.pressDuration))
+        case .flipDeck:
+            return AnyView(TideFlipDeckView(component: component, document: document,
+                                            catalog: catalog, actions: actions,
+                                            interactive: interactive, theme: theme,
+                                            reduceMotion: reduceMotion)
+                .frame(maxWidth: .infinity, maxHeight: .infinity))
+        case .stackDeck:
+            return AnyView(TideStackDeckView(component: component, document: document,
+                                             catalog: catalog, actions: actions,
+                                             interactive: interactive, theme: theme,
+                                             reduceMotion: reduceMotion)
+                .frame(maxWidth: .infinity, maxHeight: .infinity))
+        case .posterGrid:
+            return AnyView(TidePosterGridView(component: component, document: document,
+                                              catalog: catalog, actions: actions,
+                                              theme: theme, reduceMotion: reduceMotion)
+                .frame(maxWidth: .infinity, maxHeight: .infinity))
+        case .quickActions:
+            return AnyView(TideQuickActionsView(component: component, actions: actions,
+                                                theme: theme,
+                                                duration: document.motion.pressDuration))
+        case .actionButton:
+            return AnyView(TideActionButtonView(component: component, actions: actions,
+                                                theme: theme,
+                                                duration: document.motion.pressDuration))
+        case .text:
+            return AnyView(TidePageText(text: component.text ?? "", style: component.style ?? "plain")
+                .padding(.horizontal, 20).padding(.vertical, 4))
+        case .spacer:
+            return AnyView(Color.clear.frame(height: CGFloat(component.gap ?? 12)))
+        case .divider:
+            return AnyView(Divider().padding(.horizontal, 20))
+        case .vstack:
+            return AnyView(VStack(alignment: .leading, spacing: CGFloat(component.gap ?? 10)) {
+                ForEach(Array((component.children ?? []).enumerated()), id: \.offset) { _, child in
+                    render(child)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 4))
+        case .hstack:
+            return AnyView(HStack(alignment: .center, spacing: CGFloat(component.gap ?? 10)) {
+                ForEach(Array((component.children ?? []).enumerated()), id: \.offset) { _, child in
+                    render(child)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 4))
+        }
+    }
+}
+
+struct TidePageText: View {
+    let text: String
+    let style: String
+
+    var body: some View {
+        switch style {
+        case "title":
+            Text(text).font(.system(.title2, design: .serif).weight(.bold))
+        case "subtitle":
+            Text(text).font(.subheadline).foregroundStyle(.secondary)
+        case "caption":
+            Text(text).font(.caption).foregroundStyle(.secondary)
+        case "serif":
+            Text(text).font(.system(.title3, design: .serif))
+        case "accent":
+            Text(text).font(.headline).foregroundStyle(.tint)
+        default:
+            Text(text).font(.body)
+        }
+    }
+}
+
+struct TidePageHeaderView: View {
+    let component: TideComponent
+    let document: TidePageDocument
+    let actions: TidePageActions
+    let duration: Double
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(component.title ?? document.name)
+                    .font(.system(.largeTitle, design: .serif).weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle = component.subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if let action = component.action {
+                TideLiquidButton(action: { runTideAction(action, actions: actions) }, duration: duration) {
+                    Image(systemName: component.icon ?? "slider.horizontal.3")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel(component.title ?? "操作")
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+    }
+}
+
+struct TidePageEmptyView: View {
+    let document: TidePageDocument
+    let catalog: TidePageCatalog
+    let actions: TidePageActions
+
+    private var detail: String {
+        if catalog.enabledSources == 0 && catalog.works.isEmpty {
+            return "还没有内容源，也没有本地记录。"
+        }
+        return "当前筛选下没有作品。"
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "books.vertical")
+                .font(.system(size: 42, weight: .light))
+                .foregroundStyle(.secondary)
+            Text("这里暂时没有作品")
+                .font(.system(.title3, design: .serif).weight(.semibold))
+            Text(detail).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            HStack(spacing: 10) {
+                TideLiquidButton(action: actions.openSearch) {
+                    Label("去搜索", systemImage: "magnifyingglass")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .background(.tint, in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                TideLiquidButton(action: actions.openLibrary) {
+                    Label(catalog.enabledSources == 0 ? "连接内容源" : "打开书架",
+                          systemImage: catalog.enabledSources == 0 ? "plus" : "books.vertical")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+            }
+            if catalog.localComicsCount + catalog.localVideosCount > 0 {
+                Text("本机还有 \(catalog.localComicsCount) 部漫画、\(catalog.localVideosCount) 个视频。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.clear)
+    }
+}
+
+struct TideQuickActionsView: View {
+    let component: TideComponent
+    let actions: TidePageActions
+    let theme: TidePageTheme
+    let duration: Double
+
+    var body: some View {
+        let items = component.actions ?? []
+        FlowRow(items: items) { item in
+            TideLiquidButton(action: { runTideAction(item.action, actions: actions) },
+                             duration: duration) {
+                HStack(spacing: 6) {
+                    if let icon = item.icon {
+                        Image(systemName: icon).font(.footnote.weight(.semibold))
+                    }
+                    Text(item.title).font(.footnote.weight(.semibold)).lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background(theme.surface, in: Capsule())
+                .overlay { Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
+            }
+            .accessibilityLabel(item.title)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
+}
+
+struct TideActionButtonView: View {
+    let component: TideComponent
+    let actions: TidePageActions
+    let theme: TidePageTheme
+    let duration: Double
+
+    var body: some View {
+        let action = component.action ?? .none
+        TideLiquidButton(action: { runTideAction(action, actions: actions) }, duration: duration) {
+            HStack(spacing: 6) {
+                if let icon = component.icon {
+                    Image(systemName: icon).font(.footnote.weight(.semibold))
+                }
+                Text(component.title ?? "操作").font(.subheadline.weight(.semibold)).lineLimit(1)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .foregroundStyle(theme.accentInk)
+            .background(theme.accent, in: Capsule())
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 4)
+    }
+}
+
+// MARK: - 翻选海报（第一屏）
+
+struct TideFlipDeckView: View {
+    let component: TideComponent
+    let document: TidePageDocument
+    let catalog: TidePageCatalog
+    let actions: TidePageActions
+    let interactive: Bool
+    let theme: TidePageTheme
+    let reduceMotion: Bool
+
+    @State private var index = 0
+    @GestureState private var drag: CGSize = .zero
+
+    private var works: [TidePageWork] {
+        catalog.works(for: component.source ?? .all,
+                      modules: component.modules ?? [],
+                      limit: component.limit ?? 8)
+    }
+    private var motionOn: Bool { document.motion.enabled && !reduceMotion }
+
+    var body: some View {
+        let items = works
+        if items.isEmpty {
+            TidePageEmptyView(document: document, catalog: catalog, actions: actions)
+        } else {
+            GeometryReader { geo in
+                let current = min(max(index, 0), items.count - 1)
+                let work = items[current]
+                let meta = [work.subtitle, work.progressLabel]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                ZStack(alignment: .bottomLeading) {
+                    TidePageArtwork(work: work)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .scaleEffect(x: motionOn ? 1 - min(abs(drag.width) / max(1, geo.size.width) * 0.18, 0.08) : 1,
+                                     y: 1)
+                        .rotation3DEffect(.degrees(motionOn ? Double(drag.width) / 30 : 0),
+                                          axis: (x: 0, y: 1, z: 0), perspective: 0.35)
+                    LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.18), .black.opacity(0.88)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .allowsHitTesting(false)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Spacer(minLength: 0)
+                        Text("\(work.kindTitle) · \(current + 1) / \(items.count)")
+                            .font(.caption.weight(.bold))
+                            .tracking(1.6)
+                            .foregroundStyle(.white.opacity(0.86))
+                        Text(work.title)
+                            .font(Tide.displayFont(for: work.title,
+                                                   size: min(46, max(30, geo.size.width * 0.105))))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.72)
+                            .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+                            .accessibilityAddTraits(.isHeader)
+                        if !meta.isEmpty {
+                            Text(meta)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.88))
+                                .lineLimit(2)
+                        }
+                        if work.progress > 0 {
+                            ProgressView(value: work.progress)
+                                .progressViewStyle(.linear)
+                                .tint(.white)
+                                .frame(maxWidth: 220)
+                                .accessibilityLabel("进度")
+                                .accessibilityValue("\(Int((work.progress * 100).rounded()))%")
+                        }
+                        HStack(spacing: 12) {
+                            TideLiquidButton(action: { actions.openWork(work) },
+                                             duration: document.motion.pressDuration) {
+                                Label(work.actionTitle, systemImage: "play.fill")
+                                    .font(.subheadline.weight(.bold))
+                                    .padding(.horizontal, 18)
+                                    .frame(minHeight: 48)
+                                    .foregroundStyle(.white)
+                                    .background(theme.accent, in: Capsule())
+                                    .overlay { Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.75) }
+                            }
+                            .accessibilityLabel("\(work.title)，\(work.actionTitle)")
+                            Spacer(minLength: 4)
+                            TideSplitArrows(canPrevious: items.count > 1, canNext: items.count > 1,
+                                            split: document.motion.enabled && document.motion.split,
+                                            duration: document.motion.pageDuration) { delta in
+                                step(delta, count: items.count)
+                            }
+                        }
+                        if items.count > 1 {
+                            HStack(spacing: 10) {
+                                ForEach(Array(pickIndexes(current: current, count: items.count).enumerated()),
+                                        id: \.offset) { _, pickIndex in
+                                    let pick = items[pickIndex]
+                                    Button {
+                                        withAnimation(motionOn ? .easeOut(duration: document.motion.pageDuration) : nil) {
+                                            index = pickIndex
+                                        }
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            TidePageArtwork(work: pick)
+                                                .frame(width: 34, height: 46)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(pick.kindTitle).font(.caption2)
+                                                    .foregroundStyle(.white.opacity(0.72))
+                                                Text(pick.title).font(.caption.weight(.semibold))
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        .foregroundStyle(.white)
+                                        .padding(.vertical, 5)
+                                        .padding(.horizontal, 7)
+                                        .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("看 \(pick.title)")
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 18)
+                }
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 12)
+                        .updating($drag) { value, state, _ in state = value.translation }
+                        .onEnded { value in
+                            let threshold = max(44, geo.size.width * 0.16)
+                            guard abs(value.translation.width) > threshold else { return }
+                            step(value.translation.width < 0 ? 1 : -1, count: items.count)
+                        }
+                )
+                .animation(motionOn ? .spring(response: document.motion.pressDuration, dampingFraction: 0.82) : nil,
+                           value: drag)
+                .onChange(of: items.map(\.id)) { _, _ in
+                    if index >= items.count { index = 0 }
+                }
+            }
+        }
+    }
+
+    private func step(_ delta: Int, count: Int) {
+        guard count > 0 else { return }
+        let current = min(max(index, 0), count - 1)
+        let next = ((current + delta) % count + count) % count
+        withAnimation(motionOn ? .easeOut(duration: document.motion.pageDuration) : nil) {
+            index = next
+        }
+    }
+
+    private func pickIndexes(current: Int, count: Int) -> [Int] {
+        guard count > 1 else { return [] }
+        var out: [Int] = []
+        for offset in 1...min(2, count - 1) {
+            let candidate = (current + offset) % count
+            if !out.contains(candidate) { out.append(candidate) }
+        }
+        return out
+    }
+}
+
+// MARK: - 立体叠片（第二屏）
+
+struct TideStackDeckView: View {
+    let component: TideComponent
+    let document: TidePageDocument
+    let catalog: TidePageCatalog
+    let actions: TidePageActions
+    let interactive: Bool
+    let theme: TidePageTheme
+    let reduceMotion: Bool
+
+    @State private var index = 0
+    @GestureState private var drag: CGSize = .zero
+
+    private var works: [TidePageWork] {
+        catalog.works(for: component.source ?? .all,
+                      modules: component.modules ?? [],
+                      limit: component.limit ?? 9)
+    }
+    private var motionOn: Bool { document.motion.enabled && !reduceMotion }
+
+    var body: some View {
+        let items = works
+        if items.isEmpty {
+            TidePageEmptyView(document: document, catalog: catalog, actions: actions)
+        } else {
+            GeometryReader { geo in
+                let current = min(max(index, 0), items.count - 1)
+                let work = items[current]
+                let cardW = max(120, min(geo.size.width * 0.56, geo.size.height * 0.34, 230))
+                let cardH = cardW * 40 / 27
+                let dragCards = motionOn ? Double(drag.width / max(72, geo.size.width * 0.3)) : 0
+                let slots = slots(items: items, current: current)
+                VStack(spacing: 0) {
+                    ZStack {
+                        Circle()
+                            .fill(theme.accent.opacity(0.18))
+                            .frame(width: cardW * 1.55, height: cardW * 1.55)
+                            .blur(radius: 26)
+                            .accessibilityHidden(true)
+                        ForEach(slots) { slot in
+                            let position = Double(slot.delta) - dragCards
+                            let distance = abs(position)
+                            if distance < 2.35 {
+                                Button {
+                                    if slot.delta == 0 {
+                                        actions.openWork(slot.work)
+                                    } else {
+                                        select(current + slot.delta, count: items.count)
+                                    }
+                                } label: {
+                                    TideStackCard(work: slot.work, width: cardW, height: cardH,
+                                                  selected: slot.delta == 0, distance: distance,
+                                                  motionOn: motionOn)
+                                }
+                                .buttonStyle(.plain)
+                                .offset(x: CGFloat(position) * geo.size.width * 0.205,
+                                        y: CGFloat(distance) * 6)
+                                .scaleEffect(1 - min(distance, 2) * 0.09)
+                                .rotation3DEffect(.degrees(motionOn ? -position * 30 : 0),
+                                                  axis: (x: 0, y: 1, z: 0), perspective: 0.55)
+                                .opacity(distance > 1.55 ? max(0, 1 - (distance - 1.55) * 1.1) : 1)
+                                .zIndex(20 - distance)
+                                .accessibilityLabel(slot.delta == 0
+                                                    ? "\(slot.work.title)，\(slot.work.actionTitle)"
+                                                    : "选择 \(slot.work.title)")
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    VStack(spacing: 6) {
+                        Text("\(work.kindTitle) · \(current + 1) / \(items.count)")
+                            .font(.caption2.weight(.bold))
+                            .tracking(1.4)
+                            .foregroundStyle(.secondary)
+                        Text(work.title)
+                            .font(Tide.displayFont(for: work.title,
+                                                   size: min(28, max(20, geo.size.width * 0.07))))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .accessibilityAddTraits(.isHeader)
+                        let meta = [work.subtitle, work.progressLabel]
+                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !meta.isEmpty {
+                            Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        if work.progress > 0 {
+                            ProgressView(value: work.progress)
+                                .tint(theme.accent)
+                                .frame(maxWidth: 210)
+                        }
+                        HStack(spacing: 12) {
+                            TideSplitArrows(canPrevious: items.count > 1, canNext: items.count > 1,
+                                            split: document.motion.enabled && document.motion.split,
+                                            duration: document.motion.pageDuration) { delta in
+                                select(current + delta, count: items.count)
+                            }
+                            TideLiquidButton(action: { actions.openWork(work) },
+                                             duration: document.motion.pressDuration) {
+                                Label(work.actionTitle, systemImage: "play.fill")
+                                    .font(.subheadline.weight(.bold))
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 44)
+                                    .foregroundStyle(theme.accentInk)
+                                    .background(theme.accent, in: Capsule())
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+                }
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 10)
+                        .updating($drag) { value, state, _ in state = value.translation }
+                        .onEnded { value in
+                            guard motionOn else { return }
+                            let threshold = max(40, geo.size.width * 0.14)
+                            guard abs(value.translation.width) > threshold else { return }
+                            select(current + (value.translation.width < 0 ? 1 : -1), count: items.count)
+                        }
+                )
+                .animation(motionOn ? .spring(response: document.motion.pageDuration, dampingFraction: 0.78) : nil,
+                           value: drag)
+                .onChange(of: items.map(\.id)) { _, _ in
+                    if index >= items.count { index = 0 }
+                }
+            }
+        }
+    }
+
+    private func select(_ target: Int, count: Int) {
+        guard count > 0 else { return }
+        let next = ((target % count) + count) % count
+        withAnimation(motionOn ? .spring(response: document.motion.pressDuration, dampingFraction: 0.8) : nil) {
+            index = next
+        }
+    }
+
+    private struct Slot: Identifiable {
+        let id: Int
+        let delta: Int
+        let work: TidePageWork
+    }
+
+    private func slots(items: [TidePageWork], current: Int) -> [Slot] {
+        guard items.count > 1 else {
+            return items.first.map { [Slot(id: 0, delta: 0, work: $0)] } ?? []
+        }
+        var seen = Set<Int>()
+        var out: [Slot] = []
+        for delta in [-2, -1, 0, 1, 2] {
+            let raw = current + delta
+            let wrapped = ((raw % items.count) + items.count) % items.count
+            guard seen.insert(wrapped).inserted else { continue }
+            out.append(Slot(id: delta, delta: delta, work: items[wrapped]))
+        }
+        return out
+    }
+}
+
+private struct TideStackCard: View {
+    let work: TidePageWork
+    let width: CGFloat
+    let height: CGFloat
+    let selected: Bool
+    let distance: Double
+    let motionOn: Bool
+
+    var body: some View {
+        ZStack {
+            ForEach((1...5).reversed(), id: \.self) { layer in
+                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                    .fill(Color.white.opacity(0.38 + Double(5 - layer) * 0.1))
+                    .offset(y: CGFloat(layer) * 1.7)
+            }
+            TidePageArtwork(work: work)
+                .frame(width: width, height: height)
+                .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+            LinearGradient(colors: [.white.opacity(0.22), .clear, .black.opacity(0.2)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                .allowsHitTesting(false)
+        }
+        .frame(width: width, height: height)
+        .overlay {
+            RoundedRectangle(cornerRadius: 19, style: .continuous)
+                .strokeBorder(.white.opacity(selected ? 0.7 : 0.3), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(selected ? 0.24 : 0.12),
+                radius: selected ? 18 : 10, y: selected ? 10 : 5)
+    }
+}
+
+// MARK: - 海报网格（沿用六字段卡片样式）
+
+struct TidePosterGridView: View {
+    let component: TideComponent
+    let document: TidePageDocument
+    let catalog: TidePageCatalog
+    let actions: TidePageActions
+    let theme: TidePageTheme
+    let reduceMotion: Bool
+
+    private var works: [TidePageWork] {
+        catalog.works(for: component.source ?? .all,
+                      modules: component.modules ?? [],
+                      limit: component.limit ?? 12)
+    }
+
+    var body: some View {
+        let items = works
+        if items.isEmpty {
+            TidePageEmptyView(document: document, catalog: catalog, actions: actions)
+        } else {
+            let style = component.card ?? TideCardStyle()
+            GeometryReader { geo in
+                let horizontal: CGFloat = 20
+                let available = max(1, geo.size.width - horizontal * 2)
+                let gap = CGFloat(style.gap)
+                let span = max(1, min(style.span, style.columns))
+                let rowsPerGrid = max(1, style.columns / span)
+                let baseCardW = (available - gap * CGFloat(style.columns - 1)) / CGFloat(max(1, style.columns))
+                let cardW = baseCardW * CGFloat(span) + gap * CGFloat(span - 1)
+                let cardH = cardW / CGFloat(max(0.6, style.ratio))
+                let labelH: CGFloat = 42
+                let rows = max(1, Int((geo.size.height - 8) / max(1, cardH + labelH + gap)))
+                let maxItems = rows * rowsPerGrid
+                let visible = Array(items.prefix(maxItems))
+                VStack(alignment: .leading, spacing: 6) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap, alignment: .top),
+                                             count: rowsPerGrid),
+                              spacing: gap) {
+                        ForEach(visible) { work in
+                            Button {
+                                actions.openWork(work)
+                            } label: {
+                                tideCard(work, style: style, width: cardW, height: cardH)
+                            }
+                            .buttonStyle(TideLiquidButtonStyle(duration: document.motion.pressDuration))
+                            .accessibilityLabel("\(work.title)，\(work.progressLabel ?? work.kindTitle)")
+                        }
+                    }
+                    if items.count > visible.count {
+                        Text("共 \(items.count) 部 · 已显示 \(visible.count) 部")
+                            .font(.caption2).foregroundStyle(.secondary)
+                            .padding(.horizontal, horizontal)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, horizontal)
+                .padding(.top, 4)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tideCard(_ work: TidePageWork, style: TideCardStyle,
+                          width: CGFloat, height: CGFloat) -> some View {
+        let radius = CGFloat(style.radius)
+        let label = VStack(alignment: .leading, spacing: 2) {
+            Text(work.title).font(.footnote.weight(.semibold)).lineLimit(1)
+            Text(work.progressLabel ?? work.kindTitle)
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        }
+        if style.text == 0 {
+            VStack(alignment: .leading, spacing: 5) {
+                TidePageArtwork(work: work)
+                    .frame(width: width, height: height)
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                label
+            }
+            .frame(width: width, alignment: .leading)
+        } else {
+            ZStack(alignment: style.text == 2 ? .topLeading : .bottomLeading) {
+                TidePageArtwork(work: work)
+                    .frame(width: width, height: height)
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                LinearGradient(colors: style.text == 2
+                               ? [.black.opacity(0.55), .clear]
+                               : [.clear, .black.opacity(0.72)],
+                               startPoint: .top, endPoint: .bottom)
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(work.title).font(.footnote.weight(.semibold)).lineLimit(1)
+                    Text(work.progressLabel ?? work.kindTitle)
+                        .font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                }
+                .foregroundStyle(.white)
+                .padding(8)
+            }
+            .frame(width: width, height: height)
+        }
+    }
+}
