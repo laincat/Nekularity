@@ -92,10 +92,8 @@ struct TidePageArtwork: View {
             DiscoverArtwork(comicSource: nil, cover: work.cover,
                             symbol: "text.book.closed", novelSource: work.sourceKey, maxPixel: 600)
         case .video:
-            if work.isMediaServer {
-                // Media-server artwork resolves by (serverID, itemID) once
-                // MediaServerArtwork lands; never fall back to a same-name source.
-                DiscoverArtwork(comicSource: nil, cover: nil, symbol: "film", maxPixel: 600)
+            if let serverID = work.serverID, !serverID.isEmpty {
+                MediaServerArtwork(serverID: serverID, itemID: work.itemID)
             } else {
                 DiscoverArtwork(comicSource: nil, cover: work.cover,
                                 symbol: "film", videoSource: work.sourceKey, maxPixel: 600)
