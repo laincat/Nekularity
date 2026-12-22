@@ -27,12 +27,12 @@ import Testing
 
 /// A listing that cannot be read says so; it is not shown as "nothing installed".
 @MainActor
-@Test func anUnreadableListingIsReportedNotShownAsEmpty() {
+@Test func anUnreadableListingIsReportedNotShownAsEmpty() async {
     let directory = URL(fileURLWithPath: NSTemporaryDirectory())
         .appending(path: "nk-services-\(UUID().uuidString)", directoryHint: .isDirectory)
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let store = ServiceStore(directory: directory)
-    store.reload()
+    await store.reload()
     // Nothing has been installed there, so Core answers with an empty list and
     // no error: that is the fresh-install case, not a failure.
     #expect(store.records.isEmpty)
@@ -50,7 +50,7 @@ import Testing
         .appending(path: "nk-services-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let store = ServiceStore(directory: directory)
-    store.reload()
+    await store.reload()
 
     // A zip with no service.json: the shape Core refuses by name.
     let bad = directory.appending(path: "no-manifest.zip")
@@ -144,7 +144,7 @@ import Testing
 
     // Core reports an unknown package, so the removal itself fails; the values
     // must survive that failure rather than vanishing on an error path.
-    store.remove("fixture-one")
+    await store.remove("fixture-one")
     #expect(store.accounts.keys(service: "fixture-one") == ["token"],
             "a failed removal must not delete anything")
 

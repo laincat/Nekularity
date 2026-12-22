@@ -120,7 +120,7 @@ private final class ServiceHTTPFixture: URLProtocol, @unchecked Sendable {
     }
     store.setStructuredAccess(false, for: record)
     #expect(try await preferred.installed(id) == false)
-    store.remove(id)
+    await store.remove(id)
     #expect(try await bridge.installed(id) == false)
     #expect(try accounts.values(service: id).isEmpty)
 }

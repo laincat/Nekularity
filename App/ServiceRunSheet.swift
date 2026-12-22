@@ -94,8 +94,10 @@ struct ServiceRunSheet: View {
         problem = nil
         let chosen = method
         let body = ServicePayload.normalized(payload)
+        let store = services
+        let permissions = granted
         dismiss()
-        Task { await services.call(record, method: chosen, payload: body, granted: granted) }
+        Task { await store.call(record, method: chosen, payload: body, granted: permissions) }
     }
 
     private static func permissionName(_ permission: String) -> String {

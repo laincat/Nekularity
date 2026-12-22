@@ -73,14 +73,16 @@ struct ServicesView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.zip],
                       allowsMultipleSelection: false) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
-            Task { await services.install(from: url) }
+            let store = services
+            Task { await store.install(from: url) }
         }
         .confirmationDialog("移除这个服务包？", isPresented: Binding(
             get: { pendingRemoval != nil },
             set: { if !$0 { pendingRemoval = nil } }), presenting: pendingRemoval) { record in
             Button("移除", role: .destructive) {
-                services.remove(record.id)
+                let store = services
                 pendingRemoval = nil
+                Task { await store.remove(record.id) }
             }
             Button("取消", role: .cancel) { pendingRemoval = nil }
         } message: { record in
@@ -103,14 +105,15 @@ struct ServicesView: View {
         } message: { record in
             Text("\(record.name) 可经由宿主访问网络，并读取为这个包保存的账号值。授权只适用于当前包版本。")
         }
-        .task { services.reload() }
-        .refreshable { services.reload() }
+        .task { await services.reload() }
+        .refreshable { await services.reload() }
     }
 
     /// Describes the package first, then asks for the permission it needs.
     private func askToRun(_ record: ServiceRecord) {
+        let store = services
         Task {
-            await services.describe(record)
+            guard await store.describe(record), store === services, !Task.isCancelled else { return }
             pendingRun = record
         }
     }

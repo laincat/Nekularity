@@ -130,6 +130,14 @@ public enum CoreService {
 
     private static let queue = DispatchQueue(label: "nekularity.service", qos: .userInitiated, attributes: .concurrent)
 
+    /// Synchronous gomobile work must finish before releasing its package.
+    /// Cancellation suppresses the caller's result, never an in-flight write.
+    static func background<Value: Sendable>(_ body: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { continuation.resume(with: Result { try body() }) }
+        }
+    }
+
     static func callStructured(host: CoreHost, dataDir: String, record: ServiceRecord,
                                method: String, payload: String, granted: [String],
                                secrets: [String: String]) async throws -> String {
