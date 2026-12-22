@@ -41,18 +41,15 @@ struct MediaPlaybackSessionIsolationTests {
         return (servers, shelf)
     }
 
-    /// Mirrors the exact App consumer callback order in MediaServersView,
-    /// MediaHubView, and RexContinueWatching:
-    /// 1. Check `isCurrentPlayback(playback)` synchronously BEFORE writing ShelfStore;
-    /// 2. Synchronously `shelf.recordVideo(...)` only when still current;
-    /// 3. Forward progress through `reportProgress(playback, seconds:)` (which also
-    ///    independently returns `.discarded` for invalidated sessions).
+    /// Mirrors the exact App consumer callback in MediaServersView, MediaHubView,
+    /// and RexContinueWatching:
+    /// `guard servers.isCurrentPlayback(playback) else { return }` — rejected
+    /// callbacks do NOT write ShelfStore and do NOT invoke `reportProgress`.
+    @discardableResult
     private func consumeProgress(servers: MediaServerStore, shelf: ShelfStore,
                                  server: MediaServer, itemID: String,
-                                 playback: MediaServerStore.Playback, seconds: Double) async -> MediaServerStore.ProgressResult {
-        guard servers.isCurrentPlayback(playback) else {
-            return await servers.reportProgress(playback, seconds: seconds).value
-        }
+                                 playback: MediaServerStore.Playback, seconds: Double) async -> MediaServerStore.ProgressResult? {
+        guard servers.isCurrentPlayback(playback) else { return nil }
         shelf.recordVideo(provider: server.name, videoID: itemID,
                           title: "探测片", episode: "第 1 集",
                           serverID: server.id,
@@ -71,6 +68,7 @@ struct MediaPlaybackSessionIsolationTests {
         let old = try servers.openPlayback(server: serverA, itemID: "item-7", client: endpoint.client())
         #expect(await consumeProgress(servers: servers, shelf: shelf, server: serverA, itemID: "item-7", playback: old, seconds: 6.5) == .sent)
         #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 7)
+        #expect(shelf.entry(serverID: serverB.id, id: "item-7") == nil)
 
         // Invalidate the old playback session.
         switch reason {
@@ -79,39 +77,58 @@ struct MediaPlaybackSessionIsolationTests {
         default: servers.retireProgressReports()
         }
 
-        // Late callback from invalidated session must NOT hit server OR overwrite ShelfStore.
-        let late = await consumeProgress(servers: servers, shelf: shelf, server: serverA, itemID: "item-7", playback: old, seconds: 9.0)
-        #expect(late == .discarded)
+        // 1. Consumer guard rejects immediately without touching ShelfStore or calling reportProgress.
+        let consumerResult = await consumeProgress(servers: servers, shelf: shelf, server: serverA, itemID: "item-7", playback: old, seconds: 9.0)
+        #expect(consumerResult == nil)
         #expect(!servers.isCurrentPlayback(old))
         #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 7)
+        #expect(shelf.entry(serverID: serverB.id, id: "item-7") == nil)
+        // 2. Direct MediaServerStore.reportProgress on the invalidated handle independently returns .discarded.
+        #expect(await servers.reportProgress(old, seconds: 9.0).value == .discarded)
+        #expect(await endpoint.calls.count == 1)
 
-        // Positive control: a fresh session (same server after token replace, or sibling server B)
-        // writes cleanly to the right server and ShelfStore.
+        // Positive control: a fresh session writes cleanly to the exact target server and ShelfStore.
         if reason == "replace" {
             let freshA = try servers.openPlayback(server: serverA, itemID: "item-7", client: endpoint.client())
             #expect(await consumeProgress(servers: servers, shelf: shelf, server: serverA, itemID: "item-7", playback: freshA, seconds: 1.0) == .sent)
             #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 1)
+            #expect(shelf.entry(serverID: serverB.id, id: "item-7") == nil)
             let calls = await endpoint.calls
             #expect(calls.count == 2)
-            #expect(calls.last?.auth.contains("TOK-A-NEW") == true)
-            #expect(calls.last?.ticks == 10_000_000)
+            #expect(calls[0].url == "https://a.invalid/Users/u1/Items/item-7/UserData")
+            #expect(calls[0].auth.contains("Token=\"TOK-A\""))
+            #expect(calls[0].ticks == 65_000_000)
+            #expect(calls[1].url == "https://a.invalid/Users/u1/Items/item-7/UserData")
+            #expect(calls[1].auth.contains("Token=\"TOK-A-NEW\""))
+            #expect(calls[1].ticks == 10_000_000)
         } else if reason == "remove" {
             let freshB = try servers.openPlayback(server: serverB, itemID: "item-7", client: endpoint.client())
             #expect(await consumeProgress(servers: servers, shelf: shelf, server: serverB, itemID: "item-7", playback: freshB, seconds: 2.0) == .sent)
+            #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 7)
             #expect(shelf.entry(serverID: serverB.id, id: "item-7")?.seconds == 2)
             let calls = await endpoint.calls
             #expect(calls.count == 2)
-            #expect(calls.last?.url.hasPrefix("https://b.invalid/") == true)
-            #expect(calls.last?.auth.contains("TOK-B") == true)
+            #expect(calls[0].url == "https://a.invalid/Users/u1/Items/item-7/UserData")
+            #expect(calls[0].auth.contains("Token=\"TOK-A\""))
+            #expect(calls[0].ticks == 65_000_000)
+            #expect(calls[1].url == "https://b.invalid/Users/u1/Items/item-7/UserData")
+            #expect(calls[1].auth.contains("Token=\"TOK-B\""))
+            #expect(calls[1].ticks == 20_000_000)
         } else {
             await servers.finishProgressReports()
             let freshStore = MediaServerStore(directory: dir, tokens: tokens)
             let freshA = try freshStore.openPlayback(server: serverA, itemID: "item-7", client: endpoint.client())
             #expect(await consumeProgress(servers: freshStore, shelf: shelf, server: serverA, itemID: "item-7", playback: freshA, seconds: 0.0) == .sent)
             #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 0)
+            #expect(shelf.entry(serverID: serverB.id, id: "item-7") == nil)
             let calls = await endpoint.calls
             #expect(calls.count == 2)
-            #expect(calls.last?.ticks == 0)
+            #expect(calls[0].url == "https://a.invalid/Users/u1/Items/item-7/UserData")
+            #expect(calls[0].auth.contains("Token=\"TOK-A\""))
+            #expect(calls[0].ticks == 65_000_000)
+            #expect(calls[1].url == "https://a.invalid/Users/u1/Items/item-7/UserData")
+            #expect(calls[1].auth.contains("Token=\"TOK-A\""))
+            #expect(calls[1].ticks == 0)
         }
     }
 }
