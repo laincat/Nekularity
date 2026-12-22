@@ -52,7 +52,7 @@ struct MediaPlaybackSessionIsolationTests {
             shelf.recordVideo(provider: server.name, videoID: itemID,
                               title: "探测片", episode: "第 1 集",
                               serverID: server.id,
-                              seconds: Int(seconds.rounded(.down)), duration: 10)
+                              seconds: seconds, duration: 10.0)
         }
         return report
     }
