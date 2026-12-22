@@ -14,7 +14,7 @@ struct RexContinueWatching: View {
     private struct Playback: Identifiable {
         let id = UUID()
         let entry: ShelfHistory
-        let url: String
+        let play: VideoPlay
         let start: Double
         var local: VideoLibraryStore.Item?
         var server: MediaServer?
@@ -38,7 +38,7 @@ struct RexContinueWatching: View {
             }
         }
         .sheet(item: $playing) { item in
-            VideoPlayerView(title: item.entry.title, play: VideoPlay(url: item.url, format: "mp4"),
+            VideoPlayerView(title: item.entry.title, play: item.play,
                             provider: item.server?.displayName ?? item.entry.source, showTitle: item.entry.title,
                             startPosition: item.start) { position, duration in
                 if let local = item.local { media.update(local, position: position, seconds: duration) }
@@ -102,7 +102,7 @@ struct RexContinueWatching: View {
             error = "找不到本机视频，请重新导入。"
             return
         }
-        playing = Playback(entry: entry, url: media.url(for: item).absoluteString,
+        playing = Playback(entry: entry, play: VideoPlay(url: media.url(for: item).absoluteString, format: "mp4"),
                            start: entry.resumeSeconds ?? 0, local: item)
     }
 
@@ -114,8 +114,8 @@ struct RexContinueWatching: View {
             return
         }
         do {
-            let url = try client.playURL(server: server, token: token, item: MediaItem(id: entry.id, title: entry.title))
-            playing = Playback(entry: saved, url: url, start: saved.resumeSeconds ?? 0, server: server)
+            let play = try client.play(server: server, token: token, itemID: saved.id)
+            playing = Playback(entry: saved, play: play, start: saved.resumeSeconds ?? 0, server: server)
         } catch {
             self.error = error.localizedDescription
         }

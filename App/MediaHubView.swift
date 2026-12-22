@@ -24,7 +24,7 @@ struct MediaHubView: View {
         let server: String
         var serverID: String? = nil
         let itemID: String
-        let url: String
+        let play: VideoPlay
         let start: Double
     }
 
@@ -98,7 +98,7 @@ struct MediaHubView: View {
         .task { await loadServers() }
         .refreshable { await loadServers() }
         .sheet(item: $playing) { pending in
-            VideoPlayerView(title: pending.title, play: VideoPlay(url: pending.url, format: "mp4"),
+            VideoPlayerView(title: pending.title, play: pending.play,
                             provider: pending.server, showTitle: pending.title,
                             startPosition: pending.start) { position, seconds in
                 // One history again: a film played from a server and one played
@@ -163,7 +163,7 @@ struct MediaHubView: View {
         case .local(let fileID):
             guard let item = media.items.first(where: { $0.id == fileID }) else { return }
             playing = Playing(title: item.title, server: "本机", itemID: item.id,
-                              url: media.url(for: item).absoluteString,
+                              play: VideoPlay(url: media.url(for: item).absoluteString, format: "mp4"),
                               start: max(item.position,
                                          shelf.playbackStart(provider: "本机", videoID: item.id) ?? 0))
         case .server(let serverID, let itemID):
@@ -172,14 +172,13 @@ struct MediaHubView: View {
                   let item = serverRows.first(where: { $0.id == serverID })?
                       .items.first(where: { $0.id == itemID }) else { return }
             let client = MediaServerClient.live(deviceID: identifier)
-            guard let url = try? client.playURL(server: server, token: token,
-                                                item: MediaItem(id: itemID, title: entry.title)) else { return }
+            guard let play = try? client.play(server: server, token: token, itemID: itemID) else { return }
             // The server knows where its own account stopped; this environment
             // knows where *this* device stopped. The further one wins, so
             // watching on the phone is not undone by a stale server position.
             let remembered = shelf.playbackStart(serverID: server.id, videoID: itemID) ?? 0
             playing = Playing(title: entry.title, server: server.displayName, serverID: server.id, itemID: itemID,
-                              url: url, start: max(Double(item.position), remembered))
+                              play: play, start: max(Double(item.position), remembered))
         }
     }
 

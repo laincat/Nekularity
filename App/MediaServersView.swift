@@ -169,7 +169,7 @@ struct MediaBrowserView: View {
     private struct Playing: Identifiable {
         let id = UUID()
         let item: MediaItem
-        let url: String
+        let play: VideoPlay
         let start: Double
     }
 
@@ -221,7 +221,7 @@ struct MediaBrowserView: View {
         .task { await loadLibraries() }
         .sheet(item: $playing) { pending in
             VideoPlayerView(title: pending.item.title,
-                            play: VideoPlay(url: pending.url, format: "mp4"),
+                            play: pending.play,
                             provider: server.displayName,
                             showTitle: pending.item.series.isEmpty ? pending.item.title : pending.item.series,
                             startPosition: pending.start) { position, seconds in
@@ -301,7 +301,7 @@ struct MediaBrowserView: View {
         guard let token = servers.token(for: server) else { return }
         do {
             let remembered = shelf.playbackStart(serverID: server.id, videoID: item.id) ?? 0
-            playing = Playing(item: item, url: try client.playURL(server: server, token: token, item: item),
+            playing = Playing(item: item, play: try client.play(server: server, token: token, itemID: item.id),
                               start: max(Double(item.position), remembered))
         } catch {
             failure = error.localizedDescription

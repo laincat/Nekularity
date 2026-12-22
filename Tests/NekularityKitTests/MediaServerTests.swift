@@ -103,11 +103,44 @@ struct MediaServerClientTests {
         #expect(answer.token == "tok-1")
     }
 
-    @Test("the play address carries the token as a query the player can use")
+    @Test("the player receives the same authorization header as the server client")
     func playAddress() throws {
-        let client = MediaServerClient(deviceID: "d") { _ in .init(status: 200) }
-        let url = try client.playURL(server: jellyfin, token: "tok-1", item: MediaItem(id: "v-1", title: "x"))
-        #expect(url == "http://192.168.1.9:8096/Videos/v-1/stream?static=true&api_key=tok-1")
+        let client = MediaServerClient(deviceID: "fixture") { _ in .init(status: 200) }
+        let play = try client.play(server: jellyfin, token: "FIXTURE_ONLY", itemID: "v-1")
+        #expect(play.url == "http://192.168.1.9:8096/Videos/v-1/stream?static=true")
+        #expect(play.isPlayable)
+        #expect(play.format == "mp4")
+        let header = try #require(play.requestHeaders["X-Emby-Authorization"])
+        #expect(header.contains("Token=\"FIXTURE_ONLY\""))
+        #expect(header.contains("DeviceId=\"fixture\""))
+        #expect(play.requestHeaders.count == 1)
+        let emby = MediaServer(kind: .emby, baseURL: " https://fixture.invalid/root/ ")
+        let proxy = try client.play(server: emby, token: "FIXTURE_ONLY", itemID: "a/b?c")
+        #expect(proxy.url == "https://fixture.invalid/root/Videos/a%2Fb%3Fc/stream?static=true")
+        #expect(proxy.requestHeaders == play.requestHeaders)
+        #expect(VideoPlay(url: "file:///fixture.mp4", format: "mp4").requestHeaders.isEmpty)
+    }
+
+    @Test("invalid playback inputs fail without echoing credentials or creating requests")
+    func rejectsUnsafePlaybackInputs() {
+        let client = MediaServerClient(deviceID: "fixture") { _ in
+            Issue.record("Constructing playback must not send requests")
+            return .init(status: 200)
+        }
+        let marker = "FIXTURE_ONLY"
+        let cases = [(jellyfin, "", "7"), (jellyfin, marker, ""), (jellyfin, marker, ".."),
+                     (jellyfin, marker + "\r\n", "7"),
+                     (MediaServer(kind: .plex, baseURL: "https://fixture.invalid"), marker, "7"),
+                     (MediaServer(kind: .emby, baseURL: "https://fixture.invalid?api_key=" + marker), marker, "7"),
+                     (MediaServer(kind: .emby, baseURL: "https://user:" + marker + "@fixture.invalid"), marker, "7")]
+        for (server, token, itemID) in cases {
+            do {
+                _ = try client.play(server: server, token: token, itemID: itemID)
+                Issue.record("An unsupported server or malformed input produced a playback request")
+            } catch {
+                #expect(!error.localizedDescription.contains(marker))
+            }
+        }
     }
 
     @Test("progress goes back to the server in ticks, with the token in the header")

@@ -311,14 +311,17 @@ public struct MediaServerClient: Sendable {
         return collected
     }
 
-    /// Where the bytes are, for the player.
-    public func playURL(server: MediaServer, token: String, item: MediaItem) throws -> String {
+    /// Transient player input. An address alone cannot represent an authenticated stream.
+    public func play(server: MediaServer, token: String, itemID: String) throws -> VideoPlay {
         guard server.kind.speaksEmbyAPI else {
             throw MediaServerError("\(server.kind.title) 用的是另一套接口,客户端还没有接上")
         }
-        let base = try normalizedBase(server.baseURL)
-        return base + "/Videos/" + item.id + "/stream?static=true&api_key="
-            + (token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? token)
+        guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              token.rangeOfCharacter(from: .controlCharacters) == nil, !token.contains("\""),
+              let item = Self.itemSegment(itemID) else { throw MediaServerError("影片或登录状态无效") }
+        let address = try normalizedBase(server.baseURL) + "/Videos/" + item + "/stream?static=true"
+        let request = authorized(url: address, token: token, device: deviceID)
+        return VideoPlay(url: address, format: "mp4", headers: request.headers.mapValues { [$0] })
     }
 
     /// Tells the server where playback stopped.
