@@ -24,6 +24,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 
     struct Stats: Sendable {
         var authCount = 0
+        var viewsCount = 0
         var artworkCount = 0
         var artworkAllHadAuth = true
         var streamCount = 0
@@ -211,6 +212,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 
         if method == "GET", target.hasPrefix("/Users/u1/Views") {
             guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
+            lock.lock(); _stats.viewsCount += 1; lock.unlock()
             let json = "{\"Items\":[{\"Id\":\"lib1\",\"Name\":\"\(libraryName)\",\"CollectionType\":\"movies\"}]}"
             send(fd, status: "200 OK", type: "application/json", body: Data(json.utf8))
             return
@@ -321,10 +323,9 @@ final class ZZMediaServerAuthTests: XCTestCase {
         addressField.typeText(address)
 
         let nameField = app.textFields["名称(可留空)"].firstMatch
-        if nameField.waitForExistence(timeout: 5) {
-            nameField.tap()
-            nameField.typeText(name)
-        }
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5), "缺少服务器名称输入框")
+        nameField.tap()
+        nameField.typeText(name)
 
         let userField = app.textFields["用户名"].firstMatch
         XCTAssertTrue(userField.waitForExistence(timeout: 5), "缺少用户名输入框")
@@ -378,10 +379,10 @@ final class ZZMediaServerAuthTests: XCTestCase {
         addServer(app, address: "http://127.0.0.1:18741", name: name)
 
         let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", name))
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.' AND label CONTAINS %@", name))
             .firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20),
-                      "添加后应显示服务器行 (authCount=\(server.stats().authCount))")
+                      "添加后应显示服务器行 (authCount=\(server.stats().authCount), viewsCount=\(server.stats().viewsCount))")
         row.tap()
 
         let item = app.descendants(matching: .any)
