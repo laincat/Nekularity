@@ -237,6 +237,23 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 
 另跑空库用例 `testDiscoverSectionOrderAndEmptyProfile` 时，使用与 `tide-visual` 不同的模拟器。空库用例会创建并清理临时资料库，视觉脚本会重装 App 并重建夹具。即使分设备，使用回环端口 18731 的视觉、阅读和登录验证用例也要串行。
 
+### 撤权写入失败与重试
+
+使用专用、可丢弃的空白 iPhone 模拟器，沿用上文的 `NK_UI_DEVICE` 和 `RUNNER_TEMP`。重新生成工程，保留 Xcode 的默认模拟器签名，勿传 `CODE_SIGNING_ALLOWED=NO`。仅 Debug 模拟器启用该入口。[用例](../UITests/ZZTidePermissionPersistenceTests.swift) 自行设置 `NK_PERMISSION_PERSISTENCE=1`，由[独立夹具](../App/TidePermissionPersistenceFixture.swift)直接挂载正式的[权限与记录页](../App/TideCapabilityViews.swift)，不经过生产 `AppModel`。
+
+```sh
+xcodegen generate
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/permission-persistence" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZTidePermissionPersistenceTests/testFailedRevokeBlocksImmediatelyAndRetryPersistsExactlyOnce test
+```
+
+1. 目标和对照文本各有同一能力 `localData` 的长期许可。夹具核实文件身份后，只限制本次临时目录中 `authorizations/records.json` 及其父目录的 POSIX 写权限，阻止原子替换。通过正式页面撤销目标许可，检查保存错误和“重试保存限制”。用 `claimForExecution` 核对当前会话立即阻止目标、仍允许对照。原文件字节和审计记录应不变，新建 Store 从磁盘仍可读到原许可。
+2. 保持不可写时再点重试，检查仍未提交。只恢复写权限也不应自动提交。再次点重试后，核对错误与重试入口消失，只有目标被撤销，且仅新增一条匹配文本、能力和内容摘要的撤销事件。`Reopen` 在同一进程用原目录新建 `TideInterfaceStore`，读回权限和审计记录并重新显示权限页。
+3. 核对结束回执 `cleaned`。清理前检查临时目录归属，仅当原文件身份未变时恢复原权限，再删除本次临时目录。`swift test --filter TideAuthorizationIsolationTests` 另用注入的 `writer` 模拟写失败。界面夹具不使用真实账号，不执行外部服务，也不验证强杀进程后的恢复。
+
 ## 独立复跑服务包写入期间的环境切换
 
 在上文选定的独立模拟器上运行 [ZZServiceProfileSwitchTests](../UITests/ZZServiceProfileSwitchTests.swift)。沿用同一终端中的 `NK_UI_DEVICE` 和 `RUNNER_TEMP`。以下命令自行构建并运行 Debug 用例，无需注入源种子或启动回环服务。
@@ -302,7 +319,7 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
 
 ### 媒体服务器回环
 
-按上文准备专用空白 iPhone 模拟器，保留默认模拟器签名以访问 Keychain，勿传 `CODE_SIGNING_ALLOWED=NO`。[ZZMediaServerAuthTests](../UITests/ZZMediaServerAuthTests.swift) 自行启动回环服务，使用虚拟令牌。运行整类时独占 18741–18747，双服务器用例同时使用 18746 和 18747。`testUpdateAllReportsCurrentRatherThanFailing` 也占用 18741，即使使用不同模拟器也要错开运行。
+按上文准备专用空白 iPhone 模拟器，保留默认模拟器签名以访问 Keychain，勿传 `CODE_SIGNING_ALLOWED=NO`。[ZZMediaServerAuthTests](../UITests/ZZMediaServerAuthTests.swift) 自行启动回环服务，使用虚拟令牌。运行整类时在同一宿主独占 18741–18749，双服务器用例同时使用 18746 和 18747。`testUpdateAllReportsCurrentRatherThanFailing` 也占用 18741，即使使用不同模拟器也要错开运行。
 
 ```sh
 xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
@@ -321,12 +338,19 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 | 18744 | 所有流请求须通过 `X-Emby-Authorization` 携带测试令牌，服务器须对流 `GET` 完整发出 401。检查后续请求没有回退到查询参数传令牌。 |
 | 18745 | 从媒体中心 `MediaHubView` 开播，核对封面和流请求的 `X-Emby-Authorization`、流 `GET`、非空 206 及关闭后的进度回写。在点击 `RexContinueWatching` 续播行前立即记录各项计数。相对此基线，续播须新增鉴权流 `GET` 和完整发送的非空 206 `Range` 响应，再次关闭后须新增进度回写。 |
 | 18746 与 18747 | 两台本地服务器使用相同显示名和条目 ID `item-7`，各有独立的虚拟凭据和起点。每次添加后记录唯一新增行的稳定 ID，确认两者不同。首次播放和冷启动后都按稳定 ID 从服务器浏览页打开条目。 |
+| 18748 | 流请求须通过 `X-Emby-Authorization` 携带测试令牌，回环端应对流 `GET` 完整发出 403。检查没有误计 401、没有未知回退路径，重试不把凭据放进 URL。 |
+| 18749 | 主动回退与重播的复验入口。记录 `video.elapsed`，点按 `video.back15` 后观察时钟回退，关闭并核对鉴权 `UserData` 回写中的刻度是否低于注入值。在同一进程从浏览页重开同一条目，分别核对新增鉴权流 `GET`、回退后的时钟读数和再次关闭后的新增回写。 |
 
 18745 只统计精确匹配 `POST /Users/u1/Items/item-7/UserData` 的回写。每次都须带 `X-Emby-Authorization` 和非负整数值 `PlaybackPositionTicks`，布尔值不算。首次关闭后采到的最后一个值须严格大于夹具注入刻度，且低于测试片的 95% 片尾阈值。续播关闭后的最后一个值须不小于首轮值，允许相等。媒体中心取服务器整秒位置与本地可续播位置中的较大值，继续观看使用本地历史。另核请求起点与 `video.elapsed` 的变化。
 
+单跑 18748 或 18749 时，用下列对应方法选择器替换上方类选择器。18749 读取的是播放时钟。请求起点 `start=`、应用端处理进度回调的顺序和真实服务器持久化都需另验，不能从时钟或回环请求数推断。
+
+- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/test403StreamRefusalDoesNotFallbackToURLToken`
+- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testActiveRewindAndReplayPersistsAndReopensAtRewoundPosition`
+
 **同名双服务器复验**
 
-上方类选择器已包含双服务器用例，单跑时用下方第三条选择器。保持模拟器和 App 容器不变。先依次播放 A、B，再由用例重启 App，按原稳定 ID 从[服务器浏览页](../App/MediaServersView.swift)依次复开 A、B。四轮都要核对请求起点、实际观测的整秒时钟和回写。18745 的 `RexContinueWatching` 入口另测。
+上方类选择器已包含双服务器用例，单跑时用下方诊断列表中的第三条选择器。保持模拟器和 App 容器不变。先依次播放 A、B，再由用例重启 App，按原稳定 ID 从[服务器浏览页](../App/MediaServersView.swift)依次复开 A、B。四轮都要核对请求起点、实际观测的整秒时钟和回写。18745 的 `RexContinueWatching` 入口另测。
 
 1. **首次播放**　`video.diagnostic` 的 `start=` 应等于该端注入刻度经 `PlaybackProgress.seconds(fromTicks:)` 截取的整秒值。`video.duration` 的辅助功能值是当前播放时间四舍五入后的整秒读数。两端都必须观测到读数高于各自起点，超时未达标则断言失败。
 2. **保存点**　每端首轮最后一次 `PlaybackPositionTicks` 须严格高于该端原始注入刻度。将回写刻度换算为秒并四舍五入，得到预期的[书架](../Sources/NekularityKit/Shelf/ShelfStore.swift)保存点。两个保存点须彼此不同，各自高于截整起点且低于测试片的 95% 片尾阈值，确保仍可续播。整秒读数不能替代原始刻度比较。

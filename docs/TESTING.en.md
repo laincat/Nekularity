@@ -237,6 +237,23 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 
 Run the separate empty-library case `testDiscoverSectionOrderAndEmptyProfile` on a different simulator from `tide-visual`. The empty-library case creates and cleans up a temporary library. The visual script reinstalls the app and rebuilds fixtures. Even on separate simulators, serialize visual, reader and login verification cases that use loopback port 18731.
 
+### Failed revocation writes and retry
+
+Use a dedicated disposable blank iPhone simulator with `NK_UI_DEVICE` and `RUNNER_TEMP` from above. Regenerate the project and keep Xcode’s default simulator signing. Omit `CODE_SIGNING_ALLOWED=NO`. Only Debug simulator builds enable this entry. The [case](../UITests/ZZTidePermissionPersistenceTests.swift) sets `NK_PERMISSION_PERSISTENCE=1`. The [isolated fixture](../App/TidePermissionPersistenceFixture.swift) mounts the production [Permissions and records page](../App/TideCapabilityViews.swift) directly, bypassing the production `AppModel`.
+
+```sh
+xcodegen generate
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/permission-persistence" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZTidePermissionPersistenceTests/testFailedRevokeBlocksImmediatelyAndRetryPersistsExactlyOnce test
+```
+
+1. The target and control texts each have a persistent grant for `localData`. After verifying file identity, the fixture restricts POSIX write permissions only on the temporary `authorizations/records.json` and its parent directory to block atomic replacement. Revoke the target on the production page. Check for the save error and Retry saving restrictions. Check with `claimForExecution` that the current session immediately blocks the target and still allows the control. The original file bytes and audit events should stay unchanged. A fresh store should still read the original grants from disk.
+2. Retry while writes are blocked and check that the change remains pending. Restoring write access alone should not commit it. Retry again. Check that the error and retry control disappear, only the target is revoked and exactly one new revocation event matches the text, capability and content digest. `Reopen` creates a new `TideInterfaceStore` in the same process and directory, reads back grants and events and displays the permissions page again.
+3. Check for the `cleaned` teardown receipt. Cleanup verifies temporary directory ownership, restores permissions only if the original file identity still matches and removes this run’s directory. Separately, `swift test --filter TideAuthorizationIsolationTests` injects a failing `writer`. The UI fixture uses no real account or external service and does not test recovery after a forced process termination.
+
 ## Run profile switching during service package writes in isolation
 
 Run [ZZServiceProfileSwitchTests](../UITests/ZZServiceProfileSwitchTests.swift) on the disposable simulator selected above. Keep `NK_UI_DEVICE` and `RUNNER_TEMP` in the same terminal. This command builds and runs the Debug cases directly without a source seed or loopback servers.
@@ -302,7 +319,7 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
 
 ### Media server loopback
 
-Use a dedicated blank iPhone simulator as above. Keep default simulator signing for Keychain access and omit `CODE_SIGNING_ALLOWED=NO`. [ZZMediaServerAuthTests](../UITests/ZZMediaServerAuthTests.swift) starts its own loopback servers with a dummy token. Reserve ports 18741–18747 for the full class. The dual-server case needs both 18746 and 18747 at once. `testUpdateAllReportsCurrentRatherThanFailing` also uses 18741. Run it separately even on another simulator.
+Use a dedicated blank iPhone simulator as above. Keep default simulator signing for Keychain access and omit `CODE_SIGNING_ALLOWED=NO`. [ZZMediaServerAuthTests](../UITests/ZZMediaServerAuthTests.swift) starts its own loopback servers with a dummy token. Reserve ports 18741–18749 exclusively on the host for the full class. The dual-server case needs both 18746 and 18747 at once. `testUpdateAllReportsCurrentRatherThanFailing` also uses 18741. Run it separately even on another simulator.
 
 ```sh
 xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
@@ -321,12 +338,19 @@ Inspect the case assertions in `.xcresult` and loopback counts for each scenario
 | 18744 | All stream requests must carry the test token in `X-Emby-Authorization`. The server must finish sending a 401 response to a stream `GET`. Check that subsequent requests never fall back to a query-string token. |
 | 18745 | Start playback in `MediaHubView`. Check `X-Emby-Authorization` on artwork and streams, a stream `GET`, a nonempty 206 and progress reporting after closing. Record fresh counts immediately before tapping the `RexContinueWatching` row. Relative to that baseline, resuming must add an authenticated stream `GET` and a fully sent, nonempty 206 `Range` response. Closing again must add a progress report. |
 | 18746 and 18747 | Two loopback servers share a display name and item ID `item-7` but use distinct dummy credentials and starting positions. Record the single new row’s stable ID after each addition and confirm the IDs differ. Open each item by stable server ID through the server browser both initially and after a cold launch. |
+| 18748 | Stream requests must carry the test token in `X-Emby-Authorization`. The loopback server should finish sending a 403 response to a stream `GET`. Check for no miscounted 401, no unknown fallback route and no credentials in retry URLs. |
+| 18749 | To check active rewind and replay, record `video.elapsed`, tap `video.back15` and observe the clock move back. Close and check whether the authenticated `UserData` report falls below the injected position in ticks. Reopen the item from the browser in the same process. Check for a new authenticated stream `GET`, the displayed time after rewind and a new report after closing again. |
 
 On 18745 only exact `POST /Users/u1/Items/item-7/UserData` requests count as reports. Each must carry `X-Emby-Authorization` and a nonnegative integer value for `PlaybackPositionTicks`. Booleans are invalid. The last value sampled after the first close must strictly exceed the injected ticks and remain below the test clip’s 95% end threshold. The last value after closing resumed playback must be at least the first round’s value. Equality is allowed. The hub takes the greater of the server’s whole-second position and the eligible local position. Continue Watching uses local history. Check the requested start and changes in `video.elapsed` separately.
 
+To run 18748 or 18749 alone, replace the class selector above with the corresponding method selector below. The 18749 case reads the playback clock. Verify the requested `start=`, the order in which the app handles progress callbacks and real server persistence separately. Neither the clock nor loopback request counts establish them.
+
+- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/test403StreamRefusalDoesNotFallbackToURLToken`
+- `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testActiveRewindAndReplayPersistsAndReopensAtRewoundPosition`
+
 **Same-name server checks**
 
-The class selector above includes the dual-server case. Use the third selector below to run it alone. Keep the simulator and app container intact. Play A then B, let the case relaunch the app, then reopen A and B in order by their original stable IDs through the [server browser](../App/MediaServersView.swift). Check requested start, observed whole-second clock and progress reports on all four passes. Port 18745 exercises `RexContinueWatching` separately.
+The class selector above includes the dual-server case. Use the third selector in the diagnostics list below to run it alone. Keep the simulator and app container intact. Play A then B, let the case relaunch the app, then reopen A and B in order by their original stable IDs through the [server browser](../App/MediaServersView.swift). Check requested start, observed whole-second clock and progress reports on all four passes. Port 18745 exercises `RexContinueWatching` separately.
 
 1. **Initial playback.** The `start=` value in `video.diagnostic` must equal the server’s injected ticks converted to whole seconds by truncation via `PlaybackProgress.seconds(fromTicks:)`. The accessibility value of `video.duration` gives current playback time rounded to the nearest second. Both servers must yield a clock reading above their respective starts. Missing the threshold by the deadline fails the assertion.
 2. **Resume points.** Each server’s last initial `PlaybackPositionTicks` must strictly exceed its original injected ticks. Convert the reported ticks to seconds and round to the nearest second to derive the expected [shelf](../Sources/NekularityKit/Shelf/ShelfStore.swift) position. The two positions must differ. Each must exceed its truncated start and remain below the clip’s 95% end threshold to qualify for resume. Whole-second readings cannot replace the raw tick comparison.
