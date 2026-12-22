@@ -9,7 +9,7 @@ When upgrading Kit, search for the old calls below. Use separate copies to test 
 | Previous usage | Current call | Caller obligations |
 |---|---|---|
 | Removed `MediaServerClient.imageURL(base:id:token:)` | `MediaServerStore.artwork(serverID:itemID:client:)` asynchronously returns `Data`. Views use `MediaServerArtwork(serverID:itemID:)` | The client produces a relative `MediaItem.poster` or `nil`. Scope images by profile instance, server session and item. Never assemble credential-bearing URLs |
-| Removed `playURL(server:token:item:)` | `MediaServerClient.play(server:token:itemID:) throws -> VideoPlay` | Pass the whole value to the player. Preserve `X-Emby-Authorization` in `requestHeaders`. Passing only the URL drops authorization. Omit this header for local files |
+| Removed `playURL(server:token:item:)` | `MediaServerStore.openPlayback(server:itemID:client:)` returns `Playback` via `MediaServerClient.play(server:token:itemID:)` | Keep the handle and pass the entire `playback.play` value to the player, including `X-Emby-Authorization` in `requestHeaders`. Omit this header for local files |
 | Looking up, deleting or resuming server history by name | `ShelfStore.entry(serverID:id:)`, `forgetHistory(serverID:id:)`, `playbackStart(serverID:videoID:)` | Save `serverID`. Treat `ShelfHistory.key` as opaque. Ordinary source and work lookups exclude server rows |
 
 The [media client](../Sources/NekularityKit/Media/MediaServer.swift) accepts an HTTP(S) root with a host and optional proxy path. A missing scheme defaults to HTTP. User information, query and fragment are rejected. Prefer explicit HTTPS. Only Jellyfin and Emby use this API. The native client follows redirects only for the same scheme, host and port without user information. `InsecureIfLocalDelegate` makes a server trust exception for local hosts. Verify the destination on a trusted network. Discard artwork and connection results from removed sessions or replaced credentials. Revalidate after 401/403 and separately check player header handling on redirects.
@@ -17,6 +17,16 @@ The [media client](../Sources/NekularityKit/Media/MediaServer.swift) accepts an 
 The [shelf](../Sources/NekularityKit/Shelf/ShelfStore.swift) retains existing JSON fields. Server entries deduplicate by `serverID` and item ID. Never infer missing IDs from matching names. On a readable shelf, unsafe server and recognizable legacy artwork references are removed. Unknown artwork may become a placeholder. On failure check `hasPendingWrites`, restore storage access, retry `flush()` and cold-start. Check old backups, rescue copies and unreadable files separately. Overwritten history cannot be reconstructed by inference.
 
 Test two servers with identical names and item IDs, rename, removal, a matching ordinary source and relaunch. Verify that a dummy token occurs only in permitted headers. Run `swift test --filter 'ShelfServerHistory|MediaArtworkPrivacy|MediaSession|MediaServer'`. Roll back consumers first. If the player cannot forward headers safely, disable affected remote paths and retain local playback and cleanup.
+
+The server paths in the [server browser](../App/MediaServersView.swift), [media hub](../App/MediaHubView.swift) and [Continue Watching](../App/RexContinueWatching.swift) bind the server, account, token and item at playback start. In the player callback check the handle with `isCurrentPlayback(_:)`, record local history and call `reportProgress(_:seconds:)` directly to enqueue the update. Avoid separate tasks that could reorder submissions. Never fetch a new token for an old callback.
+
+Within one [MediaServerStore](../Sources/NekularityKit/Media/MediaServerStore.swift), reports serialize by server ID, kind, base URL, user ID and item ID. Callback order allows seeking backwards and replaying from zero. A failed report does not block its successor. Reopening the same item invalidates its old handle. New reports still wait for an already sent request to finish. The returned task reports `.sent`, `.failed` or `.discarded` locally. Discarding a late result cannot retract a sent request. Kit provides `retireProgressReports()` and `finishProgressReports()`. Profile switching in this version does not call them. Verify ordering across instances and actual server progress separately.
+
+## Archive reads and cancellation
+
+For a readable [archived page](../Sources/NekularityKit/Download/DownloadStore.swift), a digest mismatch or missing entry in a digest array causes a corruption error before cache lookup. Download again. Only an absent digest array denotes a legacy archive. Distinguish cached images by current bytes and check decodability. Missing or unreadable files count as misses. Normal reader requests may fetch over the network. Offline requests fail without a usable cache entry or copy. `bytes(for:)` maps read errors to `nil`, so its result alone cannot distinguish absence from corruption.
+
+Removing a chapter, clearing downloads and calling `DownloadStore.retire()` invalidate affected attempts, cancel in-flight image fetches and try to remove each attempt’s unpublished directory. Late results cannot replace a newer download. Cancelling one chapter leaves other jobs alone. Retirement clears the queue and retains completed chapters and saved failures. A failed manifest deletion keeps the original files. Check the error before retrying.
 
 ## Profiles, standard AI and pending requests
 
@@ -54,6 +64,12 @@ Use `swift test --filter ServiceProfileSwitchTests` to check waiting, automatic 
 ## Interface and other stores
 
 The [Studio storage contract](INTERFACE-PAGES.en.md) covers `DraftRevision`, record-specific revocation, legacy reads and recovery. Older clients may not understand the grant snapshot. Preserve denials across rollback. Test same-name server deduplication and draft retention on a copy before allowing an older writer.
+
+### Original home layout
+
+The app’s `build` and Kit’s `ProfileEnvironment` use [HomeLayout(directory:profiles:)](../Sources/NekularityKit/Home/HomeLayout.swift). During a switch pass the candidate `root` while `activeDirectory` still points to the original profile. Each profile stores its own `home-layout.json`. A missing file starts with built-in templates. Reading alone creates no file. If an existing file cannot be decoded, the instance shows defaults, preserves the original and sets `lastError`. Reopen after repair. Only the latest writable instance for the active directory can save. Publish changes after the atomic write succeeds.
+
+Legacy `HomeLayout(defaults:)` can still read and write `homeBlocksV2`. Profile-based assembly preserves that value without automatically assigning its sources or ordering to any profile. This version offers no UI for choosing an owner for the legacy layout.
 
 ### Shelf favorites and video watchlist
 

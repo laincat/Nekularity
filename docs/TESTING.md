@@ -19,6 +19,20 @@
 
 每例独占目录、键、假主机和响应表。通过正式入口注入替身并控制挂起与返回顺序。不要清空并行测试共用的全局表。构建后检查新用例确实执行。
 
+### 环境布局、归档与播放进度
+
+```sh
+swift test --filter 'HomeProfileLayoutTests|ShelfLaunchTests'
+swift test -c release --filter ShelfLaunchTests
+swift test --filter 'ReaderPageIsolationTests|DownloadCancellationTests'
+swift test --filter MediaProgressReportTests
+```
+
+- [首页布局](../Tests/NekularityKitTests/HomeProfileLayoutTests.swift) 检查候选环境提交前禁止写入、缺文件时使用默认模板、损坏原件保留，以及 A → B → A 后旧实例不能覆盖新布局。确认旧 `homeBlocksV2` 保持不变。
+- [书架启动](../Sources/NekularityKit/Shelf/ShelfLaunch.swift) 仅在 Debug 读取 `NK_SHELF_FILE`。文件名由 `search-`、`tide-`、`discover-`、`uitest-resume-`、`uitest-hls30-` 或 `interface-` 加带连字符的 36 字符 UUID 和 `.json` 组成，例如 `search-550e8400-e29b-41d4-a716-446655440000.json`。路径或格式不符时回到当前环境的 `shelf.json`。Release 忽略该变量。每例使用新 UUID。
+- [页图隔离](../Tests/NekularityKitTests/ReaderPageIsolationTests.swift) 先填充解码缓存，再分别替换字节、删除文件、重下相同 URL，核对图像尺寸与请求数。[下载取消](../Tests/NekularityKitTests/DownloadCancellationTests.swift) 挂起取图后移除、清空或退役，检查取消、临时目录、其他任务与迟到写入。另用下方模拟器用例验证画面。
+- [有序上报](../Tests/NekularityKitTests/MediaProgressReportTests.swift) 使用可控制响应的替身，检查前次失败、后退、归零、重新开播及换账号。分别从服务器浏览、媒体库、继续观看验证回调和本地历史。有授权的 Jellyfin 或 Emby 才能核实服务端实际记录，另测挂起请求期间切换环境。回环鉴权和 Kit 测试不能证明远端进度已保存。
+
 ## 在指定模拟器复跑
 
 使用可丢弃的模拟器。`run-swiftui.sh` 会卸载并重装 App、注入数据，主题夹具会向该模拟器的信任库添加测试 CA。不要选日常使用的设备。先在 Xcode 创建独立模拟器，下面在同一终端逐段执行，按提示输入实际 UDID。需要 Bash、Python 3、OpenSSL、curl 和完整 Xcode。
@@ -89,8 +103,8 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
 
 - 共享脚本核对四个夹具源，启动[标准 AI 服务](../UITests/Fixtures/standard-ai/README.md)（18796）和主题服务。查 `.xcresult` 与服务日志。`check-shared-ui.py` 核对用例身份与允许跳过的理由。需要别的类时用完整 `-only-testing:NekularityUITests/ZZInterfaceStudioTests` 等选择器，按用例准备服务。
 - [媒体服务器回环](../UITests/ZZMediaServerAuthTests.swift) 使用端口 18741–18744 和虚拟令牌。`build-for-testing` 时保留模拟器默认签名以访问 Keychain，勿传 `CODE_SIGNING_ALLOWED=NO`。单独复跑时，将上方 `test-without-building` 命令的筛选参数替换为 `-only-testing:NekularityUITests/ZZMediaServerAuthTests`。
-  - 18741 应实际收到封面和媒体流请求，至少一次流请求带 `Range`。封面、首个流请求及所有后续流请求均须带鉴权头。
-  - 18742 → 18743 跨源跳转时，原站应收到带鉴权头的流请求，目标不得收到令牌。区分跳转被阻止和去掉凭据后到达目标两种结果。
+  - 18741 应实际收到封面和媒体流 `GET` 请求，至少一次带 `Range` 的 `GET` 须返回非空 206。仅有 `HEAD` 探测不足以通过。封面、首个流请求及所有后续流请求均须带鉴权头。
+  - 18742 → 18743 跨源跳转时，原站应收到带鉴权头的流 `GET` 请求，目标不得收到令牌。区分跳转被阻止和去掉凭据后到达目标两种结果。
   - 18744 单独验证流请求带鉴权头且服务器确实返回 401。重试不得改用查询参数传令牌。全部用例的请求 URL 都不得含令牌。
 - 工坊另查 `ZZInterfaceVisualEditorTests`、`ZZInterfaceCapabilityTests`、`ZZInterfaceGeneratorTests` 和 `ZZInterfaceLinkageTests`。相同条数换内容、取消权限提示、撤销另一版本、旋转和重新打开都要核对焦点和副作用。
 - 共享套件排除专用截图。`bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity tide-visual` 重建视觉数据并覆盖状态栏，`testBoardDragOrderSurvivesRelaunch` 验证拖动顺序。完整截图工程和清理顺序见[设计复核](DESIGN.md)。

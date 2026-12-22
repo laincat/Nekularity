@@ -19,6 +19,20 @@ On Mac run `swift test --no-parallel` for all Kit tests. For a focused run use `
 
 Give each test its own directory, keys, fake hosts and responses. Inject doubles at production boundaries and control when responses resume. Avoid resetting a shared table during parallel tests. Verify new cases actually ran.
 
+### Profile layouts, archives and playback progress
+
+```sh
+swift test --filter 'HomeProfileLayoutTests|ShelfLaunchTests'
+swift test -c release --filter ShelfLaunchTests
+swift test --filter 'ReaderPageIsolationTests|DownloadCancellationTests'
+swift test --filter MediaProgressReportTests
+```
+
+- [Home layout](../Tests/NekularityKitTests/HomeProfileLayoutTests.swift) checks that a candidate cannot write before commit, a missing file uses defaults, damaged originals survive and old instances cannot overwrite the new layout after A → B → A. Confirm legacy `homeBlocksV2` stays unchanged.
+- [Shelf launch](../Sources/NekularityKit/Shelf/ShelfLaunch.swift) reads `NK_SHELF_FILE` only in Debug. Use `search-`, `tide-`, `discover-`, `uitest-resume-`, `uitest-hls30-` or `interface-` followed by a hyphenated 36-character UUID and `.json`, for example `search-550e8400-e29b-41d4-a716-446655440000.json`. Paths and invalid names fall back to `shelf.json` in the current profile. Release ignores the variable. Use a fresh UUID per case.
+- [Page isolation](../Tests/NekularityKitTests/ReaderPageIsolationTests.swift) populates the decoded cache before replacing bytes, deleting a file and downloading the same URL again. Compare image dimensions and request counts. [Download cancellation](../Tests/NekularityKitTests/DownloadCancellationTests.swift) holds a fetch across removal, clearing or retirement. Check cancellation, staging directories, unrelated tasks and late writes. Use the simulator cases below to verify visible images separately.
+- [Ordered reports](../Tests/NekularityKitTests/MediaProgressReportTests.swift) use controlled responses to check a failed predecessor, rewinding, replay at zero, reopening and account changes. Exercise callbacks and local history from the server browser, media hub and Continue Watching separately. Use an authorized Jellyfin or Emby server to verify actual remote state and test switching profiles with a request pending. Loopback authentication and Kit tests cannot establish remote persistence.
+
 ## Run on a selected simulator
 
 Use a disposable simulator. `run-swiftui.sh` uninstalls and reinstalls the app and seeds data. The theme fixture adds a test CA to that simulator’s trust store. Keep personal devices out of this procedure. Create an isolated simulator in Xcode, run the blocks in the same terminal and enter its actual UDID. Use Bash, Python 3, OpenSSL, curl and full Xcode.
@@ -89,8 +103,8 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
 
 - The shared script checks four fixture sources and starts the [standard AI service](../UITests/Fixtures/standard-ai/README.en.md) on 18796 plus the theme servers. Inspect `.xcresult` and service logs. `check-shared-ui.py` checks case identities and allowed skip reasons. To target other classes use full selectors such as `-only-testing:NekularityUITests/ZZInterfaceStudioTests` and prepare the services they require.
 - [Media server loopback](../UITests/ZZMediaServerAuthTests.swift) uses ports 18741–18744 and a dummy token. Keep default simulator signing enabled during `build-for-testing` for Keychain access. Omit `CODE_SIGNING_ALLOWED=NO`. To run this suite alone, replace the filter in the `test-without-building` command above with `-only-testing:NekularityUITests/ZZMediaServerAuthTests`.
-  - 18741 must receive artwork and stream requests, including at least one stream request with `Range`. Artwork, the initial stream request and all subsequent stream requests must carry authentication headers.
-  - For the cross-origin redirect from 18742 → 18743, the origin must receive an authenticated stream request and the target must never receive the token. Distinguish a blocked redirect from one that reaches the target without credentials.
+  - 18741 must receive artwork and stream `GET` requests. At least one `GET` with `Range` must yield a nonempty 206 response. A `HEAD` probe alone is insufficient. Artwork, the initial stream request and all subsequent stream requests must carry authentication headers.
+  - For the cross-origin redirect from 18742 → 18743, the origin must receive an authenticated stream `GET` request and the target must never receive the token. Distinguish a blocked redirect from one that reaches the target without credentials.
   - 18744 independently checks that stream requests carry authentication headers and the server actually returns 401. Retries must never fall back to a token in the query string. Keep tokens out of request URLs in every case.
 - Also check `ZZInterfaceVisualEditorTests`, `ZZInterfaceCapabilityTests`, `ZZInterfaceGeneratorTests` and `ZZInterfaceLinkageTests`. Verify focus and effects when replacing equal-count content, cancelling a prompt, revoking another revision, rotating and reopening.
 - Dedicated captures are excluded. `bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity tide-visual` rebuilds visual data and overrides the status bar. `testBoardDragOrderSurvivesRelaunch` verifies drag order. See [design review](DESIGN.en.md) for the full capture project and cleanup.

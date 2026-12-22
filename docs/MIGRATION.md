@@ -9,7 +9,7 @@
 | 旧用法 | 当前调用 | 调用方要保留的语义 |
 |---|---|---|
 | `MediaServerClient.imageURL(base:id:token:)` 已移除 | `MediaServerStore.artwork(serverID:itemID:client:)` 异步返回 `Data`，视图用 `MediaServerArtwork(serverID:itemID:)` | `MediaItem.poster` 由客户端生成相对路径或 `nil`。按环境实例、服务器会话和作品区分图像，不拼接鉴权 URL |
-| `playURL(server:token:item:)` 已移除 | `MediaServerClient.play(server:token:itemID:) throws -> VideoPlay` | 整体传给播放器，保留 `requestHeaders` 中的 `X-Emby-Authorization`。只传 URL 会丢失授权，本机文件不得带该头 |
+| `playURL(server:token:item:)` 已移除 | `MediaServerStore.openPlayback(server:itemID:client:)` 返回 `Playback`，内部调用 `MediaServerClient.play(server:token:itemID:)` | 保留开播句柄，将 `playback.play` 整体传给播放器，保留 `requestHeaders` 中的 `X-Emby-Authorization`。本机文件不得带该头 |
 | 按显示名查、删或续播服务器记录 | `ShelfStore.entry(serverID:id:)`、`forgetHistory(serverID:id:)`、`playbackStart(serverID:videoID:)` | 保存时携带 `serverID`。`ShelfHistory.key` 当作不透明标识。普通来源仍按来源和作品查，不匹配服务器行 |
 
 [媒体客户端](../Sources/NekularityKit/Media/MediaServer.swift) 接受含主机的 HTTP(S) 根地址和代理子路径，省略协议会补 HTTP。拒绝用户信息、查询和片段。优先填写 HTTPS。仅 Jellyfin 与 Emby 走这套接口。原生客户端只跟随协议、主机、端口相同且无用户信息的跳转。`InsecureIfLocalDelegate` 对本地主机有证书信任例外，须在可信网络核实目标。封面和连接检测须丢弃已换凭据或已移除会话的结果。401/403 后重新验证，另测引擎在跳转时是否保护播放请求头。
@@ -17,6 +17,16 @@
 [书架](../Sources/NekularityKit/Shelf/ShelfStore.swift) 沿用原 JSON 字段。服务器按 `serverID` 与作品 ID 去重，旧记录缺 ID 时不按同名服务器补全。读入可解码书架时清理服务器及可识别旧媒体封面的不安全引用，未知封面可能变占位图。写失败时检查 `hasPendingWrites`，修复存储后重试 `flush()` 并冷启核对。原备份、救援副本和无法解码的文件需另查，历史上已被覆盖的记录无法推断恢复。
 
 验证两台同名服务器、相同条目 ID、改名、删除、同名普通源、重启及虚拟令牌只出现在允许的请求头。运行 `swift test --filter 'ShelfServerHistory|MediaArtworkPrivacy|MediaSession|MediaServer'`。回退先撤消费者。若播放器不能安全传头，停用受影响的远端路径，保留本机播放和清理逻辑。
+
+[服务器浏览](../App/MediaServersView.swift)、[媒体库](../App/MediaHubView.swift)和[继续观看](../App/RexContinueWatching.swift)的服务器分支都在开播时绑定服务器、账号、令牌和条目。播放器回调先用 `isCurrentPlayback(_:)` 核对句柄，再记本地历史并直接调用 `reportProgress(_:seconds:)` 入队。不要另起任务打乱入队顺序，也不要为旧回调重取新令牌。
+
+[MediaServerStore](../Sources/NekularityKit/Media/MediaServerStore.swift) 在单个实例内按服务器 ID、类型、根地址、用户 ID 和条目 ID 串行上报。同一组按回调顺序发送，允许后退和从零重播。前一次失败不阻塞下一次。重开同一条目会淘汰旧句柄，新上报仍等待已发出的请求结束。返回任务的 `.sent`、`.failed` 和 `.discarded` 表示本地处理结果，丢弃迟到结果不能撤回已发送的请求。Kit 提供 `retireProgressReports()` 和 `finishProgressReports()`，此版本的环境切换尚未调用它们。跨实例顺序和真实服务器进度须另验。
+
+## 归档读取与取消
+
+[下载归档](../Sources/NekularityKit/Download/DownloadStore.swift) 中，已有页图与记录摘要不符或摘要数组缺项时，加载器在查缓存前报损坏，需重新下载。只有整份摘要数组缺失才按旧档处理，按当前字节区分缓存并检查能否解码。文件缺失或无法读取按未命中处理。普通阅读请求允许联网补取，禁止联网且无可用缓存或副本时失败。`bytes(for:)` 会把读取错误折为 `nil`，不能单凭返回值区分缺失与损坏。
+
+单章移除、全部清空和 `DownloadStore.retire()` 都会使对应下载尝试失效，取消在途取图并尝试删除该次未发布的目录。迟到结果不能覆盖重下版本。单章取消不影响其他任务，退役会清空队列并保留已完成章节和已保存的失败记录。删除清单写入失败时保留原文件，检查错误后再重试。
 
 ## 环境、标准 AI 和待处理请求
 
@@ -54,6 +64,12 @@
 ## 界面与其他存储
 
 [工坊存储约定](INTERFACE-PAGES.md) 说明 `DraftRevision`、按记录撤权、旧版本读取和应用恢复。旧客户端可能读不懂新的授权快照，回退必须保留拒绝边界。在旧程序写入前先用副本检查同名服务器去重和草稿保留。
+
+### 原首页布局
+
+App 的 `build` 和 Kit 的 `ProfileEnvironment` 使用 [HomeLayout(directory:profiles:)](../Sources/NekularityKit/Home/HomeLayout.swift)。切换时传入候选环境的 `root`，此时 `activeDirectory` 仍指向旧环境。每个环境独立保存 `home-layout.json`。缺文件时从内置模板开始，读取本身不写盘。已有文件无法解码时显示默认布局，保留原件并设置 `lastError`，修复后重新打开。只有当前环境目录最新打开的可写实例才能保存，原子写入成功后再发布布局。
+
+旧 `HomeLayout(defaults:)` 仍可读写 `homeBlocksV2`。按环境装配时保留旧值，不自动把其中的来源和排序归给任何环境。此版本没有供用户指定旧布局归属的交互。
 
 ### 书架收藏与视频待看
 

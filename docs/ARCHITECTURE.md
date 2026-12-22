@@ -9,7 +9,8 @@
 1. `SearchView` 提交关键词与源范围。页面模型保留查询代次、结果和翻页游标。`ComicDetailView` 以来源和作品 ID 取得章节，`ReaderView` 选择章节和页。
 2. [CoreClient](../Sources/NekularityKit/Core/CoreClient.swift) 在后台队列调用 gomobile，支持取消的调用用 call ID 关联 Swift Task。Core 执行源脚本、构造请求和解析响应。界面只经 Kit 接口取值，`Mobile*` 留在适配层。用 `OrderedJSONDecoder` 或 `JSONValue.parse` 保留键序和数字原文。
 3. [CoreHost](../Sources/NekularityKit/Core/CoreHost.swift) 接收 Core 回调，将 HTTP 交给 `URLSessionTransport`，源值交给 `SourceStore`，提示交给 `SourceUI`。`CoreStreamHost` 管每条流的分块、缓冲和关闭。阻塞桥可能等待主线程上的用户回答，禁止从主线程同步进入。
-4. `ImageLoader.forDownloads` 注入离线读取。`ImageLoader` actor 合并可共享请求，区分来源、尺寸和联网许可，加载并解码图片。`DownloadStore` 持有归档字节，`ShelfStore` 写阅读位置。切章后即使页号相同也要核对路由，不能用按钮出现推断页图已解码。
+4. `ImageLoader.forDownloads` 连接 `DownloadStore` 与 [ImageLoader](../Sources/NekularityKit/Library/ImageLoader.swift)。非缩略图先查归档索引，在主 actor 外读当前文件并计算摘要，再查解码缓存。缓存键包含归档路径和内容摘要，在途请求还区分联网许可。归档保存的是 `onResponse` 处理后的字节，读取时不重复变换。
+5. [ReaderPageState](../Sources/NekularityKit/Reader/ReaderPageState.swift) 按含章节的图片键、像素宽度和重试次数区分请求。每次 `begin(_:)` 签发新标识，只有当前且未取消的请求能提交结果。页面离开时 `close()` 清空状态。`ShelfStore` 另行保存阅读位置。
 
 ## 编译边界与依赖
 
@@ -24,12 +25,12 @@
 | 入口和模块 | 输入 → 结果 | 状态与副作用 |
 |---|---|---|
 | `SourcesView` · `Library/` `Storage/` | 订阅、脚本、选择 → 插件记录与安装错误 | `SourceLibrary` 串行化变更并发布列表，`SourceStore` 分开写记录、设置和私有值。替换失败核对原源仍可用 |
-| `DiscoverView` · `Home/` `Search/` | 模块顺序、筛选、已提交词或链接 → 看板、结果或目标 | `HomeLayout` 管布局，`SearchHistoryStore` 管环境内历史。输入草稿与链接解析不能广播成搜索 |
+| `DiscoverView` · `Home/` `Search/` | 模块顺序、筛选、已提交词或链接 → 看板、结果或目标 | `HomeLayout` 按候选环境目录装配，管理[原首页布局](MIGRATION.md#原首页布局)。`SearchHistoryStore` 管环境内历史。输入草稿与链接解析不能广播成搜索 |
 | `ReaderView` · `Reader/` `Shelf/` | 章节 ID、方向、位置 → 显示页、续读、日历 | 视图持滚动状态，`ShelfStore` 合并高频写并 `flush()`。本地收藏和源端收藏分别确认 |
-| `DownloadsView` · `Download/` `Local/` | 页请求或本机归档 → 校验后的离线章节或本地书 | `DownloadStore` 管任务、临时目录和完成清单，重下失败保留旧完成版。`LocalComicStore` 管导入和本地位置 |
+| `DownloadsView` · `Download/` `Local/` | 页请求或本机归档 → 校验后的离线章节或本地书 | `DownloadStore` 按下载尝试管理任务与临时目录，重下失败保留旧完成版。见[归档读取与取消](MIGRATION.md#归档读取与取消)。`LocalComicStore` 管导入和本地位置 |
 | `NovelView` · `Novel/` | 源、章节、段落 → 目录、正文和续读 | `NovelCatalogCoordinator` 与 `NovelReaderCoordinator` 管请求，`NovelShelfStore` 管进度。改编由 `NovelAdaptCoordinator` 调度，`NovelAdaptStore` 写资源和检查点，密钥独立 |
 | `TideCollection` · `Profile/` `Shelf/` | 多选、移除、撤销 → 各域结果 | 漫画、小说各写自己的书架，视频待看经 `ProfileStore.commitWatchlist` 先写文件再更新镜像。部分成功只重试失败项 |
-| `VideoView` `MediaHubView` · `Video/` `Media/` | 线路与集、本机文件或服务器条目 → `VideoPlay` 和起点 | `VideoPlayerModel` 持有 AetherEngine。`VideoLibraryStore` 管本机文件和进度，`MediaServerStore` 管账号与连接。调用方按[媒体身份](MIGRATION.md#媒体身份和鉴权)记历史和上报 |
+| `VideoView` `MediaHubView` · `Video/` `Media/` | 线路与集、本机文件或服务器条目 → `VideoPlay` 和起点 | `VideoPlayerModel` 持有 AetherEngine。`VideoLibraryStore` 管本机文件和进度，`MediaServerStore` 绑定开播账号并按回调顺序上报。调用方先核对[播放身份](MIGRATION.md#媒体身份和鉴权)再记历史 |
 | `BackupView` · `Backup/` | `.venera`、已知源、勾选 → Core 计划和逐项结果 | `BackupImporter` 编排安装与合并，各 Store 自写。归档和数据库格式留给 Core |
 | `ServicesView` · `Service/` `Metadata/` `Bangumi/` | 方法、账号、剧集 → 结构化结果和播出计划 | `ServiceStore` 管包调用与许可，`MetadataStore` 管缓存，`BangumiStore` 管账号与收藏，`AiringReminders` 对接系统通知 |
 | `StandardAIView` · `AI/` `Magpie/` `Module/` | 配置和消息 → 模型与回答。模块文本 → 有效设置 | `StandardAIProfile` 与 `MagpieAccounts` 分开管理。`VCModuleStore` 是 Kit 能力。见[扩展契约](KIT-EXTENSIONS.md) |
