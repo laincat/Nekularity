@@ -522,6 +522,8 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         XCTAssertTrue(denyAll.exists)
         denyAll.tap()
 
+        app.swipeDown()
+        app.swipeDown()
         let status = element("interface.status")
         XCTAssertTrue(status.waitForExistence(timeout: 10))
         XCTAssertTrue(status.label.contains("已拒绝"))
@@ -539,6 +541,8 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         scrollTo("capability.allowOnce.capA").tap()
         scrollTo("capability.allowAll").tap()
 
+        app.swipeDown()
+        app.swipeDown()
         let appliedStatus = element("interface.status")
         XCTAssertTrue(appliedStatus.waitForExistence(timeout: 15))
         XCTAssertTrue(appliedStatus.label.contains("已应用"), "批量允许后应成功应用：\(appliedStatus.label)")

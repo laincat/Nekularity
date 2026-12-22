@@ -1034,4 +1034,66 @@ struct TideInterfaceStoreTests {
         #expect(catalog.works(for: .continueWatching, modules: []).count == 3)
         #expect(catalog.works(for: .favorites, modules: []).map(\.id) == [wNormal.id])
     }
+
+    @Test("preview mode isolates scripts, artwork fetches, live-store reads and mutations while applied mode runs normally")
+    func previewSideEffectIsolationAndAppliedExecution() throws {
+        let root = directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TideInterfaceStore(directory: root)
+
+        var doc = try TideInterfaceCodec.migrate(TidePageCodec.official())
+        doc.id = "user.preview.iso"
+        doc.name = "预览隔离"
+        doc.main.capabilities = [TideCapabilityRequest(id: "net", kind: .network,
+                                                       target: "example.com", purpose: "读取封面")]
+        store.authorize(doc, capabilityID: "net", decision: .once, detail: "单次授权")
+
+        var scriptRuns = 0
+        var artworkFetches = 0
+        var storeWrites = 0
+        let sandbox = TideScriptSandbox(timeout: 0.25)
+
+        func renderPass(interactive: Bool) -> (catalog: TidePageCatalog, scriptOutput: String?, diagnosticsCount: Int) {
+            let policy = TideRenderPolicy(interactive: interactive)
+            let catalog: TidePageCatalog = policy.allowsLiveCatalog
+                ? TidePageCatalog(works: [TidePageWork(id: "live.1", kind: .video, itemID: "1",
+                                                       title: "实况视频", sourceKey: "srv",
+                                                       serverID: "srv-1", cover: nil)])
+                : .previewSample
+            if policy.allowsLiveArtwork { artworkFetches += 1 }
+            var output: String?
+            if policy.allowsScripts {
+                scriptRuns += 1
+                output = (try? sandbox.run(source: "return { text: 'ran-' + \(scriptRuns) };",
+                                           authorizedBridges: []))?["text"] as? String
+            }
+            if policy.allowsMutations { storeWrites += 1 }
+            let diagnostics = policy.showsDiagnostics ? store.pendingDiagnostics(doc).count : 0
+            return (catalog, output, diagnostics)
+        }
+
+        // Preview mode across repeated redraws/rotations: ZERO scripts, artwork, writes, or `.once` consumption.
+        for _ in 0..<5 {
+            let preview = renderPass(interactive: false)
+            #expect(preview.catalog == .previewSample)
+            #expect(preview.catalog.works.allSatisfy { $0.cover == nil && !$0.isMediaServer })
+            #expect(preview.scriptOutput == nil)
+        }
+        #expect(scriptRuns == 0)
+        #expect(artworkFetches == 0)
+        #expect(storeWrites == 0)
+        #expect(store.authorization.decision(textID: doc.id,
+                                             contentHash: TideAuthorizationStore.contentHash(doc),
+                                             capabilityID: "net") == .once)
+
+        // Revoking shows diagnostics even in preview mode.
+        store.revoke(textID: doc.id, capabilityID: "net")
+        #expect(renderPass(interactive: false).diagnosticsCount == 1)
+        #expect(scriptRuns == 0 && artworkFetches == 0 && storeWrites == 0)
+
+        // Applied mode (`interactive: true`) executes scripts, artwork and mutations normally.
+        let applied = renderPass(interactive: true)
+        #expect(applied.scriptOutput == "ran-1")
+        #expect(scriptRuns == 1 && artworkFetches == 1 && storeWrites == 1)
+    }
 }

@@ -149,6 +149,36 @@ public struct TidePageCatalog: Sendable, Hashable {
     public var localVideosCount: Int
     public var enabledSources: Int
 
+    /// Static, credential-free, cover-URL-free catalog used in `interactive: false`
+    /// preview mode so editing, rotation and redraws never touch live stores,
+    /// UserDefaults, network or media-server artwork.
+    public static let previewSample = TidePageCatalog(
+        works: [
+            TidePageWork(id: "preview.comic.1", kind: .comic, itemID: "1",
+                         title: "示例漫画", subtitle: "预览占位",
+                         sourceKey: "preview", cover: nil,
+                         chapter: "第 3 话", totalChapters: 12,
+                         progress: 0.35, progressLabel: "第 3 话 · 35%",
+                         updatedAt: 300, isFavorite: true),
+            TidePageWork(id: "preview.novel.1", kind: .novel, itemID: "2",
+                         title: "示例小说", subtitle: "预览占位",
+                         sourceKey: "preview", cover: nil,
+                         chapter: "第 8 章", totalChapters: 20,
+                         progress: 0.4, progressLabel: "第 8 章 · 40%",
+                         updatedAt: 200, isFavorite: true),
+            TidePageWork(id: "preview.video.1", kind: .video, itemID: "3",
+                         title: "示例视频", subtitle: "第 1 集",
+                         sourceKey: "preview", cover: nil,
+                         progress: 0.25, progressLabel: "05:00 / 20:00",
+                         updatedAt: 100, isFavorite: false)
+        ],
+        searchQueries: ["示例搜索"],
+        upcoming: [],
+        downloadsCount: 0,
+        localComicsCount: 0,
+        localVideosCount: 0,
+        enabledSources: 0)
+
     public init(works: [TidePageWork] = [], searchQueries: [String] = [],
                 upcoming: [String] = [], downloadsCount: Int = 0,
                 localComicsCount: Int = 0, localVideosCount: Int = 0,
@@ -246,4 +276,22 @@ public struct TidePageCatalog: Sendable, Hashable {
             return work.progress > 0 && !work.isCompleted
         }
     }
+}
+
+/// Runtime side-effect boundary between preview (`interactive: false`) and
+/// applied (`interactive: true`) rendering. In preview mode, scripts, network
+/// artwork fetches, live-store reads and write mutations are all disabled while
+/// capability diagnostics remain visible.
+public struct TideRenderPolicy: Sendable, Hashable {
+    public let interactive: Bool
+
+    public init(interactive: Bool) {
+        self.interactive = interactive
+    }
+
+    public var allowsScripts: Bool { interactive }
+    public var allowsLiveArtwork: Bool { interactive }
+    public var allowsLiveCatalog: Bool { interactive }
+    public var allowsMutations: Bool { interactive }
+    public var showsDiagnostics: Bool { true }
 }

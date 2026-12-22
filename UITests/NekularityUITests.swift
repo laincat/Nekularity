@@ -134,9 +134,12 @@ final class NekularityUITests: XCTestCase {
         control.tap()
         let option = dialogButton(app, wanted)
         if option.waitForExistence(timeout: 5) { option.tap() }
+        // Read the restored size label before tapping 完成, which exits
+        // arranging mode and removes `home.size.*` from the accessibility tree.
+        let restored = control.exists ? control.label : wanted
         edit.tap()
-        if control.label != wanted {
-            print("NK_SIZE_RESTORE_NO_EFFECT: board is at \(control.label), wanted \(wanted)")
+        if restored != wanted {
+            print("NK_SIZE_RESTORE_NO_EFFECT: board is at \(restored), wanted \(wanted)")
         }
     }
 

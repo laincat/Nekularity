@@ -80,23 +80,57 @@ struct TidePageDestination: View {
     }
 }
 
+private struct TidePreviewModeKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var tidePreviewMode: Bool {
+        get { self[TidePreviewModeKey.self] }
+        set { self[TidePreviewModeKey.self] = newValue }
+    }
+}
+
 struct TidePageArtwork: View {
     let work: TidePageWork
+    @Environment(\.tidePreviewMode) private var isPreview
+
+    private var symbol: String {
+        switch work.kind {
+        case .comic: "book.closed"
+        case .novel: "text.book.closed"
+        case .video: "film"
+        }
+    }
 
     var body: some View {
-        switch work.kind {
-        case .comic:
-            DiscoverArtwork(comicSource: work.sourceKey, cover: work.cover,
-                            symbol: "book.closed", maxPixel: 600)
-        case .novel:
-            DiscoverArtwork(comicSource: nil, cover: work.cover,
-                            symbol: "text.book.closed", novelSource: work.sourceKey, maxPixel: 600)
-        case .video:
-            if let serverID = work.serverID, !serverID.isEmpty {
-                MediaServerArtwork(serverID: serverID, itemID: work.itemID)
-            } else {
+        if isPreview {
+            // Preview mode renders a pure static placeholder with zero network,
+            // ImageLoader or MediaServerArtwork activity.
+            Rectangle()
+                .fill(.secondary.opacity(0.15))
+                .overlay {
+                    Image(systemName: symbol)
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+                .clipped()
+                .accessibilityHidden(true)
+        } else {
+            switch work.kind {
+            case .comic:
+                DiscoverArtwork(comicSource: work.sourceKey, cover: work.cover,
+                                symbol: "book.closed", maxPixel: 600)
+            case .novel:
                 DiscoverArtwork(comicSource: nil, cover: work.cover,
-                                symbol: "film", videoSource: work.sourceKey, maxPixel: 600)
+                                symbol: "text.book.closed", novelSource: work.sourceKey, maxPixel: 600)
+            case .video:
+                if let serverID = work.serverID, !serverID.isEmpty {
+                    MediaServerArtwork(serverID: serverID, itemID: work.itemID)
+                } else {
+                    DiscoverArtwork(comicSource: nil, cover: work.cover,
+                                    symbol: "film", videoSource: work.sourceKey, maxPixel: 600)
+                }
             }
         }
     }
@@ -176,12 +210,16 @@ struct TidePageRenderer: View {
         _pageID = State(initialValue: start)
     }
 
+    private var policy: TideRenderPolicy { TideRenderPolicy(interactive: interactive) }
+
     private var theme: TidePageTheme { TidePageTheme(document: document) }
 
-    private var catalog: TidePageCatalog { snapshot ?? liveCatalog }
+    private var catalog: TidePageCatalog {
+        policy.allowsLiveCatalog ? (snapshot ?? liveCatalog) : .previewSample
+    }
 
     private var liveCatalog: TidePageCatalog {
-        guard let shelf, let novels, let searches, let downloads,
+        guard policy.allowsLiveCatalog, let shelf, let novels, let searches, let downloads,
               let local, let media, let library else { return TidePageCatalog() }
         return TidePageLiveData.catalog(
             shelf: shelf, novels: novels, searches: searches,
@@ -192,6 +230,7 @@ struct TidePageRenderer: View {
     /// A cheap change signature. The full snapshot is rebuilt only when this
     /// changes, instead of on every body evaluation.
     private var catalogSignature: String {
+        guard policy.allowsLiveCatalog else { return "preview" }
         let history = shelf?.history ?? []
         let progress = novels?.progress ?? []
         let folders = shelf?.folders ?? []
@@ -293,7 +332,11 @@ struct TidePageRenderer: View {
                 TidePageDestination(work: opened.work, resume: opened.resume)
             }
         }
-        .task(id: catalogSignature) { snapshot = liveCatalog }
+        .environment(\.tidePreviewMode, !policy.allowsLiveArtwork)
+        .task(id: catalogSignature) {
+            guard policy.allowsLiveCatalog else { return }
+            snapshot = liveCatalog
+        }
         .onChange(of: document.pages.map(\.id)) { _, ids in
             guard !ids.isEmpty else { return }
             if let pageID, ids.contains(pageID) { return }
@@ -305,13 +348,14 @@ struct TidePageRenderer: View {
         TidePageCanvas(document: document, page: page, catalog: catalog,
                        actions: runtimeActions, interactive: interactive,
                        theme: theme, pageIndex: index, reduceMotion: reduceMotion,
-                       scriptRunner: scriptRunner)
+                       scriptRunner: policy.allowsScripts ? scriptRunner : nil)
             .frame(width: size.width, height: size.height)
             .transition(TideMotionPolicy.morph(document.motion, reduceMotion: reduceMotion)
                         ? .opacity.combined(with: .scale(scale: 0.985)) : .identity)
     }
 
     private func toggleFavorite(_ work: TidePageWork) {
+        guard policy.allowsMutations else { return }
         switch work.kind {
         case .comic:
             guard let shelf else { return }
