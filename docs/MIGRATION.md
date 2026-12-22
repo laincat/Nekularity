@@ -29,7 +29,15 @@
 
 适配 [ServiceStore](../Sources/NekularityKit/Service/ServiceStore.swift) 的异步接口时，将旧的同步刷新与移除改成 `await services.reload()` 和 `await services.remove(id)`。展示运行面板前检查 `await store.describe(record)` 的布尔结果、Store 实例及任务取消状态。返回 `true` 表示这次描述仍适用，方法列表可能为空，仍需处理 `ping` 回退。
 
-同目录同包调用互斥，安装和移除占用整个服务目录。`suspendForSwitch()` 使旧结果失效，`resumeAfterFailedSwitch()` 只恢复接收。已经提交的移除仍须清理账号和运行器。区分移除失败与移除成功但账号清理失败。降级前同步调整 UI 调用点并保留后台执行和授权复核。
+同目录同包调用互斥，安装和移除占用整个服务目录。移除已提交后仍须清理账号和运行器。清理失败时保留具体原因，不能把已移除的包当作仍在。降级前同步调整 UI 调用点并保留后台执行和授权复核。
+
+[SwitchProfileAction](../App/ProfileEnvironment.swift) 从只接收目标 ID 的异步闭包改为 `@MainActor (String, @MainActor (Bool) -> Void) async throws -> Void`。设置和足迹将同一入口传给 [ProfilesView](../App/ProfilesView.swift)。选择已有环境和创建成功后都调用 `try await switchTo(profile.id) { ... }`。回调只标记可取消的等待阶段，结束等待不代表切换成功。核对 `activeID` 后再关闭页面。
+
+[AppModel](../App/NekularityApp.swift) 改为先调用 `ServiceStore.prepareForSwitch(valid:waiting:)`。只有当前实例正在安装或移除服务包时才等待这一次写入、相关清理与列表刷新，期间显示目标。取消只结束选择任务，保留新建环境和独立写入。操作失败时提示原因并留在原环境。两种情况都不会在后续写入时自动切换。
+
+等待成功后复核服务实例、打开代次、写入身份、原环境及目标有效性。无写入时直接继续。`prepareForSwitch` 内部调用 `suspendForSwitch()` 使旧结果失效，随后 App 才暂停源提示、停用标准 AI 并进入小组件和环境切换流程。后续切换失败时调用 `resumeAfterFailedSwitch()` 恢复旧服务接收新操作，旧请求仍失效。
+
+可用 `swift test --filter ServiceProfileSwitchTests` 检查等待、自动切换、取消、目标失效和构建失败后的重试。目标名称、取消按钮、失败提示及新建后取消仍能再次选择，尚需在设备上验证。
 
 ## 备份导入的写入结果与重试
 

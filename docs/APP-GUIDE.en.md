@@ -27,7 +27,11 @@ To read local files, import a folder or `.cbz` in Library → Local comics. Chec
 
 Import a theme file or install over HTTPS in Settings → Appearance. App-wide themes can affect other profiles. Edit the home screen under Settings → Interface → Interface Studio. Save a draft before deciding whether to apply it. Review or revoke grants in Permissions and records. Regular preview uses sample data. Explicit AI generation sends the current text. See the [Studio guide](INTERFACE-PAGES.en.md).
 
-Let important writes finish before switching. If saving fails, check storage and retry in the original profile. Sources, library and accounts are scoped to profiles. Some addresses and selections persist across them. Save important data before deleting a profile. Recreating its name cannot reclaim credentials.
+Select or create a profile under Settings → Current profile. If a service package is being installed or removed, the screen shows a waiting message and the target profile’s name. The app switches automatically when the operation succeeds. Tapping Cancel switch while waiting cancels only this switch. The package operation continues, and a newly created profile stays in the list for later selection.
+
+If the package operation or the subsequent list refresh fails, the app stays in the original profile and explains why in an alert. Resolve the issue and select the target again. If saving fails, check available storage before retrying.
+
+Sources, library and accounts are scoped to profiles. Some addresses and selections persist across them. Save important data before deleting a profile. Recreating its name cannot reclaim credentials.
 
 ## Backup and troubleshooting
 

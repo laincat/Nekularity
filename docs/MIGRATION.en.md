@@ -29,7 +29,15 @@ Test two servers with identical names and item IDs, rename, removal, a matching 
 
 When adopting the asynchronous [ServiceStore](../Sources/NekularityKit/Service/ServiceStore.swift) API, replace synchronous refresh and removal with `await services.reload()` and `await services.remove(id)`. Before opening the run sheet check the Boolean from `await store.describe(record)`, store identity and task cancellation. A `true` result means the description is still applicable. The method list can be empty, so keep the `ping` fallback.
 
-Calls for the same package in one directory are mutually exclusive. Installation and removal reserve the directory. `suspendForSwitch()` invalidates old results and `resumeAfterFailedSwitch()` only resumes admission. After removal commits, account and runner cleanup still need to finish. Distinguish removal failure from successful removal with failed account cleanup. Update UI callers together before downgrading and preserve background execution and grant checks.
+Calls for the same package in one directory are mutually exclusive. Installation and removal reserve the directory. After removal commits, account and runner cleanup still need to finish. Report cleanup failures separately so a removed package is not treated as installed. Update UI callers together before downgrading and preserve background execution and grant checks.
+
+[SwitchProfileAction](../App/ProfileEnvironment.swift) changed from an asynchronous closure taking only the target ID to `@MainActor (String, @MainActor (Bool) -> Void) async throws -> Void`. Settings and Activity pass the same action to [ProfilesView](../App/ProfilesView.swift). Both selecting an existing profile and creating one successfully call `try await switchTo(profile.id) { ... }`. The callback marks only the cancellable wait. Ending the wait does not establish success. Check `activeID` before dismissing the screen.
+
+[AppModel](../App/NekularityApp.swift) now calls `ServiceStore.prepareForSwitch(valid:waiting:)` first. Only an installation or removal in progress on the current instance triggers a wait for that specific write, related cleanup and list refresh. Show the target during the wait. Cancellation ends only the selection task, preserving the new profile and independent write. Failure displays the reason and leaves the original profile active. Neither outcome triggers an automatic switch on a later write.
+
+After a successful wait, recheck the service instance, opening generation, write identity, original profile and target validity. With no write in progress, proceed directly. `prepareForSwitch` calls `suspendForSwitch()` internally to invalidate old results. Only then does the app suspend source prompts, retire standard AI and begin widget and profile switching. If this later phase fails, `resumeAfterFailedSwitch()` lets the old service accept new operations while stale requests remain invalid.
+
+Use `swift test --filter ServiceProfileSwitchTests` to check waiting, automatic switching, cancellation, target invalidation and retry after a failed build. The target name, cancel button, failure alert and ability to select a newly created profile after cancellation still need device verification.
 
 ## Backup write receipts and retries
 
