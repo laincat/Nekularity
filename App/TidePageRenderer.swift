@@ -293,7 +293,8 @@ struct TidePageRenderer: View {
     private func pageView(_ page: TidePageSpec, index: Int, size: CGSize) -> some View {
         TidePageCanvas(document: document, page: page, catalog: catalog,
                        actions: runtimeActions, interactive: interactive,
-                       theme: theme, pageIndex: index, reduceMotion: reduceMotion)
+                       theme: theme, pageIndex: index, reduceMotion: reduceMotion,
+                       scriptRunner: scriptRunner)
             .frame(width: size.width, height: size.height)
             .transition(TideMotionPolicy.morph(document.motion, reduceMotion: reduceMotion)
                         ? .opacity.combined(with: .scale(scale: 0.985)) : .identity)
@@ -381,6 +382,7 @@ struct TidePageCanvas: View {
     let theme: TidePageTheme
     let pageIndex: Int
     let reduceMotion: Bool
+    var scriptRunner: ((String, [String], String?) -> TideScriptSandbox.Outcome)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
