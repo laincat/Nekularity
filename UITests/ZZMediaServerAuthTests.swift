@@ -29,6 +29,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         var streamCount = 0
         var streamRangeCount = 0
         var streamAllHadAuth = true
+        var stream401Count = 0
         var anyURLContainedToken = false
         var anyRedirectReceivedToken = false
         var redirectCount = 0
@@ -161,9 +162,9 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             headers[k] = v
         }
         let tokenInURL = target.contains(expectedToken)
-        let headerValues = [headers["x-emby-token"], headers["x-mediabrowser-token"], headers["authorization"]]
-            .compactMap { $0 }.joined(separator: " ")
-        let hasAuth = headerValues.contains(expectedToken)
+        // Check all incoming headers (including X-Emby-Authorization, X-Emby-Token,
+        // X-MediaBrowser-Token, Authorization) without ever logging the token value.
+        let hasAuth = headers.values.contains { $0.contains(expectedToken) }
 
         if tokenInURL {
             lock.lock(); _stats.anyURLContainedToken = true; lock.unlock()
@@ -174,7 +175,8 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             _stats.redirectCount += 1
             if hasAuth { _stats.anyRedirectReceivedToken = true }
             lock.unlock()
-            send(fd, status: "200 OK", type: "video/mp4", body: clip, range: headers["range"])
+            send(fd, status: "200 OK", type: "video/mp4", body: clip, range: headers["range"],
+                 extra: ["Accept-Ranges": "bytes"])
             return
         }
 
@@ -185,14 +187,20 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             return
         }
 
-        if target.hasPrefix("/Users/u1/Views") {
+        if method == "POST", target.hasPrefix("/Sessions/Playing") || target.contains("/UserData") {
+            guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
+            send(fd, status: "204 No Content", type: "text/plain", body: Data())
+            return
+        }
+
+        if method == "GET", target.hasPrefix("/Users/u1/Views") {
             guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
             let json = "{\"Items\":[{\"Id\":\"lib1\",\"Name\":\"\(libraryName)\",\"CollectionType\":\"movies\"}]}"
             send(fd, status: "200 OK", type: "application/json", body: Data(json.utf8))
             return
         }
 
-        if target.hasPrefix("/Users/u1/Items") {
+        if method == "GET", target.hasPrefix("/Users/u1/Items"), !target.contains("/UserData") {
             guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
             let json = "{\"Items\":[{\"Id\":\"item-7\",\"Name\":\"\(itemTitle)\",\"Type\":\"Movie\",\"PrimaryImageTag\":\"t1\",\"RunTimeTicks\":6000000000}]}"
             send(fd, status: "200 OK", type: "application/json", body: Data(json.utf8))
@@ -214,6 +222,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             _stats.streamCount += 1
             if headers["range"] != nil { _stats.streamRangeCount += 1 }
             if !hasAuth { _stats.streamAllHadAuth = false }
+            if rejectStreamWith401 || !hasAuth { _stats.stream401Count += 1 }
             lock.unlock()
             if rejectStreamWith401 || !hasAuth {
                 send(fd, status: "401 Unauthorized", type: "text/plain", body: Data())
@@ -226,11 +235,6 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             }
             send(fd, status: "200 OK", type: "video/mp4", body: clip, range: headers["range"],
                  extra: ["Accept-Ranges": "bytes"])
-            return
-        }
-
-        if method == "POST", target.hasPrefix("/Sessions/Playing") {
-            send(fd, status: "204 No Content", type: "text/plain", body: Data())
             return
         }
 
@@ -272,21 +276,19 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 }
 
 /// Loopback media server auth verification on isolated simulator:
-/// - Artwork and video stream requests carry auth headers and never embed tokens in URLs
+/// - Artwork and video stream/Range requests carry auth headers and never embed tokens in URLs
 /// - 401 stream denial does not fall back to a query-token URL
-/// - Cross-origin redirect target receives zero auth tokens
+/// - Cross-origin redirect never forwards sensitive auth headers (distinguishing blocked vs stripped)
 final class ZZMediaServerAuthTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
-    private func openMediaServers(_ app: XCUIApplication) {
-        let libraryTab = sectionControl(app, "书架")
-        XCTAssertTrue(libraryTab.waitForExistence(timeout: 30), "没有书架标签")
+    private func openMediaServers(_ app: XCUIApplication) throws {
+        let libraryTab = sectionControl(app, "资源库")
+        XCTAssertTrue(libraryTab.waitForExistence(timeout: 30), "没有资源库标签")
         libraryTab.tap()
-        let entry = app.buttons["library.serverSummary"].firstMatch
-        for _ in 0..<8 where !(entry.exists && entry.isHittable) { app.swipeUp() }
-        XCTAssertTrue(entry.waitForExistence(timeout: 15), "书架里缺少媒体服务器入口")
+        let entry = try libraryAction(app, "library.serverSummary")
         entry.tap()
     }
 
@@ -324,8 +326,28 @@ final class ZZMediaServerAuthTests: XCTestCase {
         connect.tap()
     }
 
+    private func removeServer(_ app: XCUIApplication, named name: String) {
+        // Navigate back from player/browser if needed, then swipe-delete our test row.
+        for _ in 0..<4 {
+            let row = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", name))
+                .firstMatch
+            if row.exists, app.buttons["media.add"].firstMatch.exists {
+                row.swipeLeft()
+                let del = app.buttons["移除"].firstMatch
+                if del.waitForExistence(timeout: 5) { del.tap() }
+                return
+            }
+            let close = app.buttons["关闭"].firstMatch
+            if close.exists && close.isHittable { close.tap(); continue }
+            let back = app.navigationBars.buttons.element(boundBy: 0)
+            if back.exists && back.isHittable { back.tap() }
+        }
+    }
+
     func testLoopbackMediaServerHeaderAuthAndCleanURLs() throws {
         let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let name = "探测甲-" + String(UUID().uuidString.prefix(4))
         let server = try LoopbackEmbyServer(port: 18741, expectedToken: marker)
         try server.start()
         defer { server.stop() }
@@ -333,12 +355,13 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
         app.launch()
+        defer { removeServer(app, named: name) }
 
-        openMediaServers(app)
-        addServer(app, address: "http://127.0.0.1:18741", name: "本地影库甲")
+        try openMediaServers(app)
+        addServer(app, address: "http://127.0.0.1:18741", name: name)
 
         let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "本地影库甲"))
+            .matching(NSPredicate(format: "label CONTAINS %@", name))
             .firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20), "添加后应显示服务器行")
         row.tap()
@@ -349,11 +372,10 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 20), "服务器浏览页应列出探测片")
         item.tap()
 
-        // Wait briefly for artwork and stream/range requests to hit loopback.
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             let s = server.stats()
-            if s.streamCount > 0 && s.artworkCount > 0 { break }
+            if s.streamCount > 0 && s.streamRangeCount > 0 && s.artworkCount > 0 { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
 
@@ -362,12 +384,57 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertGreaterThan(s.artworkCount, 0, "应发起封面请求")
         XCTAssertTrue(s.artworkAllHadAuth, "封面请求均应携带鉴权头")
         XCTAssertGreaterThan(s.streamCount, 0, "播放器应发起媒体流请求")
-        XCTAssertTrue(s.streamAllHadAuth, "媒体流请求均应携带鉴权头")
+        XCTAssertGreaterThan(s.streamRangeCount, 0, "播放器应发起带 Range 的媒体流请求")
+        XCTAssertTrue(s.streamAllHadAuth, "首请求与 Range 请求均应携带鉴权头")
         XCTAssertFalse(s.anyURLContainedToken, "任何请求 URL 均不得包含凭据标记")
     }
 
-    func testLoopbackMediaServerCrossOriginRedirectStripsAuthAnd401HasNoURLFallback() throws {
+    func testLoopbackMediaServer401RefusalHasNoURLFallback() throws {
         let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let name = "拒流-" + String(UUID().uuidString.prefix(4))
+        let server = try LoopbackEmbyServer(
+            port: 18744, expectedToken: marker, itemTitle: "受限探测片", rejectStreamWith401: true
+        )
+        try server.start()
+        defer { server.stop() }
+
+        let app = XCUIApplication()
+        app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+        app.launch()
+        defer { removeServer(app, named: name) }
+
+        try openMediaServers(app)
+        addServer(app, address: "http://127.0.0.1:18744", name: name)
+
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", name))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.tap()
+
+        let item = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "受限探测片"))
+            .firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 20))
+        item.tap()
+
+        let deadline = Date().addingTimeInterval(12)
+        while Date() < deadline {
+            if server.stats().stream401Count > 0 { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        // Wait briefly to confirm no retry falls back to a query-token URL.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+
+        let s = server.stats()
+        XCTAssertGreaterThan(s.stream401Count, 0, "服务器应实际返回 401")
+        XCTAssertTrue(s.streamAllHadAuth, "请求应携带鉴权头")
+        XCTAssertFalse(s.anyURLContainedToken, "401 后不得回退到带凭据的 URL")
+    }
+
+    func testLoopbackMediaServerCrossOriginRedirectNeverLeaksAuth() throws {
+        let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let name = "跳转-" + String(UUID().uuidString.prefix(4))
         let target = try LoopbackEmbyServer(port: 18743, expectedToken: marker)
         let origin = try LoopbackEmbyServer(
             port: 18742, expectedToken: marker, itemTitle: "跳转探测片",
@@ -380,12 +447,13 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
         app.launch()
+        defer { removeServer(app, named: name) }
 
-        openMediaServers(app)
-        addServer(app, address: "http://127.0.0.1:18742", name: "跳转影库")
+        try openMediaServers(app)
+        addServer(app, address: "http://127.0.0.1:18742", name: name)
 
         let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "跳转影库"))
+            .matching(NSPredicate(format: "label CONTAINS %@", name))
             .firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20))
         row.tap()
@@ -409,5 +477,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertFalse(os.anyURLContainedToken, "源服务器 URL 不得含凭据标记")
         XCTAssertFalse(ts.anyURLContainedToken, "跨源跳转 URL 不得含凭据标记")
         XCTAssertFalse(ts.anyRedirectReceivedToken, "跨源跳转不得转发敏感鉴权头")
+        // Record whether the player blocked cross-origin redirect vs followed it stripped.
+        print("MEDIA_REDIRECT_OUTCOME: originStreams=\(os.streamCount) targetRedirects=\(ts.redirectCount) targetAuthLeaked=\(ts.anyRedirectReceivedToken)")
     }
 }
