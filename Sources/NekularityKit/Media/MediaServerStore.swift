@@ -140,6 +140,12 @@ public final class MediaServerStore {
     }
 
     private let initialSession = UUID()
+    @ObservationIgnored private var probes: [String: UUID] = [:]
+
+    private func containsAccount(_ server: MediaServer) -> Bool {
+        servers.contains { $0.id == server.id && $0.kind == server.kind
+            && $0.baseURL == server.baseURL && $0.userID == server.userID }
+    }
 
     public func artwork(serverID: String, itemID: String, client: MediaServerClient) async throws -> Data {
         guard let session = artworkSession(for: serverID),
@@ -149,7 +155,8 @@ public final class MediaServerStore {
         do {
             bytes = try await client.artwork(server: server, token: token, itemID: itemID)
         } catch is MediaServerClient.ArtworkDenied {
-            if artworkSession(for: serverID) == session, self.token(for: server) == token {
+            if !Task.isCancelled, artworkSession(for: serverID) == session, self.token(for: server) == token {
+                artworkSessions[serverID] = UUID()
                 deniedArtwork.insert(serverID)
             }
             throw MediaServerError("服务器拒绝读取封面，请检查登录状态")
@@ -188,21 +195,36 @@ public final class MediaServerStore {
 
     /// Checks a server still answers, and says what it found.
     public func test(client: MediaServerClient, server: MediaServer) async {
-        guard let token = token(for: server) else {
-            status[server.id] = "没有保存的登录,请重新添加"
+        guard !Task.isCancelled, containsAccount(server) else { return }
+        let id = server.id
+        let probe = UUID()
+        probes[id] = probe
+        defer { if probes[id] == probe { probes[id] = nil } }
+        guard let token = token(for: server), !token.isEmpty else {
+            status[id] = "没有保存的登录,请重新添加"
             return
         }
+        // Capture the generation even when artwork is currently denied. Only a
+        // probe started after that denial may re-enable it.
+        let session = artworkSessions[id] ?? initialSession
+        let message: String
+        let connected: Bool
         do {
             let libraries = try await client.libraries(server: server, token: token)
-            guard servers.contains(where: { $0.id == server.id }), self.token(for: server) == token else { return }
-            if deniedArtwork.remove(server.id) != nil { artworkSessions[server.id] = UUID() }
-            status[server.id] = "已连接 · \(libraries.count) 个媒体库"
+            message = "已连接 · \(libraries.count) 个媒体库"
+            connected = true
         } catch {
-            status[server.id] = error.localizedDescription
+            message = error.localizedDescription
+            connected = false
         }
+        guard !Task.isCancelled, probes[id] == probe, containsAccount(server),
+              (artworkSessions[id] ?? initialSession) == session, self.token(for: server) == token else { return }
+        if connected, deniedArtwork.remove(id) != nil { artworkSessions[id] = UUID() }
+        status[id] = message
     }
 
     public func remove(_ server: MediaServer) {
+        probes[server.id] = nil
         artworkSessions[server.id] = nil
         deniedArtwork.remove(server.id)
         servers.removeAll { $0.id == server.id }
