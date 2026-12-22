@@ -50,9 +50,42 @@ export NK_UI_DEVICE
 export RUNNER_TEMP="$(mktemp -d)"
 export NK_UI_DERIVED="$RUNNER_TEMP/derived"
 xcrun simctl bootstatus "${NK_UI_DEVICE:?}" -b
+```
+
+Use the following build command for routine development. If you already have a resolved project lockfile and matching checkouts, you can go straight to the pinned procedure below.
+
+```sh
 xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
   -destination "platform=iOS Simulator,id=$NK_UI_DEVICE" \
   -derivedDataPath "$NK_UI_DERIVED" build-for-testing
+```
+
+**Rerun with pinned dependencies.** Resolve once with the routine command, or restore the same resolved project lockfile and its dedicated `SourcePackages` directory after generating the project. Keep the project, lockfile, Core and build directory unchanged. Use these arrays in the same Bash session to pass the same path and all pinning flags to `build-for-testing` and every `test-without-building` invocation. Omitting them during testing can trigger another resolution. A populated cache and these flags cannot establish that the entire run was offline.
+
+```sh
+lock=Nekularity.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+packages="${NK_UI_DERIVED:?}/SourcePackages"
+app="$NK_UI_DERIVED/Build/Products/Debug-iphonesimulator/Nekularity.app"
+pinned=(-project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" -derivedDataPath "$NK_UI_DERIVED"
+  -clonedSourcePackagesDirPath "$packages" -onlyUsePackageVersionsFromResolvedFile
+  -disableAutomaticPackageResolution -skipPackageUpdates)
+pinned_ui=("${pinned[@]}" -parallel-testing-enabled NO -testLanguage zh-Hans -testRegion CN)
+test -s "$lock" && test -d "$packages/checkouts" && test -s Vendor/CoreRevision.txt &&
+  cp "$lock" "${RUNNER_TEMP:?}/Package.resolved" &&
+  xcodebuild "${pinned[@]}" build-for-testing &&
+  cmp "$RUNNER_TEMP/Package.resolved" "$lock" && cmp Vendor/CoreRevision.txt "$app/CoreRevision.txt" &&
+  shasum -a 256 "$lock" "$app/Nekularity" &&
+  if test -f "$app/Nekularity.debug.dylib"; then shasum -a 256 "$app/Nekularity.debug.dylib"; fi
+```
+
+Stop on any failure. After the build and each test run, compare the project lockfile byte for byte with the saved copy. Match each pin’s `identity` to its actual directory under `SourcePackages/checkouts`, including `AetherEngine`. In each checkout, verify that `git rev-parse HEAD` matches `state.revision` and `git status --porcelain` is empty. Compare `Vendor/CoreRevision.txt` with the bundled `CoreRevision.txt` and the expected Core revision, preserving any `-dirty` suffix. Record and recheck the SHA-256 digests of the lockfile and the app’s main executable. Include `Nekularity.debug.dylib` if present. Investigate missing or mismatched inputs before continuing.
+
+**First launch on a blank device.** Run the method below alone before any other case on a new, unseeded simulator where the app has never run. The order of multiple `-only-testing` options does not guarantee execution order. The [dark appearance case](../UITests/ZZFirstLaunchAppearanceTests.swift) passes an empty string for `-appearance` to simulate no preference, which also works in an existing container. Once controls appear, check that the top-left luminance in `first-launch-no-preference` is below 0.35. If the appearance picker is found, it should still show “跟随系统” (Follow System).
+
+```sh
+xcodebuild "${pinned_ui[@]}" test-without-building \
+  -only-testing:NekularityUITests/ZZFirstLaunchAppearanceTests/testNeverChosenAppearanceIsDark
 ```
 
 For theme links alone, this command uses HTTPS 18791 and HTTP 18792 to check successful installation, malformed content and cleartext rejection. It stops the servers and leaves the keychain and test root in place. Delete the disposable simulator when finished.
@@ -61,12 +94,17 @@ For theme links alone, this command uses HTTPS 18791 and HTTP 18792 to check suc
 NK_DD="$NK_UI_DERIVED" sh scripts/theme-fixture.sh "$NK_UI_DEVICE"
 ```
 
-For a focused page test install the Debug build and inject the [repository seed](../UITests/Fixtures/seed/README.en.md). If another seed exists the script preserves it and stops. Use a fresh simulator.
+For page and download tests, install the Debug build on the dedicated simulator and inject the [repository seed](../UITests/Fixtures/seed/README.en.md). If another seed exists the script preserves it and stops. Use a fresh simulator.
 
 ```sh
 xcrun simctl install "$NK_UI_DEVICE" "$NK_UI_DERIVED/Build/Products/Debug-iphonesimulator/Nekularity.app"
 sh scripts/check-seed.sh UITests/Fixtures/seed/plugins.json
 sh scripts/seed-simulator.sh UITests/Fixtures/seed/plugins.json com.laincat.nekularity "$NK_UI_DEVICE"
+```
+
+The following page command is for routine development. For a pinned run, reuse the arrays above and run `xcodebuild "${pinned_ui[@]}" test-without-building` with the same full selector.
+
+```sh
 xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
   -destination "platform=iOS Simulator,id=$NK_UI_DEVICE" \
   -derivedDataPath "$NK_UI_DERIVED" -parallel-testing-enabled NO \
@@ -74,7 +112,16 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
   -only-testing:NekularityUITests/NekularityUITests/testReaderDrawsTheChaptersPage
 ```
 
-[LocalImageServer](../UITests/LocalImageServer.swift) listens on 18731 in the test runner. Substitute `testDownloadedChapterReadsWithNoServer` to verify the page remains visible after shutdown, and `testDownloadedChapterBadImageFailsThenRetries` for bad bytes, retry and another offline read. Clean up chapters per case. HTTP 200, chapter titles and favorite controls do not prove an image is visible.
+[LocalImageServer](../UITests/LocalImageServer.swift) listens on 18731 in the runner. Serialize cases using this port on the same host. Run each case separately and account for previous downloads before testing. `testDownloadedChapterReadsWithNoServer` checks the page after shutdown. `testDownloadedChapterBadImageFailsThenRetries` returns corrupt bytes with HTTP 200. Expect a failure and no completed chapter. Restore a valid PNG, retry, stop the server and open the download. Verify the decoded `reader.page.1` image. Chapter titles and favorite controls cannot prove the image is visible.
+
+**HTTP 500 in Downloads.** Use a dedicated simulator with the four sources seeded and Downloads initially empty. Run the following method alone with the pinned configuration. Leave the successful download in place and repeat only the test command on the same device and container without reinstalling or reseeding.
+
+```sh
+xcodebuild "${pinned_ui[@]}" test-without-building \
+  -only-testing:NekularityUITests/NekularityUITests/testAFailedDownloadCanBeRetriedFromTheDownloadsScreen
+```
+
+On rerun, the case cleans up only a uniquely identified previous failed or completed `Probe Comic` / `Chapter 1` row. Require a unique delete action within the target row. Stop on ambiguity and never delete an arbitrary row. The fixture returns 500 for the next `/page.png` request. Confirm the “已加入下载” alert by tapping “好”. The current failure row must show `源返回错误:image HTTP 500` with a single tappable `download.retry` and no completed chapter. After retry, expect one completed row (`1/1` or `1 页`) and no retry button. This case checks list recovery only. Verify offline decoding separately.
 
 ### Deferred columns and editing on the original home
 
@@ -367,6 +414,8 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
 ```
 
 - The shared script checks four fixture sources and starts the [standard AI service](../UITests/Fixtures/standard-ai/README.en.md) on 18796 plus the theme servers. Inspect `.xcresult` and service logs. `check-shared-ui.py` checks case identities and allowed skip reasons. To target other classes use full selectors such as `-only-testing:NekularityUITests/ZZInterfaceStudioTests` and prepare the services they require.
+  - The [standard AI Kit stream tests](../Tests/NekularityKitTests/StandardAIStreamDeliveryTests.swift) are top-level functions. Run `swift test --filter 'streamPiecesArriveInOrder|terminalStreamRejectsRetainedEmitter|streamStopsAtCancellationOrRetirement|aSupersededStreamIsDropped'` and confirm that all four functions and their parameter variants execute. The first piece must arrive before the operation ends. Deliver each subsequent piece once in order before the terminal result. Keep the same profile active at the same revision. Invoking the retained emitter inside either terminal callback or after task completion must neither append pieces nor restore cleared partial text.
+  - Cancelling the request or retiring its profile must cancel the task and clear the busy state. Releasing the old operation must deliver no late pieces, result or error. After replacement, late pieces, results and errors from the old request must leave the new request intact and cannot clear its `isRunning` early. These cases simulate the request interface. For actual UI and local HTTP transport, run [ZZStandardAIStreamTests](../UITests/ZZStandardAIStreamTests.swift) and compare streaming, completion and cutoff with server logs. Verify external services separately.
 - [Media server loopback](#media-server-loopback) and [legacy media shelf upgrade](#legacy-media-shelf-upgrade) cover playback requests and older archives separately.
 - Also check `ZZInterfaceVisualEditorTests`, `ZZInterfaceCapabilityTests`, `ZZInterfaceGeneratorTests` and `ZZInterfaceLinkageTests`. Verify focus and effects when replacing equal-count content, cancelling a prompt, revoking another revision, rotating and reopening.
 - Dedicated captures are excluded. `bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity tide-visual` rebuilds visual data and overrides the status bar. `testBoardDragOrderSurvivesRelaunch` verifies drag order. See [design review](DESIGN.en.md) for the full capture project and cleanup.

@@ -50,9 +50,42 @@ export NK_UI_DEVICE
 export RUNNER_TEMP="$(mktemp -d)"
 export NK_UI_DERIVED="$RUNNER_TEMP/derived"
 xcrun simctl bootstatus "${NK_UI_DEVICE:?}" -b
+```
+
+日常开发用下面的命令构建。已有解析好的工程锁和对应检出时，可直接改用下方固定组合。
+
+```sh
 xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
   -destination "platform=iOS Simulator,id=$NK_UI_DEVICE" \
   -derivedDataPath "$NK_UI_DERIVED" build-for-testing
+```
+
+**固定同一组依赖复跑**　可先用日常命令解析一次，或在生成工程后放回同一份已解析的工程锁和配套的专用 `SourcePackages`。保持工程、锁、Core 和构建目录不变。在同一 Bash 终端使用以下数组，让 `build-for-testing` 与每次 `test-without-building` 都传同一路径及全部锁定参数。测试阶段漏传仍可能重新解析依赖。即使已有缓存并传齐参数，也不能据此证明全程断网。
+
+```sh
+lock=Nekularity.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+packages="${NK_UI_DERIVED:?}/SourcePackages"
+app="$NK_UI_DERIVED/Build/Products/Debug-iphonesimulator/Nekularity.app"
+pinned=(-project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" -derivedDataPath "$NK_UI_DERIVED"
+  -clonedSourcePackagesDirPath "$packages" -onlyUsePackageVersionsFromResolvedFile
+  -disableAutomaticPackageResolution -skipPackageUpdates)
+pinned_ui=("${pinned[@]}" -parallel-testing-enabled NO -testLanguage zh-Hans -testRegion CN)
+test -s "$lock" && test -d "$packages/checkouts" && test -s Vendor/CoreRevision.txt &&
+  cp "$lock" "${RUNNER_TEMP:?}/Package.resolved" &&
+  xcodebuild "${pinned[@]}" build-for-testing &&
+  cmp "$RUNNER_TEMP/Package.resolved" "$lock" && cmp Vendor/CoreRevision.txt "$app/CoreRevision.txt" &&
+  shasum -a 256 "$lock" "$app/Nekularity" &&
+  if test -f "$app/Nekularity.debug.dylib"; then shasum -a 256 "$app/Nekularity.debug.dylib"; fi
+```
+
+任一步失败即停止。构建后和每轮测试后，将工程锁与保存的副本逐字节比较。按锁中每个包的 `identity` 找到 `SourcePackages/checkouts` 下的实际目录，包括 `AetherEngine`。在各目录核对 `git rev-parse HEAD` 等于对应的 `state.revision`，`git status --porcelain` 为空。核对 `Vendor/CoreRevision.txt`、App 内的 `CoreRevision.txt` 与预期 Core 修订，保留 `-dirty` 标记。记录并复核锁和 App 主可执行文件的 SHA-256。若有 `Nekularity.debug.dylib`，一并计算其摘要。缺失或不符时先查明原因。
+
+**空白首启**　用全新、未播种且从未启动过 App 的模拟器，先单跑以下方法，再跑其他用例。多个 `-only-testing` 的列出顺序不保证执行顺序。[暗色用例](../UITests/ZZFirstLaunchAppearanceTests.swift) 以 `-appearance` 空字符串模拟未选择外观，已有容器也能模拟这一条件。等控件出现后，核对 `first-launch-no-preference` 截图左上角亮度低于 0.35。若找到外观选择器，还应选中“跟随系统”。
+
+```sh
+xcodebuild "${pinned_ui[@]}" test-without-building \
+  -only-testing:NekularityUITests/ZZFirstLaunchAppearanceTests/testNeverChosenAppearanceIsDark
 ```
 
 只复跑主题链接时，以下命令使用 HTTPS 18791 和 HTTP 18792，验证可安装、无效内容与明文拒绝。脚本停止服务但不会清空钥匙串或移除根证书，用毕删除这台专用模拟器。
@@ -61,12 +94,17 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
 NK_DD="$NK_UI_DERIVED" sh scripts/theme-fixture.sh "$NK_UI_DEVICE"
 ```
 
-只看页图时，安装刚编译的 Debug 包并注入[仓内测试源](../UITests/Fixtures/seed/README.md)。如已有不同种子，脚本会保留它并退出，先换空模拟器。
+复跑页图或下载时，在专机上安装刚编译的 Debug 包并注入[仓内测试源](../UITests/Fixtures/seed/README.md)。如已有不同种子，脚本会保留它并退出，先换空模拟器。
 
 ```sh
 xcrun simctl install "$NK_UI_DEVICE" "$NK_UI_DERIVED/Build/Products/Debug-iphonesimulator/Nekularity.app"
 sh scripts/check-seed.sh UITests/Fixtures/seed/plugins.json
 sh scripts/seed-simulator.sh UITests/Fixtures/seed/plugins.json com.laincat.nekularity "$NK_UI_DEVICE"
+```
+
+以下页图命令用于日常开发。固定组合须沿用上方数组，改用 `xcodebuild "${pinned_ui[@]}" test-without-building` 加同一完整选择器。
+
+```sh
 xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
   -destination "platform=iOS Simulator,id=$NK_UI_DEVICE" \
   -derivedDataPath "$NK_UI_DERIVED" -parallel-testing-enabled NO \
@@ -74,7 +112,16 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
   -only-testing:NekularityUITests/NekularityUITests/testReaderDrawsTheChaptersPage
 ```
 
-[LocalImageServer](../UITests/LocalImageServer.swift) 在测试进程监听 18731。换用 `testDownloadedChapterReadsWithNoServer` 验证停服后仍显示实际页图，`testDownloadedChapterBadImageFailsThenRetries` 验证坏字节、重试和再次离线。清理本例章节，防止旧下载误过。HTTP 200、章节名和收藏按钮都不能证明页图可见。
+[LocalImageServer](../UITests/LocalImageServer.swift) 在测试进程监听 18731，同一宿主上占用该端口的用例须串行。每例单独运行，先排除旧下载干扰。`testDownloadedChapterReadsWithNoServer` 检查停服后显示页图。`testDownloadedChapterBadImageFailsThenRetries` 用 HTTP 200 返回坏字节，须显示失败且没有完成章节。恢复有效 PNG 并重试，停服后从下载进入，核对实际解码的 `reader.page.1`。章节名或收藏按钮不能证明图片可见。
+
+**下载列表 HTTP 500**　在已注入四源、下载列表初始为空的专机上，用固定组合单跑下列方法。保留成功记录，在同一设备和容器再跑一次，只重复测试命令。
+
+```sh
+xcodebuild "${pinned_ui[@]}" test-without-building \
+  -only-testing:NekularityUITests/NekularityUITests/testAFailedDownloadCanBeRetriedFromTheDownloadsScreen
+```
+
+重跑时由用例清理唯一匹配 `Probe Comic` / `Chapter 1` 的旧失败或完成行。删除操作须唯一且位于目标行内，有歧义就停止，禁止任选一行删除。夹具让下一次 `/page.png` 请求返回 500。确认“已加入下载”弹窗并点“好”。本次失败行必须显示 `源返回错误:image HTTP 500`，只有一个可点的 `download.retry`，且没有完成章节。重试后须出现唯一的完成行（`1/1` 或 `1 页`），重试按钮消失。此例只验列表恢复，离线解码另验。
 
 ### 原首页栏目延迟呈现与编辑隔离
 
@@ -367,6 +414,8 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
 ```
 
 - 共享脚本核对四个夹具源，启动[标准 AI 服务](../UITests/Fixtures/standard-ai/README.md)（18796）和主题服务。查 `.xcresult` 与服务日志。`check-shared-ui.py` 核对用例身份与允许跳过的理由。需要别的类时用完整 `-only-testing:NekularityUITests/ZZInterfaceStudioTests` 等选择器，按用例准备服务。
+  - 标准 AI 的 [Kit 流式用例](../Tests/NekularityKitTests/StandardAIStreamDeliveryTests.swift) 是顶层函数。运行 `swift test --filter 'streamPiecesArriveInOrder|terminalStreamRejectsRetainedEmitter|streamStopsAtCancellationOrRetirement|aSupersededStreamIsDropped'`，核对四个函数及各参数分支实际执行。首片须在操作结束前送达，后续片段按序各交付一次，再交付终值。保持同一资料库活跃且修订不变，在成功或失败回调内及任务结束后调用保留的发送闭包，都不能追加片段或恢复已清空的临时文本。
+  - 取消请求或退役资料库后，任务应取消并退出忙碌状态，放行旧操作不得交付迟到片段、终值或错误。替换请求后，旧片段、旧结果和旧错误不得干扰新请求或提前清除其 `isRunning`。这些用例模拟请求接口。实际界面和本地 HTTP 传输另用 [ZZStandardAIStreamTests](../UITests/ZZStandardAIStreamTests.swift) 核对流式显示、完成与断流，并对照服务日志。外部服务另验。
 - [媒体服务器回环](#媒体服务器回环)和[旧媒体书架升级](#旧媒体书架升级)分别检查播放请求与旧存档。
 - 工坊另查 `ZZInterfaceVisualEditorTests`、`ZZInterfaceCapabilityTests`、`ZZInterfaceGeneratorTests` 和 `ZZInterfaceLinkageTests`。相同条数换内容、取消权限提示、撤销另一版本、旋转和重新打开都要核对焦点和副作用。
 - 共享套件排除专用截图。`bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity tide-visual` 重建视觉数据并覆盖状态栏，`testBoardDragOrderSurvivesRelaunch` 验证拖动顺序。完整截图工程和清理顺序见[设计复核](DESIGN.md)。
