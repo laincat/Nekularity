@@ -41,10 +41,10 @@ private final class ReaderPageGate: @unchecked Sendable {
         }
     }
 
-    func fixture(port: UInt16, key: String, staleFirst: Bool) -> LocalImageServer.ReaderFixture {
+    func fixture(port: UInt16, key: String, name: String, staleFirst: Bool) -> LocalImageServer.ReaderFixture {
         let script = """
         class ReaderProbe extends ComicSource {
-            name = "Reader Probe"
+            name = "\(name)"
             key = "\(key)"
             version = "1.0.0"
             minAppVersion = "1.0.0"
@@ -84,8 +84,102 @@ private final class ReaderPageGate: @unchecked Sendable {
     }
 }
 
-/// Run on a disposable simulator with an empty comic source list. Install and
-/// remove only this run's local source through the real Settings controls.
+/// Remember the selected comic source before installation. The current-only
+/// scope is a process argument, so no test changes the saved search range.
+private struct ReaderSelection: Sendable {
+    let session: SourceFixtureSession
+    let original: SourceFixtureSession.Original
+    let previous: String?
+
+    @MainActor static func launch(_ session: SourceFixtureSession, base: SourceFixtureSession.Base? = nil) -> XCUIApplication {
+        let app = XCUIApplication()
+        session.configure(app, restoring: base)
+        app.launchArguments += ["-readerLayout", "paged", "-readerRightToLeft", "YES", "-searchScope", "current"]
+        app.launch()
+        return app
+    }
+
+    @MainActor private static func picker(_ app: XCUIApplication) throws -> XCUIElement {
+        let search = sectionControl(app, "搜索")
+        guard search.waitForExistence(timeout: 20), search.isHittable else { throw BehaviorFailure("Search unavailable") }
+        search.tap()
+        let current = app.buttons["当前源"]
+        let picker = app.navigationBars.buttons.matching(NSPredicate(
+            format: "identifier == 'search.source' OR label BEGINSWITH '漫画源'")).element
+        guard current.waitForExistence(timeout: 10), current.isSelected,
+              !app.buttons["全部源"].isSelected, picker.waitForExistence(timeout: 10), picker.isHittable else {
+            throw BehaviorFailure("Cannot verify current-source search")
+        }
+        return picker
+    }
+
+    @MainActor private static func selected(_ picker: XCUIElement, _ name: String) -> Bool {
+        picker.value as? String == name || picker.label.contains(name)
+    }
+
+    @MainActor static func capture(_ app: XCUIApplication, session: SourceFixtureSession) throws -> ReaderSelection {
+        try session.openSources(app)
+        let original = try session.original(app)
+        var previous: String?
+        if original.base == .seed {
+            let control = try picker(app)
+            let names = ["Callback Probe", "Privacy Probe"].filter { selected(control, $0) }
+            guard names.count == 1 else { throw BehaviorFailure("Cannot identify original comic source") }
+            previous = names[0]
+            try session.openSources(app)
+            guard try session.original(app) == original else { throw BehaviorFailure("Seed changed before install") }
+        }
+        return ReaderSelection(session: session, original: original, previous: previous)
+    }
+
+    @MainActor func choose(_ app: XCUIApplication, _ name: String) throws {
+        let control = try Self.picker(app)
+        control.tap()
+        let choices = app.buttons.matching(NSPredicate(format: "label == %@", name))
+        guard choices.firstMatch.waitForExistence(timeout: 10), choices.count == 1, choices.element.isHittable else {
+            throw BehaviorFailure("Expected one matching source menu item")
+        }
+        choices.element.tap()
+        guard app.buttons["当前源"].isSelected, !app.buttons["全部源"].isSelected,
+              control.isHittable, Self.selected(control, name) else {
+            throw BehaviorFailure("Picker did not select the requested source")
+        }
+    }
+
+    @MainActor func cleanup() throws {
+        let app = Self.launch(session, base: original.base)
+        defer { app.terminate() }
+        // No pending query survives this launch. Restore the original selection
+        // without sending the reader keyword to any of the seed sources.
+        var selectionFailure: Error?
+        if let previous {
+            do { try choose(app, previous) }
+            catch {
+                selectionFailure = error
+                // A failed picker assertion must not strand the owned source.
+                app.terminate()
+                app.launch()
+            }
+        }
+        try session.removeIfOwned(app, original: original)
+        app.terminate()
+        app.launch()
+        try session.openSources(app)
+        guard try session.original(app) == original else { throw BehaviorFailure("Inventory changed after cleanup") }
+        if let previous {
+            let control = try Self.picker(app)
+            guard Self.selected(control, previous) else { throw BehaviorFailure("Original comic selection was not restored") }
+        } else {
+            sectionControl(app, "搜索").tap()
+            guard app.navigationBars["搜索"].waitForExistence(timeout: 10),
+                  app.descendants(matching: .any).matching(identifier: "search.source").count == 0,
+                  !app.textFields["search.field"].exists else { throw BehaviorFailure("Expected an empty search page") }
+        }
+        if let selectionFailure { throw selectionFailure }
+    }
+}
+
+/// Run on a disposable empty simulator or the exact four-source shared seed.
 final class ZZReaderIsolationTests: XCTestCase {
     @MainActor private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
@@ -104,90 +198,60 @@ final class ZZReaderIsolationTests: XCTestCase {
         item.tap()
     }
 
-    @MainActor private func sources(_ app: XCUIApplication) throws {
-        try tap(sectionControl(app, "设置"), "Settings")
-        try tap(app.buttons["settings.sources"].firstMatch, "Sources", scroll: app)
-        guard app.navigationBars["漫画源"].waitForExistence(timeout: 15) else {
-            throw BehaviorFailure("Comic sources did not open")
-        }
-    }
-
-    @MainActor private func install(_ app: XCUIApplication, url: String, key: String) throws {
-        try sources(app)
-        let empty = element(app, "sources.empty")
-        guard empty.waitForExistence(timeout: 10) else {
-            throw BehaviorFailure("Use an empty test simulator, without the shared seed")
-        }
+    @MainActor private func install(_ app: XCUIApplication, selection: ReaderSelection) throws {
+        let url = selection.session.origin
+        let key = selection.session.key
         try tap(app.buttons["sources.add"], "Add")
         let field = app.textFields["sources.scriptURL"]
         try tap(field, "Script URL", scroll: app)
         field.typeText(url)
         guard field.value as? String == url else { throw BehaviorFailure("Script URL did not arrive intact") }
+        addTeardownBlock { () async throws -> Void in try await selection.cleanup() }
         try tap(app.buttons["sources.installScript"], "Install", scroll: app)
         guard field.waitForNonExistence(timeout: 20), element(app, "source." + key).waitForExistence(timeout: 20) else {
             throw BehaviorFailure("Loopback source was not installed")
         }
     }
 
-    @MainActor private func remove(_ app: XCUIApplication, key: String) throws {
-        app.terminate()
-        app.launch()
-        try sources(app)
-        let row = element(app, "source." + key)
-        guard row.waitForExistence(timeout: 15), row.isHittable else {
-            throw BehaviorFailure("Missing fixture source during cleanup: \(key)")
-        }
-        row.swipeLeft()
-        let delete = app.buttons["删除"]
-        if delete.waitForExistence(timeout: 3), row.exists { try tap(delete, "Delete fixture") }
-        guard row.waitForNonExistence(timeout: 10),
-              element(app, "sources.empty").waitForExistence(timeout: 10) else {
-            throw BehaviorFailure("Could not remove fixture source \(key)")
-        }
-    }
-
-    @MainActor private func detail(_ app: XCUIApplication, key: String) throws {
-        try tap(sectionControl(app, "搜索"), "Search")
+    @MainActor private func detail(_ app: XCUIApplication, selection: ReaderSelection) throws {
+        let key = selection.session.key
+        try selection.session.verifyInstallation(app, original: selection.original)
+        try selection.choose(app, selection.session.name)
         let field = app.textFields["search.field"]
         try tap(field, "Search field")
         field.typeText("123")
         guard field.value as? String == "123" else { throw BehaviorFailure("Search input incomplete") }
         field.typeText("\n")
-        try tap(app.buttons["search.hit.\(key)/book"].firstMatch, "Reader Book")
+        let card = app.buttons["search.hit.\(key)/book"].firstMatch
+        guard card.waitForExistence(timeout: 15), app.buttons["当前源"].isSelected,
+              app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'search.hit.'")).count == 1 else {
+            throw BehaviorFailure("Expected only the installed reader fixture's result")
+        }
+        try tap(card, "Reader Book")
         guard element(app, "detail.start").waitForExistence(timeout: 15) else {
             throw BehaviorFailure("Reader Book did not open")
         }
     }
 
     @MainActor private func runReader(staleFirst: Bool,
-                                      body: (XCUIApplication, ReaderPageGate, String) throws -> Void) throws {
-        let suffix = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
-        let key = "nkr" + String(suffix.prefix(20))
+                                      body: (XCUIApplication, ReaderPageGate, ReaderSelection) throws -> Void) throws {
+        let session = SourceFixtureSession(.reader)
+        let app = ReaderSelection.launch(session)
+        let selection = try ReaderSelection.capture(app, session: session)
         let gate = ReaderPageGate()
         let port: UInt16 = 18757
-        let server = try LocalImageServer(port: port, reader: gate.fixture(port: port, key: key, staleFirst: staleFirst))
+        let fixture = gate.fixture(port: port, key: session.key, name: session.name, staleFirst: staleFirst)
+        let server = try LocalImageServer(port: port, reader: fixture)
+        guard server.scriptURL == session.origin else { throw BehaviorFailure("Unexpected fixture address") }
         try server.start()
-        let app = XCUIApplication()
-        // Argument-domain defaults do not change the saved reading preferences.
-        app.launchArguments += ["-readerLayout", "paged", "-readerRightToLeft", "YES", "-searchScope", "current"]
-        app.launchEnvironment["NK_SHELF_FILE"] = "search-\(UUID().uuidString).json"
-        app.launchEnvironment["NK_SEARCH_HISTORY_FILE"] = "privacy-\(UUID().uuidString).json"
-        app.launch()
-        var installed = false
-        defer {
-            gate.open()
-            if installed || element(app, "source." + key).exists {
-                do { try remove(app, key: key) } catch { XCTFail(error.localizedDescription) }
-            }
-            app.terminate()
-            server.stop()
-        }
-        try install(app, url: server.scriptURL, key: key)
-        installed = true
+        addTeardownBlock { gate.open(); server.stop() }
+        defer { gate.open() }
+        try install(app, selection: selection)
+        session.configure(app, restoring: selection.original.base)
         do {
-            try detail(app, key: key)
+            try detail(app, selection: selection)
             try tap(element(app, "detail.chapter.0"), "Chapter A", scroll: app)
-            try body(app, gate, key)
+            try body(app, gate, selection)
         } catch {
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = "Reader failure, B/1 requests=\(gate.count)"
@@ -310,7 +374,7 @@ final class ZZReaderIsolationTests: XCTestCase {
     }
 
     @MainActor func testReversePagingKeepsChapterPixelsAndRestoresBothPositions() throws {
-        try runReader(staleFirst: false) { app, gate, key in
+        try runReader(staleFirst: false) { app, gate, selection in
             try verify(app, "A", 1)
             try heldFirstPage(app, gate: gate)
             try gate.finish(expecting: 1)
@@ -328,7 +392,8 @@ final class ZZReaderIsolationTests: XCTestCase {
             try backFromB(app)
             app.terminate()
             app.launch()
-            try detail(app, key: key)
+            try selection.session.openSources(app)
+            try detail(app, selection: selection)
             try resumeB(app, page: 3)
             try verify(app, "B", 3)
             try switchChapter(app, "上一章")
