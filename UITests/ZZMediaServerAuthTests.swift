@@ -481,25 +481,41 @@ final class ZZMediaServerAuthTests: XCTestCase {
         }
     }
 
-    private func removeServer(_ app: XCUIApplication, stableID: String?) {
-        guard let stableID, !stableID.isEmpty else { return }
-        for _ in 0..<5 {
+    @discardableResult
+    private func removeServer(_ app: XCUIApplication, stableID: String?, strict: Bool = false) -> Bool {
+        guard let stableID, !stableID.isEmpty else { return true }
+        for _ in 0..<6 {
             if app.buttons["media.add"].firstMatch.exists {
-                let cell = app.cells.containing(NSPredicate(format: "identifier == %@", stableID)).firstMatch
-                guard cell.exists else {
-                    print("MEDIA_CLEANUP_SKIPPED: target cell not found")
-                    return
+                let before = currentServerIDs(app)
+                guard before.contains(stableID) else { return true }
+                let matchingCells = app.cells.containing(NSPredicate(format: "identifier == %@", stableID))
+                guard matchingCells.count == 1 else {
+                    if strict { XCTFail("待删除目标服务器 Cell 不唯一（count=\(matchingCells.count)）") }
+                    return false
                 }
+                let cell = matchingCells.firstMatch
                 cell.swipeLeft()
-                let del = cell.buttons["移除"].firstMatch
-                if del.waitForExistence(timeout: 5) { del.tap() }
-                return
+                // Full-swipe may already delete the row; only tap cell-scoped 移除 if still present.
+                if currentServerIDs(app).contains(stableID) {
+                    let del = cell.buttons["移除"].firstMatch
+                    if del.waitForExistence(timeout: 3) { del.tap() }
+                }
+                let expectedAfter = before.subtracting([stableID])
+                let deadline = Date().addingTimeInterval(6)
+                while Date() < deadline {
+                    if currentServerIDs(app) == expectedAfter { return true }
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                }
+                if strict { XCTFail("删除目标服务器后集合未按预期收敛（仅应移除目标行且保留其余行）") }
+                return false
             }
             let close = app.buttons["关闭"].firstMatch
             if close.exists && close.isHittable { close.tap(); continue }
             let back = app.navigationBars.buttons.element(boundBy: 0)
             if back.exists && back.isHittable { back.tap() }
         }
+        if strict { XCTFail("未能回到媒体服务器列表完成精确删除") }
+        return false
     }
 
     func testLoopbackMediaServerHeaderAuthAndCleanURLs() throws {
@@ -1003,6 +1019,8 @@ final class ZZMediaServerAuthTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
         XCTAssertNotNil(clockA2, "重启续播 A 应观测到实际播放时钟")
+        // Allow brief sub-second playback advancement past requested start before closing.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         closePlayer(app)
         let waitUA2 = Date().addingTimeInterval(12)
         while Date() < waitUA2 {
@@ -1011,10 +1029,13 @@ final class ZZMediaServerAuthTests: XCTestCase {
         }
         let postResumeA_A = serverA.stats()
         let postResumeA_B = serverB.stats()
+        let newTicksA2 = Array(postResumeA_A.userDataTicks.dropFirst(preResumeA_A.userDataTicks.count))
         XCTAssertGreaterThan(postResumeA_A.streamGetHits, preResumeA_A.streamGetHits)
         XCTAssertGreaterThan(postResumeA_A.streamGetRange206Count, preResumeA_A.streamGetRange206Count)
         XCTAssertGreaterThan(postResumeA_A.userDataHits, preResumeA_A.userDataHits)
         XCTAssertEqual(postResumeA_A.userDataTicks.count, postResumeA_A.userDataHits)
+        XCTAssertTrue(newTicksA2.contains { $0 > Int64((startA2 ?? 0) * 10_000_000) },
+                      "重启续播 A 的新增 UserData 刻度应严格大于起播点 \(Int64((startA2 ?? 0) * 10_000_000))，实际 \(newTicksA2)")
         XCTAssertEqual(postResumeA_B.streamGetHits, preResumeA_B.streamGetHits, "重启续播 A 不得向 B 发流请求")
         XCTAssertEqual(postResumeA_B.userDataHits, preResumeA_B.userDataHits, "重启续播 A 不得向 B 写 UserData")
 
@@ -1040,6 +1061,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
         XCTAssertNotNil(clockB2, "重启续播 B 应观测到实际播放时钟")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         closePlayer(app)
         let waitUB2 = Date().addingTimeInterval(12)
         while Date() < waitUB2 {
@@ -1048,10 +1070,13 @@ final class ZZMediaServerAuthTests: XCTestCase {
         }
         let postResumeB_A = serverA.stats()
         let postResumeB_B = serverB.stats()
+        let newTicksB2 = Array(postResumeB_B.userDataTicks.dropFirst(preResumeB_B.userDataTicks.count))
         XCTAssertGreaterThan(postResumeB_B.streamGetHits, preResumeB_B.streamGetHits)
         XCTAssertGreaterThan(postResumeB_B.streamGetRange206Count, preResumeB_B.streamGetRange206Count)
         XCTAssertGreaterThan(postResumeB_B.userDataHits, preResumeB_B.userDataHits)
         XCTAssertEqual(postResumeB_B.userDataTicks.count, postResumeB_B.userDataHits)
+        XCTAssertTrue(newTicksB2.contains { $0 > Int64((startB2 ?? 0) * 10_000_000) },
+                      "重启续播 B 的新增 UserData 刻度应严格大于起播点 \(Int64((startB2 ?? 0) * 10_000_000))，实际 \(newTicksB2)")
         XCTAssertEqual(postResumeB_A.streamGetHits, preResumeB_A.streamGetHits, "重启续播 B 不得向 A 发流请求")
         XCTAssertEqual(postResumeB_A.userDataHits, preResumeB_A.userDataHits, "重启续播 B 不得向 A 写 UserData")
         XCTAssertTrue(postResumeB_A.streamAllHadEmbyAuth && postResumeB_A.userDataAllAuthed)
@@ -1059,6 +1084,23 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertFalse(postResumeB_A.anyURLContainedToken || postResumeB_B.anyURLContainedToken)
         XCTAssertFalse(postResumeB_A.anyForbiddenTokenSeen, "服务器 A 不得在任何 URL 或请求头收到 B 的虚拟令牌")
         XCTAssertFalse(postResumeB_B.anyForbiddenTokenSeen, "服务器 B 不得在任何 URL 或请求头收到 A 的虚拟令牌")
-        print("DUAL_SERVER_VERIFIED: startA=\(startA1 ?? -1)->\(startA2 ?? -1) clockA=\(clockA1 ?? -1)/\(clockA2 ?? -1) startB=\(startB1 ?? -1)->\(startB2 ?? -1) clockB=\(clockB1 ?? -1)/\(clockB2 ?? -1) userDataA=\(postResumeB_A.userDataHits) userDataB=\(postResumeB_B.userDataHits) crossTokenLeaked=false allAuthed=true urlClean=true")
+
+        // 4. Explicitly remove B (keeping A), then remove A, then relaunch to confirm neither test row remains.
+        XCTAssertTrue(removeServer(app, stableID: stableB, strict: true))
+        idB = nil
+        XCTAssertTrue(currentServerIDs(app).contains(stableA), "删除 B 后 A 必须保留")
+        XCTAssertTrue(removeServer(app, stableID: stableA, strict: true))
+        idA = nil
+        XCTAssertFalse(currentServerIDs(app).contains(stableA))
+        XCTAssertFalse(currentServerIDs(app).contains(stableB))
+
+        app.terminate()
+        app.launch()
+        try openMediaServers(app)
+        let afterRelaunch = currentServerIDs(app)
+        XCTAssertFalse(afterRelaunch.contains(stableA), "重开后不应残留服务器 A")
+        XCTAssertFalse(afterRelaunch.contains(stableB), "重开后不应残留服务器 B")
+
+        print("DUAL_SERVER_VERIFIED: startA=\(startA1 ?? -1)->\(startA2 ?? -1) clockA=\(clockA1 ?? -1)/\(clockA2 ?? -1) newTicksA2=\(newTicksA2) startB=\(startB1 ?? -1)->\(startB2 ?? -1) clockB=\(clockB1 ?? -1)/\(clockB2 ?? -1) newTicksB2=\(newTicksB2) userDataA=\(postResumeB_A.userDataHits) userDataB=\(postResumeB_B.userDataHits) crossTokenLeaked=false allAuthed=true urlClean=true")
     }
 }
