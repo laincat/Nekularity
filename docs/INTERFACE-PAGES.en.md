@@ -6,20 +6,37 @@
 
 The home screen and later interfaces are described by one canonical text. The official 《汐页》 and user texts share one SwiftUI renderer, one snapshot of real local data and one set of motion settings. The text describes interfaces, nested references, internal links and controlled data settings only: it never executes scripts, opens network connections, reads credentials or databases, or invokes arbitrary native calls.
 
-## Canonical text v2
+## Canonical text v3: main and look layers
 
-A text is UTF-8 JSON up to 256 KB and `schemaVersion` must be `2`. Saving uses a compact form with sorted keys and no whitespace; editing and diffs may format it, but saving never loses semantics. First-generation page JSON is migrated to v2 on launch, import or apply, and the migrated text is the only source of truth.
+A text is UTF-8 JSON up to 1 MB and `schemaVersion` must be `3`. Saving uses a compact form with sorted keys and no whitespace; editing and diffs may format it, but saving never loses semantics. First-generation page JSON is migrated to v2 on launch, import or apply, and the migrated text is the only source of truth.
 
 | Item | Constraint |
 |---|---|
 | Interfaces | 1–64 stable ids; `root` names the entry; node ids are unique in the whole text |
-| Nodes | `header`, `searchBar`, `flipDeck`, `stackDeck`, `posterGrid`, `quickActions`, `actionButton`, `text`, `spacer`, `divider`, `vstack`, `hstack`, `reference` |
+| Main layer | Structure, node kinds, nested references, internal links and parameters, actions and features, data binding, restricted expressions and sandbox scripts, capability declarations, manifests |
+| Look layer | Size, spacing, radius, font size and face, colours, light/dark, effects, the five motion switches and durations, transitions, delays, thresholds, per-node overrides |
+| Nodes | `header`, `searchBar`, `flipDeck`, `stackDeck`, `posterGrid`, `quickActions`, `actionButton`, `text`, `spacer`, `divider`, `vstack`, `hstack`, `reference`, `list`, `tagGroup`, `progress`, `toggle`, `imagePlaceholder`, `chart`, `splitPane` |
 | Nesting and links | `reference` names an interface id; `openInterface` links a target and may carry controlled parameters; cycles, duplicate ids, depth and node limits are checked |
-| Data settings | Source, filters, sort, fields, count, six-field layout and visibility; sources are read-only views of existing shelf, novel, video history and search/download counts |
-| Parameters | Only `source`, `filter`, `sort`, `limit` and `field`; values must match controlled enums or a count of 1–24 |
-| Actions | `openSelected`, `continueSelected`, `openSearch`, `openLibrary`, `openHistory`, `openStudio`, `openInterface`, `none` |
-| Appearance and motion | Colours, radius and light/dark; `press`, `ribbon`, `split`, `morph`, `mist` and two durations are configurable |
-| Code expression | `cardScript` is parsed only by the Kit whitelist interpreter for six-field expressions; there is no JavaScript runtime, DOM, network or native bridge |
+| Data settings | Source, filters, sort, fields, count, six-field layout and visibility; sources are read-only views of existing shelf, novel, video history, search, download and local media counts |
+| Quotas | 1 MB text, 128 interfaces, 2048 nodes, 24 levels of nesting, 16 levels of reference depth, 0–100 records per component |
+| Parameters | Only `source`, `filter`, `sort`, `limit` and `field`; values must match controlled enums or a count of 1–100 |
+| Actions | `openSelected`, `continueSelected`, `openSearch`, `openLibrary`, `openHistory`, `openStudio`, `openDownloads`, `openLocalComics`, `openLocalVideos`, `openSources`, `openInterface`, `none` |
+| New parts | List, tag group, progress, toggle, image placeholder, chart, split pane |
+| Capability requests | Each carries a purpose; network requests name a concrete domain; script bridges are declared one by one |
+| Manifests | Sources, plugins, extensions and themes share one `TideManifest` shape with the same main/look split |
+| Code expression | `cardScript` is parsed only by the Kit whitelist interpreter; sandbox JavaScript runs in JavaScriptCore under the same grant rules |
+
+
+## Capability prompts
+
+Every restriction, downgrade or requested capability produces a structured prompt: text name and id, interface id and name, node id and kind, field path, the intent, the impact and the choices (allow once / always for this text / deny / deny all).
+
+- A grant is bound to the text's content hash: changing the main layer or a script invalidates it and asks again.
+- Grants can be reviewed and revoked in "Settings → Interface → Permissions and records"; every grant, denial and downgrade is recorded.
+- A denial degrades that node with a visible reason rather than showing nothing or failing.
+- Never offered, with the reason stated: credentials, keys, cookies, databases, arbitrary native calls, arbitrary file paths, silent grants, grants shared across texts, and one-time grants that last forever.
+
+Sandbox scripts run in JavaScriptCore with no network, file system, credentials, DOM or native bridge by default. Bridges are declared one by one and authorized one by one, and a script has a 32 KB size limit, a 250 ms time budget and a loop timeout check.
 
 ## Saving, drafts and diffs
 

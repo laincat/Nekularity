@@ -6,20 +6,39 @@
 
 首页和后续界面使用一份规范化文本描述。官方《汐页》和用户文本走同一个 SwiftUI 渲染器、同一份真实本地数据快照和同一套动效设置。文本只描述界面、嵌套引用、内部链接和受控数据设置，不执行脚本、不联网、不读取凭据或数据库，也不接受任意原生调用。
 
-## 规范化文本 v2
+## 规范化文本 v3：主次分层
 
-文本是 UTF-8 JSON，最大 256 KB，`schemaVersion` 必须为 `2`。保存使用排序键、无空白的紧凑形式；编辑和差异可以格式化，但保存不会丢失语义。旧版页面 JSON 会在启动、导入或应用时迁移为 v2，迁移后的文本是唯一事实来源。
+文本是 UTF-8 JSON，最大 1 MB，`schemaVersion` 必须为 `3`。保存使用排序键、无空白的紧凑形式；编辑和差异可以格式化，但保存不会丢失语义。v2 与第一代页面 JSON 会在启动、导入或应用时自动迁移为 v3，迁移后只保留一份文本。
+
+- **主层（`main`）**：界面与节点结构、节点种类、嵌套引用、内部链接与参数、动作与特性、数据绑定（来源/筛选/排序/字段/数量/布局/显隐）、受控表达式与沙盒脚本、能力声明、部件与清单挂载。主层改动是行为变更，必须走差异确认并标为“主层变更”。
+- **次层（`look`）**：尺寸、间距、圆角、字号、字体、颜色、明暗、效果与特效、五种液态动效的开关与时长、转场与延迟、阈值、逐节点覆盖与全局默认两级。次层永远不能授予能力、不能改变动作、不能扩大数据范围。
 
 | 项目 | 约束 |
 |---|---|
-| 界面 | 1–64 个稳定 id；入口由 `root` 指定；节点 id 在整份文本内唯一 |
-| 节点 | `header`、`searchBar`、`flipDeck`、`stackDeck`、`posterGrid`、`quickActions`、`actionButton`、`text`、`spacer`、`divider`、`vstack`、`hstack`、`reference` |
+| 体积 | 1 MB；界面 128 个；节点 2048 个；嵌套 24 层；引用深度 16 层；数据数量 0–100 |
+| 数据来源 | `all`、`continueReading`、`continueWatching`、`favorites`、`history`、`library`、`searches`、`downloads`、`localComics`、`localVideos`、`upcoming`、`sources`，只读现有真实记录 |
+| 动作 | `openSelected`、`continueSelected`、`openSearch`、`openLibrary`、`openHistory`、`openStudio`、`openDownloads`、`openLocalComics`、`openLocalVideos`、`openSources`、`openInterface`、`none` |
+| 新部件 | 列表、标签组、进度、开关、图片占位、图表、分割面板 |
+| 能力声明 | 每条带用途说明；联网必须写具体域名；脚本桥接逐条声明 |
+| 清单 | 源、插件、扩展、主题统一为 `TideManifest`，同样分主次并声明所需能力 |
 | 嵌套与链接 | `reference` 指向界面 id；`openInterface` 链接目标并可带受控参数；检测循环、重复 id、深度和节点上限 |
-| 数据设置 | 来源、筛选、排序、字段、数量、六字段布局和显隐；来源只读现有书架、小说、视频历史与搜索/下载计数 |
-| 参数 | 只允许 `source`、`filter`、`sort`、`limit`、`field`，值必须匹配受控枚举或 1–24 的数量 |
-| 动作 | `openSelected`、`continueSelected`、`openSearch`、`openLibrary`、`openHistory`、`openStudio`、`openInterface`、`none` |
-| 外观与动效 | 颜色、圆角、明暗；`press`、`ribbon`、`split`、`morph`、`mist` 和两个时长均可配置 |
-| 代码表达 | `cardScript` 只由 Kit 的白名单解释器解析六字段表达式；没有 JavaScript 运行时、DOM、网络或原生桥 |
+| 参数 | 只允许 `source`、`filter`、`sort`、`limit`、`field`，值必须匹配受控枚举或 1–100 的数量 |
+| 代码表达 | `cardScript` 只由 Kit 的白名单解释器解析六字段表达式；沙盒 JS 走 JavaScriptCore 并受授权约束 |
+| 节点 | `header`、`searchBar`、`flipDeck`、`stackDeck`、`posterGrid`、`quickActions`、`actionButton`、`text`、`spacer`、`divider`、`vstack`、`hstack`、`reference`、`list`、`tagGroup`、`progress`、`toggle`、`imagePlaceholder`、`chart`、`splitPane` |
+| 嵌套与链接 | `reference` 指向界面 id；`openInterface` 链接目标并可带受控参数；检测循环、重复 id、深度和节点上限 |
+| 参数 | 只允许 `source`、`filter`、`sort`、`limit`、`field`，值必须匹配受控枚举或 1–100 的数量 |
+| 代码表达 | `cardScript` 只由 Kit 的白名单解释器解析六字段表达式；沙盒 JS 走 JavaScriptCore 并受授权约束 |
+
+## 能力提示系统
+
+任何被限制、降级或需要授权的地方都给出结构化提示：文本名与 id、界面 id 与名称、节点 id 与类型、字段路径、想做什么、影响什么、用户可选处理方式（允许这一次 / 对这份文本始终允许 / 拒绝 / 全部拒绝）。
+
+- 授权与文本内容哈希绑定：主层或脚本内容变化后旧授权失效，需要重新确认。
+- 授权可在“设置 → 界面 → 权限与记录”查看和撤销；每次授权、拒绝、降级都写入历史记录。
+- 拒绝后的表现是“该节点降级并显示原因”，不是空白、不是崩溃、不是静默跳过。
+- 明确不开放（写明原因，不做弹窗）：凭据、密钥、Cookie、数据库、任意原生调用、任意文件路径、静默授权、跨文本共享授权、一次同意永久生效。
+
+沙盒脚本使用 JavaScriptCore：默认没有网络、文件、凭据、DOM 与原生桥；桥接逐条声明逐条授权；脚本有 32 KB 体积上限、250 ms 时间上限和循环超时检查。
 
 ## 保存、草稿与差异
 
