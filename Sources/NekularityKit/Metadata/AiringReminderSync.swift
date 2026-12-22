@@ -18,6 +18,7 @@ public final class AiringReminderCoordinator {
     @ObservationIgnored fileprivate weak var current: AiringReminderSync?
     @ObservationIgnored private var writing = false
     @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var closing: [String: (id: UUID, task: Task<Removal, Never>)] = [:]
     private let preference: URL?
     fileprivate private(set) var enabled: Bool?
 
@@ -50,6 +51,49 @@ public final class AiringReminderCoordinator {
         current?.makePlan = nil
         session.makePlan = plan
         current = session
+    }
+
+    fileprivate struct Removal: Sendable {
+        let requested: Int
+        let remaining: Int
+        let pending: Int
+    }
+
+    /// Register a barrier at the tap, before any Task can be reordered. The
+    /// accepted close belongs to its original scope even after rebinding.
+    fileprivate func close(_ prefix: String) -> Task<Removal, Never> {
+        let id = UUID(), prior = closing[prefix]?.task
+        let task = Task<Removal, Never> { @MainActor in
+            if let prior { _ = await prior.value }
+            await acquire()
+            defer {
+                if closing[prefix]?.id == id { closing[prefix] = nil }
+                release()
+            }
+            let original = await scheduled(prefix)
+            if !original.isEmpty { center.remove(original.sorted()) }
+            let after = await scheduled(prefix)
+            return Removal(requested: original.count, remaining: original.intersection(after).count, pending: after.count)
+        }
+        closing[prefix] = (id, task)
+        return task
+    }
+
+    fileprivate func waitForClose(_ prefix: String) async {
+        if let task = closing[prefix]?.task { _ = await task.value }
+    }
+
+    /// Only the two series identifiers emitted by the current planner are
+    /// ours. A similar prefix or an unknown older payload is not evidence.
+    fileprivate func scheduled(_ prefix: String) async -> Set<String> {
+        let ids = await center.pendingIDs()
+        return Set(ids.filter { id in
+            guard id.hasPrefix(prefix) else { return false }
+            let parts = id.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 2, parts[0] == "tmdb" || parts[0] == "bangumi",
+                  let number = Int(parts[1]), number > 0 else { return false }
+            return String(number) == parts[1]
+        })
     }
 
     /// Serialize device writes across openings. An already accepted add cannot
@@ -122,6 +166,17 @@ public final class AiringReminderSync {
         }
         latest = id
         message = nil
+        if action == .cancelAll {
+            let cleanup = owner.close(prefix)
+            return Task { @MainActor in
+                let result = await cleanup.value
+                guard owner.current === self, latest == id, !Task.isCancelled, valid() else { return }
+                pending = result.pending
+                if result.remaining > 0 { message = "本次仍有 \(result.remaining) 条追剧提醒未取消，请重试" }
+                else if result.requested == 0 { message = "本次没有可取消的追剧提醒" }
+                else { message = "本次已取消 \(result.requested) 条追剧提醒" }
+            }
+        }
         return Task { @MainActor in
             await run(action, plan: plan, current: {
                 self.owner.current === self && self.latest == id && !Task.isCancelled && valid()
@@ -132,7 +187,7 @@ public final class AiringReminderSync {
     private func run(_ action: Action, plan: @MainActor () async throws -> [PlannedReminder],
                      current: @MainActor () -> Bool) async {
         guard current() else { return }
-        var requests: [PlannedReminder] = []
+        let requests: [PlannedReminder]
         do {
             if action == .enable {
                 let granted = try await center.requestAuthorisation()
@@ -144,29 +199,27 @@ public final class AiringReminderSync {
                 guard current() else { return }
                 authorised = granted
             }
-            if action != .cancelAll {
-                guard enabled, authorised else { message = "还没有通知权限"; return }
-                let items = try await plan()
-                guard current() else { return }
-                requests = items.prefix(AiringPlan.limit).map { item in
-                    var request = item
-                    request.id = prefix + item.id
-                    return request
-                }
+            guard enabled, authorised else { message = "还没有通知权限"; return }
+            let items = try await plan()
+            guard current() else { return }
+            requests = items.prefix(AiringPlan.limit).map { item in
+                var request = item
+                request.id = prefix + item.id
+                return request
             }
         } catch {
             if current() { message = error.localizedDescription }
             return
         }
+        await owner.waitForClose(prefix)
+        guard current() else { return }
         await owner.acquire()
         defer { owner.release() }
         guard current() else { return }
         // A filtered or temporarily incomplete plan is not a deletion request.
         // Stable identifiers replace the submitted shows without clearing others.
-        let existing = await center.pendingIDs().filter { $0.hasPrefix(prefix) }
+        var reserved = await owner.scheduled(prefix)
         guard current() else { return }
-        if action == .cancelAll, !existing.isEmpty { center.remove(existing) }
-        var reserved = Set(existing)
         var accepted = 0, failed = 0
         for request in requests {
             guard reserved.contains(request.id) || reserved.count < AiringPlan.limit else {
@@ -182,12 +235,11 @@ public final class AiringReminderSync {
         }
         let granted = await center.isAuthorised()
         guard current() else { return }
-        let remaining = await center.pendingIDs().filter { $0.hasPrefix(prefix) }
+        let remaining = await owner.scheduled(prefix)
         guard current() else { return }
         authorised = granted
         pending = remaining.count
-        if action == .cancelAll { message = remaining.isEmpty ? "已取消全部提醒" : "仍有 \(pending) 条提醒未取消，请重试" }
-        else if requests.isEmpty { message = "本次没有新增提醒" }
+        if requests.isEmpty { message = "本次没有新增提醒" }
         else if failed == 0 { message = "已安排 \(accepted) 条提醒" }
         else if accepted == 0 { message = "\(failed) 条提醒均未能安排，请重试" }
         else { message = "已安排 \(accepted) 条提醒，\(failed) 条未能安排，请重试" }

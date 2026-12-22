@@ -22,7 +22,7 @@ struct AiringReminderSyncTests {
     }
 
     @MainActor private final class Center: AiringReminderCenter {
-        var pending = ["other": "unrelated", "airing.v2:standalone:tmdb/old": "obsolete"]
+        var pending = ["other": "unrelated", "airing.v2:standalone:tmdb/99": "obsolete"]
         var rejected = Set<String>()
         var attempted: [String] = []
         var removals: [String] = []
@@ -72,7 +72,7 @@ struct AiringReminderSyncTests {
         let plan = [item(1), item(2), item(3)]
         await sync.start(.enable, valid: { true }) { plan }.value
         #expect(sync.pending == 4 && sync.message == "已安排 2 条提醒，1 条未能安排，请重试")
-        #expect(center.removals.isEmpty && center.pending["airing.v2:standalone:tmdb/old"] == "obsolete")
+        #expect(center.removals.isEmpty && center.pending["airing.v2:standalone:tmdb/99"] == "obsolete")
         #expect(center.pending["airing.v2:standalone:tmdb/2"] == "Prior" && center.pending["other"] == "unrelated")
         center.rejected = []
         for _ in 0..<2 {
@@ -99,7 +99,7 @@ struct AiringReminderSyncTests {
         #expect(sync.pending == 1 && sync.message == "2 条提醒均未能安排，请重试")
         await sync.start(.sync, valid: { true }) { [] }.value
         #expect(sync.message == "本次没有新增提醒" && sync.pending == 1)
-        #expect(center.pending == ["other": "unrelated", "airing.v2:standalone:tmdb/old": "obsolete"])
+        #expect(center.pending == ["other": "unrelated", "airing.v2:standalone:tmdb/99": "obsolete"])
     }
 
     @Test(arguments: [false, true])
@@ -113,7 +113,7 @@ struct AiringReminderSyncTests {
         await sync.start(.cancelAll, valid: { true }) { [] }.value
         gate.resume()
         await first.value
-        #expect(sync.message == "已取消全部提醒" && sync.pending == 0)
+        #expect(sync.message == "本次已取消 1 条追剧提醒" && sync.pending == 0)
         #expect(center.pending == ["other": "unrelated"] && center.attempted.isEmpty)
     }
 
@@ -129,7 +129,7 @@ struct AiringReminderSyncTests {
         await first.value
         let expected = close ? [String]() : ["airing.v2:standalone:tmdb/2"]
         #expect(center.attempted == expected && sync.pending == (close ? 0 : 2))
-        #expect(sync.message == (close ? "已取消全部提醒" : "已安排 1 条提醒"))
+        #expect(sync.message == (close ? "本次已取消 1 条追剧提醒" : "已安排 1 条提醒"))
     }
 
     @Test func reopenedEnvironmentNeverRevalidatesAnOldInstance() async {
@@ -166,7 +166,7 @@ struct AiringReminderSyncTests {
         gate.resume()
         await task.value
         #expect(center.removals.isEmpty && center.attempted.isEmpty)
-        #expect(center.pending["airing.v2:standalone:tmdb/old"] == "obsolete" && sync.message == nil)
+        #expect(center.pending["airing.v2:standalone:tmdb/99"] == "obsolete" && sync.message == nil)
     }
 
     @Test(arguments: [false, true])
@@ -184,7 +184,7 @@ struct AiringReminderSyncTests {
         #expect(!center.attempted.contains("airing.v2:standalone:tmdb/2"))
         #expect(center.pending["other"] == "unrelated")
         if cancel {
-            #expect(center.pending.count == 1 && sync.message == "已取消全部提醒")
+            #expect(center.pending.count == 1 && sync.message == "本次已取消 2 条追剧提醒")
         } else {
             #expect(center.pending.count == 3 && center.pending["airing.v2:standalone:tmdb/1"] == "New")
             #expect(sync.message == "已安排 1 条提醒")

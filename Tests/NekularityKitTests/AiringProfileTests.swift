@@ -9,11 +9,27 @@ struct AiringProfileTests {
         var pending = ["other": "Other", "airing:tmdb/7": "Legacy", "airing.v2:foreign:tmdb/8": "Foreign"]
         var calls: [String] = []
         var hold = false
+        var holdRead = false
+        var refuseRemoval = false
+        var removals: [String] = []
+        let reading = AsyncStream<Void>.makeStream(), completeRead = AsyncStream<Void>.makeStream()
         let entered = AsyncStream<Void>.makeStream(), release = AsyncStream<Void>.makeStream()
         func requestAuthorisation() async throws -> Bool { calls.append("request"); return true }
         func isAuthorised() async -> Bool { calls.append("permission"); return true }
-        func pendingIDs() async -> [String] { calls.append("pending"); return Array(pending.keys) }
-        func remove(_ ids: [String]) { calls.append("remove"); for id in ids { pending[id] = nil } }
+        func pendingIDs() async -> [String] {
+            calls.append("pending")
+            if holdRead {
+                holdRead = false
+                reading.continuation.finish()
+                for await _ in completeRead.stream { break }
+            }
+            return Array(pending.keys)
+        }
+        func remove(_ ids: [String]) {
+            calls.append("remove")
+            removals += ids
+            if !refuseRemoval { for id in ids { pending[id] = nil } }
+        }
         func add(_ item: PlannedReminder) async throws {
             calls.append("add")
             if hold {
@@ -99,6 +115,101 @@ struct AiringProfileTests {
         await old.value
         #expect(center.pending["airing.v2:A:tmdb/7"] == "Waiting")
         #expect(!center.calls.contains("remove") && next.message == nil && next.pending == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func acceptedCloseKeepsItsOriginalScopeThroughAnImmediateSwitch(_ inFlight: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let center = Center(), owner = AiringReminderCoordinator(center: center, preferences: root)
+        center.pending["airing.v2:B:tmdb/7"] = "B"
+        center.pending["airing.v2:AA:tmdb/7"] = "Similar"
+        center.pending["airing.v2:A:unknown/7"] = "Unknown"
+        center.pending["airing.v2:A:tmdb/7:other"] = "Not a show"
+        let preserved = center.pending
+        let first = owner.prepare(directory: root.appending(path: "A"))
+        owner.activate(first) { Issue.record("Unexpected plan"); return [] }
+        center.hold = inFlight
+        let add = first.start(.enable) { plan("A") }
+        if inFlight { for await _ in center.entered.stream { break } }
+        else { await add.value }
+        let before = center.calls
+        let close = first.start(.cancelAll) { Issue.record("Close invoked planner"); return [] }
+        let second = owner.prepare(directory: root.appending(path: "B"))
+        owner.activate(second) { Issue.record("Switch invoked planner"); return [] }
+        #expect(center.calls == before && !second.enabled)
+        let saved = try Data(contentsOf: root.appending(path: "airing-enabled.json"))
+        #expect(try JSONDecoder().decode(Bool.self, from: saved) == false)
+        center.release.continuation.finish()
+        await add.value
+        await close.value
+        #expect(center.removals == ["airing.v2:A:tmdb/7"] && center.pending == preserved)
+        #expect(second.message == nil && second.pending == 0 && first.message == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func closeCannotEraseTheNewSelectionForTheSameScope(_ reopen: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let center = Center(), owner = AiringReminderCoordinator(center: center, preferences: root)
+        let a = root.appending(path: "A")
+        let first = owner.prepare(directory: a)
+        owner.activate(first) { [] }
+        await first.start(.enable) { plan("Old") }.value
+        center.pending["airing.v2:A:bangumi/9"] = "Old only"
+        center.holdRead = true
+        let close = first.start(.cancelAll) { [] }
+        for await _ in center.reading.stream { break }
+        let next = reopen ? owner.prepare(directory: a) : first
+        if reopen {
+            let other = owner.prepare(directory: root.appending(path: "B"))
+            owner.activate(other) { [] }
+            owner.activate(next) { [] }
+        }
+        let enable = next.start(.enable) { plan("New") }
+        center.completeRead.continuation.finish()
+        await close.value
+        await enable.value
+        #expect(next.enabled && next.pending == 1 && next.message == "已安排 1 条提醒")
+        #expect(center.pending["airing.v2:A:tmdb/7"] == "New")
+        #expect(center.pending["airing.v2:A:bangumi/9"] == nil)
+        #expect(center.calls.filter { $0 == "remove" || $0 == "add" } == ["add", "remove", "add"])
+    }
+
+    @Test func immediateReenableCannotOvertakeAnAcceptedCloseBeforeItsTaskStarts() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let center = Center(), owner = AiringReminderCoordinator(center: center, preferences: root)
+        let session = owner.prepare(directory: root.appending(path: "A"))
+        owner.activate(session) { [] }
+        center.pending["airing.v2:A:tmdb/8"] = "Old only"
+        await session.start(.enable) { plan("Old") }.value
+        let close = session.start(.cancelAll) { [] }
+        let open = session.start(.enable) { plan("New") }
+        await open.value
+        await close.value
+        #expect(center.removals == ["airing.v2:A:tmdb/7", "airing.v2:A:tmdb/8"])
+        #expect(center.pending["airing.v2:A:tmdb/7"] == "New" && session.pending == 1)
+        #expect(session.enabled && session.message == "已安排 1 条提醒")
+    }
+
+    @Test func cancellationReceiptIsScopedAndReflectsTheReadback() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let center = Center(), owner = AiringReminderCoordinator(center: center, preferences: root)
+        let session = owner.prepare(directory: root.appending(path: "A"))
+        owner.activate(session) { [] }
+        let preserved = center.pending
+        await session.start(.enable) { plan("Old") }.value
+        center.refuseRemoval = true
+        await session.start(.cancelAll) { [] }.value
+        #expect(session.pending == 1 && session.message == "本次仍有 1 条追剧提醒未取消，请重试")
+        center.refuseRemoval = false
+        await session.start(.cancelAll) { [] }.value
+        #expect(session.pending == 0 && session.message == "本次已取消 1 条追剧提醒")
+        #expect(center.pending == preserved)
+        await session.start(.cancelAll) { [] }.value
+        #expect(session.message == "本次没有可取消的追剧提醒" && center.pending == preserved)
     }
 
     @Test func partialPlanAtCapacityCanRefreshButCannotEvictUnseenShows() async throws {
