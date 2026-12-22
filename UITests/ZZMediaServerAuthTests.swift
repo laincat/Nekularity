@@ -363,10 +363,10 @@ final class ZZMediaServerAuthTests: XCTestCase {
         }
     }
 
-    @discardableResult
     private func openServerItem(_ app: XCUIApplication, beforeIDs: Set<String>,
-                                serverName: String, itemTitle: String,
-                                server: LoopbackEmbyServer) -> String? {
+                                serverName: String, address: String, itemTitle: String,
+                                server: LoopbackEmbyServer,
+                                onCreated: (String) -> Void) {
         let deadline = Date().addingTimeInterval(20)
         var addedID: String?
         while Date() < deadline {
@@ -379,11 +379,37 @@ final class ZZMediaServerAuthTests: XCTestCase {
         }
         guard let stableID = addedID else {
             XCTFail("添加后应出现唯一新增服务器行 (auth=\(server.stats().authCount), viewsHits=\(server.stats().viewsHits), viewsAuthed=\(server.stats().viewsAuthed))")
-            return nil
+            return
         }
-        let titleLabel = app.staticTexts[serverName].firstMatch
-        XCTAssertTrue(titleLabel.waitForExistence(timeout: 10), "服务器行应显示名称 \(serverName)")
-        titleLabel.tap()
+        let row = app.buttons[stableID].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "唯一新增服务器行应存在：\(stableID)")
+        XCTAssertTrue(row.label.contains(serverName) && row.label.contains(address),
+                      "新增服务器行应匹配名称与回环地址，实际：\(row.label)")
+        // Register cleanup handle immediately BEFORE attempting navigation.
+        onCreated(stableID)
+
+        // Wait for add-server sheet to finish dismissing and verify compact geometry.
+        let sheetDeadline = Date().addingTimeInterval(10)
+        while Date() < sheetDeadline && app.sheets.count > 0 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        let appFrame = app.frame
+        let rowFrame = row.frame
+        let visible = rowFrame.intersection(appFrame)
+        print("MEDIA_ROW_GEOM: id=\(stableID) row=\(NSCoder.string(for: rowFrame)) app=\(NSCoder.string(for: appFrame)) visible=\(NSCoder.string(for: visible)) hittable=\(row.isHittable) sheets=\(app.sheets.count)")
+        XCTAssertFalse(visible.isNull || visible.width < 20 || visible.height < 10,
+                       "新增服务器行不在可见窗口内：row=\(rowFrame) app=\(appFrame)")
+        XCTAssertEqual(app.sheets.count, 0, "添加表单应已关闭，不应遮挡服务器行")
+
+        if row.isHittable {
+            row.tap()
+        } else {
+            // Tap the verified visible center of the row when iOS List+swipeActions
+            // reports isHittable=false / hitPoint={-1,-1} despite a valid visible frame.
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: visible.midX, dy: visible.midY))
+                .tap()
+        }
 
         XCTAssertTrue(app.navigationBars[serverName].waitForExistence(timeout: 15),
                       "点击服务器行后应进入媒体浏览页 \(serverName)")
@@ -393,8 +419,16 @@ final class ZZMediaServerAuthTests: XCTestCase {
             .firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 20),
                       "服务器浏览页应列出影片 (viewsHits=\(server.stats().viewsHits), viewsAuthed=\(server.stats().viewsAuthed), itemsHits=\(server.stats().itemsHits), itemsAuthed=\(server.stats().itemsAuthed), 404=\(server.stats().notFoundCount))")
-        item.tap()
-        return stableID
+        let itemVisible = item.frame.intersection(app.frame)
+        if item.isHittable {
+            item.tap()
+        } else if !itemVisible.isNull && itemVisible.width >= 20 && itemVisible.height >= 10 {
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: itemVisible.midX, dy: itemVisible.midY))
+                .tap()
+        } else {
+            XCTFail("影片行不可见：\(item.frame)")
+        }
     }
 
     private func removeServer(_ app: XCUIApplication, stableID: String?) {
@@ -419,6 +453,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
     func testLoopbackMediaServerHeaderAuthAndCleanURLs() throws {
         let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let name = "探测甲-" + String(UUID().uuidString.prefix(4))
+        let address = "http://127.0.0.1:18741"
         let server = try LoopbackEmbyServer(port: 18741, expectedToken: marker)
         try server.start()
         defer { server.stop() }
@@ -431,8 +466,9 @@ final class ZZMediaServerAuthTests: XCTestCase {
 
         try openMediaServers(app)
         let beforeIDs = currentServerIDs(app)
-        addServer(app, address: "http://127.0.0.1:18741", name: name)
-        createdID = openServerItem(app, beforeIDs: beforeIDs, serverName: name, itemTitle: "本地探测片", server: server)
+        addServer(app, address: address, name: name)
+        openServerItem(app, beforeIDs: beforeIDs, serverName: name, address: address,
+                       itemTitle: "本地探测片", server: server) { createdID = $0 }
 
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
@@ -454,6 +490,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
     func testLoopbackMediaServer401RefusalHasNoURLFallback() throws {
         let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let name = "拒流-" + String(UUID().uuidString.prefix(4))
+        let address = "http://127.0.0.1:18744"
         let server = try LoopbackEmbyServer(
             port: 18744, expectedToken: marker, itemTitle: "受限探测片", rejectStreamWith401: true
         )
@@ -468,8 +505,9 @@ final class ZZMediaServerAuthTests: XCTestCase {
 
         try openMediaServers(app)
         let beforeIDs = currentServerIDs(app)
-        addServer(app, address: "http://127.0.0.1:18744", name: name)
-        createdID = openServerItem(app, beforeIDs: beforeIDs, serverName: name, itemTitle: "受限探测片", server: server)
+        addServer(app, address: address, name: name)
+        openServerItem(app, beforeIDs: beforeIDs, serverName: name, address: address,
+                       itemTitle: "受限探测片", server: server) { createdID = $0 }
 
         let deadline = Date().addingTimeInterval(12)
         while Date() < deadline {
@@ -488,6 +526,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
     func testLoopbackMediaServerCrossOriginRedirectNeverLeaksAuth() throws {
         let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let name = "跳转-" + String(UUID().uuidString.prefix(4))
+        let address = "http://127.0.0.1:18742"
         let target = try LoopbackEmbyServer(port: 18743, expectedToken: marker)
         let origin = try LoopbackEmbyServer(
             port: 18742, expectedToken: marker, itemTitle: "跳转探测片",
@@ -505,8 +544,9 @@ final class ZZMediaServerAuthTests: XCTestCase {
 
         try openMediaServers(app)
         let beforeIDs = currentServerIDs(app)
-        addServer(app, address: "http://127.0.0.1:18742", name: name)
-        createdID = openServerItem(app, beforeIDs: beforeIDs, serverName: name, itemTitle: "跳转探测片", server: origin)
+        addServer(app, address: address, name: name)
+        openServerItem(app, beforeIDs: beforeIDs, serverName: name, address: address,
+                       itemTitle: "跳转探测片", server: origin) { createdID = $0 }
 
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
