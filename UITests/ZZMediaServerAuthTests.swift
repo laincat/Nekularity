@@ -25,6 +25,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
     struct Stats: Sendable {
         var authCount = 0
         var viewsCount = 0
+        var itemsCount = 0
         var artworkCount = 0
         var artworkAllHadAuth = true
         var streamCount = 0
@@ -220,6 +221,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 
         if method == "GET", target.hasPrefix("/Users/u1/Items"), !target.contains("/UserData") {
             guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
+            lock.lock(); _stats.itemsCount += 1; lock.unlock()
             let json = "{\"Items\":[{\"Id\":\"item-7\",\"Name\":\"\(itemTitle)\",\"Type\":\"Movie\",\"PrimaryImageTag\":\"t1\",\"RunTimeTicks\":6000000000}]}"
             send(fd, status: "200 OK", type: "application/json", body: Data(json.utf8))
             return
@@ -342,6 +344,28 @@ final class ZZMediaServerAuthTests: XCTestCase {
         for _ in 0..<4 where !(connect.exists && connect.isHittable) { app.swipeUp() }
         XCTAssertTrue(connect.waitForExistence(timeout: 10), "缺少连接按钮")
         connect.tap()
+        // Wait for the add-server sheet to finish dismissing before interacting with the list.
+        let dismissDeadline = Date().addingTimeInterval(15)
+        while Date() < dismissDeadline && app.buttons["media.connect"].firstMatch.exists {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+    }
+
+    private func openServerItem(_ app: XCUIApplication, serverName: String, itemTitle: String,
+                                server: LoopbackEmbyServer) {
+        let row = app.buttons
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.' AND label CONTAINS %@", serverName))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20),
+                      "添加后应显示服务器行 (auth=\(server.stats().authCount), views=\(server.stats().viewsCount))")
+        row.tap()
+
+        let item = app.buttons
+            .matching(NSPredicate(format: "label CONTAINS %@", itemTitle))
+            .firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 20),
+                      "服务器浏览页应列出影片 (views=\(server.stats().viewsCount), items=\(server.stats().itemsCount))")
+        item.tap()
     }
 
     private func removeServer(_ app: XCUIApplication, named name: String) {
@@ -377,19 +401,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
 
         try openMediaServers(app)
         addServer(app, address: "http://127.0.0.1:18741", name: name)
-
-        let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.' AND label CONTAINS %@", name))
-            .firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20),
-                      "添加后应显示服务器行 (authCount=\(server.stats().authCount), viewsCount=\(server.stats().viewsCount))")
-        row.tap()
-
-        let item = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "本地探测片"))
-            .firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 20), "服务器浏览页应列出探测片")
-        item.tap()
+        openServerItem(app, serverName: name, itemTitle: "本地探测片", server: server)
 
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
@@ -424,18 +436,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
 
         try openMediaServers(app)
         addServer(app, address: "http://127.0.0.1:18744", name: name)
-
-        let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", name))
-            .firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20))
-        row.tap()
-
-        let item = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "受限探测片"))
-            .firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 20))
-        item.tap()
+        openServerItem(app, serverName: name, itemTitle: "受限探测片", server: server)
 
         let deadline = Date().addingTimeInterval(12)
         while Date() < deadline {
@@ -470,18 +471,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
 
         try openMediaServers(app)
         addServer(app, address: "http://127.0.0.1:18742", name: name)
-
-        let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", name))
-            .firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20))
-        row.tap()
-
-        let item = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "跳转探测片"))
-            .firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 20))
-        item.tap()
+        openServerItem(app, serverName: name, itemTitle: "跳转探测片", server: origin)
 
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
