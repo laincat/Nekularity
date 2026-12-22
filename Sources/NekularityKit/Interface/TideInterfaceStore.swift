@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -79,6 +80,7 @@ public final class TideInterfaceStore {
     public private(set) var history: [TideInterfaceHistoryRecord] = []
     public private(set) var lastError: String?
     public private(set) var recoveryNote: String?
+    public private(set) var recoveryRequired = false
     /// Capability grants and their audit events, bound to text content hashes.
     public let authorization: TideAuthorizationStore
 
@@ -112,7 +114,7 @@ public final class TideInterfaceStore {
             directory: directory.appending(path: "authorizations", directoryHint: .isDirectory),
             now: now)
         load()
-        seedFromEnvironment()
+        if !recoveryRequired { seedFromEnvironment() }
     }
 
     /// Writes a text supplied through the environment, used by interface
@@ -160,17 +162,39 @@ public final class TideInterfaceStore {
 
     @discardableResult
     public func apply(_ text: TideInterfaceText) throws -> TideInterfaceText {
-        try TideInterfaceCodec.validate(text)
+        try publish(text)
+    }
+
+    @discardableResult
+    private func publish(_ text: TideInterfaceText, clearing expected: DraftRevision? = nil,
+                         additional: [TideInterfaceText] = []) throws -> TideInterfaceText {
+        try requireWritable()
+        if let expected { try checkDraft(expected, textID: text.id) }
+        let data = try storageData(text)
         let diagnostics = authorization.diagnostics(text: text)
         guard diagnostics.isEmpty else {
             lastError = diagnostics.map(\.message).joined(separator: "\n")
             throw TidePageFailure(diagnostics[0])
         }
-        let old = active
-        if text.id != official.id { try writeUser(text) }
-        try persistActive(text)
-        try recordVersion(text)
-        recordHistory(from: old, to: text)
+        let version = TideInterfaceVersion(id: fileID(), createdAt: now(), text: text)
+        let record = TideInterfaceHistoryRecord(id: fileID(), createdAt: now(), fromID: active?.id,
+                                                toID: text.id, diff: TideInterfaceDiffEngine.diff(from: active, to: text))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var changes = try additional.map { Change(.user($0.id), try storageData($0)) }
+        if text.id != official.id { changes.append(Change(.user(text.id), data)) }
+        if let current = try readIfPresent(activeURL), (try? decodeAny(current)) != nil {
+            changes.append(Change(.previous, current))
+        }
+        changes.append(Change(.version(version.id), try encoder.encode(version)))
+        changes.append(Change(.history(record.id), try encoder.encode(record)))
+        if expected != nil { changes.append(Change(.draft, nil)) }
+        changes.append(Change(.active, data))
+        try transact(changes)
+
+        // Only a committed application can consume its once permission or
+        // publish any new observable state, including the draft's removal.
+        if expected != nil { clearDraftState() }
         let hash = TideAuthorizationStore.contentHash(text)
         // Consume apply-time `.once` grants on apply; runtime-executed grants
         // (network domains and script bridges) stay armed for their single
@@ -182,6 +206,8 @@ public final class TideInterfaceStore {
         lastError = nil
         recoveryNote = nil
         refreshUsers()
+        refreshVersions()
+        cleanupHistory()
         return text
     }
 
@@ -197,12 +223,7 @@ public final class TideInterfaceStore {
     /// A nil handle is an independent editor. It never consumes a stored draft.
     @discardableResult
     public func commit(_ text: TideInterfaceText, expectingDraft expected: DraftRevision?) throws -> TideInterfaceText {
-        guard let expected else { return try apply(text) }
-        try checkDraft(expected, textID: text.id)
-        let applied = try apply(text)
-        do { try discardDraft(expecting: expected) }
-        catch { lastError = "已应用，但草稿未能删除，请重试丢弃草稿。" }
-        return applied
+        try publish(text, clearing: expected)
     }
 
     public func apply(id: String) throws {
@@ -211,11 +232,12 @@ public final class TideInterfaceStore {
     }
 
     public func restoreLegacyHome() {
-        active = nil
-        try? FileManager.default.removeItem(at: activeURL)
-        try? FileManager.default.removeItem(at: previousURL)
-        lastError = nil
-        recoveryNote = nil
+        do {
+            try transact([Change(.previous, nil), Change(.active, nil)])
+            active = nil
+            lastError = nil
+            recoveryNote = nil
+        } catch { lastError = TideInterfaceCodec.readable(error) }
     }
 
     @discardableResult
@@ -237,6 +259,7 @@ public final class TideInterfaceStore {
     }
 
     private func checkDraft(_ expected: DraftRevision?, textID: String) throws {
+        try requireWritable()
         guard expected == draftRevision, expected == nil || expected?.textID == textID,
               try readIfPresent(draftURL) == draftBytes else {
             throw TidePageFailure("草稿已更新、被丢弃或属于其他文本，未更改。请重新打开当前草稿。")
@@ -275,10 +298,14 @@ public final class TideInterfaceStore {
         try checkDraft(expected, textID: expected.textID)
         try beforeStorageStep?("draft.delete")
         try FileManager.default.removeItem(at: draftURL)
+        clearDraftState()
+        lastError = nil
+    }
+
+    private func clearDraftState() {
         draftBytes = nil
         draftRevision = nil
         draft = nil
-        lastError = nil
     }
 
     /// Legacy commands operate on the current slot. Editors must use the
@@ -440,10 +467,9 @@ public final class TideInterfaceStore {
         if text.id == official.id || userTexts.contains(where: { $0.id == text.id }) {
             text.id = TideInterfaceCodec.newUserID()
         }
-        try TideInterfaceCodec.validate(text)
+        if applyNow { return try apply(text) }
         try writeUser(text)
         refreshUsers()
-        if applyNow { try apply(text) }
         return text
     }
 
@@ -610,28 +636,33 @@ public final class TideInterfaceStore {
         guard package.schemaVersion == TideInterfacePackage.currentVersion,
               !package.texts.isEmpty else { throw TidePageFailure("界面包为空或版本不支持") }
         var imported: [TideInterfaceText] = []
+        var used = Set(allTexts.map { $0.id.lowercased() })
         for var text in package.texts {
-            if text.id == official.id || userTexts.contains(where: { $0.id == text.id }) {
-                text.id = TideInterfaceCodec.newUserID()
-            }
+            if used.contains(text.id.lowercased()) { text.id = TideInterfaceCodec.newUserID() }
+            used.insert(text.id.lowercased())
             try TideInterfaceCodec.validate(text)
-            try writeUser(text)
             imported.append(text)
         }
-        refreshUsers()
-        if applyNow, let first = imported.first { try apply(first) }
+        if applyNow, let first = imported.first {
+            try publish(first, additional: Array(imported.dropFirst()))
+        } else {
+            try transact(imported.map { Change(.user($0.id), try storageData($0)) })
+            refreshUsers()
+        }
         return imported
     }
 
     public func remove(_ text: TideInterfaceText) {
         guard text.id != official.id else { return }
-        try? FileManager.default.removeItem(at: userFile(text.id))
-        if active?.id == text.id {
-            active = nil
-            try? FileManager.default.removeItem(at: activeURL)
-            try? FileManager.default.removeItem(at: previousURL)
-        }
-        refreshUsers()
+        do {
+            var changes = [Change(.user(text.id), nil)]
+            let wasActive = active?.id == text.id
+            if wasActive { changes += [Change(.previous, nil), Change(.active, nil)] }
+            try transact(changes)
+            if wasActive { active = nil }
+            refreshUsers()
+            lastError = userTexts.contains { $0.id == text.id } ? "仍有同名旧版文本，请检查原文件。" : nil
+        } catch { lastError = TideInterfaceCodec.readable(error) }
     }
 
     public func rollback(to versionID: String) throws {
@@ -642,6 +673,8 @@ public final class TideInterfaceStore {
     }
 
     public func cleanupHistory(reference: Date? = nil) {
+        do { try requireWritable() }
+        catch { return }
         let cutoff = (reference ?? now()).addingTimeInterval(-Self.historyRetention)
         let urls = (try? FileManager.default.contentsOfDirectory(at: historyDirectory,
                                                                includingPropertiesForKeys: nil)) ?? []
@@ -649,7 +682,10 @@ public final class TideInterfaceStore {
             guard let data = try? Data(contentsOf: url),
                   let record = try? JSONDecoder().decode(TideInterfaceHistoryRecord.self, from: data)
             else { continue }
-            if record.createdAt < cutoff { try? FileManager.default.removeItem(at: url) }
+            if record.createdAt < cutoff {
+                do { try FileManager.default.removeItem(at: url) }
+                catch { recoveryNote = "部分过期差异记录未能清理，下次打开时将重试。" }
+            }
         }
         refreshHistory()
     }
@@ -669,42 +705,154 @@ public final class TideInterfaceStore {
     }
 
     private func writeUser(_ text: TideInterfaceText) throws {
+        try requireWritable()
         let data = try storageData(text)
         try FileManager.default.createDirectory(at: textsDirectory, withIntermediateDirectories: true)
         try data.write(to: userFile(text.id), options: .atomic)
     }
 
-    private func persistActive(_ text: TideInterfaceText) throws {
-        let data = try TideInterfaceCodec.encode(text)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if FileManager.default.fileExists(atPath: activeURL.path),
-           let current = try? Data(contentsOf: activeURL),
-           (try? decodeAny(current)) != nil {
-            try? current.write(to: previousURL, options: .atomic)
+    // MARK: - Application transaction
+
+    /// Journal entries can address only the files owned by this store. No
+    /// caller-supplied paths, authorization files or other profiles are valid.
+    private enum Slot: Codable, Hashable {
+        case user(String), previous, version(String), history(String), draft, active
+
+        var step: String {
+            switch self {
+            case .user: "user"
+            case .previous: "previous"
+            case .version: "version"
+            case .history: "history"
+            case .draft: "draft.delete"
+            case .active: "active"
+            }
         }
-        try data.write(to: activeURL, options: .atomic)
     }
 
-    private func recordVersion(_ text: TideInterfaceText) throws {
-        try FileManager.default.createDirectory(at: versionsDirectory, withIntermediateDirectories: true)
-        let version = TideInterfaceVersion(id: fileID(), createdAt: now(), text: text)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(version).write(to: versionsDirectory.appending(path: version.id + ".json"),
-                                           options: .atomic)
-        refreshVersions()
+    private struct Change {
+        let slot: Slot
+        let data: Data?
+        init(_ slot: Slot, _ data: Data?) { self.slot = slot; self.data = data }
     }
 
-    private func recordHistory(from old: TideInterfaceText?, to new: TideInterfaceText) {
-        try? FileManager.default.createDirectory(at: historyDirectory, withIntermediateDirectories: true)
-        let record = TideInterfaceHistoryRecord(id: fileID(), createdAt: now(), fromID: old?.id,
-                                                toID: new.id,
-                                                diff: TideInterfaceDiffEngine.diff(from: old, to: new))
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        try? encoder.encode(record).write(to: historyDirectory.appending(path: record.id + ".json"),
-                                          options: .atomic)
-        cleanupHistory()
+    private struct Undo: Codable {
+        let slot: Slot
+        let original: Data?
+        let replacementDigest: Data?
+    }
+
+    private var journalURL: URL { directory.appending(path: "application-v1.undo") }
+
+    private func requireWritable() throws {
+        guard !recoveryRequired, try readIfPresent(journalURL) == nil else {
+            throw TidePageFailure("上次界面保存尚未恢复，已暂停写入。请重新打开环境。")
+        }
+    }
+
+    private func destination(_ slot: Slot) throws -> URL {
+        switch slot {
+        case .active: return activeURL
+        case .previous: return previousURL
+        case .draft: return draftURL
+        case .user(let id), .version(let id), .history(let id):
+            guard !id.isEmpty, id == TideInterfaceCodec.safeID(id), id.utf8.count <= 64 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            if case .user = slot { return userFile(id) }
+            let parent = slot == .version(id) ? versionsDirectory : historyDirectory
+            return parent.appending(path: id + ".json")
+        }
+    }
+
+    private func replace(_ data: Data?, at url: URL) throws {
+        if let data {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } else if try readIfPresent(url) != nil {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// All writes are synchronous on the owning actor. The only commit point
+    /// is unlinking the undo file after every replacement (including deletion).
+    private func transact(_ changes: [Change]) throws {
+        try requireWritable()
+        var prepared = false
+        do {
+            guard !changes.isEmpty, Set(changes.map(\.slot)).count == changes.count else {
+                throw TidePageFailure("同一批更改中出现重复的文件目标。")
+            }
+            let undo = try changes.map { change in
+                let current = try readIfPresent(destination(change.slot))
+                guard change.slot != .draft || current == draftBytes else {
+                    throw TidePageFailure("草稿已变更，请重新打开。")
+                }
+                return Undo(slot: change.slot, original: current,
+                            replacementDigest: change.data.map { Data(SHA256.hash(data: $0)) })
+            }
+            let body = try JSONEncoder().encode(undo)
+            try beforeStorageStep?("journal")
+            try replace(Data(SHA256.hash(data: body)) + body, at: journalURL)
+            prepared = true
+            for (change, prior) in zip(changes, undo) {
+                try beforeStorageStep?(change.slot.step)
+                let url = try destination(change.slot)
+                guard try readIfPresent(url) == prior.original else {
+                    throw TidePageFailure("界面文件已被其他操作更新。")
+                }
+                try replace(change.data, at: url)
+            }
+            try beforeStorageStep?("commit")
+            try FileManager.default.removeItem(at: journalURL)
+            lastError = nil
+        } catch {
+            let reason = TideInterfaceCodec.readable(error)
+            if prepared {
+                do {
+                    try beforeStorageStep?("rollback")
+                    guard try recoverApplication() else { throw CocoaError(.fileReadCorruptFile) }
+                } catch {
+                    throw protectRecovery()
+                }
+            }
+            let failure = TidePageFailure("界面更改未提交，已保留原状态。\(reason)")
+            lastError = failure.message
+            throw failure
+        }
+    }
+
+    private func protectRecovery() -> TidePageFailure {
+        recoveryRequired = true
+        let failure = TidePageFailure("界面保存中断且未能安全恢复，已保留原文件和恢复记录。请检查存储后重新打开环境。")
+        lastError = failure.message
+        return failure
+    }
+
+    /// Check the entire set before touching a file. Repeating a partial undo
+    /// is safe, but an unrelated replacement must never be rolled back.
+    @discardableResult
+    private func recoverApplication() throws -> Bool {
+        guard let journal = try readIfPresent(journalURL) else { return false }
+        let body = Data(journal.dropFirst(32))
+        guard journal.prefix(32) == Data(SHA256.hash(data: body)) else { throw CocoaError(.fileReadCorruptFile) }
+        let undo = try JSONDecoder().decode([Undo].self, from: body)
+        guard !undo.isEmpty, Set(undo.map(\.slot)).count == undo.count else { throw CocoaError(.fileReadCorruptFile) }
+        var restores: [(URL, Data?)] = []
+        for entry in undo.reversed() {
+            let url = try destination(entry.slot)
+            let current = try readIfPresent(url)
+            if current == entry.original { continue }
+            let digest = current.map { Data(SHA256.hash(data: $0)) }
+            guard digest == entry.replacementDigest else { throw CocoaError(.fileReadCorruptFile) }
+            restores.append((url, entry.original))
+        }
+        for (url, original) in restores {
+            try beforeStorageStep?("rollback.file")
+            try replace(original, at: url)
+        }
+        try FileManager.default.removeItem(at: journalURL)
+        return true
     }
 
     private func fileID() -> String {
@@ -770,9 +918,14 @@ public final class TideInterfaceStore {
     private func load() {
         lastError = nil
         recoveryNote = nil
+        do {
+            if try recoverApplication() { recoveryNote = "上次界面更改未提交，已恢复保存前的内容。" }
+        } catch {
+            _ = protectRecovery()
+            return
+        }
         refreshUsers()
         refreshVersions()
-        refreshHistory()
         cleanupHistory()
 
         do {
@@ -794,15 +947,12 @@ public final class TideInterfaceStore {
             let data = try Data(contentsOf: activeURL)
             if let canonical = try? TideInterfaceCodec.decode(data) {
                 active = canonical
-                if canonical.schemaVersion < TideInterfaceText.currentVersion {
-                    try? persistActive(canonical)
-                }
             } else {
-                // A first-generation active file is migrated once, so the
-                // canonical text becomes the only persisted source afterwards.
                 let migrated = try TideInterfaceCodec.migrate(TidePageCodec.decode(data))
                 active = migrated
-                try? persistActive(migrated)
+                // Keep legacy bytes intact if the optional on-open upgrade fails.
+                do { try storageData(migrated).write(to: activeURL, options: .atomic) }
+                catch { recoveryNote = "已读取旧版界面，格式升级未能写入，原文件已保留。" }
             }
         } catch {
             let reason = TideInterfaceCodec.readable(error)

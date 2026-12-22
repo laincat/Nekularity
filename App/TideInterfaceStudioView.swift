@@ -83,7 +83,7 @@ struct TideInterfaceStudioView: View {
                     .accessibilityIdentifier("interface.applyOfficial")
                     Button("恢复原首页") {
                         store.restoreLegacyHome()
-                        status = "已恢复原首页"
+                        status = store.lastError ?? "已恢复原首页"
                     }
                     .accessibilityIdentifier("interface.restoreLegacy")
                 }
@@ -489,7 +489,7 @@ struct TideInterfaceStudioView: View {
                 if !official {
                     Button("删除", role: .destructive) {
                         store.remove(text)
-                        status = "已删除「\(text.name)」"
+                        status = store.lastError ?? "已删除「\(text.name)」"
                     }
                 }
             }
@@ -698,8 +698,8 @@ struct TideInterfaceEditorView: View {
         }
         do {
             let applied = try store.commit(text, expectingDraft: draftRevision)
-            if store.lastError == nil { draftRevision = nil }
-            message = store.lastError ?? "已保存并应用「\(applied.name)」"
+            draftRevision = nil
+            message = "已保存并应用「\(applied.name)」"
             diff = store.diff(applied, base: original)
         } catch let failure as TidePageFailure where failure.diagnostic?.capabilityID != nil {
             capabilityText = text
