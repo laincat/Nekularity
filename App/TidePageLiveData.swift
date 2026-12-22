@@ -26,57 +26,11 @@ enum TidePageLiveData {
         let watchlistError: String?
     }
 
-    /// Decodes a `WatchlistSnapshot` strictly. Never treats a corrupt snapshot
-    /// or decoding error as an empty list, so callers cannot overwrite a
-    /// damaged watchlist file or hide schema mismatches.
-    static func decodeWatchlist(_ snapshot: ProfileStore.WatchlistSnapshot) throws -> [VideoRoute] {
-        if let reason = snapshot.error {
-            throw CoreError(reason)
-        }
-        guard let data = snapshot.data else { return [] }
-        do {
-            return try JSONDecoder().decode([VideoRoute].self, from: data)
-        } catch {
-            throw CoreError("待看列表格式无效，未更改原文件。")
-        }
-    }
-
-    /// Adds one video route to a watchlist snapshot using `JSONValue` so
-    /// unknown fields on every other entry in the array stay byte-preserved.
-    /// Rejects damaged or schema-mismatched snapshots before any write.
-    static func appendingWatchlistRoute(_ route: VideoRoute,
-                                        to snapshot: ProfileStore.WatchlistSnapshot) throws -> Data {
-        _ = try decodeWatchlist(snapshot)
-        var rows: [JSONValue]
-        if let data = snapshot.data {
-            guard let text = String(data: data, encoding: .utf8),
-                  let parsed = try JSONValue.parse(text).array else {
-                throw CoreError("待看列表格式无效，未更改原文件。")
-            }
-            rows = parsed
-        } else {
-            rows = []
-        }
-        let targetKey = route.key + "/" + route.id
-        let alreadyPresent = rows.contains { row in
-            guard case .string(let k)? = row["key"], case .string(let id)? = row["id"] else { return false }
-            return k + "/" + id == targetKey
-        }
-        if !alreadyPresent {
-            let encoded = try JSONEncoder().encode(route)
-            guard let jsonText = String(data: encoded, encoding: .utf8) else {
-                throw CoreError("待看条目编码失败。")
-            }
-            rows.insert(try JSONValue.parse(jsonText), at: 0)
-        }
-        return Data(JSONValue.array(rows).jsonText.utf8)
-    }
-
     static func project(from input: CatalogInput) -> Projection {
         let videos: [VideoRoute]
         let watchlistError: String?
         do {
-            videos = try decodeWatchlist(input.watchlist)
+            videos = try WatchlistSnapshotCodec.decode(input.watchlist)
             watchlistError = nil
         } catch {
             videos = []

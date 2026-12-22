@@ -86,7 +86,7 @@ private struct VideoWatchlist: View {
     var body: some View {
         let snapshot = currentSnapshot
         let decoded: Result<[VideoRoute], Error> = snapshot.map { snap in
-            Result { try TidePageLiveData.decodeWatchlist(snap) }
+            Result { try WatchlistSnapshotCodec.decode(snap) }
         } ?? .failure(CoreError("当前环境已切换，待看列表不可用。"))
         let items = (try? decoded.get()) ?? []
         let decodeError: String? = {
@@ -140,7 +140,7 @@ private struct VideoWatchlist: View {
             if currentlyKept {
                 _ = try profiles.removeWatchlist([route.key + "/" + route.id], expecting: snapshot)
             } else {
-                let data = try TidePageLiveData.appendingWatchlistRoute(route, to: snapshot)
+                let data = try WatchlistSnapshotCodec.appending(route, to: snapshot)
                 _ = try profiles.commitWatchlist(data, expecting: snapshot)
             }
             error = nil

@@ -134,7 +134,7 @@ struct TideShelfPreview: View {
     private var decodedVideos: Result<[VideoRoute], Error> {
         let snapshot = profiles.watchlistSnapshot
         guard snapshot.profile == profile else { return .success([]) }
-        return Result { try TidePageLiveData.decodeWatchlist(snapshot) }
+        return Result { try WatchlistSnapshotCodec.decode(snapshot) }
     }
 
     var body: some View {

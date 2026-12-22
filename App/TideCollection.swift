@@ -37,7 +37,7 @@ struct TideCollection: View {
 
     private var decodedWatchlist: Result<[VideoRoute], Error> {
         guard let snapshot = watchlistSnapshot else { return .success([]) }
-        return Result { try TidePageLiveData.decodeWatchlist(snapshot) }
+        return Result { try WatchlistSnapshotCodec.decode(snapshot) }
     }
 
     private var videos: [VideoRoute] {
@@ -196,7 +196,7 @@ struct TideCollection: View {
         if !videoKeysRequested.isEmpty {
             if let expectedWatchlist = origin.watchlist {
                 do {
-                    _ = try TidePageLiveData.decodeWatchlist(expectedWatchlist)
+                    _ = try WatchlistSnapshotCodec.decode(expectedWatchlist)
                     receipt.films = try profiles.removeWatchlist(Set(videoKeysRequested), expecting: expectedWatchlist)
                 } catch {
                     retryIDs.formUnion(videoKeysRequested.map { "video." + $0 })

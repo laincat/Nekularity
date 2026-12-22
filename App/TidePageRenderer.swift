@@ -392,7 +392,7 @@ struct TidePageRenderer: View {
                 } else {
                     let route = VideoRoute(key: work.sourceKey, id: work.itemID,
                                            title: work.title, cover: work.cover)
-                    let data = try TidePageLiveData.appendingWatchlistRoute(route, to: expected)
+                    let data = try WatchlistSnapshotCodec.appending(route, to: expected)
                     _ = try profiles.commitWatchlist(data, expecting: expected)
                 }
             }

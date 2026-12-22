@@ -145,7 +145,9 @@ struct TideWidgetHost: ViewModifier {
     private func snapshot() -> TideSnapshot? {
         let watchlistSnapshot = env.profiles.watchlistSnapshot
         guard env.profiles.activeID == profileID, watchlistSnapshot.profile == profileID else { return nil }
-        let videos = (try? TidePageLiveData.decodeWatchlist(watchlistSnapshot)) ?? []
+        // If the current profile's watchlist failed to read or decode as [VideoRoute],
+        // skip publishing instead of overwriting the widget with a false zero-video count.
+        guard let videos = try? WatchlistSnapshotCodec.decode(watchlistSnapshot) else { return nil }
         let works = TideWork.all(env.shelf, env.novelShelf, videos)
         let fractions = works.map { work -> Double in
             switch work {
