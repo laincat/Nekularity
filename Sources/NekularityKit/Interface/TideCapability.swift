@@ -176,6 +176,34 @@ public final class TideAuthorizationStore {
         persist()
     }
 
+    /// Atomically checks whether `capabilityID` is authorized for runtime
+    /// execution and immediately consumes a `.once` grant before any async work
+    /// starts, so concurrent or retried calls cannot reuse a single-use grant.
+    public func claimForExecution(textID: String, contentHash: String,
+                                  capabilityID: String) -> Bool {
+        guard let index = records.firstIndex(where: {
+            $0.textID == textID && $0.contentHash == contentHash && $0.capabilityID == capabilityID
+        }) else { return false }
+        switch records[index].decision {
+        case .always:
+            return true
+        case .denied:
+            return false
+        case .once:
+            let remaining = records[index].usesRemaining ?? 0
+            guard remaining > 0 else {
+                records.remove(at: index)
+                return false
+            }
+            if remaining <= 1 {
+                records.remove(at: index)
+            } else {
+                records[index].usesRemaining = remaining - 1
+            }
+            return true
+        }
+    }
+
     public func revoke(textID: String, capabilityID: String) {
         records.removeAll { $0.textID == textID && $0.capabilityID == capabilityID }
         events.append(TideAuthorizationEvent(createdAt: now(), textID: textID,
@@ -260,6 +288,19 @@ public final class TideAuthorizationStore {
         capabilityRequests(for: text).map(\.id)
     }
 
+    /// Declarative capability IDs that are validated at apply time and have no
+    /// separate runtime execution gate (unlike per-domain network grants or
+    /// script bridges, which are consumed atomically when actually executed).
+    public static func applyTimeCapabilityIDs(for text: TideInterfaceText) -> [String] {
+        var ids = text.main.capabilities.map { topLevelCapabilityID($0.id) }
+        for manifest in text.main.manifests {
+            for capability in manifest.capabilities {
+                ids.append(manifestCapabilityID(manifestID: manifest.id, capabilityID: capability.id))
+            }
+        }
+        return ids
+    }
+
     public func diagnostics(text: TideInterfaceText) -> [TideDiagnostic] {
         let hash = Self.contentHash(text)
         let requests = Self.capabilityRequests(for: text)
@@ -283,14 +324,18 @@ public final class TideAuthorizationStore {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        try? encoder.encode(records).write(to: directory.appending(path: "records.json"), options: .atomic)
+        // Single-use `.once` grants stay in memory for the current process only
+        // so an unused `.once` decision can never survive a relaunch.
+        let durable = records.filter { $0.decision != .once }
+        try? encoder.encode(durable).write(to: directory.appending(path: "records.json"), options: .atomic)
         try? encoder.encode(events).write(to: directory.appending(path: "events.json"), options: .atomic)
     }
 
     private func load() {
         let decoder = JSONDecoder()
         if let data = try? Data(contentsOf: directory.appending(path: "records.json")) {
-            records = (try? decoder.decode([TideAuthorizationRecord].self, from: data)) ?? []
+            let loaded = (try? decoder.decode([TideAuthorizationRecord].self, from: data)) ?? []
+            records = loaded.filter { $0.decision != .once }
         }
         if let data = try? Data(contentsOf: directory.appending(path: "events.json")) {
             events = (try? decoder.decode([TideAuthorizationEvent].self, from: data)) ?? []

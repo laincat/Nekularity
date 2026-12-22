@@ -537,6 +537,8 @@ struct TideInterfaceEditorView: View {
                 if let error {
                     Text(error).font(.caption).foregroundStyle(Design.danger)
                         .accessibilityIdentifier("interface.sourceError")
+                    Text("请修正上方文本，或点“由编排生成”恢复最近一次有效文本；当前输入不会自动覆盖原草稿或已应用界面。")
+                        .font(.caption2).foregroundStyle(.secondary)
                 } else {
                     Text("文本有效 · 预览和差异已更新").font(.caption).foregroundStyle(.secondary)
                 }
@@ -647,6 +649,10 @@ struct TideInterfaceEditorView: View {
     }
 
     private func saveDraft() {
+        guard error == nil else {
+            message = "当前文本未通过校验，未保存草稿（原草稿与正在使用的界面均未改变）。请修正文本或点“由编排生成”恢复。"
+            return
+        }
         do {
             try store.saveDraft(text)
             message = "已存为草稿，正在使用的界面未改变"
@@ -656,6 +662,10 @@ struct TideInterfaceEditorView: View {
     }
 
     private func commit() {
+        guard error == nil else {
+            message = "当前文本未通过校验，未应用（原草稿与正在使用的界面均未改变）。请修正文本或点“由编排生成”恢复。"
+            return
+        }
         do {
             try store.saveDraft(text)
             let applied = try store.commitDraft()

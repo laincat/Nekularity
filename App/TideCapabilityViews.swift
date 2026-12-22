@@ -14,17 +14,32 @@ struct TideCapabilityPrompt: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("这份文本请求的能力") {
+                Section {
                     ForEach(diagnostics) { diagnostic in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(diagnostic.message).font(.callout)
+                            Text("用途：\(diagnostic.requested)")
+                                .font(.callout.weight(.semibold))
+                            Text("范围与后果：\(diagnostic.impact)")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Text(diagnostic.message)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
                             if let capabilityID = diagnostic.capabilityID {
-                                HStack(spacing: 8) {
-                                    Button("允许这一次") { decide(diagnostic, .once, capabilityID) }
-                                        .accessibilityIdentifier("capability.allowOnce.\(capabilityID)")
-                                    Button("始终允许这份文本") { decide(diagnostic, .always, capabilityID) }
-                                        .accessibilityIdentifier("capability.allowAlways.\(capabilityID)")
-                                    Button("拒绝", role: .destructive) { decide(diagnostic, .denied, capabilityID) }
+                                let current = currentDecision(for: capabilityID)
+                                if current == .denied {
+                                    Text("当前选择：已拒绝")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Design.danger)
+                                }
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        Button("允许这一次") { decide(diagnostic, .once, capabilityID) }
+                                            .accessibilityIdentifier("capability.allowOnce.\(capabilityID)")
+                                        Button("始终允许这份文本") { decide(diagnostic, .always, capabilityID) }
+                                            .accessibilityIdentifier("capability.allowAlways.\(capabilityID)")
+                                    }
+                                    Button("拒绝此能力", role: .destructive) { decide(diagnostic, .denied, capabilityID) }
                                         .accessibilityIdentifier("capability.deny.\(capabilityID)")
                                 }
                                 .font(.caption)
@@ -33,6 +48,10 @@ struct TideCapabilityPrompt: View {
                         }
                         .padding(.vertical, 4)
                     }
+                } header: {
+                    Text("这份文本请求的能力")
+                } footer: {
+                    Text("拒绝或取消不会改动当前首页或已有草稿；之后可随时在“设置 → 权限与记录”调整或撤销。")
                 }
                 Section {
                     Button("允许这份文本的全部能力") { allowAll() }
@@ -48,6 +67,12 @@ struct TideCapabilityPrompt: View {
         }
     }
 
+    private func currentDecision(for capabilityID: String) -> TideAuthorizationDecision? {
+        store.authorization.decision(textID: text.id,
+                                     contentHash: TideAuthorizationStore.contentHash(text),
+                                     capabilityID: capabilityID)
+    }
+
     private func decide(_ diagnostic: TideDiagnostic, _ decision: TideAuthorizationDecision,
                         _ capabilityID: String) {
         store.authorize(text, capabilityID: capabilityID, decision: decision,
@@ -58,17 +83,17 @@ struct TideCapabilityPrompt: View {
             retry()
             return
         }
-        if decision == .denied {
-            let hash = TideAuthorizationStore.contentHash(text)
-            let allDecided = diagnostics.allSatisfy { item in
-                guard let id = item.capabilityID else { return true }
-                return store.authorization.decision(textID: text.id, contentHash: hash,
-                                                    capabilityID: id) == .denied
-            }
-            if allDecided {
-                onDenied?("已拒绝能力「\(capabilityID)」，原界面保持不变")
-                dismiss()
-            }
+        // Regardless of whether the user denied first then allowed another
+        // capability, or allowed first then denied, once every remaining
+        // unauthorized item has been explicitly denied, finish consistently
+        // without applying the text.
+        let allRemainingDenied = diagnostics.allSatisfy { item in
+            guard let id = item.capabilityID else { return true }
+            return currentDecision(for: id) == .denied
+        }
+        if allRemainingDenied {
+            onDenied?("部分或全部能力被拒绝，原界面与草稿保持不变")
+            dismiss()
         }
     }
 

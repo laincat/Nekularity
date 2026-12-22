@@ -1,8 +1,8 @@
 import XCTest
 
 /// 能力提示与授权：拒绝后降级并说明原因、先授权再撤销后的行为变化、
-/// 脚本超时降级、按域联网声明被拒后的降级与审计，以及清单预览→取消无写入→
-/// 确认只生成草稿→编辑器应用触发权限确认的完整链路。
+/// 脚本超时降级、按域联网声明被拒后的降级与审计、编辑器无效文本防误存，
+/// 以及清单预览→取消无写入→确认只生成草稿→编辑器应用触发权限确认的完整链路。
 final class ZZInterfaceCapabilityTests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -21,6 +21,16 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
             .firstMatch
     }
 
+    private func textContaining(_ substring: String) -> XCUIElement {
+        let staticMatch = app.staticTexts
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", substring, substring))
+            .firstMatch
+        if staticMatch.exists { return staticMatch }
+        return app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", substring, substring))
+            .firstMatch
+    }
+
     private func scrollTo(_ identifier: String, maxSwipes: Int = 14) -> XCUIElement {
         let target = element(identifier)
         for _ in 0..<maxSwipes {
@@ -28,6 +38,13 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
             app.swipeUp()
         }
         return target
+    }
+
+    private func attachScreenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func tapTab(_ title: String) {
@@ -101,27 +118,23 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
             "scripts": [],
             "manifests": []
           },
-          "look": {
-            "appearance": { "accent": "#0A7EA4", "radius": 18 },
-            "motion": { "press": true, "morph": true, "liquid": true, "pressDuration": 0.16, "pageDuration": 0.34 },
-            "nodes": {}
-          },
+          "look": {},
           "network": []
         }
         """)
         app.launch()
         openStudio()
 
+        XCTAssertFalse(element("interface.error").exists, "合法种子不应报解码错误")
         let applyButton = scrollTo("interface.apply.user.denied")
         XCTAssertTrue(applyButton.exists, "工坊里应能看到种子文本「受限文本」的应用按钮")
         applyButton.tap()
 
         XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15),
                       "应用含未授权能力的文本时应弹出权限确认")
-        let reasonText = app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "读取封面信息", "example.com")
-        ).firstMatch
-        XCTAssertTrue(reasonText.waitForExistence(timeout: 10), "权限确认应说明用途与域名影响")
+        XCTAssertTrue(textContaining("读取封面信息").waitForExistence(timeout: 10), "权限确认应说明用途")
+        XCTAssertTrue(textContaining("example.com").waitForExistence(timeout: 10), "权限确认应说明域名影响")
+        attachScreenshot("capability-prompt")
 
         let denyAll = scrollTo("capability.denyAll")
         XCTAssertTrue(denyAll.exists, "权限确认缺少全部拒绝按钮")
@@ -138,6 +151,23 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         editButton.tap()
         let degraded = element("interface.degraded")
         XCTAssertTrue(degraded.waitForExistence(timeout: 15), "预览中应展示降级提示")
+        attachScreenshot("after-deny-degraded")
+
+        // 同时回归编辑器无效文本保护：输入无效文本后点存为草稿与应用均被拒绝，恢复后可继续。
+        let source = element("interface.source")
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        source.tap()
+        source.typeText("INVALID")
+        XCTAssertTrue(element("interface.sourceError").waitForExistence(timeout: 10), "无效文本应报校验错误")
+        let saveDraft = scrollTo("interface.saveDraft")
+        saveDraft.tap()
+        let msg = element("interface.message")
+        XCTAssertTrue(msg.waitForExistence(timeout: 10), "无效文本保存草稿应给出明确提示")
+        XCTAssertTrue(msg.label.contains("未通过校验"), "不应误存旧内容：\(msg.label)")
+        let saveApply = scrollTo("interface.saveApply")
+        saveApply.tap()
+        XCTAssertTrue(msg.label.contains("未通过校验"), "无效文本应用应被拒绝：\(msg.label)")
+
         let closeEditor = app.buttons["关闭"].firstMatch
         XCTAssertTrue(closeEditor.waitForExistence(timeout: 10))
         closeEditor.tap()
@@ -147,10 +177,8 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         openPermissionCenterFromSettings()
         XCTAssertTrue(app.staticTexts["当前授权"].exists)
         XCTAssertTrue(app.staticTexts["授权、降级与撤销记录"].exists)
-        let deniedEvent = app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@", "denied · net")
-        ).firstMatch
-        XCTAssertTrue(deniedEvent.waitForExistence(timeout: 10), "权限与记录应记录 denied · net 事件")
+        XCTAssertTrue(textContaining("denied · net").waitForExistence(timeout: 10),
+                      "权限与记录应记录 denied · net 事件")
     }
 
     func testGrantThenRevokeChangesBehavior() throws {
@@ -177,11 +205,7 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
             "scripts": [],
             "manifests": []
           },
-          "look": {
-            "appearance": { "accent": "#0A7EA4", "radius": 18 },
-            "motion": { "press": true, "morph": true, "liquid": true, "pressDuration": 0.16, "pageDuration": 0.34 },
-            "nodes": {}
-          },
+          "look": {},
           "network": []
         }
         """)
@@ -214,15 +238,14 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         XCTAssertTrue(revokeButton.exists, "权限与记录里应有 net 的撤销按钮")
         revokeButton.tap()
 
-        let revokedEvent = app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@", "revoked · net")
-        ).firstMatch
-        XCTAssertTrue(revokedEvent.waitForExistence(timeout: 10), "撤销后应记录 revoked · net 事件")
+        XCTAssertTrue(textContaining("revoked · net").waitForExistence(timeout: 10),
+                      "撤销后应记录 revoked · net 事件")
 
         // 切回发现页：撤销后立即出现降级提示。
         tapTab("发现")
         XCTAssertTrue(element("interface.degraded").waitForExistence(timeout: 20),
                       "撤销授权后已应用界面应立即降级并展示原因")
+        attachScreenshot("after-revoke-degraded")
     }
 
     func testScriptTimeoutDegradesWithReason() throws {
@@ -248,11 +271,7 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
             "scripts": [],
             "manifests": []
           },
-          "look": {
-            "appearance": { "accent": "#0A7EA4", "radius": 18 },
-            "motion": { "press": true, "morph": true, "liquid": true, "pressDuration": 0.16, "pageDuration": 0.34 },
-            "nodes": {}
-          },
+          "look": {},
           "network": []
         }
         """)
@@ -297,11 +316,7 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
             "scripts": [],
             "manifests": []
           },
-          "look": {
-            "appearance": { "accent": "#0A7EA4", "radius": 18 },
-            "motion": { "press": true, "morph": true, "liquid": true, "pressDuration": 0.16, "pageDuration": 0.34 },
-            "nodes": {}
-          },
+          "look": {},
           "network": [
             { "id": "local", "domain": "127.0.0.1", "purpose": "读取本地探测接口", "paths": ["/v1/"] }
           ]
@@ -315,10 +330,8 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         applyButton.tap()
 
         XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15))
-        let domainHint = app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "127.0.0.1", "读取本地探测接口")
-        ).firstMatch
-        XCTAssertTrue(domainHint.waitForExistence(timeout: 10), "按域联网弹窗应写明域名与用途")
+        XCTAssertTrue(textContaining("127.0.0.1").waitForExistence(timeout: 10), "按域联网弹窗应写明域名")
+        XCTAssertTrue(textContaining("读取本地探测接口").waitForExistence(timeout: 10), "按域联网弹窗应写明用途")
 
         let denyAll = scrollTo("capability.denyAll")
         XCTAssertTrue(denyAll.exists)
@@ -337,10 +350,8 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
 
         backToSettings()
         openPermissionCenterFromSettings()
-        let deniedNet = app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@", "denied · network:127.0.0.1")
-        ).firstMatch
-        XCTAssertTrue(deniedNet.waitForExistence(timeout: 10), "权限与记录应记录按域联网拒绝事件")
+        XCTAssertTrue(textContaining("denied · network:127.0.0.1").waitForExistence(timeout: 10),
+                      "权限与记录应记录按域联网拒绝事件")
     }
 
     func testManifestImportPreviewCancelDraftAndEditorCapabilityFlow() throws {
@@ -373,10 +384,12 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         importManifest.tap()
 
         XCTAssertTrue(app.navigationBars["清单预览"].waitForExistence(timeout: 15), "应打开清单预览页")
-        XCTAssertTrue(app.staticTexts["测试清单包"].exists, "预览应显示清单包名称")
-        XCTAssertTrue(app.staticTexts["测试源甲"].exists, "预览应显示条目名称")
-        XCTAssertTrue(app.staticTexts["拉取源目录"].exists, "预览应显示所需能力用途")
-        XCTAssertTrue(app.staticTexts["alpha.example"].exists, "预览应显示所需能力目标域名")
+        XCTAssertTrue(textContaining("测试清单包").waitForExistence(timeout: 10), "预览应显示清单包名称")
+        XCTAssertTrue(textContaining("测试源甲").waitForExistence(timeout: 10), "预览应显示条目名称")
+        XCTAssertTrue(textContaining("主层：提供目录与搜索").waitForExistence(timeout: 10), "预览应显示主层描述")
+        XCTAssertTrue(textContaining("拉取源目录").waitForExistence(timeout: 10), "预览应显示所需能力用途")
+        XCTAssertTrue(textContaining("alpha.example").waitForExistence(timeout: 10), "预览应显示所需能力目标域名")
+        attachScreenshot("manifest-preview")
 
         // 2. 点击取消：不应写入草稿、不应用、不授权。
         let cancel = element("interface.manifest.cancel")

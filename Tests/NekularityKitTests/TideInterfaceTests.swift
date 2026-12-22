@@ -347,7 +347,85 @@ struct TideInterfaceTextTests {
         #expect(counter.count == 2)
     }
 
-    @Test("once authorization is consumed on apply and cannot be reused")
+    @Test("once runtime network grant survives apply, allows one execution, rejects concurrent/failed reuse, and never persists across relaunch")
+    @MainActor
+    func onceRuntimeNetworkLifecycleAndConcurrency() async throws {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func increment() { lock.lock(); value += 1; lock.unlock() }
+            var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "tide-once-net-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TideInterfaceStore(directory: root)
+        var doc = try text()
+        doc.id = "user.oncenet"
+        doc.network = [TideNetworkGrant(id: "g1", domain: "api.example.com",
+                                        purpose: "一次性拉取", paths: ["/v1/"])]
+        let capID = TideAuthorizationStore.networkCapabilityID(domain: "api.example.com")
+        let url = URL(string: "https://api.example.com/v1/item")!
+
+        // 1. User chooses `.once` -> apply succeeds -> first runtime fetch succeeds -> second refused.
+        let counter = Counter()
+        let gate = TideNetworkGate { target in
+            counter.increment()
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            let response = HTTPURLResponse(url: target, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data("first".utf8), response)
+        }
+        store.authorize(doc, capabilityID: capID, decision: .once, detail: "允许一次")
+        try store.apply(doc)
+        let first = try await store.fetchNetwork(url, for: doc, gate: gate)
+        #expect(String(decoding: first, as: UTF8.self) == "first")
+        #expect(counter.count == 1)
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await store.fetchNetwork(url, for: doc, gate: gate)
+        }
+        #expect(counter.count == 1)
+
+        // 2. Concurrent calls sharing one `.once` grant must send AT MOST 1 request.
+        store.authorize(doc, capabilityID: capID, decision: .once, detail: "并发允许一次")
+        async let r1: Result<Data, Error> = {
+            do { return .success(try await store.fetchNetwork(url, for: doc, gate: gate)) }
+            catch { return .failure(error) }
+        }()
+        async let r2: Result<Data, Error> = {
+            do { return .success(try await store.fetchNetwork(url, for: doc, gate: gate)) }
+            catch { return .failure(error) }
+        }()
+        let results = await [r1, r2]
+        let successes = results.filter { if case .success = $0 { return true }; return false }.count
+        #expect(successes == 1)
+        #expect(counter.count == 2)
+
+        // 3. A failed transport call still consumes `.once` and cannot be reused.
+        let failingGate = TideNetworkGate { _ in
+            counter.increment()
+            throw TidePageFailure("模拟传输失败")
+        }
+        store.authorize(doc, capabilityID: capID, decision: .once, detail: "失败消耗一次")
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await store.fetchNetwork(url, for: doc, gate: failingGate)
+        }
+        #expect(counter.count == 3)
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await store.fetchNetwork(url, for: doc, gate: failingGate)
+        }
+        #expect(counter.count == 3)
+
+        // 4. An unused `.once` grant must NOT survive reopening the store (relaunch).
+        store.authorize(doc, capabilityID: capID, decision: .once, detail: "重启前未使用")
+        let reopened = TideInterfaceStore(directory: root)
+        #expect(reopened.authorizedDomains(for: doc).isEmpty)
+        await #expect(throws: TidePageFailure.self) {
+            _ = try await reopened.fetchNetwork(url, for: doc, gate: gate)
+        }
+        #expect(counter.count == 3)
+    }
+
+    @Test("once apply-time capability is consumed on apply and cannot be reused")
     @MainActor
     func onceGrantIsConsumedOnApply() throws {
         let root = FileManager.default.temporaryDirectory

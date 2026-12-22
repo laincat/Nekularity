@@ -96,11 +96,18 @@ public final class TideInterfaceStore {
     /// It is Debug-only and never applies the text.
     private func seedFromEnvironment() {
 #if DEBUG
-        guard let encoded = ProcessInfo.processInfo.environment["NK_INTERFACE_SEED_TEXT"],
-              let data = Data(base64Encoded: encoded),
-              let text = try? TideInterfaceCodec.decode(data) else { return }
-        try? writeUser(text)
-        refreshUsers()
+        guard let encoded = ProcessInfo.processInfo.environment["NK_INTERFACE_SEED_TEXT"] else { return }
+        guard let data = Data(base64Encoded: encoded) else {
+            lastError = "测试种子不是有效的 Base64 数据"
+            return
+        }
+        do {
+            let text = try TideInterfaceCodec.decode(data)
+            try writeUser(text)
+            refreshUsers()
+        } catch {
+            lastError = "测试种子解码失败：\(TideInterfaceCodec.readable(error))"
+        }
 #endif
     }
 
@@ -141,7 +148,10 @@ public final class TideInterfaceStore {
         try recordVersion(text)
         recordHistory(from: old, to: text)
         let hash = TideAuthorizationStore.contentHash(text)
-        for capabilityID in TideAuthorizationStore.capabilityIDs(for: text) {
+        // Consume apply-time `.once` grants on apply; runtime-executed grants
+        // (network domains and script bridges) stay armed for their single
+        // runtime execution and are never persisted across relaunches.
+        for capabilityID in TideAuthorizationStore.applyTimeCapabilityIDs(for: text) {
             authorization.consumeOnce(textID: text.id, contentHash: hash, capabilityID: capabilityID)
         }
         active = text
@@ -255,18 +265,20 @@ public final class TideInterfaceStore {
     }
 
     /// Executes a per-domain network request for `text` through `TideNetworkGate`.
-    /// Refuses before touching the transport when the domain is undeclared,
-    /// denied, or revoked; consumes a `.once` grant after one successful call.
+    /// Validates domain, path, and credential rules and atomically claims any
+    /// `.once` grant BEFORE suspending on the transport, so concurrent or failed
+    /// requests can never reuse a single-use grant and denied/revoked domains
+    /// produce zero network sends.
     public func fetchNetwork(_ url: URL, for text: TideInterfaceText,
                              gate: TideNetworkGate = TideNetworkGate()) async throws -> Data {
         let domain = try TideNetworkGate.canRequest(url, grants: text.network,
                                                     authorizedDomains: authorizedDomains(for: text))
-        let data = try await gate.request(url, grants: text.network,
-                                          authorizedDomains: [domain])
         let hash = TideAuthorizationStore.contentHash(text)
-        authorization.consumeOnce(textID: text.id, contentHash: hash,
-                                  capabilityID: TideAuthorizationStore.networkCapabilityID(domain: domain))
-        return data
+        let capID = TideAuthorizationStore.networkCapabilityID(domain: domain)
+        guard authorization.claimForExecution(textID: text.id, contentHash: hash, capabilityID: capID) else {
+            throw TidePageFailure("域名 \(domain) 未获联网授权，未发出请求")
+        }
+        return try await gate.request(url, grants: text.network, authorizedDomains: [domain])
     }
 
     /// Grants every capability a text asks for with one decision. This is the
