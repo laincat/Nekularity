@@ -6,6 +6,20 @@ import Foundation
 /// controlled data settings. Rendering, import/export, diffing and the future
 /// visual editor all parse this text and write it back; there is no second
 /// persisted configuration.
+/// The wire shape of a first-generation (v2) document. It exists so a v2 file
+/// can be written and read again; the decoder upgrades it to v3 in memory.
+struct TideLegacyWire: Codable {
+    var schemaVersion: Int
+    var id: String
+    var name: String
+    var author: String?
+    var appearance: TidePageAppearance
+    var motion: TideMotionSpec
+    var presentation: TidePresentationSpec?
+    var root: String
+    var interfaces: [TideInterface]
+}
+
 public struct TideInterfaceText: Codable, Sendable, Hashable, Identifiable {
     public static let currentVersion = 3
     public static let maximumBytes = 1 << 20
@@ -102,18 +116,6 @@ public struct TideInterfaceText: Codable, Sendable, Hashable, Identifiable {
         case schemaVersion, id, name, author, main, look, network
     }
 
-    struct LegacyWire: Codable {
-        var schemaVersion: Int
-        var id: String
-        var name: String
-        var author: String?
-        var appearance: TidePageAppearance
-        var motion: TideMotionSpec
-        var presentation: TidePresentationSpec?
-        var root: String
-        var interfaces: [TideInterface]
-    }
-
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let version = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 2
@@ -126,7 +128,7 @@ public struct TideInterfaceText: Codable, Sendable, Hashable, Identifiable {
             look = try container.decodeIfPresent(TideLook.self, forKey: .look) ?? TideLook()
             network = try container.decodeIfPresent([TideNetworkGrant].self, forKey: .network) ?? []
         } else {
-            let legacy = try LegacyWire(from: decoder)
+            let legacy = try TideLegacyWire(from: decoder)
             var look = TideLook(appearance: legacy.appearance, motion: legacy.motion,
                                 presentation: legacy.presentation)
             let interfaces = legacy.interfaces.map { interface in
@@ -593,7 +595,7 @@ public enum TideInterfaceCodec {
     /// Writes a v2-shaped file. It exists so a stored v2 document can be
     /// produced and read again: the decoder upgrades it to v3 on load.
     public static func encodeLegacyV2(_ text: TideInterfaceText) throws -> Data {
-        let legacy = LegacyWire(schemaVersion: 2, id: text.id, name: text.name,
+        let legacy = TideLegacyWire(schemaVersion: 2, id: text.id, name: text.name,
                                 author: text.author, appearance: text.look.appearance,
                                 motion: text.look.motion,
                                 presentation: text.look.presentation,
