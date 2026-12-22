@@ -97,15 +97,19 @@ public struct TideAuthorizationEvent: Codable, Sendable, Hashable, Identifiable 
     public var capabilityID: String
     public var decision: String
     public var detail: String
+    /// Absent for legacy events and explicit all-version revocations.
+    public var contentHash: String?
 
     public init(id: String = UUID().uuidString.lowercased(), createdAt: Date,
-                textID: String, capabilityID: String, decision: String, detail: String) {
+                textID: String, capabilityID: String, decision: String, detail: String,
+                contentHash: String? = nil) {
         self.id = id
         self.createdAt = createdAt
         self.textID = textID
         self.capabilityID = capabilityID
         self.decision = decision
         self.detail = detail
+        self.contentHash = contentHash
     }
 }
 
@@ -117,6 +121,16 @@ public struct TideAuthorizationEvent: Codable, Sendable, Hashable, Identifiable 
 public final class TideAuthorizationStore {
     public private(set) var records: [TideAuthorizationRecord] = []
     public private(set) var events: [TideAuthorizationEvent] = []
+    public private(set) var persistenceError: String?
+    public private(set) var hasPendingWrites = false
+
+    // A consumed single-use grant is unavailable to new callers but its one
+    // in-flight result can still be revoked from the permission center.
+    private var runningOnce: [TideAuthorizationRecord] = []
+    public var revocableRecords: [TideAuthorizationRecord] { records + runningOnce }
+    @ObservationIgnored private var pendingEvents: [TideAuthorizationEvent] = []
+    @ObservationIgnored private var unreadable = false
+    @ObservationIgnored var writer: ((Data, URL) throws -> Void)?
 
     private let directory: URL
     private let now: () -> Date
@@ -128,7 +142,7 @@ public final class TideAuthorizationStore {
     }
 
     public static func contentHash(_ text: TideInterfaceText) -> String {
-        let data = (try? TideInterfaceCodec.encode(text)) ?? Data()
+        guard let data = try? TideInterfaceCodec.encode(text) else { return "" }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -145,7 +159,7 @@ public final class TideAuthorizationStore {
 
     public func isAuthorized(textID: String, contentHash: String,
                              capabilityID: String) -> Bool {
-        guard let record = records.first(where: {
+        guard !contentHash.isEmpty, let record = records.first(where: {
             $0.textID == textID && $0.contentHash == contentHash && $0.capabilityID == capabilityID
         }) else { return false }
         switch record.decision {
@@ -157,17 +171,47 @@ public final class TideAuthorizationStore {
 
     public func record(textID: String, contentHash: String, capabilityID: String,
                        decision: TideAuthorizationDecision, detail: String) {
-        records.removeAll { $0.textID == textID && $0.contentHash == contentHash
-            && $0.capabilityID == capabilityID }
-        let record = TideAuthorizationRecord(
-            textID: textID, contentHash: contentHash, capabilityID: capabilityID,
-            decision: decision, createdAt: now(),
-            usesRemaining: decision == .once ? 1 : nil)
-        records.append(record)
-        events.append(TideAuthorizationEvent(createdAt: now(), textID: textID,
-                                             capabilityID: capabilityID,
-                                             decision: decision.rawValue, detail: detail))
-        persist()
+        _ = recordBatch(textID: textID, contentHash: contentHash,
+                        decisions: [capabilityID: decision], details: [capabilityID: detail])
+    }
+
+    /// A prompt is one write. Never leave a subset of its new allows active.
+    func recordBatch(textID: String, contentHash: String, decisions: [String: TideAuthorizationDecision],
+                     details: [String: String]) -> Bool {
+        guard !decisions.isEmpty, !contentHash.isEmpty, !unreadable else { return false }
+        let additions = decisions.sorted { $0.key < $1.key }.map { id, decision in
+            TideAuthorizationRecord(textID: textID, contentHash: contentHash, capabilityID: id,
+                                    decision: decision, createdAt: now(), usesRemaining: decision == .once ? 1 : nil)
+        }
+        let changes = additions.map { row in
+            TideAuthorizationEvent(createdAt: row.createdAt, textID: textID, capabilityID: row.capabilityID,
+                                   decision: row.decision.rawValue, detail: details[row.capabilityID] ?? "",
+                                   contentHash: contentHash)
+        }
+        func replaced(_ row: TideAuthorizationRecord) -> Bool {
+            row.textID == textID && row.contentHash == contentHash && decisions[row.capabilityID] != nil
+        }
+        let retained = records.filter { !replaced($0) }
+        runningOnce.removeAll { replaced($0) }
+        // Resubmitting a failed prompt retries the same denial. Keep its
+        // audit event once, even if several attempts fail before recovery.
+        pendingEvents.removeAll {
+            $0.textID == textID && $0.contentHash == contentHash && $0.decision == "denied"
+                && decisions[$0.capabilityID] == .denied
+        }
+        if persist(retained + additions, adding: changes) { return true }
+
+        // Retry can only make restrictions durable. A failed allow requires
+        // another explicit confirmation, never an automatic replay on flush.
+        let denials = additions.filter { $0.decision == .denied }
+        let priorDenials = records.filter { replaced($0) && $0.decision == .denied && decisions[$0.capabilityID] != .denied }
+        let blockedPriorGrant = records.contains { replaced($0) && $0.decision != .denied }
+        if !denials.isEmpty || blockedPriorGrant {
+            records = retained + priorDenials + denials
+            pendingEvents += changes.filter { $0.decision == TideAuthorizationDecision.denied.rawValue }
+            hasPendingWrites = true
+        }
+        return false
     }
 
     public func consumeOnce(textID: String, contentHash: String, capabilityID: String) {
@@ -178,7 +222,7 @@ public final class TideAuthorizationStore {
         let remaining = (records[index].usesRemaining ?? 0) - 1
         if remaining <= 0 { records.remove(at: index) }
         else { records[index].usesRemaining = remaining }
-        persist()
+        // `.once` was excluded from disk when the decision was committed.
     }
 
     /// Atomically checks whether `capabilityID` is authorized for runtime
@@ -186,7 +230,7 @@ public final class TideAuthorizationStore {
     /// starts, so concurrent or retried calls cannot reuse a single-use grant.
     public func claimForExecution(textID: String, contentHash: String,
                                   capabilityID: String) -> Bool {
-        guard let index = records.firstIndex(where: {
+        guard !contentHash.isEmpty, let index = records.firstIndex(where: {
             $0.textID == textID && $0.contentHash == contentHash && $0.capabilityID == capabilityID
         }) else { return false }
         switch records[index].decision {
@@ -209,12 +253,60 @@ public final class TideAuthorizationStore {
         }
     }
 
+    /// A new decision always has a new record ID, even for the same content.
+    /// Keep the consumed ticket separate from reusable authorization.
+    func beginExecution(textID: String, contentHash: String, capabilityID: String) -> TideAuthorizationRecord? {
+        guard var row = records.first(where: {
+            $0.textID == textID && $0.contentHash == contentHash && $0.capabilityID == capabilityID
+        }), claimForExecution(textID: textID, contentHash: contentHash, capabilityID: capabilityID) else { return nil }
+        if row.decision == .once {
+            row.usesRemaining = 0
+            runningOnce.append(row)
+        }
+        return row
+    }
+
+    func isCurrent(_ execution: TideAuthorizationRecord) -> Bool {
+        switch execution.decision {
+        case .always: records.contains(execution)
+        case .once: runningOnce.contains(execution)
+        case .denied: false
+        }
+    }
+
+    func finishExecution(_ execution: TideAuthorizationRecord) {
+        if execution.decision == .once { runningOnce.removeAll { $0 == execution } }
+    }
+
+    /// Compare the exact row, including the grant revision seen by the user.
+    @discardableResult
+    public func revoke(_ expected: TideAuthorizationRecord) -> Bool {
+        revokeMatching(textID: expected.textID, capabilityID: expected.capabilityID, expected: expected)
+    }
+
+    /// Compatibility API: revoke this capability across ALL versions of this text.
     public func revoke(textID: String, capabilityID: String) {
-        records.removeAll { $0.textID == textID && $0.capabilityID == capabilityID }
-        events.append(TideAuthorizationEvent(createdAt: now(), textID: textID,
-                                             capabilityID: capabilityID,
-                                             decision: "revoked", detail: "用户在设置中撤销"))
-        persist()
+        _ = revokeMatching(textID: textID, capabilityID: capabilityID, expected: nil)
+    }
+
+    private func revokeMatching(textID: String, capabilityID: String, expected: TideAuthorizationRecord?) -> Bool {
+        func matches(_ row: TideAuthorizationRecord) -> Bool {
+            guard row.textID == textID, row.capabilityID == capabilityID else { return false }
+            guard let expected else { return true }
+            return row.contentHash == expected.contentHash && row.id == expected.id
+        }
+        guard revocableRecords.contains(where: { matches($0) }) else { return false }
+        let next = records.filter { !matches($0) }
+        runningOnce.removeAll { matches($0) }
+        let scope = expected.map { "内容 " + String($0.contentHash.prefix(12)) } ?? "全部版本"
+        let event = TideAuthorizationEvent(createdAt: now(), textID: textID, capabilityID: capabilityID,
+                                           decision: "revoked", detail: "用户在设置中撤销（\(scope)）",
+                                           contentHash: expected?.contentHash)
+        if persist(next, adding: [event]) { return true }
+        records = next
+        pendingEvents.append(event)
+        hasPendingWrites = true
+        return false
     }
 
     /// Every node of the text, in document order.
@@ -325,25 +417,69 @@ public final class TideAuthorizationStore {
         }
     }
 
-    private func persist() {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        // Single-use `.once` grants stay in memory for the current process only
-        // so an unused `.once` decision can never survive a relaunch.
-        let durable = records.filter { $0.decision != .once }
-        try? encoder.encode(durable).write(to: directory.appending(path: "records.json"), options: .atomic)
-        try? encoder.encode(events).write(to: directory.appending(path: "events.json"), options: .atomic)
+    /// Replace the legacy record array in place, so an older reader fails
+    /// closed rather than seeing an obsolete grant after a successful revoke.
+    private struct Snapshot: Codable {
+        let version: Int
+        let records: [TideAuthorizationRecord]
+        let events: [TideAuthorizationEvent]
+    }
+
+    @discardableResult
+    public func retryPersistence() -> Bool {
+        guard hasPendingWrites else { return persistenceError == nil }
+        return persist(records, adding: [])
+    }
+
+    private func persist(_ next: [TideAuthorizationRecord], adding changes: [TideAuthorizationEvent]) -> Bool {
+        guard !unreadable else { return false }
+        let snapshot = Snapshot(version: 1, records: next.filter { $0.decision != .once },
+                                events: events + pendingEvents + changes)
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let data = try encoder.encode(snapshot)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appending(path: "records.json")
+            if let writer { try writer(data, url) }
+            else { try data.write(to: url, options: .atomic) }
+        } catch {
+            let restricted = hasPendingWrites || changes.contains { $0.decision == "denied" || $0.decision == "revoked" }
+                || records.contains { prior in prior.decision != .denied && !next.contains(prior) }
+            persistenceError = restricted
+                ? "权限变更未保存。本次未新增授权，相关操作在当前会话已被阻止。请重试，重新打开环境后可能仍使用旧权限。"
+                : "未能保存授权，本次允许未生效。请重新确认或重试。"
+            return false
+        }
+        records = next
+        events = snapshot.events
+        pendingEvents.removeAll()
+        hasPendingWrites = false
+        persistenceError = nil
+        return true
     }
 
     private func load() {
         let decoder = JSONDecoder()
-        if let data = try? Data(contentsOf: directory.appending(path: "records.json")) {
-            let loaded = (try? decoder.decode([TideAuthorizationRecord].self, from: data)) ?? []
-            records = loaded.filter { $0.decision != .once }
+        func read(_ name: String) throws -> Data? {
+            do { return try Data(contentsOf: directory.appending(path: name)) }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
         }
-        if let data = try? Data(contentsOf: directory.appending(path: "events.json")) {
-            events = (try? decoder.decode([TideAuthorizationEvent].self, from: data)) ?? []
+        do {
+            let rows: [TideAuthorizationRecord]
+            let data = try read("records.json")
+            if let data, let snapshot = try? decoder.decode(Snapshot.self, from: data) {
+                guard snapshot.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
+                rows = snapshot.records
+                events = snapshot.events
+            } else {
+                rows = try data.map { try decoder.decode([TideAuthorizationRecord].self, from: $0) } ?? []
+                if let log = try read("events.json") { events = try decoder.decode([TideAuthorizationEvent].self, from: log) }
+            }
+            records = rows.filter { $0.decision != .once }
+        } catch {
+            unreadable = true
+            persistenceError = "权限记录无法读取，相关能力已关闭。原文件已保留，请恢复后重新打开环境。"
         }
     }
 }
@@ -463,7 +599,15 @@ public struct TideNetworkGate: Sendable {
 
     public func request(_ url: URL, grants: [TideNetworkGrant],
                         authorizedDomains: Set<String>) async throws -> Data {
+        try await request(url, grants: grants, authorizedDomains: authorizedDomains, isCurrent: { true })
+    }
+
+    @MainActor
+    func request(_ url: URL, grants: [TideNetworkGrant], authorizedDomains: Set<String>,
+                 isCurrent: @MainActor () -> Bool) async throws -> Data {
         _ = try Self.canRequest(url, grants: grants, authorizedDomains: authorizedDomains)
+        try Task.checkCancellation()
+        guard isCurrent() else { throw CancellationError() }
         let (data, response) = try await fetch(url)
         if let http = response as? HTTPURLResponse, (300...399).contains(http.statusCode) {
             throw TidePageFailure("按域联网已禁用自动重定向，未跟随跳转")

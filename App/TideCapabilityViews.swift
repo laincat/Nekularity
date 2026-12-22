@@ -11,6 +11,8 @@ struct TideCapabilityPrompt: View {
     @Environment(\.dismiss) private var dismiss
     @State private var diagnostics: [TideDiagnostic] = []
     @State private var batch = TideCapabilityDecisionBatch(pendingIDs: [])
+    @State private var failedDecisions: [String: TideAuthorizationDecision]?
+    @State private var failure: String?
 
     var body: some View {
         NavigationStack {
@@ -61,6 +63,19 @@ struct TideCapabilityPrompt: View {
                 }
             }
             .navigationTitle("权限确认")
+            .safeAreaInset(edge: .bottom) {
+                if let failure {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(failure).font(.footnote).foregroundStyle(Design.danger)
+                            .accessibilityIdentifier("capability.saveError")
+                        if let failedDecisions {
+                            Button("重试保存本次选择") { commitDecisions(failedDecisions, detailPrefix: "重试：") }
+                                .accessibilityIdentifier("capability.retry")
+                        }
+                    }
+                    .padding().frame(maxWidth: .infinity, alignment: .leading).background(.regularMaterial)
+                }
+            }
             .task {
                 let pending = store.pendingDiagnostics(text)
                 diagnostics = pending
@@ -79,35 +94,42 @@ struct TideCapabilityPrompt: View {
 
     private func decide(_ diagnostic: TideDiagnostic, _ decision: TideAuthorizationDecision,
                         _ capabilityID: String) {
+        failedDecisions = nil
+        failure = nil
         batch.set(decision, for: capabilityID)
         guard batch.isComplete else { return }
         commitDecisions(batch.staged, detailPrefix: "")
-        if batch.allApproved {
-            dismiss()
-            retry()
-        } else {
-            onDenied?("部分或全部能力被拒绝，原界面与草稿保持不变")
-            dismiss()
-        }
     }
 
     private func allowAll() {
         commitDecisions(batch.resolvedAllowAll(), detailPrefix: "批量允许：")
-        dismiss()
-        retry()
     }
 
     private func denyAll() {
         commitDecisions(batch.resolvedDenyAll(), detailPrefix: "全部拒绝：")
-        onDenied?("已拒绝本次请求的全部能力，原界面与草稿保持不变")
-        dismiss()
     }
 
     private func commitDecisions(_ decisions: [String: TideAuthorizationDecision], detailPrefix: String) {
-        for diagnostic in diagnostics {
-            guard let id = diagnostic.capabilityID, let decision = decisions[id] else { continue }
-            store.authorize(text, capabilityID: id, decision: decision,
-                            detail: detailPrefix + diagnostic.message)
+        let pending = Set(store.pendingDiagnostics(text).compactMap(\.capabilityID))
+        guard !decisions.isEmpty, Set(decisions.keys) == pending else {
+            failedDecisions = nil
+            failure = "权限状态已变更，请取消后重新确认。"
+            return
+        }
+        guard store.authorize(text, decisions: decisions, detailPrefix: detailPrefix) else {
+            batch = TideCapabilityDecisionBatch(pendingIDs: batch.pendingIDs, staged: decisions)
+            failedDecisions = decisions
+            failure = store.authorization.persistenceError ?? "本次选择未保存，请重试。"
+            return
+        }
+        if decisions.values.contains(.denied) {
+            onDenied?(decisions.values.allSatisfy { $0 == .denied }
+                ? "已拒绝本次请求的全部能力，原界面与草稿保持不变"
+                : "部分或全部能力被拒绝，原界面与草稿保持不变")
+            dismiss()
+        } else {
+            dismiss()
+            retry()
         }
     }
 }
@@ -116,21 +138,34 @@ struct TideCapabilityPrompt: View {
 /// text and content hash, and can be revoked here.
 struct TidePermissionCenterView: View {
     @Environment(TideInterfaceStore.self) private var store
+    @State private var staleRow = false
 
     var body: some View {
         List {
+            if let failure = store.authorization.persistenceError {
+                Section {
+                    Text(failure).foregroundStyle(Design.danger)
+                        .accessibilityIdentifier("permission.saveError")
+                    if store.authorization.hasPendingWrites {
+                        Button("重试保存限制") { _ = store.authorization.retryPersistence() }
+                            .accessibilityIdentifier("permission.retry")
+                    }
+                }
+            }
             Section("当前授权") {
-                if store.authorization.records.isEmpty {
+                if staleRow { Text("这条授权已更新或失效，未撤销其他记录。") }
+                if store.authorization.revocableRecords.isEmpty {
                     Text("还没有授权记录").foregroundStyle(.secondary)
                 }
-                ForEach(store.authorization.records) { record in
+                ForEach(store.authorization.revocableRecords) { record in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(record.capabilityID).font(.callout.weight(.semibold))
                         Text("文本 \(record.textID) · 内容 \(record.contentHash.prefix(12))")
                             .font(.caption2).foregroundStyle(.secondary)
-                        Text(record.decision.rawValue).font(.caption)
+                        Text(record.decision == .once && record.usesRemaining == 0 ? "单次执行中" : record.decision.rawValue)
+                            .font(.caption)
                         Button("撤销", role: .destructive) {
-                            store.revoke(textID: record.textID, capabilityID: record.capabilityID)
+                            staleRow = !store.revoke(record) && store.authorization.persistenceError == nil
                         }
                         .font(.caption)
                         .accessibilityIdentifier("permission.revoke.\(record.capabilityID)")

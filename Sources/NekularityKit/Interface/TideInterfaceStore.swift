@@ -296,21 +296,44 @@ public final class TideInterfaceStore {
                                                     authorizedDomains: authorizedDomains(for: text))
         let hash = TideAuthorizationStore.contentHash(text)
         let capID = TideAuthorizationStore.networkCapabilityID(domain: domain)
-        guard authorization.claimForExecution(textID: text.id, contentHash: hash, capabilityID: capID) else {
+        try Task.checkCancellation()
+        guard let execution = authorization.beginExecution(textID: text.id, contentHash: hash, capabilityID: capID) else {
             throw TidePageFailure("域名 \(domain) 未获联网授权，未发出请求")
         }
-        return try await gate.request(url, grants: text.network, authorizedDomains: [domain])
+        defer { authorization.finishExecution(execution) }
+        let result: Result<Data, Error>
+        do {
+            result = .success(try await gate.request(url, grants: text.network, authorizedDomains: [domain]) {
+                self.authorization.isCurrent(execution)
+            })
+        } catch { result = .failure(error) }
+        try Task.checkCancellation()
+        guard authorization.isCurrent(execution) else { throw CancellationError() }
+        return try result.get()
     }
 
     /// Grants every capability a text asks for with one decision. This is the
     /// "允许这份文本" button; it never grants across texts.
     public func authorizeAll(_ text: TideInterfaceText,
                               decision: TideAuthorizationDecision, detail: String) {
-        let hash = TideAuthorizationStore.contentHash(text)
-        for id in TideAuthorizationStore.capabilityIDs(for: text) {
-            authorization.record(textID: text.id, contentHash: hash, capabilityID: id,
-                                decision: decision, detail: detail)
+        let ids = Set(TideAuthorizationStore.capabilityIDs(for: text))
+        _ = authorization.recordBatch(textID: text.id, contentHash: TideAuthorizationStore.contentHash(text),
+                                      decisions: Dictionary(uniqueKeysWithValues: ids.map { ($0, decision) }),
+                                      details: Dictionary(uniqueKeysWithValues: ids.map { ($0, detail) }))
+    }
+
+    /// Commit only the decisions shown in this prompt, in a single snapshot.
+    @discardableResult
+    public func authorize(_ text: TideInterfaceText, decisions: [String: TideAuthorizationDecision],
+                          detailPrefix: String) -> Bool {
+        let declared = Set(TideAuthorizationStore.capabilityIDs(for: text))
+        guard !decisions.isEmpty, Set(decisions.keys).isSubset(of: declared) else { return false }
+        var details: [String: String] = [:]
+        for diagnostic in pendingDiagnostics(text) {
+            if let id = diagnostic.capabilityID { details[id] = detailPrefix + diagnostic.message }
         }
+        return authorization.recordBatch(textID: text.id, contentHash: TideAuthorizationStore.contentHash(text),
+                                         decisions: decisions, details: details)
     }
 
     public func authorize(_ text: TideInterfaceText, capabilityID: String,
@@ -320,6 +343,13 @@ public final class TideInterfaceStore {
                              capabilityID: capabilityID, decision: decision, detail: detail)
     }
 
+    /// Revoke the displayed version only if this grant has not been replaced.
+    @discardableResult
+    public func revoke(_ expected: TideAuthorizationRecord) -> Bool {
+        authorization.revoke(expected)
+    }
+
+    /// Legacy callers intentionally revoke across all content versions.
     public func revoke(textID: String, capabilityID: String) {
         authorization.revoke(textID: textID, capabilityID: capabilityID)
     }
