@@ -707,15 +707,34 @@ struct TideChartComponentView: View {
 /// A node whose value comes from a sandbox script. When the script cannot run —
 /// it timed out, it threw, or it used a bridge the reader did not authorize —
 /// the node says so instead of showing nothing.
+#if DEBUG
+@MainActor
+private enum TideScriptDebugTrace {
+    static let enabled = ProcessInfo.processInfo.environment["NK_INTERFACE_TRACE_RUNS"] == "1"
+    static var counts: [String: Int] = [:]
+}
+#endif
+
 struct TideScriptValueView: View {
     let component: TideComponent
     let runner: ((String, [String], String?) -> TideScriptSandbox.Outcome)?
 
     @State private var result: String?
     @State private var failure: String?
-    @State private var runCount = 0
+
+    private var nodeKey: String { component.id ?? "node" }
 
     var body: some View {
+        content
+            .padding(.horizontal, 20).padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("interface.script.\(nodeKey)")
+            .modifier(DebugRunCountAccessibility(key: nodeKey))
+            .task(id: component.script) { run() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let result {
                 Text(result).font(.callout)
@@ -727,11 +746,6 @@ struct TideScriptValueView: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .padding(.horizontal, 20).padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("interface.script.\(component.id ?? "node")")
-        .accessibilityValue("\(runCount)")
-        .task(id: component.script) { run() }
     }
 
     private func run() {
@@ -743,7 +757,11 @@ struct TideScriptValueView: View {
             failure = "预览模式不运行脚本"
             return
         }
-        runCount += 1
+#if DEBUG
+        if TideScriptDebugTrace.enabled {
+            TideScriptDebugTrace.counts[nodeKey, default: 0] += 1
+        }
+#endif
         switch runner(script, component.scriptBridges ?? [], component.id) {
         case .value(let value):
             result = TideScriptSandbox.Outcome.text(of: value)
@@ -752,6 +770,21 @@ struct TideScriptValueView: View {
             result = nil
             failure = reason
         }
+    }
+}
+
+private struct DebugRunCountAccessibility: ViewModifier {
+    let key: String
+    func body(content: Content) -> some View {
+#if DEBUG
+        if TideScriptDebugTrace.enabled {
+            content.accessibilityValue("\(TideScriptDebugTrace.counts[key, default: 0])")
+        } else {
+            content
+        }
+#else
+        content
+#endif
     }
 }
 

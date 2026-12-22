@@ -584,6 +584,26 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
 
     func testRealPreviewZeroSideEffectsAndRenderIsolation() throws {
         launchIsolated()
+        app.launchEnvironment["NK_INTERFACE_TRACE_RUNS"] = "1"
+        seedManifest("""
+        {
+          "schemaVersion": 1,
+          "name": "隔离测试清单B",
+          "manifests": [
+            {
+              "id": "source.isob",
+              "kind": "source",
+              "name": "隔离源乙",
+              "version": "1.0.0",
+              "main": "主层描述",
+              "look": "次层描述",
+              "capabilities": [
+                { "id": "netB", "kind": "network", "target": "b.example", "purpose": "乙拉取目录" }
+              ]
+            }
+          ]
+        }
+        """)
         seedText("""
         {
           "schemaVersion": 3,
@@ -655,12 +675,31 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         XCTAssertEqual(liveScript.value as? String, "1", "已应用页脚本应恰好执行 1 次")
         XCTAssertFalse(element("interface.degraded").exists, "已授权时不应降级")
 
-        // 3. Opening and closing Studio overlay without changing A's grants must NOT re-run A's script.
+        // 3. Mutate an unrelated text B's authorization while A remains mounted:
+        // process-wide counter must stay "1" (proving A was neither rebuilt nor re-executed).
         element("interface.openStudio").tap()
         XCTAssertTrue(element("interface.current").waitForExistence(timeout: 15))
+        let importB = scrollTo("interface.importManifest")
+        XCTAssertTrue(importB.exists)
+        importB.tap()
+        let confirmB = element("interface.manifest.confirm")
+        XCTAssertTrue(confirmB.waitForExistence(timeout: 15))
+        confirmB.tap()
+        let saveApplyB = scrollTo("interface.saveApply")
+        XCTAssertTrue(saveApplyB.exists)
+        saveApplyB.tap()
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15))
+        let denyB = scrollTo("capability.denyAll")
+        XCTAssertTrue(denyB.exists)
+        denyB.tap()
+        // Close editor and Studio sheet, returning to mounted A.
         app.buttons["关闭"].firstMatch.tap()
+        let closeStudio = app.buttons["关闭"].firstMatch
+        if closeStudio.waitForExistence(timeout: 5) { closeStudio.tap() }
+
         XCTAssertTrue(liveScript.waitForExistence(timeout: 15))
-        XCTAssertEqual(liveScript.value as? String, "1", "无关界面操作不应重跑 A 的脚本")
+        XCTAssertTrue(liveScript.label.contains("A-live"), "更改 B 权限后 A 展示结果应保持不变")
+        XCTAssertEqual(liveScript.value as? String, "1", "更改 B 权限后 A 跨重建计数仍应为 1（未重建、未重跑）")
 
         // 4. Revoking A's own capability invalidates A and displays degraded banner.
         openSettings()
