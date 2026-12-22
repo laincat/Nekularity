@@ -134,9 +134,16 @@ struct TideInterfaceTextTests {
         #expect(decoded.look.appearance.accent == "#123456")
         #expect(decoded.look.appearance.radius == 22)
         #expect(decoded.look.motion.press == false)
-        // The canonical file keeps one appearance source only.
-        let json = String(decoding: data, as: UTF8.self)
-        #expect(json.contains("\"main\""))
+        // The stored file is the v2 shape; the in-memory text is v3 with one
+        // appearance source only.
+        let stored = String(decoding: data, as: UTF8.self)
+        #expect(stored.contains("\"appearance\""))
+        let canonical = try TideInterfaceCodec.encode(decoded)
+        let canonicalText = String(decoding: canonical, as: UTF8.self)
+        #expect(canonicalText.contains("\"main\""))
+        #expect(canonicalText.contains("\"look\""))
+        #expect(!canonicalText.contains("\"style\""))
+        #expect(!canonicalText.contains("\"gap\""))
     }
 
     @MainActor
