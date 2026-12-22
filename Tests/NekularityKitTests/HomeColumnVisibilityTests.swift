@@ -39,7 +39,8 @@ struct HomeColumnVisibilityTests {
             return home
         }
         func request(_ home: HomeLayout) throws -> HomeLayout.CatalogRequest {
-            try #require(home.beginCatalog(source: source, valid: { [weak self] in self?.available == true }))
+            let result = home.beginCatalog(source: source, valid: { [weak self] in self?.available == true })
+            return try #require(result)
         }
         func pages(_ title: String = "Private column") -> [ExplorePage] {
             [.init(title: "First", type: "list"), .init(title: title, type: "list")]
@@ -135,7 +136,8 @@ struct HomeColumnVisibilityTests {
         #expect(home.blocks.allSatisfy { $0.subtitle == nil })
         var other = f.source
         other.name = "Another source"
-        let wrong = try #require(home.beginCatalog(source: other, valid: { true }))
+        let result = home.beginCatalog(source: other, valid: { true })
+        let wrong = try #require(result)
         home.receive(f.pages(), for: wrong)
         home.presentVerifiedColumns()
         #expect(home.blocks.allSatisfy { $0.subtitle == nil })
