@@ -202,9 +202,6 @@ struct TideInterfaceStudioView: View {
         .fileImporter(isPresented: $packageImporting, allowedContentTypes: [.json]) { result in
             importFile(result, package: true)
         }
-        .sheet(item: $capabilityText) { text in
-            TideCapabilityPrompt(text: text) { commit() }
-        }
         .fileExporter(isPresented: $exporting, document: exportDocument,
                       contentType: .json, defaultFilename: exportName) { result in
             switch result {
