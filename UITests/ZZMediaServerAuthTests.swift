@@ -308,18 +308,6 @@ final class ZZMediaServerAuthTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func cleanLeftoverTestServers(_ app: XCUIApplication) {
-        for _ in 0..<20 {
-            let leftover = app.buttons
-                .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.' AND (label CONTAINS '探测甲-' OR label CONTAINS '拒流-' OR label CONTAINS '跳转-' OR label CONTAINS '本地影库')"))
-                .firstMatch
-            guard leftover.exists else { return }
-            leftover.swipeLeft()
-            let del = app.buttons["移除"].firstMatch
-            if del.waitForExistence(timeout: 3) { del.tap() } else { return }
-        }
-    }
-
     private func openMediaServers(_ app: XCUIApplication) throws {
         let libraryTab = sectionControl(app, "资源库")
         XCTAssertTrue(libraryTab.waitForExistence(timeout: 30), "没有资源库标签")
@@ -327,7 +315,13 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let entry = try libraryAction(app, "library.serverSummary")
         entry.tap()
         _ = app.navigationBars["媒体服务器"].waitForExistence(timeout: 15)
-        cleanLeftoverTestServers(app)
+    }
+
+    private func currentServerIDs(_ app: XCUIApplication) -> Set<String> {
+        Set(app.buttons
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.'"))
+            .allElementsBoundByIndex
+            .map(\.identifier))
     }
 
     private func addServer(_ app: XCUIApplication, address: String, name: String) {
@@ -370,22 +364,26 @@ final class ZZMediaServerAuthTests: XCTestCase {
     }
 
     @discardableResult
-    private func openServerItem(_ app: XCUIApplication, serverName: String, itemTitle: String,
-                                server: LoopbackEmbyServer) -> String {
-        let row = app.buttons
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.' AND label CONTAINS %@", serverName))
-            .firstMatch
-        // Wait for the newly added row BEFORE swiping so we don't scroll a top row off-screen.
-        XCTAssertTrue(row.waitForExistence(timeout: 20),
-                      "添加后应显示服务器行 (auth=\(server.stats().authCount), viewsHits=\(server.stats().viewsHits), viewsAuthed=\(server.stats().viewsAuthed))")
-        let stableID = row.identifier
-        if !row.isHittable {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+    private func openServerItem(_ app: XCUIApplication, beforeIDs: Set<String>,
+                                serverName: String, itemTitle: String,
+                                server: LoopbackEmbyServer) -> String? {
+        let deadline = Date().addingTimeInterval(20)
+        var addedID: String?
+        while Date() < deadline {
+            let diff = currentServerIDs(app).subtracting(beforeIDs)
+            if diff.count == 1, let only = diff.first {
+                addedID = only
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
-        if !row.isHittable {
-            for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        guard let stableID = addedID else {
+            XCTFail("添加后应出现唯一新增服务器行 (auth=\(server.stats().authCount), viewsHits=\(server.stats().viewsHits), viewsAuthed=\(server.stats().viewsAuthed))")
+            return nil
         }
-        row.tap()
+        let titleLabel = app.staticTexts[serverName].firstMatch
+        XCTAssertTrue(titleLabel.waitForExistence(timeout: 10), "服务器行应显示名称 \(serverName)")
+        titleLabel.tap()
 
         XCTAssertTrue(app.navigationBars[serverName].waitForExistence(timeout: 15),
                       "点击服务器行后应进入媒体浏览页 \(serverName)")
@@ -399,17 +397,11 @@ final class ZZMediaServerAuthTests: XCTestCase {
         return stableID
     }
 
-    private func removeServer(_ app: XCUIApplication, stableID: String?, fallbackName name: String) {
+    private func removeServer(_ app: XCUIApplication, stableID: String?) {
+        guard let stableID, !stableID.isEmpty else { return }
         for _ in 0..<5 {
             if app.buttons["media.add"].firstMatch.exists {
-                let row: XCUIElement
-                if let stableID, !stableID.isEmpty {
-                    row = app.buttons[stableID].firstMatch
-                } else {
-                    row = app.buttons
-                        .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.' AND label CONTAINS %@", name))
-                        .firstMatch
-                }
+                let row = app.buttons[stableID].firstMatch
                 if row.exists {
                     row.swipeLeft()
                     let del = app.buttons["移除"].firstMatch
@@ -435,11 +427,12 @@ final class ZZMediaServerAuthTests: XCTestCase {
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
         app.launch()
         var createdID: String?
-        defer { removeServer(app, stableID: createdID, fallbackName: name) }
+        defer { removeServer(app, stableID: createdID) }
 
         try openMediaServers(app)
+        let beforeIDs = currentServerIDs(app)
         addServer(app, address: "http://127.0.0.1:18741", name: name)
-        createdID = openServerItem(app, serverName: name, itemTitle: "本地探测片", server: server)
+        createdID = openServerItem(app, beforeIDs: beforeIDs, serverName: name, itemTitle: "本地探测片", server: server)
 
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
@@ -471,11 +464,12 @@ final class ZZMediaServerAuthTests: XCTestCase {
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
         app.launch()
         var createdID: String?
-        defer { removeServer(app, stableID: createdID, fallbackName: name) }
+        defer { removeServer(app, stableID: createdID) }
 
         try openMediaServers(app)
+        let beforeIDs = currentServerIDs(app)
         addServer(app, address: "http://127.0.0.1:18744", name: name)
-        createdID = openServerItem(app, serverName: name, itemTitle: "受限探测片", server: server)
+        createdID = openServerItem(app, beforeIDs: beforeIDs, serverName: name, itemTitle: "受限探测片", server: server)
 
         let deadline = Date().addingTimeInterval(12)
         while Date() < deadline {
@@ -507,11 +501,12 @@ final class ZZMediaServerAuthTests: XCTestCase {
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
         app.launch()
         var createdID: String?
-        defer { removeServer(app, stableID: createdID, fallbackName: name) }
+        defer { removeServer(app, stableID: createdID) }
 
         try openMediaServers(app)
+        let beforeIDs = currentServerIDs(app)
         addServer(app, address: "http://127.0.0.1:18742", name: name)
-        createdID = openServerItem(app, serverName: name, itemTitle: "跳转探测片", server: origin)
+        createdID = openServerItem(app, beforeIDs: beforeIDs, serverName: name, itemTitle: "跳转探测片", server: origin)
 
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
