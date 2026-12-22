@@ -80,6 +80,33 @@ struct MediaArtworkPrivacyTests {
         #expect(reopened.playbackStart(serverID: "B", videoID: "7") == 22)
     }
 
+    @Test func opaqueServerReferencesAreRemovedBeforePublishingAndOnReload() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let unsafe = ["https://fixture.invalid/cover.jpg?signature=", "https://fixture.invalid/cover.jpg#",
+                      "https://fixture.invalid/Items/7/Images/Primary?X-MediaBrowser-Token=",
+                      "https://fixture.invalid/Items/7/Images/Primary?authToken=",
+                      "https://fixture.invalid/session/", "data:text/plain,", "opaque:"]
+        var history = unsafe.enumerated().map { index, prefix in
+            ShelfHistory(provider: "NAS", videoID: String(index), title: "Title", cover: prefix + marker,
+                         serverID: "A", seconds: 15, duration: 100)
+        }
+        let safe = "/Items/8/Images/Primary?maxHeight=480"
+        history.append(ShelfHistory(provider: "NAS", videoID: "8", title: "Safe", cover: safe, serverID: "A"))
+        history.append(ShelfHistory(provider: "stream", videoID: "8", title: "Normal", cover: "https://cdn.invalid/a?signature=public"))
+        let file = root.appending(path: "shelf.json")
+        let encoded = String(decoding: try JSONEncoder().encode(history), as: UTF8.self)
+        try Data("{\"history\":\(encoded),\"folders\":[]}".utf8).write(to: file)
+        let shelf = ShelfStore(directory: root)
+        #expect(shelf.history.prefix(unsafe.count).allSatisfy { $0.cover == nil && $0.seconds == 15 })
+        #expect(shelf.entry(serverID: "A", id: "8")?.cover == safe)
+        #expect(shelf.entry(source: "stream", id: "8")?.cover == "https://cdn.invalid/a?signature=public")
+        let disk = try Data(contentsOf: file)
+        #expect(!String(decoding: disk, as: UTF8.self).contains(marker))
+        #expect(ShelfStore(directory: root).history == shelf.history)
+    }
+
     @Test func credentialHeadersCannotFollowCrossOriginRedirects() throws {
         let origin = try #require(URL(string: "https://fixture.invalid/poster"))
         let same = try #require(URL(string: "https://fixture.invalid/alternative"))

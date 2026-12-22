@@ -64,13 +64,29 @@ public struct ShelfHistory: Codable, Hashable, Sendable {
         let decoded = (cover.removingPercentEncoding ?? cover).lowercased()
         let legacy = decoded.contains("/items/") && decoded.contains("/images/primary")
         guard serverID != nil || legacy else { return false }
-        let credential = ["api_key", "apikey", "access_token", "token", "x-emby-token", "x-plex-token", "x-mediabrowser-token"]
-        let hasToken = decoded.split(whereSeparator: { "?&#;".contains($0) }).contains { part in
-            credential.contains { part.hasPrefix($0 + "=") }
-        }
-        guard hasToken || URLComponents(string: cover)?.user != nil else { return false }
+        guard !isSafePosterReference(cover) else { return false }
         self.cover = nil
         return true
+    }
+
+    /// Keep only recognized poster shapes. A server may use an arbitrary name
+    /// for a credential or embed it in an opaque path, fragment or data URL.
+    private func isSafePosterReference(_ value: String) -> Bool {
+        guard let parts = URLComponents(string: value), parts.user == nil, parts.password == nil,
+              parts.fragment == nil else { return false }
+        if let scheme = parts.scheme {
+            guard ["http", "https"].contains(scheme.lowercased()), parts.host?.isEmpty == false else { return false }
+        } else if parts.host != nil { return false }
+        let path = parts.percentEncodedPath
+        if let segment = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))),
+           !segment.isEmpty, segment != ".", segment != "..", path == "/Items/\(segment)/Images/Primary" {
+            return parts.percentEncodedQuery == nil || parts.percentEncodedQuery == "maxHeight=480"
+        }
+        guard parts.query == nil else { return false }
+        let file = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        let pieces = file.lowercased().split(separator: ".", omittingEmptySubsequences: false)
+        return pieces.count == 2 && ["cover", "poster", "primary"].contains(String(pieces[0]))
+            && ["jpg", "jpeg", "png", "webp", "avif"].contains(String(pieces[1]))
     }
 
     public var resumeSeconds: Double? {
