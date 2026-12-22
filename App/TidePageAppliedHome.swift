@@ -13,6 +13,10 @@ struct TidePageAppliedHome: View {
     @State private var searchQuery = ""
     @State private var historyPresented = false
     @State private var studio = false
+    @State private var downloads = false
+    @State private var localComics = false
+    @State private var localVideos = false
+    @State private var sources = false
 
     private var actions: TidePageActions {
         TidePageActions(openSearch: { searching = true },
@@ -22,7 +26,11 @@ struct TidePageAppliedHome: View {
                         },
                         openLibrary: openLibrary,
                         openHistory: { historyPresented = true },
-                        openStudio: { studio = true })
+                        openStudio: { studio = true },
+                        openDownloads: { downloads = true },
+                        openLocalComics: { localComics = true },
+                        openLocalVideos: { localVideos = true },
+                        openSources: { sources = true })
     }
 
     var body: some View {
@@ -49,6 +57,10 @@ struct TidePageAppliedHome: View {
                     SearchView(initialQuery: searchQuery,
                                onSearch: { searchQuery = $0 })
                 }
+                .navigationDestination(isPresented: $downloads) { DownloadsView() }
+                .navigationDestination(isPresented: $localComics) { LocalComicsView() }
+                .navigationDestination(isPresented: $localVideos) { VideoView() }
+                .navigationDestination(isPresented: $sources) { SourcesView(magpie: magpie) }
                 .navigationDestination(isPresented: $historyPresented) {
                     TideResume(reading: true, watching: true, openHistory: {}, timeline: true)
                         .navigationTitle("全部记录")

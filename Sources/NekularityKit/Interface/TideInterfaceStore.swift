@@ -55,6 +55,8 @@ public final class TideInterfaceStore {
     public private(set) var history: [TideInterfaceHistoryRecord] = []
     public private(set) var lastError: String?
     public private(set) var recoveryNote: String?
+    /// Capability grants and their audit events, bound to text content hashes.
+    public let authorization: TideAuthorizationStore
 
     public static let historyRetention: TimeInterval = 7 * 24 * 60 * 60
 
@@ -82,6 +84,9 @@ public final class TideInterfaceStore {
     public init(directory: URL, now: @escaping () -> Date = Date.init) {
         self.directory = directory
         self.now = now
+        authorization = TideAuthorizationStore(
+            directory: directory.appending(path: "authorizations", directoryHint: .isDirectory),
+            now: now)
         load()
     }
 
@@ -111,6 +116,11 @@ public final class TideInterfaceStore {
     @discardableResult
     public func apply(_ text: TideInterfaceText) throws -> TideInterfaceText {
         try TideInterfaceCodec.validate(text)
+        let diagnostics = authorization.diagnostics(text: text)
+        guard diagnostics.isEmpty else {
+            lastError = diagnostics.map(\.message).joined(separator: "\n")
+            throw TidePageFailure(diagnostics[0])
+        }
         let old = active
         if text.id != official.id { try writeUser(text) }
         try persistActive(text)
@@ -171,6 +181,21 @@ public final class TideInterfaceStore {
     public func commitDraft() throws -> TideInterfaceText {
         guard let draft else { throw TidePageFailure("没有草稿可保存") }
         return try apply(draft)
+    }
+
+    public func pendingDiagnostics(_ text: TideInterfaceText) -> [TideDiagnostic] {
+        authorization.diagnostics(text: text)
+    }
+
+    public func authorize(_ text: TideInterfaceText, capabilityID: String,
+                          decision: TideAuthorizationDecision, detail: String) {
+        authorization.record(textID: text.id,
+                             contentHash: TideAuthorizationStore.contentHash(text),
+                             capabilityID: capabilityID, decision: decision, detail: detail)
+    }
+
+    public func revoke(textID: String, capabilityID: String) {
+        authorization.revoke(textID: textID, capabilityID: capabilityID)
     }
 
     public func diff(_ text: TideInterfaceText, base: TideInterfaceText? = nil) -> TideInterfaceDiff {

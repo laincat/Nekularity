@@ -7,10 +7,30 @@ struct TideInterfaceRenderer: View {
     let text: TideInterfaceText
     var interactive = true
     var actions = TidePageActions()
+    @Environment(TideInterfaceStore.self) private var store: TideInterfaceStore?
 
     var body: some View {
-        TidePageRenderer(document: text.resolvedDocument(), interactive: interactive,
-                         actions: actions)
-            .id(text)
+        ZStack(alignment: .top) {
+            TidePageRenderer(document: text.resolvedDocument(), interactive: interactive,
+                             actions: actions)
+                .id(text)
+            if let store {
+                let diagnostics = store.pendingDiagnostics(text)
+                if !diagnostics.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(diagnostics) { diagnostic in
+                            Text(diagnostic.message)
+                                .font(.caption2)
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.red.opacity(0.88), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(8)
+                    .accessibilityIdentifier("interface.degraded")
+                }
+            }
+        }
     }
 }

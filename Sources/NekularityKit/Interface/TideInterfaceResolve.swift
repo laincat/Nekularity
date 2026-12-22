@@ -66,6 +66,13 @@ private final class Resolver {
         case .vstack: kind = .vstack
         case .hstack: kind = .hstack
         case .reference: kind = .vstack
+        case .list: kind = .list
+        case .tagGroup: kind = .tagGroup
+        case .progress: kind = .progress
+        case .toggle: kind = .toggle
+        case .imagePlaceholder: kind = .imagePlaceholder
+        case .chart: kind = .chart
+        case .splitPane: kind = .splitPane
         }
         var children = node.children?.compactMap { component($0, params: params, path: path + "." + $0.id) }
         if node.kind == .reference, let reference = node.reference,
@@ -80,13 +87,16 @@ private final class Resolver {
         let actions = node.actions?.map { item in
             TideQuickAction(title: item.title, icon: item.icon, action: resolvedAction(item.action) ?? .none)
         }
+        let look = text.look.nodes[node.id]
         return TideComponent(kind: kind, id: node.id, title: node.title, subtitle: node.subtitle,
                              text: node.text, icon: node.icon, source: data?.source,
                              modules: data?.filters, filter: nil, limit: data?.limit,
-                             action: action, actions: actions, children: children, gap: node.gap,
-                             style: node.style, card: data?.layout, sort: data?.sort,
-                             fields: data?.fields, visible: data?.visible,
-                             showFavorite: node.showFavorite, cardScript: node.cardScript)
+                             action: action, actions: actions, children: children,
+                             gap: look?.gap ?? node.gap, style: look?.style ?? node.style,
+                             card: data?.layout, sort: data?.sort, fields: data?.fields,
+                             visible: data?.visible, showFavorite: node.showFavorite,
+                             cardScript: node.cardScript, script: node.script,
+                             scriptBridges: node.scriptBridges)
     }
 
     private func resolvedAction(_ action: TideAction?) -> TideAction? {
@@ -114,15 +124,18 @@ private final class Resolver {
 }
 
 public struct TideInterfaceChange: Codable, Sendable, Hashable, Identifiable {
-    public var id: String { interfaceID + "/" + nodeID + "/" + field }
+    public var id: String { layer + "/" + interfaceID + "/" + nodeID + "/" + field }
+    /// `main` changes behaviour or capabilities; `look` changes appearance only.
+    public var layer: String
     public var interfaceID: String
     public var nodeID: String
     public var field: String
     public var before: String?
     public var after: String?
 
-    public init(interfaceID: String, nodeID: String, field: String,
+    public init(layer: String = "main", interfaceID: String, nodeID: String, field: String,
                 before: String?, after: String?) {
+        self.layer = layer
         self.interfaceID = interfaceID
         self.nodeID = nodeID
         self.field = field
@@ -205,6 +218,31 @@ public enum TideInterfaceDiffEngine {
             changes.append(TideInterfaceChange(interfaceID: new.root, nodeID: "", field: "root",
                                                before: old?.root, after: new.root))
         }
+        let oldMain = old.map { String(describing: $0.main.capabilities) + String(describing: $0.main.scripts)
+            + String(describing: $0.main.manifests) } ?? ""
+        let newMain = String(describing: new.main.capabilities) + String(describing: new.main.scripts)
+            + String(describing: new.main.manifests)
+        if oldMain != newMain {
+            changes.append(TideInterfaceChange(layer: "main", interfaceID: new.root, nodeID: "",
+                                               field: "main.capabilities/scripts/manifests",
+                                               before: oldMain.isEmpty ? nil : oldMain, after: newMain))
+        }
+        let oldLook = old.map { String(describing: $0.look) } ?? ""
+        let newLook = String(describing: new.look)
+        if oldLook != newLook {
+            changes.append(TideInterfaceChange(layer: "look", interfaceID: new.root, nodeID: "",
+                                               field: "look", before: oldLook.isEmpty ? nil : oldLook,
+                                               after: newLook))
+        }
+        for (nodeID, override) in new.look.nodes {
+            let before = old?.look.nodes[nodeID]
+            if String(describing: before) != String(describing: override) {
+                changes.append(TideInterfaceChange(layer: "look", interfaceID: new.root,
+                                                   nodeID: nodeID, field: "look.nodes",
+                                                   before: before.map(String.init(describing:)),
+                                                   after: String(describing: override)))
+            }
+        }
         return changes.sorted { $0.id < $1.id }
     }
 
@@ -228,7 +266,7 @@ public enum TideInterfaceDiffEngine {
                                                    before: oldNode.kind.rawValue, after: newNode.kind.rawValue))
             }
             for field in ["title", "subtitle", "text", "icon", "reference", "style", "gap",
-                          "showFavorite", "cardScript"] {
+                          "showFavorite", "cardScript", "script", "scriptBridges"] {
                 let before = value(oldNode, field)
                 let after = value(newNode, field)
                 if before != after {
@@ -264,6 +302,8 @@ public enum TideInterfaceDiffEngine {
         case "gap": node.gap.map(String.init)
         case "showFavorite": node.showFavorite.map(String.init)
         case "cardScript": node.cardScript
+        case "script": node.script
+        case "scriptBridges": node.scriptBridges.map(String.init(describing:))
         default: nil
         }
     }

@@ -87,6 +87,18 @@ public struct TidePageWork: Codable, Sendable, Hashable, Identifiable {
 /// existing stores (shelf, novels, history, video watchlist, searches,
 /// downloads and local media). The kit only decides how those records are
 /// filtered for a declarative page, which keeps the rules testable.
+public struct TidePageRecord: Sendable, Hashable, Identifiable {
+    public var id: String
+    public var title: String
+    public var detail: String?
+
+    public init(id: String, title: String, detail: String? = nil) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+    }
+}
+
 public struct TidePageCatalog: Sendable, Hashable {
     public var works: [TidePageWork]
     public var searchQueries: [String]
@@ -131,6 +143,32 @@ public struct TidePageCatalog: Sendable, Hashable {
         return Array(out.prefix(cap))
     }
 
+    /// Non-work records exposed by the existing app stores. They are still
+    /// read-only snapshots and never become arbitrary queries.
+    public func records(for source: TidePageSource, limit: Int = 24) -> [TidePageRecord] {
+        let cap = min(100, max(1, limit))
+        switch source {
+        case .searches:
+            return Array(searchQueries.prefix(cap).enumerated()).map {
+                TidePageRecord(id: "search.\($0.offset)", title: $0.element)
+            }
+        case .downloads:
+            return [TidePageRecord(id: "downloads", title: "已下载", detail: "\(downloadsCount) 话")]
+        case .localComics:
+            return [TidePageRecord(id: "localComics", title: "本地漫画", detail: "\(localComicsCount) 部")]
+        case .localVideos:
+            return [TidePageRecord(id: "localVideos", title: "本机视频", detail: "\(localVideosCount) 个")]
+        case .upcoming:
+            return Array(upcoming.prefix(cap).enumerated()).map {
+                TidePageRecord(id: "upcoming.\($0.offset)", title: $0.element)
+            }
+        case .sources:
+            return [TidePageRecord(id: "sources", title: "已启用内容源", detail: "\(enabledSources) 个")]
+        default:
+            return []
+        }
+    }
+
     private func matchesSource(_ work: TidePageWork, source: TidePageSource) -> Bool {
         // Only the continue sources hide a finished work. Catching up is not
         // the same as finishing, and a finished work must never be removed
@@ -148,6 +186,8 @@ public struct TidePageCatalog: Sendable, Hashable {
             return work.updatedAt > 0
         case .library:
             return work.isFavorite || work.progress > 0 || work.updatedAt > 0
+        case .searches, .downloads, .localComics, .localVideos, .upcoming, .sources:
+            return false
         }
     }
 

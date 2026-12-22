@@ -26,6 +26,7 @@ struct TideInterfaceStudioView: View {
     @Environment(SourceLibrary.self) private var library: SourceLibrary?
     @Environment(\.dismiss) private var dismiss
     @State private var editing: EditingSession?
+    @State private var pendingApply: TideInterfaceText?
     @State private var importing = false
     @State private var packageImporting = false
     @State private var exporting = false
@@ -185,11 +186,24 @@ struct TideInterfaceStudioView: View {
                     }
             }
         }
+        .sheet(item: $pendingApply) { text in
+            TideCapabilityPrompt(text: text) {
+                do {
+                    try store.apply(text)
+                    status = "已应用「\(text.name)」"
+                } catch {
+                    status = "应用失败，原界面保持不变：\(TideInterfaceCodec.readable(error))"
+                }
+            }
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             importFile(result, package: false)
         }
         .fileImporter(isPresented: $packageImporting, allowedContentTypes: [.json]) { result in
             importFile(result, package: true)
+        }
+        .sheet(item: $capabilityText) { text in
+            TideCapabilityPrompt(text: text) { commit() }
         }
         .fileExporter(isPresented: $exporting, document: exportDocument,
                       contentType: .json, defaultFilename: exportName) { result in
@@ -333,6 +347,8 @@ struct TideInterfaceStudioView: View {
                         do {
                             try store.apply(text)
                             status = "已应用「\(text.name)」"
+                        } catch let failure as TidePageFailure where failure.diagnostic?.capabilityID != nil {
+                            pendingApply = text
                         } catch {
                             status = "应用失败，原界面保持不变：\(TideInterfaceCodec.readable(error))"
                         }
@@ -398,6 +414,7 @@ struct TideInterfaceEditorView: View {
     @State private var exporting = false
     @State private var exportDocument = TidePageFileDocument(data: Data())
     @State private var exportName = "tide-interface.json"
+    @State private var capabilityText: TideInterfaceText?
 
     init(text: TideInterfaceText) {
         original = text
@@ -508,7 +525,7 @@ struct TideInterfaceEditorView: View {
                         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
                 }
                 ForEach(diff.changes.prefix(20)) { change in
-                    Text("\(change.interfaceID)/\(change.nodeID) · \(change.field)：\(change.before ?? "∅") → \(change.after ?? "∅")")
+                    Text("\(change.layer == "look" ? "次层" : "主层") · \(change.interfaceID)/\(change.nodeID) · \(change.field)：\(change.before ?? "∅") → \(change.after ?? "∅")")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -560,6 +577,8 @@ struct TideInterfaceEditorView: View {
             let applied = try store.commitDraft()
             message = "已保存并应用「\(applied.name)」"
             diff = store.diff(applied, base: original)
+        } catch let failure as TidePageFailure where failure.diagnostic?.capabilityID != nil {
+            capabilityText = text
         } catch {
             message = "未应用：\(TideInterfaceCodec.readable(error))"
         }

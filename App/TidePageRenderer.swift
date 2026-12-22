@@ -14,6 +14,10 @@ struct TidePageActions {
     var openLibrary: () -> Void = {}
     var openHistory: () -> Void = {}
     var openStudio: () -> Void = {}
+    var openDownloads: () -> Void = {}
+    var openLocalComics: () -> Void = {}
+    var openLocalVideos: () -> Void = {}
+    var openSources: () -> Void = {}
     var goToPage: (Int) -> Void = { _ in }
 }
 
@@ -98,6 +102,10 @@ private func runTideAction(_ action: TideAction, actions: TidePageActions) {
     case .openLibrary: actions.openLibrary()
     case .openHistory: actions.openHistory()
     case .openStudio: actions.openStudio()
+    case .openDownloads: actions.openDownloads()
+    case .openLocalComics: actions.openLocalComics()
+    case .openLocalVideos: actions.openLocalVideos()
+    case .openSources: actions.openSources()
     case .goToPage: if let page = action.page { actions.goToPage(page) }
     case .openInterface: break
     case .none: break
@@ -230,6 +238,10 @@ struct TidePageRenderer: View {
             runtime.openLibrary = {}
             runtime.openHistory = {}
             runtime.openStudio = {}
+            runtime.openDownloads = {}
+            runtime.openLocalComics = {}
+            runtime.openLocalVideos = {}
+            runtime.openSources = {}
             runtime.goToPage = { _ in }
         } else {
             runtime.goToPage = { target in
@@ -436,7 +448,186 @@ struct TidePageCanvas: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 4))
+        case .list:
+            return AnyView(TideSimpleListView(component: component, catalog: catalog,
+                                              actions: actions, theme: theme))
+        case .tagGroup:
+            return AnyView(TideTagGroupView(component: component, catalog: catalog,
+                                            actions: actions, theme: theme,
+                                            duration: document.motion.pressDuration))
+        case .progress:
+            return AnyView(TideProgressComponentView(component: component, catalog: catalog,
+                                                     theme: theme))
+        case .toggle:
+            return AnyView(TideToggleComponentView(component: component, theme: theme))
+        case .imagePlaceholder:
+            return AnyView(TideImagePlaceholderView(component: component, theme: theme))
+        case .chart:
+            return AnyView(TideChartComponentView(component: component, catalog: catalog,
+                                                  theme: theme))
+        case .splitPane:
+            return AnyView(HStack(alignment: .top, spacing: CGFloat(component.gap ?? 10)) {
+                ForEach(Array((component.children ?? []).enumerated()), id: \.offset) { _, child in
+                    render(child).frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 4))
         }
+    }
+}
+
+struct TideSimpleListView: View {
+    let component: TideComponent
+    let catalog: TidePageCatalog
+    let actions: TidePageActions
+    let theme: TidePageTheme
+
+    private var works: [TidePageWork] {
+        catalog.works(for: component.source ?? .all, modules: component.modules ?? [],
+                      limit: component.limit ?? 12, sort: component.sort ?? .recent)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title = component.title { Text(title).font(.headline) }
+            let records = catalog.records(for: component.source ?? .all, limit: component.limit ?? 12)
+            if works.isEmpty && records.isEmpty {
+                Text("当前筛选下没有作品").font(.caption).foregroundStyle(.secondary)
+            } else if works.isEmpty {
+                ForEach(records) { record in
+                    HStack {
+                        Text(record.title).font(.callout)
+                        Spacer()
+                        if let detail = record.detail { Text(detail).font(.caption2).foregroundStyle(.secondary) }
+                    }
+                }
+            } else {
+                ForEach(works) { work in
+                    Button { actions.openWork(work) } label: {
+                        HStack(spacing: 10) {
+                            TidePageArtwork(work: work).frame(width: 42, height: 56)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(work.title).font(.callout.weight(.semibold)).lineLimit(1)
+                                Text(work.progressLabel ?? work.kindTitle)
+                                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 6)
+    }
+}
+
+struct TideTagGroupView: View {
+    let component: TideComponent
+    let catalog: TidePageCatalog
+    let actions: TidePageActions
+    let theme: TidePageTheme
+    let duration: Double
+
+    var body: some View {
+        let words = Array(catalog.searchQueries.prefix(component.limit ?? 8))
+        VStack(alignment: .leading, spacing: 8) {
+            if let title = component.title { Text(title).font(.headline) }
+            if words.isEmpty {
+                Text("还没有搜索记录").font(.caption).foregroundStyle(.secondary)
+            } else {
+                FlowRow(items: words) { word in
+                    TideLiquidButton(action: { actions.openSearchWith(word) }, duration: duration) {
+                        Text(word).font(.caption).padding(.horizontal, 10).frame(minHeight: 36)
+                            .background(theme.surface, in: Capsule())
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 6)
+    }
+}
+
+struct TideProgressComponentView: View {
+    let component: TideComponent
+    let catalog: TidePageCatalog
+    let theme: TidePageTheme
+
+    private var value: Double {
+        let works = catalog.works(for: component.source ?? .all, modules: component.modules ?? [],
+                                 limit: component.limit ?? 24, sort: component.sort ?? .recent)
+        guard !works.isEmpty else { return 0 }
+        return works.map(\.progress).reduce(0, +) / Double(works.count)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title = component.title { Text(title).font(.headline) }
+            ProgressView(value: value).tint(theme.accent)
+            Text("\(Int((value * 100).rounded()))%").font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 6)
+    }
+}
+
+struct TideToggleComponentView: View {
+    let component: TideComponent
+    let theme: TidePageTheme
+    @State private var on = false
+
+    var body: some View {
+        Toggle(component.title ?? "开关", isOn: $on)
+            .padding(.horizontal, 20).padding(.vertical, 6)
+            .tint(theme.accent)
+    }
+}
+
+struct TideImagePlaceholderView: View {
+    let component: TideComponent
+    let theme: TidePageTheme
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(theme.surface)
+            .frame(height: 140)
+            .overlay {
+                Image(systemName: component.icon ?? "photo")
+                    .font(.title2).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20).padding(.vertical, 6)
+            .accessibilityLabel(component.title ?? "图片占位")
+    }
+}
+
+struct TideChartComponentView: View {
+    let component: TideComponent
+    let catalog: TidePageCatalog
+    let theme: TidePageTheme
+
+    private var works: [TidePageWork] {
+        catalog.works(for: component.source ?? .all, modules: component.modules ?? [],
+                      limit: component.limit ?? 8, sort: component.sort ?? .recent)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title = component.title { Text(title).font(.headline) }
+            HStack(alignment: .bottom, spacing: 8) {
+                ForEach(works) { work in
+                    VStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 4).fill(theme.accent)
+                            .frame(height: max(4, CGFloat(work.progress) * 90))
+                        Text(work.title).font(.caption2).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 120, alignment: .bottom)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 6)
     }
 }
 

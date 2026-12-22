@@ -285,6 +285,12 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.interface")
                     Text("官方《汐页》和用户界面共用同一渲染器；未应用时保持原首页。")
                         .font(.caption).foregroundStyle(.secondary)
+                    NavigationLink {
+                        TidePermissionCenterView()
+                    } label: {
+                        Label("权限与记录", systemImage: "lock.shield")
+                    }
+                    .accessibilityIdentifier("settings.interfacePermissions")
                 }
 
                 Section("诊断与版本") {

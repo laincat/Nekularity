@@ -122,6 +122,12 @@ public enum TidePageSource: String, Codable, CaseIterable, Sendable {
     case favorites
     case history
     case library
+    case searches
+    case downloads
+    case localComics
+    case localVideos
+    case upcoming
+    case sources
 
     public var title: String {
         switch self {
@@ -131,6 +137,12 @@ public enum TidePageSource: String, Codable, CaseIterable, Sendable {
         case .favorites: "收藏"
         case .history: "历史"
         case .library: "书架"
+        case .searches: "最近搜索"
+        case .downloads: "下载"
+        case .localComics: "本地漫画"
+        case .localVideos: "本机视频"
+        case .upcoming: "即将播出"
+        case .sources: "内容源"
         }
     }
 }
@@ -168,6 +180,10 @@ public struct TideAction: Codable, Sendable, Hashable {
         case openLibrary
         case openHistory
         case openStudio
+        case openDownloads
+        case openLocalComics
+        case openLocalVideos
+        case openSources
         case goToPage
         case openInterface
         case none
@@ -235,6 +251,13 @@ public struct TideComponent: Codable, Sendable, Hashable {
         case divider
         case vstack
         case hstack
+        case list
+        case tagGroup
+        case progress
+        case toggle
+        case imagePlaceholder
+        case chart
+        case splitPane
 
         public var title: String {
             switch self {
@@ -250,6 +273,13 @@ public struct TideComponent: Codable, Sendable, Hashable {
             case .divider: "分隔线"
             case .vstack: "纵向容器"
             case .hstack: "横向容器"
+            case .list: "列表"
+            case .tagGroup: "标签组"
+            case .progress: "进度"
+            case .toggle: "开关"
+            case .imagePlaceholder: "图片占位"
+            case .chart: "图表"
+            case .splitPane: "分割面板"
             }
         }
     }
@@ -279,6 +309,8 @@ public struct TideComponent: Codable, Sendable, Hashable {
     /// A restricted six-field layout expression. It is parsed by the kit's
     /// whitelist interpreter and is never handed to a JavaScript runtime.
     public var cardScript: String?
+    public var script: String?
+    public var scriptBridges: [String]?
 
     public init(kind: Kind, id: String? = nil, title: String? = nil,
                 subtitle: String? = nil, text: String? = nil, icon: String? = nil,
@@ -289,7 +321,8 @@ public struct TideComponent: Codable, Sendable, Hashable {
                 style: String? = nil, card: TideCardStyle? = nil,
                 sort: TideSort? = nil, fields: [TideField]? = nil,
                 visible: Bool? = nil, showFavorite: Bool? = nil,
-                cardScript: String? = nil) {
+                cardScript: String? = nil, script: String? = nil,
+                scriptBridges: [String]? = nil) {
         self.kind = kind
         self.id = id
         self.title = title
@@ -311,6 +344,8 @@ public struct TideComponent: Codable, Sendable, Hashable {
         self.visible = visible
         self.showFavorite = showFavorite
         self.cardScript = cardScript
+        self.script = script
+        self.scriptBridges = scriptBridges
     }
 }
 
@@ -330,9 +365,16 @@ public struct TidePageSpec: Codable, Sendable, Hashable, Identifiable {
 /// keeps the previously valid document untouched.
 public struct TidePageFailure: LocalizedError, Sendable, Equatable {
     public let message: String
+    public let diagnostic: TideDiagnostic?
 
     public init(_ message: String) {
         self.message = message
+        self.diagnostic = nil
+    }
+
+    public init(_ diagnostic: TideDiagnostic) {
+        self.message = diagnostic.message
+        self.diagnostic = diagnostic
     }
 
     public var errorDescription: String? { message }
@@ -638,6 +680,15 @@ public enum TidePageCodec {
             }
         case .divider:
             break
+        case .list, .tagGroup, .progress, .toggle, .imagePlaceholder, .chart:
+            if let data = component.card { _ = data }
+        case .splitPane:
+            guard let children = component.children, children.count == 2 else {
+                throw TidePageFailure("分割面板需要两个子组件")
+            }
+            for child in children {
+                try check(child, depth: depth + 1, nodes: &nodes, pageCount: pageCount)
+            }
         case .vstack, .hstack:
             guard let children = component.children, (1...32).contains(children.count) else {
                 throw TidePageFailure("容器需要 1–32 个子组件")
