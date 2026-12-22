@@ -11,6 +11,10 @@ enum NekularityLaunch {
             SourcePromptFixture.main()
             return
         }
+        if MagpieInteractionFixture.requested {
+            MagpieInteractionFixture.main()
+            return
+        }
         if ServiceProfileSwitchFixture.operation != nil {
             ServiceProfileSwitchFixture.main()
             return
