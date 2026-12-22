@@ -31,6 +31,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         var artworkHits = 0
         var artworkAllHadAuth = true
         var streamHits = 0
+        var streamHeadHits = 0
         var streamRangeCount = 0
         var streamAllHadAuth = true
         var stream401Count = 0
@@ -243,6 +244,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         if target.hasPrefix("/Videos/item-7/stream") {
             lock.lock()
             _stats.streamHits += 1
+            if method == "HEAD" { _stats.streamHeadHits += 1 }
             if headers["range"] != nil { _stats.streamRangeCount += 1 }
             if !hasAuth { _stats.streamAllHadAuth = false }
             if rejectStreamWith401 || !hasAuth { _stats.stream401Count += 1 }
@@ -256,8 +258,11 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
                      extra: ["Location": redirectStreamTo])
                 return
             }
-            send(fd, status: "200 OK", type: "video/mp4", body: clip, range: headers["range"],
-                 extra: ["Accept-Ranges": "bytes"])
+            let body = method == "HEAD" ? Data() : clip
+            send(fd, status: "200 OK", type: "video/mp4", body: body,
+                 range: method == "HEAD" ? nil : headers["range"],
+                 extra: ["Accept-Ranges": "bytes"],
+                 declaredLength: method == "HEAD" ? clip.count : nil)
             return
         }
 
@@ -266,7 +271,8 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
     }
 
     private func send(_ fd: Int32, status: String, type: String, body: Data,
-                      range: String? = nil, extra: [String: String] = [:]) {
+                      range: String? = nil, extra: [String: String] = [:],
+                      declaredLength: Int? = nil) {
         var payload = body
         var code = status
         var contentRange = ""
@@ -281,7 +287,8 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
                 contentRange = "Content-Range: bytes \(start)-\(last)/\(body.count)\r\n"
             }
         }
-        var out = Data("HTTP/1.1 \(code)\r\nContent-Type: \(type)\r\nContent-Length: \(payload.count)\r\n".utf8)
+        let length = declaredLength ?? payload.count
+        var out = Data("HTTP/1.1 \(code)\r\nContent-Type: \(type)\r\nContent-Length: \(length)\r\n".utf8)
         for (k, v) in extra { out.append(Data("\(k): \(v)\r\n".utf8)) }
         out.append(Data(contentRange.utf8))
         out.append(Data("Connection: close\r\n\r\n".utf8))
@@ -472,10 +479,15 @@ final class ZZMediaServerAuthTests: XCTestCase {
         }
 
         let s = server.stats()
+        let hasClose = app.buttons["video.close"].firstMatch.exists
+        let hasPlay = app.buttons["video.play"].firstMatch.exists
+        let hasFailure = app.staticTexts["video.failure"].firstMatch.exists
+            || app.otherElements["video.failure"].firstMatch.exists
         XCTAssertGreaterThan(s.authCount, 0, "应完成认证请求")
         XCTAssertGreaterThan(s.artworkHits, 0, "应发起封面请求")
         XCTAssertTrue(s.artworkAllHadAuth, "封面请求均应携带鉴权头")
-        XCTAssertGreaterThan(s.streamHits, 0, "播放器应发起媒体流请求")
+        XCTAssertGreaterThan(s.streamHits, 0,
+                             "播放器应发起媒体流请求 (art=\(s.artworkHits), head=\(s.streamHeadHits), 404=\(s.notFoundCount), close=\(hasClose), play=\(hasPlay), fail=\(hasFailure))")
         XCTAssertGreaterThan(s.streamRangeCount, 0, "播放器应发起带 Range 的媒体流请求")
         XCTAssertTrue(s.streamAllHadAuth, "首请求与 Range 请求均应携带鉴权头")
         XCTAssertFalse(s.anyURLContainedToken, "任何请求 URL 均不得包含凭据标记")
