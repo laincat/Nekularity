@@ -411,10 +411,12 @@ public final class TideInterfaceStore {
     /// Merges the interfaces from an exported text into an existing user text.
     @discardableResult
     public func importInterfaces(_ data: Data, into documentID: String) throws -> TideInterfaceText {
-        let incoming = try importText(data)
         guard var target = userTexts.first(where: { $0.id == documentID }) else {
             throw TidePageFailure("找不到要合并的界面文本")
         }
+        // A fragment is never an independent user document. Decode in memory
+        // and validate the full graph before replacing the target's single file.
+        let incoming = try decodeAny(data)
         for interface in incoming.interfaces {
             if let index = target.interfaces.firstIndex(where: { $0.id == interface.id }) {
                 target.interfaces[index] = interface
@@ -585,9 +587,18 @@ public final class TideInterfaceStore {
         textsDirectory.appending(path: TideInterfaceCodec.safeID(id) + ".json")
     }
 
+    private func storageData(_ text: TideInterfaceText) throws -> Data {
+        let data = try TideInterfaceCodec.encode(text)
+        guard data.count <= TideInterfaceText.maximumBytes else {
+            throw TidePageFailure("界面文本过大，无法重新读取，未保存。")
+        }
+        return data
+    }
+
     private func writeUser(_ text: TideInterfaceText) throws {
+        let data = try storageData(text)
         try FileManager.default.createDirectory(at: textsDirectory, withIntermediateDirectories: true)
-        try TideInterfaceCodec.encode(text).write(to: userFile(text.id), options: .atomic)
+        try data.write(to: userFile(text.id), options: .atomic)
     }
 
     private func persistActive(_ text: TideInterfaceText) throws {
