@@ -19,16 +19,19 @@ On Mac run `swift test --no-parallel` for all Kit tests. For a focused run use `
 
 Give each test its own directory, keys, fake hosts and responses. Inject doubles at production boundaries and control when responses resume. Avoid resetting a shared table during parallel tests. Verify new cases actually ran.
 
-### Profile layouts, archives and playback progress
+### Home layout, reminders, archives and playback progress
 
 ```sh
-swift test --filter 'HomeProfileLayoutTests|ShelfLaunchTests'
+swift test --filter 'HomeProfileLayoutTests|HomeColumnVisibilityTests|ShelfLaunchTests'
+swift test --filter 'AiringPlanTests|AiringProfileTests|AiringReminderSyncTests'
 swift test -c release --filter ShelfLaunchTests
 swift test --filter 'ReaderPageIsolationTests|DownloadCancellationTests'
 swift test --filter MediaProgressReportTests
 ```
 
-- [Home layout](../Tests/NekularityKitTests/HomeProfileLayoutTests.swift) checks that a candidate cannot write before commit, a missing file uses defaults, damaged originals survive and old instances cannot overwrite the new layout after A → B → A. Confirm legacy `homeBlocksV2` stays unchanged.
+- [Layout writes](../Tests/NekularityKitTests/HomeProfileLayoutTests.swift) check that read-only instances leave the writer intact, candidates cannot write before commit, damaged originals survive and old instances cannot reactivate after A → B → A. Check legacy templates and defaults with and without `homeBlocksV2`.
+- [Column visibility](../Tests/NekularityKitTests/HomeColumnVisibilityTests.swift) uses supplied catalogs and counting closures to check staging, presentation, stale responses, retained hidden slots and deduplication of explicit additions. On the original home, check both appearance and leaving edit mode. Count existing catalog calls, matching and content requests separately. Unit tests cannot establish live network counts. Verify that hiding a column leaves data, sources, plugins, updates and notifications unchanged.
+- [Reminder binding](../Tests/NekularityKitTests/AiringProfileTests.swift) and [sync](../Tests/NekularityKitTests/AiringReminderSyncTests.swift) use a notification center double. Check that launch, switching and reopening themselves make zero calls. Then enable, sync and disable manually. Check denial, partial failures, empty plans, cleanup scope and pending totals. Verify delivery on a device. If a request is in flight when disabling and the display then changes, inspect the system queue and preference after it returns. The double cannot establish final cleanup on device.
 - [Shelf launch](../Sources/NekularityKit/Shelf/ShelfLaunch.swift) reads `NK_SHELF_FILE` only in Debug. Use `search-`, `tide-`, `discover-`, `uitest-resume-`, `uitest-hls30-` or `interface-` followed by a hyphenated 36-character UUID and `.json`, for example `search-550e8400-e29b-41d4-a716-446655440000.json`. Paths and invalid names fall back to `shelf.json` in the current profile. Release ignores the variable. Use a fresh UUID per case.
 - [Page isolation](../Tests/NekularityKitTests/ReaderPageIsolationTests.swift) populates the decoded cache before replacing bytes, deleting a file and downloading the same URL again. Compare image dimensions and request counts. [Download cancellation](../Tests/NekularityKitTests/DownloadCancellationTests.swift) holds a fetch across removal, clearing or retirement. Check cancellation, staging directories, unrelated tasks and late writes. Use the simulator cases below to verify visible images separately.
 - [Ordered reports](../Tests/NekularityKitTests/MediaProgressReportTests.swift) use controlled responses to check a failed predecessor, rewinding, replay at zero, reopening and account changes. Exercise callbacks and local history from the server browser, media hub and Continue Watching separately. Use an authorized Jellyfin or Emby server to verify actual remote state and test switching profiles with a request pending. Loopback authentication and Kit tests cannot establish remote persistence.

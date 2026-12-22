@@ -19,16 +19,19 @@
 
 每例独占目录、键、假主机和响应表。通过正式入口注入替身并控制挂起与返回顺序。不要清空并行测试共用的全局表。构建后检查新用例确实执行。
 
-### 环境布局、归档与播放进度
+### 首页布局、提醒、归档与播放进度
 
 ```sh
-swift test --filter 'HomeProfileLayoutTests|ShelfLaunchTests'
+swift test --filter 'HomeProfileLayoutTests|HomeColumnVisibilityTests|ShelfLaunchTests'
+swift test --filter 'AiringPlanTests|AiringProfileTests|AiringReminderSyncTests'
 swift test -c release --filter ShelfLaunchTests
 swift test --filter 'ReaderPageIsolationTests|DownloadCancellationTests'
 swift test --filter MediaProgressReportTests
 ```
 
-- [首页布局](../Tests/NekularityKitTests/HomeProfileLayoutTests.swift) 检查候选环境提交前禁止写入、缺文件时使用默认模板、损坏原件保留，以及 A → B → A 后旧实例不能覆盖新布局。确认旧 `homeBlocksV2` 保持不变。
+- [布局写入](../Tests/NekularityKitTests/HomeProfileLayoutTests.swift) 检查只读实例不抢写权、候选环境提交前不能写入、损坏原件保留，以及 A → B → A 后旧实例不能重新激活。分别用有、无 `homeBlocksV2` 的环境检查旧模板和默认布局。
+- [栏目显隐](../Tests/NekularityKitTests/HomeColumnVisibilityTests.swift) 用已有目录结果和计数闭包检查暂存、呈现、旧响应、隐藏位置保留与手动添加去重。另在原首页核对出现和退出编辑两个时点。区分既有目录调用、匹配和栏目内容请求，单测不能证明真实源的网络次数。隐藏栏目后核对数据、源与插件状态、更新和推送均不受影响。
+- [提醒绑定](../Tests/NekularityKitTests/AiringProfileTests.swift) 和[同步](../Tests/NekularityKitTests/AiringReminderSyncTests.swift) 使用通知中心替身。检查启动、切换和重开本身调用次数为零，再手动开启、同步、关闭，核对权限拒绝、部分失败、空计划、清理范围和待处理总数。真机另验实际送达。若关闭时有请求在途，再切换显示，须等请求返回后核对系统队列与偏好，不能从替身结果推断最终清理状态。
 - [书架启动](../Sources/NekularityKit/Shelf/ShelfLaunch.swift) 仅在 Debug 读取 `NK_SHELF_FILE`。文件名由 `search-`、`tide-`、`discover-`、`uitest-resume-`、`uitest-hls30-` 或 `interface-` 加带连字符的 36 字符 UUID 和 `.json` 组成，例如 `search-550e8400-e29b-41d4-a716-446655440000.json`。路径或格式不符时回到当前环境的 `shelf.json`。Release 忽略该变量。每例使用新 UUID。
 - [页图隔离](../Tests/NekularityKitTests/ReaderPageIsolationTests.swift) 先填充解码缓存，再分别替换字节、删除文件、重下相同 URL，核对图像尺寸与请求数。[下载取消](../Tests/NekularityKitTests/DownloadCancellationTests.swift) 挂起取图后移除、清空或退役，检查取消、临时目录、其他任务与迟到写入。另用下方模拟器用例验证画面。
 - [有序上报](../Tests/NekularityKitTests/MediaProgressReportTests.swift) 使用可控制响应的替身，检查前次失败、后退、归零、重新开播及换账号。分别从服务器浏览、媒体库、继续观看验证回调和本地历史。有授权的 Jellyfin 或 Emby 才能核实服务端实际记录，另测挂起请求期间切换环境。回环鉴权和 Kit 测试不能证明远端进度已保存。

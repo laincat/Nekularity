@@ -25,27 +25,29 @@
 | 入口和模块 | 输入 → 结果 | 状态与副作用 |
 |---|---|---|
 | `SourcesView` · `Library/` `Storage/` | 订阅、脚本、选择 → 插件记录与安装错误 | `SourceLibrary` 串行化变更并发布列表，`SourceStore` 分开写记录、设置和私有值。替换失败核对原源仍可用 |
-| `DiscoverView` · `Home/` `Search/` | 模块顺序、筛选、已提交词或链接 → 看板、结果或目标 | `HomeLayout` 按候选环境目录装配，管理[原首页布局](MIGRATION.md#原首页布局)。`SearchHistoryStore` 管环境内历史。输入草稿与链接解析不能广播成搜索 |
+| `DiscoverView` · `Home/` `Search/` | 模块顺序、筛选、已提交词或链接 → 看板、结果或目标 | `HomeLayout` 只管理[原首页布局](MIGRATION.md#原首页布局)，复用已有栏目目录结果。`SearchHistoryStore` 管环境内历史。输入草稿与链接解析不能广播成搜索 |
 | `ReaderView` · `Reader/` `Shelf/` | 章节 ID、方向、位置 → 显示页、续读、日历 | 视图持滚动状态，`ShelfStore` 合并高频写并 `flush()`。本地收藏和源端收藏分别确认 |
 | `DownloadsView` · `Download/` `Local/` | 页请求或本机归档 → 校验后的离线章节或本地书 | `DownloadStore` 按下载尝试管理任务与临时目录，重下失败保留旧完成版。见[归档读取与取消](MIGRATION.md#归档读取与取消)。`LocalComicStore` 管导入和本地位置 |
 | `NovelView` · `Novel/` | 源、章节、段落 → 目录、正文和续读 | `NovelCatalogCoordinator` 与 `NovelReaderCoordinator` 管请求，`NovelShelfStore` 管进度。改编由 `NovelAdaptCoordinator` 调度，`NovelAdaptStore` 写资源和检查点，密钥独立 |
 | `TideCollection` · `Profile/` `Shelf/` | 多选、移除、撤销 → 各域结果 | 漫画、小说各写自己的书架，视频待看经 `ProfileStore.commitWatchlist` 先写文件再更新镜像。部分成功只重试失败项 |
 | `VideoView` `MediaHubView` · `Video/` `Media/` | 线路与集、本机文件或服务器条目 → `VideoPlay` 和起点 | `VideoPlayerModel` 持有 AetherEngine。`VideoLibraryStore` 管本机文件和进度，`MediaServerStore` 绑定开播账号并按回调顺序上报。调用方先核对[播放身份](MIGRATION.md#媒体身份和鉴权)再记历史 |
 | `BackupView` · `Backup/` | `.venera`、已知源、勾选 → Core 计划和逐项结果 | `BackupImporter` 编排安装与合并，各 Store 自写。归档和数据库格式留给 Core |
-| `ServicesView` · `Service/` `Metadata/` `Bangumi/` | 方法、账号、剧集 → 结构化结果和播出计划 | `ServiceStore` 管包调用与许可，`MetadataStore` 管缓存，`BangumiStore` 管账号与收藏，`AiringReminders` 对接系统通知 |
+| `ServicesView` · `Service/` `Metadata/` `Bangumi/` | 方法、账号、剧集 → 结构化结果和播出计划 | `ServiceStore` 管包调用与许可，`MetadataStore` 管缓存，`BangumiStore` 管账号与收藏，`AiringReminders` 仅按[用户的提醒操作](MIGRATION.md#追剧提醒)调度系统通知 |
 | `StandardAIView` · `AI/` `Magpie/` `Module/` | 配置和消息 → 模型与回答。模块文本 → 有效设置 | `StandardAIProfile` 与 `MagpieAccounts` 分开管理。`VCModuleStore` 是 Kit 能力。见[扩展契约](KIT-EXTENSIONS.md) |
 | `TideInterfaceStudioView` · `Interface/` `Theme/` | 文本和操作 → 预览、差异或应用版本 | 编辑器持临时输入，`TideInterfaceStore` 持版本，`TideAuthorizationStore` 管授权，`ThemeStore` 管应用级外观。见[工坊](INTERFACE-PAGES.md) |
 | `TideWidgetBridge` · `Widgets/` | 进度、数量、时间和随机标记 → 快照、活动与入口 | App 写共享文件和许可，扩展只读。入口在当前环境解析，设备验证见[清单](DEVICE-ACCEPTANCE.md) |
 
 ## 环境切换的提交点
 
+环境目录与 Keychain 服务名隔离实际数据和凭据。首页显示方式、栏目显隐、排序和宽度只影响布局。隐藏栏目保留业务记录、源与插件的安装和启用状态，也不改变更新或推送设置。
+
 `ProfileStore` 持有 `profiles.json`、凭据归属和 `Profiles/<id>/` 的定位。`AppModel.switchProfile` 先调用 `ServiceStore.prepareForSwitch(valid:waiting:)`。当前服务包正在安装或移除时，等待本次写入、相关清理和列表刷新完成，再复核原环境与目标。没有写入时通过校验即可继续。取消等待只取消本次切换，服务包操作继续。操作失败会提示原因。两种情况下都留在原环境，Magpie、源提示、标准 AI 和小组件发布照常工作。详见[服务包调用方迁移](MIGRATION.md#服务包调用方)。
 
 准备通过后，`prepareForSwitch` 在返回前调用 `suspendForSwitch()`，停止旧服务接收新操作并使旧结果失效。随后 App 调用 `env.magpie.retire()` 撤销旧实例的写权，暂停源提示，退役标准 AI 实例并进入 `.starting`。`await env.magpie.finishWrites()` 只等待退役前已开始的持久化写入完成。这一步不提供“取消切换”。
 
-写入收尾后，App 才暂停小组件发布。`prepareSwitch` 先刷新旧书架、小说和改编，使用候选目录与服务名构建新环境，检查取消与身份，再刷新并保存选择。只有成功后才让旧下载与改编失去写权并发布新环境。
+写入收尾后，App 才暂停小组件发布。`prepareSwitch` 先刷新旧书架、小说和改编，使用候选目录与服务名构建新环境，检查取消与身份，再刷新并保存选择。候选布局只读。首次启动完成装配或切换成功后，App 调用 `ready.home.activate()` 启用布局写入，再用 `bindReminderActions` 绑定下一次手动操作。启动和切换本身不查询通知权限、不枚举、重排或取消通知。切换成功后才让旧下载与改编失去写权并发布新环境。
 
-若暂停小组件发布或 `prepareSwitch` 失败，App 回滚小组件发布，恢复原环境的服务和提示接收，并为原环境新建 `MagpieAccounts` 和 `StandardAIProfile` 实例。旧实例的写权和旧请求均不恢复。`activate` 只切标记。Kit 的 `ProfileEnvironment` 读取当前环境，候选构建期间当前 ID 仍指向旧环境。测试需覆盖生产装配、切换失败和 A → B → A。成功、失败、进度和结束清理都要核对请求身份，主 actor 不能阻止等待期间的替换。
+若暂停小组件发布或 `prepareSwitch` 失败，App 回滚小组件发布，恢复原环境的服务和提示接收，并为原环境新建 `MagpieAccounts` 和 `StandardAIProfile` 实例。旧实例的写权和旧请求均不恢复。`ProfileStore.activate(_:)` 只更新环境选择与待看快照，不会激活布局写入。Kit 的 `ProfileEnvironment` 读取当前环境，候选构建期间当前 ID 仍指向旧环境。测试需覆盖生产装配、切换失败和 A → B → A。成功、失败、进度和结束清理都要核对请求身份，主 actor 不能阻止等待期间的替换。
 
 ## 源分区与网络
 

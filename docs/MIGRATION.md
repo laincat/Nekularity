@@ -67,9 +67,21 @@
 
 ### 原首页布局
 
-App 的 `build` 和 Kit 的 `ProfileEnvironment` 使用 [HomeLayout(directory:profiles:)](../Sources/NekularityKit/Home/HomeLayout.swift)。切换时传入候选环境的 `root`，此时 `activeDirectory` 仍指向旧环境。每个环境独立保存 `home-layout.json`。缺文件时从内置模板开始，读取本身不写盘。已有文件无法解码时显示默认布局，保留原件并设置 `lastError`，修复后重新打开。只有当前环境目录最新打开的可写实例才能保存，原子写入成功后再发布布局。
+App 以候选环境的 `root` 构造 [HomeLayout(directory:profiles:legacy:)](../Sources/NekularityKit/Home/HomeLayout.swift)，传入 `legacy: .standard`。Kit 的 `ProfileEnvironment` 可传 `legacyHome`，默认 `nil`。构造只读取布局，不写盘，也不取代现有写入者。宿主在环境实际打开后调用 `home.activate()`。激活时核对当前目录、恢复状态、取消状态与磁盘快照，保存前再核对写权和文件内容。原子写入成功后才发布变更。被替换的实例不能重新取得写权。
 
-旧 `HomeLayout(defaults:)` 仍可读写 `homeBlocksV2`。按环境装配时保留旧值，不自动把其中的来源和排序归给任何环境。此版本没有供用户指定旧布局归属的交互。
+优先读取环境内的 `home-layout.json`。文件损坏时保留原件，显示默认模板并设置 `lastError`，修复后重开。仅在文件不存在时才尝试读取传入的 `homeBlocksV2`，没有可用旧布局则使用内置模板。沿用旧模板的顺序、显隐和列宽，补齐缺少的模板。旧源栏目先保留位置、显隐、列宽和身份摘要，不把旧源键、名称或栏目标题复制进占位记录。旧值保持原样。
+
+[浏览](../App/BrowseView.swift)、[精选](../App/DiscoverFeaturedView.swift)和[来源选择器](../App/HomeEditorView.swift)通过 `beginCatalog(source:library:)` 和 `receive(_:for:)` 复用已有 `explorePages` 请求的成功结果。只接受当前环境中仍有效、已启用的漫画源及其最新请求。源键、源名、栏目索引和非空标题都要匹配。失败、取消或过期响应不替换已有结果。成功返回的新目录可撤下不再匹配的栏目，新匹配先暂存。普通编辑和重启会保留暂不可见的位置，重新打开后需再次匹配。手动添加的同一栏目优先，显式重置恢复内置布局。
+
+[原首页](../App/DiscoverView.swift) 在未应用自定义界面且不处于编辑状态时，于页面出现或退出编辑时调用 `presentVerifiedColumns()`。匹配本身不启动插件或发起额外请求，编辑中的 `HomeColumnContent` 不调用内容加载闭包。原有目录请求和正常呈现的 `SourceStrip` 仍可经 Core 联网。栏目显隐不改变源、插件、业务数据、更新或推送。
+
+### 追剧提醒
+
+[提醒协调器](../Sources/NekularityKit/Metadata/AiringReminderSync.swift) 在设备上共享开关选择，保存在 `Application Support/Nekularity/airing-enabled.json`。没有可用的设备选择时，仅读取该环境旧开关作为回退。打开或切换只绑定操作，不改写偏好或通知。用户在[设置](../App/SettingsView.swift)手动开启时先保存选择，再申请权限，获准后生成计划。开启状态下点「立即同步提醒」会复查权限。计划可使用本地元数据和已登录的 Bangumi，后者可能联网。保存开关失败时不操作通知中心。
+
+同步按稳定 ID 新增或替换提醒，计划为空或不完整时不删除遗漏项。手动关闭会保存设备开关，清理范围限于本次操作所属环境下 `airing.v2:<profile>:` 前缀的待处理请求。其他环境、旧 `airing:` 和无关通知不在清理范围内。切换显示不会撤回已提交的请求。
+
+操作提示分别统计本次被系统接受的请求和失败项，容量不足而未提交的项也计为失败。`pending` 是复查时该前缀下的待处理总数，可能包含先前的提醒。实际送达以及关闭与在途写入交错时的最终状态须另行验证。
 
 ### 书架收藏与视频待看
 
