@@ -31,7 +31,7 @@ struct SettingsView: View {
     @Environment(BangumiStore.self) private var bangumi
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var tmdbKey = ""
-    @State private var reminders = AiringReminders()
+    @State private var reminders = AiringReminderSync(center: AiringReminders())
     @State private var remindersOn = false
     @State private var metadataNote: String?
     @Environment(\.switchProfile) private var switchProfile
@@ -204,10 +204,10 @@ struct SettingsView: View {
                     Toggle("追剧提醒", isOn: $remindersOn)
                         .accessibilityIdentifier("settings.reminders")
                         .onChange(of: remindersOn) { _, on in
-                            Task { await toggleReminders(on) }
+                            updateReminders(on ? .enable : .cancelAll)
                         }
                     Button {
-                        Task { await syncReminders() }
+                        updateReminders(.sync)
                     } label: {
                         Label("立即同步提醒", systemImage: "bell.badge")
                     }
@@ -421,27 +421,17 @@ struct SettingsView: View {
     }
 
 
-    private func toggleReminders(_ on: Bool) async {
-        guard on else {
-            await reminders.cancelAll()
-            return
+    private func updateReminders(_ action: AiringReminderSync.Action) {
+        let profile = profiles.activeID
+        // AppModel retires this opening before switching, even if it later
+        // rebuilds the same profile on rollback. Leaving Settings does not.
+        reminders.start(action, valid: { [weak profiles, weak magpie] in
+            profiles?.activeID == profile && magpie?.isActive == true
+        }) { [metadata, bangumi] in
+            var shows = metadata.upcoming(within: 30, from: Date()).map(\.info)
+            if bangumi.hasToken { shows += await bangumi.airingShows() }
+            return AiringPlan.plan(shows, days: 30)
         }
-        guard await reminders.requestAuthorisation() else { return }
-        await syncReminders()
-    }
-
-    /// Plans from what the metadata store already knows, plus the Bangumi shows in
-    /// 「在看」. TMDB and Bangumi answer different questions — one knows broadcast
-    /// dates for western shows, the other has the Chinese title and the episode
-    /// list — and a reminder is a date either way, so the two lists are merged
-    /// before planning.
-    private func syncReminders() async {
-        var shows = metadata.upcoming(within: 30, from: Date()).map(\.info)
-        if bangumi.hasToken {
-            shows += await bangumi.airingShows()
-        }
-        let plan = AiringPlan.plan(shows, days: 30)
-        await reminders.sync(plan: plan)
     }
 
 }
