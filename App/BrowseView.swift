@@ -15,13 +15,15 @@ struct BrowseView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var sources: [PluginRecord] { library.comicSources.filter(\.enabled) }
+    private var selection: PluginRecord? { sources.first { $0.key == sourceKey } }
 
     var body: some View {
+        let selected = selection
         Group {
             if sources.isEmpty {
                 ContentUnavailableView("没有可用的漫画源", systemImage: "puzzlepiece.extension",
                                        description: Text("先在“漫画源”里添加并启用一个源。"))
-            } else if model.source != sourceKey {
+            } else if selected == nil || model.selection != selected {
                 ProgressView()
             } else {
                 content
@@ -42,24 +44,31 @@ struct BrowseView: View {
         .onChange(of: sources.map(\.key), initial: true) { _, keys in
             if !keys.contains(sourceKey) { sourceKey = keys.first ?? "" }
         }
-        .task(id: sourceKey) {
-            if model.source != sourceKey { await openSource() }
+        .task(id: selected) { [selected] in
+            await openSource(selected)
         }
-        .refreshable { await reload() }
+        .refreshable { await openSource(selected, refresh: true) }
     }
 
-    private func openSource() async {
-        guard let source = sources.first(where: { $0.key == sourceKey }) else { return }
+    private func openSource(_ selected: PluginRecord?, refresh: Bool = false) async {
+        // An initial task for an empty preference can start after onChange
+        // has already picked the first source. Never borrow that later key.
+        guard !Task.isCancelled, selection == selected else { return }
+        guard let source = selected else { model.clear(); return }
+        if model.selection == source {
+            if !refresh, model.error != nil || model.showCategory { return }
+            if model.catalog == .needsCategory {
+                await model.resumeCategory(library.core, refresh: refresh)
+                return
+            }
+            if !refresh, model.result != nil || (model.catalog == .ready && model.pages.isEmpty) { return }
+            if !model.pages.isEmpty { await model.reload(library.core); return }
+        }
         let lookup = home?.beginCatalog(source: source, library: library)
-        await model.open(library.core, source: source.key) { pages in
+        await model.open(library.core, source: source) { pages in
             guard let lookup, !Task.isCancelled, sourceKey == source.key, sources.contains(source) else { return }
             home?.receive(pages, for: lookup)
         }
-    }
-
-    private func reload() async {
-        if model.pages.isEmpty { await openSource() }
-        else { await model.reload(library.core) }
     }
 
     @ViewBuilder private var content: some View {
@@ -117,9 +126,11 @@ struct BrowseView: View {
             ContentUnavailableView {
                 Label("加载失败", systemImage: "exclamationmark.triangle")
             } description: { Text(error) } actions: {
-                Button("重试") { Task { await reload() } }
+                Button("重试") { [selected = model.selection] in
+                    Task { await openSource(selected, refresh: true) }
+                }
             }
-        } else if model.pages.isEmpty {
+        } else if model.catalog == .ready && model.pages.isEmpty {
             ContentUnavailableView("这个源没有分类浏览", systemImage: "square.grid.2x2")
         } else if let result = model.result {
             ScrollView {
@@ -211,7 +222,10 @@ struct BrowseRow: View {
 /// The browses of one source, and what the chosen one returned.
 @MainActor @Observable
 final class BrowseModel {
-    private(set) var source = ""
+    private(set) var selection: PluginRecord?
+    var source: String { selection?.key ?? "" }
+    enum Catalog { case pending, needsCategory, ready }
+    private(set) var catalog = Catalog.pending
     private(set) var pages: [ExplorePage] = []
     private(set) var index = 0
     private(set) var result: ExploreResult?
@@ -220,8 +234,8 @@ final class BrowseModel {
     /// True while the category page is showing instead of a browse.
     private(set) var showCategory = false
     private(set) var page = 1
-    var loading = false
-    var error: String?
+    private(set) var loading = false
+    private(set) var error: String?
 
     /// Bumped by each new source or browse, so a slow answer for an old one
     /// is dropped instead of showing under the new tab.
@@ -229,52 +243,91 @@ final class BrowseModel {
     private var requestedPage = 1
     private var requestedCursor = ""
 
-    /// Opens a source: reads its browses, then the first one.
-    func open(_ core: CoreClient, source: String, received: @MainActor ([ExplorePage]) -> Void = { _ in }) async {
+    func clear() {
         generation += 1
-        guard !source.isEmpty else {
-            self.source = ""; pages = []; result = nil; error = nil
-            hasCategory = false; showCategory = false; loading = false
-            return
-        }
-        let gen = generation
-        self.source = source
+        selection = nil
+        catalog = .pending
         pages = []
         index = 0
         result = nil
         page = 1
+        requestedPage = 1
+        requestedCursor = ""
         error = nil
         hasCategory = false
         showCategory = false
+        loading = false
+    }
+
+    /// A source identity alone is not a completed catalog. Both metadata calls
+    /// can return after cancellation, including after a same-source re-entry.
+    func open(_ core: CoreClient, source: PluginRecord, received: @MainActor ([ExplorePage]) -> Void) async {
+        guard !Task.isCancelled else { return }
+        clear()
+        guard !source.key.isEmpty else { return }
+        let gen = generation
+        selection = source
         loading = true
+        defer { if gen == generation { loading = false } }
         do {
-            let pages = try await core.explorePages(key: source)
+            let pages = try await core.explorePages(key: source.key)
             guard gen == generation, !Task.isCancelled else { return }
-            received(pages)
             self.pages = pages
-            let category = try? await core.categoryPage(key: source)
+            catalog = .needsCategory
+            received(pages)
             guard gen == generation else { return }
-            self.hasCategory = category != nil
-            loading = false
-            guard !pages.isEmpty else {
-                showCategory = hasCategory
+            await resumeCategory(core)
+        } catch {
+            guard gen == generation, !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// The directory and its HomeLayout delivery are already complete. A new
+    /// appearance can finish the optional category lookup without replaying them.
+    func resumeCategory(_ core: CoreClient, refresh: Bool = false) async {
+        guard !Task.isCancelled, catalog == .needsCategory else { return }
+        generation += 1
+        let gen = generation
+        error = nil
+        loading = true
+        defer { if gen == generation { loading = false } }
+        let category: CategoryPage?
+        do {
+            category = try await core.categoryPage(key: source)
+        } catch {
+            guard gen == generation, !Task.isCancelled else { return }
+            if isCancellation(error) {
+                if result == nil { self.error = error.localizedDescription }
                 return
             }
-            await load(core, index: 0, page: 1, generation: gen)
-        } catch {
-            guard gen == generation else { return }
-            loading = false
-            if (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
+            // Sources without a usable optional category still offer explores.
+            category = nil
         }
+        guard gen == generation, !Task.isCancelled else { return }
+        hasCategory = category != nil
+        catalog = .ready
+        guard !pages.isEmpty else {
+            showCategory = hasCategory
+            return
+        }
+        guard refresh || result == nil else { return }
+        await load(core, index: index, page: requestedPage, generation: gen, cursor: requestedCursor)
+    }
+
+    private func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? CoreError)?.isCancelled == true
     }
 
     /// Switches to the category page; a browse tab switches back.
     func showCategoryPage(_ core: CoreClient) async {
+        guard !Task.isCancelled, hasCategory else { return }
         showCategory = true
     }
 
     /// Chooses another browse of the same source.
     func select(_ core: CoreClient, index: Int) async {
+        guard !Task.isCancelled else { return }
         showCategory = false
         guard pages.indices.contains(index), index != self.index || result == nil else { return }
         result = nil
@@ -284,43 +337,50 @@ final class BrowseModel {
 
     /// Moves to another page of a numbered browse.
     func loadPage(_ core: CoreClient, page: Int) async {
-        guard let result, result.maxPage > 0, (1...result.maxPage).contains(page), page != self.page else { return }
+        guard !Task.isCancelled, let result, result.maxPage > 0, (1...result.maxPage).contains(page), page != self.page else { return }
         generation += 1
         await load(core, index: index, page: page, generation: generation, cursor: "")
     }
 
     /// Asks a cursor browse for the page after this one.
     func nextPage(_ core: CoreClient) async {
-        guard let result, !result.next.isEmpty else { return }
+        guard !Task.isCancelled, let result, !result.next.isEmpty else { return }
         generation += 1
         await load(core, index: index, page: page + 1, generation: generation, cursor: result.next)
     }
 
     /// Reads the chosen browse again, as pull-to-refresh asks.
     func reload(_ core: CoreClient) async {
-        guard !source.isEmpty else { return }
-        guard !pages.isEmpty else { await open(core, source: source); return }
+        guard !Task.isCancelled, !pages.isEmpty else { return }
         generation += 1
         await load(core, index: index, page: requestedPage, generation: generation, cursor: requestedCursor)
     }
 
     private func load(_ core: CoreClient, index: Int, page: Int, generation gen: Int, cursor: String = "") async {
+        defer { if gen == generation { loading = false } }
+        guard gen == generation, !Task.isCancelled else { return }
         loading = true
         error = nil
         self.index = index
-        requestedPage = page
-        requestedCursor = cursor
+        // Keep the displayed page's refresh target while paging. Only an
+        // empty tab needs the pending target to resume an interrupted load.
+        if result == nil {
+            requestedPage = page
+            requestedCursor = cursor
+        }
         do {
             let result = try await core.explore(key: source, index: index, page: page, cursor: cursor)
-            guard gen == generation else { return }
+            guard gen == generation, !Task.isCancelled else { return }
             self.result = result
             self.page = page
-            loading = false
         } catch {
-            guard gen == generation else { return }
-            loading = false
-            if (error as? CoreError)?.isCancelled != true { self.error = error.localizedDescription }
+            guard gen == generation, !Task.isCancelled else { return }
+            // A Core-side cancellation may arrive without cancelling the view task.
+            if isCancellation(error), self.result != nil { return }
+            self.error = error.localizedDescription
             self.result = nil
         }
+        requestedPage = page
+        requestedCursor = cursor
     }
 }
