@@ -33,8 +33,14 @@ final class ZZInterfaceDeviceTests: XCTestCase {
     func testReducedMotionStillAllowsDraftEditing() throws {
         app = XCUIApplication()
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+        #if DEBUG && targetEnvironment(simulator)
+        app.launchEnvironment["NK_TIDE_WINDOW_DIAGNOSTIC"] = "1"
+        #endif
         app.launch()
         openStudio()
+        #if DEBUG && targetEnvironment(simulator)
+        let before = try NekularityUITests.accessibilityState(app)
+        #endif
         let copy = element("interface.copyOfficial")
         for _ in 0..<12 where !(copy.exists && copy.isHittable) { app.swipeUp() }
         XCTAssertTrue(copy.exists)
@@ -46,6 +52,22 @@ final class ZZInterfaceDeviceTests: XCTestCase {
         XCTAssertTrue(element("interface.diff").exists)
         element("interface.cancel").tap()
         XCTAssertTrue(element("interface.current").waitForExistence(timeout: 20))
+        #if DEBUG && targetEnvironment(simulator)
+        let after = try NekularityUITests.accessibilityState(app)
+        guard before.motion == after.motion, before.size == after.size, before.category == after.category else {
+            throw BehaviorFailure("App accessibility changed during draft editing")
+        }
+        // The ordinary suite can run with either setting. Count only an
+        // observed on/on pair as Reduce Motion coverage.
+        let result = "NK_DRAFT_EDIT dynamicType=\(after.size) reduceMotionBefore=\(before.motion) reduceMotionAfter=\(after.motion)"
+            + " systemMotionBefore=\(before.system) systemMotionAfter=\(after.system)"
+            + " reducedMotionCovered=\(before.motion == "on" && after.motion == "on")"
+        print(result)
+        let report = XCTAttachment(string: result)
+        report.name = "draft-edit-accessibility"
+        report.lifetime = .keepAlways
+        add(report)
+        #endif
     }
 
     func testFlipDragBelowThresholdCancels() throws {

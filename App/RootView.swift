@@ -165,7 +165,12 @@ struct RootView: View {
         }
         .overlay(alignment: .topLeading) {
             if ProcessInfo.processInfo.environment["NK_TIDE_WINDOW_DIAGNOSTIC"] == "1" {
-                Text("compensated=\(windowChromeClearance > 0 ? "true" : "false") safeTop=\(String(format: "%.1f", TideWindowProbe.topSafeArea)) clearance=\(String(format: "%.1f", windowChromeClearance)) layoutWindow=\(Int(window.width.rounded()))x\(Int(window.height.rounded())) \(TideWindowProbe.diagnostic)")
+                #if DEBUG && targetEnvironment(simulator)
+                let diagnostic = TideWindowProbe.diagnostic + accessibilityDiagnostic
+                #else
+                let diagnostic = TideWindowProbe.diagnostic
+                #endif
+                Text("compensated=\(windowChromeClearance > 0 ? "true" : "false") safeTop=\(String(format: "%.1f", TideWindowProbe.topSafeArea)) clearance=\(String(format: "%.1f", windowChromeClearance)) layoutWindow=\(Int(window.width.rounded()))x\(Int(window.height.rounded())) \(diagnostic)")
                     .font(.caption2).foregroundStyle(.clear).frame(width: 1, height: 1)
                     .accessibilityIdentifier("tide.window.diagnostic")
             }
@@ -177,6 +182,35 @@ struct RootView: View {
         .environment(\.defaultMinListRowHeight, 48)
         .tint(accent)
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    // Read the same environment that drives layout and animation. UIKit's
+    // independent readings also come from the app process, never the runner.
+    private var accessibilityDiagnostic: String {
+        let size: String = switch typeSize {
+        case .xSmall: "xSmall"
+        case .small: "small"
+        case .medium: "medium"
+        case .large: "large"
+        case .xLarge: "xLarge"
+        case .xxLarge: "xxLarge"
+        case .xxxLarge: "xxxLarge"
+        case .accessibility1: "accessibility1"
+        case .accessibility2: "accessibility2"
+        case .accessibility3: "accessibility3"
+        case .accessibility4: "accessibility4"
+        case .accessibility5: "accessibility5"
+        @unknown default: "unknown"
+        }
+        let category: String = switch UIApplication.shared.preferredContentSizeCategory {
+        case .large: "large"
+        case .accessibilityExtraLarge: "accessibilityExtraLarge"
+        default: "other"
+        }
+        return " dynamicType=\(size) uiCategory=\(category) reduceMotion=\(reduceMotion ? "on" : "off")"
+            + " systemMotion=\(UIAccessibility.isReduceMotionEnabled ? "on" : "off")"
+    }
+    #endif
 
     private var tabs: some View {
         TabView(selection: $section) {

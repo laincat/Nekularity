@@ -864,6 +864,16 @@ final class NekularityUITests: XCTestCase {
     }
 
     private func navigationEvidence(_ app: XCUIApplication, name: String, message: String) {
+        #if DEBUG && targetEnvironment(simulator)
+        // The responsive cases also arrive here on a rotation timeout.
+        if app.launchEnvironment["NK_TIDE_WINDOW_DIAGNOSTIC"] == "1" {
+            let report = XCTAttachment(string: message)
+            report.name = name
+            report.lifetime = .keepAlways
+            add(report)
+            return
+        }
+        #endif
         let tree = XCTAttachment(string: "\(message)\n\(app.debugDescription)")
         tree.name = "\(name)-hierarchy"
         let image = XCTAttachment(screenshot: app.screenshot())
@@ -1907,6 +1917,34 @@ final class NekularityUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(playedSeconds(app)), saved - 2)
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    /// Parse only the fixed fields from the existing App window diagnostic.
+    /// Missing, repeated and unknown values cannot count as device evidence.
+    static func accessibilityState(_ app: XCUIApplication) throws -> (size: String, category: String, motion: String, system: String) {
+        let matches = app.descendants(matching: .any).matching(identifier: "tide.window.diagnostic")
+        guard matches.firstMatch.waitForExistence(timeout: 15), matches.count == 1 else {
+            throw BehaviorFailure("Missing or ambiguous App accessibility diagnostic")
+        }
+        let tokens = matches.element.label.split(separator: " ")
+        func field(_ key: String, allowed: [String]) throws -> String {
+            let prefix = key + "="
+            let values = tokens.filter { $0.hasPrefix(prefix) }
+            guard values.count == 1, let token = values.first,
+                  let value = allowed.first(where: { token.dropFirst(prefix.count) == $0 }) else {
+                throw BehaviorFailure("Missing or invalid App accessibility field")
+            }
+            return value
+        }
+        let size = try field("dynamicType", allowed: ["xSmall", "small", "medium", "large", "xLarge", "xxLarge", "xxxLarge",
+                                                      "accessibility1", "accessibility2", "accessibility3", "accessibility4", "accessibility5"])
+        let category = try field("uiCategory", allowed: ["large", "accessibilityExtraLarge", "other"])
+        let motion = try field("reduceMotion", allowed: ["on", "off"])
+        let system = try field("systemMotion", allowed: ["on", "off"])
+        guard motion == system else { throw BehaviorFailure("SwiftUI and UIKit disagree on Reduce Motion") }
+        return (size, category, motion, system)
+    }
+    #endif
+
     func testResponsiveNavigationHasOneOwner() throws {
         try checkResponsiveNavigation(category: .large)
     }
@@ -1920,6 +1958,9 @@ final class NekularityUITests: XCTestCase {
         let minimumHeight: CGFloat = category.isAccessibilityCategory ? 640 : 500
         let app = XCUIApplication()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", category.rawValue]
+        #if DEBUG && targetEnvironment(simulator)
+        app.launchEnvironment["NK_TIDE_WINDOW_DIAGNOSTIC"] = "1"
+        #endif
         app.launch()
         let home = app.windows.containing(.button, identifier: "discover.edit").firstMatch
         guard home.waitForExistence(timeout: 20) else {
@@ -1955,8 +1996,15 @@ final class NekularityUITests: XCTestCase {
             let before = measureHome()
             let frame = rotateWindow(app, to: orientation, measure: measureHome, ready: navigationReady)
             let wide = expectsRail(frame)
-            let info = "NK_NAV requested=\(name) actual=\(XCUIDevice.shared.orientation.rawValue) before=\(before) app=\(app.frame) content=\(frame) wide=\(wide)"
+            var info = "NK_NAV requested=\(name) actual=\(XCUIDevice.shared.orientation.rawValue) before=\(before) app=\(app.frame) content=\(frame) wide=\(wide)"
                 + " requestedCategory=\(category.rawValue) minimumHeight=\(minimumHeight)"
+            #if DEBUG && targetEnvironment(simulator)
+            let observed = try Self.accessibilityState(app)
+            info += " dynamicType=\(observed.size) uiCategory=\(observed.category) reduceMotion=\(observed.motion) systemMotion=\(observed.system)"
+            // Accessibility Medium, Large and Extra Large map to AX1, AX2 and AX3.
+            XCTAssertEqual(observed.category, category == .large ? "large" : "accessibilityExtraLarge", info)
+            XCTAssertEqual(observed.size, category == .large ? "large" : "accessibility3", info)
+            #endif
             print(info)
             navigationEvidence(app, name: "navigation-home-\(name)", message: info)
             XCTAssertTrue(navigationReady(frame), info)
@@ -2002,10 +2050,17 @@ final class NekularityUITests: XCTestCase {
             XCTAssertTrue(returned)
             verifyOwner()
             verifyHomeBrand()
+            #if DEBUG && targetEnvironment(simulator)
+            let returnedState = try Self.accessibilityState(app)
+            XCTAssertEqual(returnedState.size, observed.size)
+            XCTAssertEqual(returnedState.category, observed.category)
+            XCTAssertEqual(returnedState.motion, observed.motion)
+            #else
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = "single-navigation-\(name)"
             shot.lifetime = .keepAlways
             add(shot)
+            #endif
         }
     }
 
