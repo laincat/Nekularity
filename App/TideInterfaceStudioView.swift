@@ -361,11 +361,11 @@ struct TideInterfaceStudioView: View {
             do {
                 let values = try url.resourceValues(forKeys: [.fileSizeKey])
                 if let size = values.fileSize, size > TideInterfaceText.maximumBytes {
-                    throw TidePageFailure("文件超过 256 KB，未读取")
+                    throw TideInterfaceStore.importSizeFailure(package: package, alreadyRead: false)
                 }
                 let data = try Data(contentsOf: url)
                 guard data.count <= TideInterfaceText.maximumBytes else {
-                    throw TidePageFailure("文件超过 256 KB，未读取")
+                    throw TideInterfaceStore.importSizeFailure(package: package, alreadyRead: true)
                 }
                 if package {
                     let texts = try store.importPackage(data)

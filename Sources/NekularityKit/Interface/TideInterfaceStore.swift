@@ -463,8 +463,20 @@ public final class TideInterfaceStore {
 
     // MARK: - Import, export and versions
 
+    /// Studio can reject a file from its metadata before reading any bytes.
+    public static func importSizeFailure(package: Bool, alreadyRead: Bool) -> TidePageFailure {
+        let kind = package ? "界面包" : "界面文本"
+        let limit = TideInterfaceText.maximumBytes / (1024 * 1024)
+        let outcome = alreadyRead ? "已读取但未导入" : "未读取"
+        return TidePageFailure("\(kind)超过 \(limit) MiB 上限，\(outcome)")
+    }
+
     @discardableResult
     public func importText(_ data: Data, apply applyNow: Bool = false) throws -> TideInterfaceText {
+        // A legacy decode would mask this failure with its smaller page limit.
+        guard data.count <= TideInterfaceText.maximumBytes else {
+            throw Self.importSizeFailure(package: false, alreadyRead: true)
+        }
         var text: TideInterfaceText
         do {
             text = try TideInterfaceCodec.decode(data)
@@ -636,7 +648,7 @@ public final class TideInterfaceStore {
     @discardableResult
     public func importPackage(_ data: Data, apply applyNow: Bool = false) throws -> [TideInterfaceText] {
         guard data.count <= TideInterfaceText.maximumBytes else {
-            throw TidePageFailure("界面包超过 256 KB 限制")
+            throw Self.importSizeFailure(package: true, alreadyRead: true)
         }
         let package: TideInterfacePackage
         do { package = try JSONDecoder().decode(TideInterfacePackage.self, from: data) }
