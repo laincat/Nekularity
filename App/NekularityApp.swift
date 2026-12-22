@@ -7,6 +7,10 @@ import SwiftUI
 enum NekularityLaunch {
     @MainActor static func main() {
         #if DEBUG && targetEnvironment(simulator)
+        if SourceFixtureCheck.request == "self-test" {
+            SourceFixtureSelfTest.main()
+            return
+        }
         if let mode = SourcePromptFixture.mode, mode == "queue" || mode == "verify" {
             SourcePromptFixture.main()
             return
@@ -222,7 +226,15 @@ final class AppModel {
             let prompts = PromptCenter(cookies: cookies, userAgent: ua)
             host.ui = prompts
             let library = SourceLibrary(core: core, cookieJars: cookies)
+#if DEBUG && targetEnvironment(simulator)
+            if let request = SourceFixtureCheck.request {
+                try await SourceFixtureCheck(request).restore(library, root: root)
+            } else {
+                await library.restore()
+            }
+#else
             await library.restore()
+#endif
             let magpie = makeMagpie(root: root, service: service, host: host)
             // Downloads are asked before the network, so a kept chapter opens
             // with no connection at all.

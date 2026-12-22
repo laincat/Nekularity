@@ -120,6 +120,9 @@ struct SourcesView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button { showAdd = true } label: { Label("添加", systemImage: "plus") }
                     .accessibilityIdentifier("sources.add")
+#if DEBUG && targetEnvironment(simulator)
+                    .modifier(SourceFixtureCheck.Status(library: library))
+#endif
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
