@@ -138,11 +138,14 @@ if (s["passedTests"], s["failedTests"], s["skippedTests"]) != (1, 0, 0):
 
 - [SourceFixtureSession](../UITests/SourceFixtureSession.swift) 只为 Batch、这两条阅读用例及其清理启动自动设置 `NK_SOURCE_FIXTURE` 的模式、本次 UUID 和预置类型，并用 `NK_SHELF_FILE`、`NK_SEARCH_HISTORY_FILE` 隔离书架和搜索历史。内存自检自行设置 `NK_SOURCE_FIXTURE=self-test`。这些参数不会自动播种，也不会为其他用例或普通启动启用预检。
 - [应用端预检](../App/SourceFixtureCheck.swift) 在 Core 恢复源之前核对当前环境的 `plugins.json`。初始只接受空清单或与仓内四源完全匹配的清单，包括类型、来源、版本、启用状态和按脚本正文重算的摘要。非空时只把已核对的字节交给 Core 恢复，再比对磁盘、Core 记录、插件列表和 `SourceLibrary`。在漫画源页底部读取唯一可见且可交互的静态文本 `sources.fixture.inventory` 的标签。来源或操作状态变化时旧回执失效，等待 `checking` 结束。仅初始或移除后核对空白预置时接受 `empty`，四源预置及核验本次安装时要求 `matched`。遇 `rejected`、超时未取得有效回执、恢复错误或来源不明时立即停止。回执检查失败可查 `Source preflight` 附件。不要更新、覆盖、删除未知源或强制重播种。
-- 已有 `localbatch` 时停止，不替换或删除它。测试在点按安装前登记清理操作。安装后须核对唯一新增行、本次名称和键、脚本内容、回环地址及原有行，再点“更新全部”或搜索。Batch 期望摘要为“已是最新”或“已更新”，无失败。清理时重新启动并复核归属，只删除本次安装且唯一可确认的行，再核原始清单。四源最后的页面断言只核漫画列表中两条漫画源各出现一次，视频与小说源不出现，不能替代全量检查。
+- 已有 `localbatch` 时停止，不替换或删除它。测试在点按安装前登记清理操作。安装后核对唯一新增行、本次名称和键、脚本内容及原有行。详情中的来源须唯一且精确匹配本次 `origin`，Batch 为 `http://127.0.0.1:18741/source.js`，阅读为 `http://127.0.0.1:18757/source.js`。返回列表复核后才能更新或搜索。Batch 期望摘要为“已是最新”或“已更新”，无失败。
+- 清理时重新启动并复核归属。若清单已恢复，核对后直接结束。否则按本次源标识锁定唯一列表和行，确认没有已展开的删除操作。滑动后重新核对 `matched`，仅点按列表内唯一可点且已启用的“删除”按钮。按钮中心须落在原行右半部和滑动前后共同的可见行高范围内。定位有歧义就停止。删除后核对目标行消失、原清单恢复。四源最后的页面断言只核漫画列表中两条漫画源各出现一次，视频与小说源不出现，不能替代全量检查。
 
 ### 阅读画面和请求时序
 
-[ZZReaderIsolationTests](../UITests/ZZReaderIsolationTests.swift) 通过启动参数选择分页、从右向左和仅搜索当前源。安装后选中本次阅读源，确认只有该源的结果。四源组清理时恢复原漫画源选择，重启再核清单和选择。空白组重启核对空搜索页。若安装失败，查 `Reader installation controls` 附件中的表单可视范围、键盘遮挡、安装按钮是否启用及可点，核对回车前后脚本地址一致。
+[ZZReaderIsolationTests](../UITests/ZZReaderIsolationTests.swift) 通过启动参数选择分页、从右向左和仅搜索当前源。安装后选中本次阅读源，确认只有该源的结果。四源组清理时恢复原漫画源选择，重启再核清单和选择。空白组重启核对空搜索页。
+
+安装时核对回车前后的脚本地址。阅读用例的手工附件 `Reader installation controls` 只记录安装阶段、表单可视范围、键盘是否可见、输入匹配状态及控件位置、启用和可点状态。`Reader failure` 只记录阶段、预检失败标志和 B/1 请求数。手工截图限于合成阅读页和等待画面。XCTest 的自动失败采集独立于这些限制，分享 `.xcresult` 或附件前仍需检查并脱敏。
 
 1. **逆向翻页**　挂起 B 章第 1 页的首个请求，核对旧图消失并排除提前重复请求。放行后检查翻页、往返切章及重启后 B 章第 3 页和 A 章第 2 页的位置。结合章节名、页码和覆盖视口中心的图片，连续两次核对截图左右采样点的实际颜色。
 2. **加载中退出再开**　保持首次 B/1 请求挂起，退出阅读器并重开同页。第二次请求须先显示正确页图，再释放旧请求并复查像素和切章位置。回环端应恰好收到两次 B/1 请求，重开前不得重复请求，等待不得超时。旧连接可能已取消，释放旧请求不能证明旧响应到达 App。另跑 `swift test --filter ReaderPageIsolationTests`，直接验证过期请求和关闭后的结果不能发布。
@@ -204,7 +207,9 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 ```
 
 - [ZZMineInterfaceSwitchTests](../UITests/ZZMineInterfaceSwitchTests.swift) 检查足迹与设置进入同一工坊、辅助字号下按钮可达、直接返回不应用，以及应用《汐页》和恢复原首页后的首页状态。用例打开「设置 → 切换资料库」，按「环境」页唯一选中行的名称核对资料库，不新建或切换资料库。名称相同不能证明全部数据、更新或推送保持不变，这些需另验。
-- [ZZTideDraftIsolationTests](../UITests/ZZTideDraftIsolationTests.swift) 仅首次启动注入已保存文本，重启沿用原目录并移除 `NK_INTERFACE_SEED_TEXT`。拒绝或应用 B、重启、恢复原首页后，比对草稿 A 的完整规范化文本。另验应用同 ID 旧版时新草稿仍在，回到匹配的编辑器「保存并应用」后才清除草稿，重启核对新增文本节点和保存内容。
+- [ZZTideDraftIsolationTests](../UITests/ZZTideDraftIsolationTests.swift) 从「设置 → 界面 → 界面主题与编排」进入。首次启动注入已保存文本，普通冷启动沿用同一 `NK_INTERFACE_DIR`，移除 `NK_INTERFACE_SEED_TEXT` 后再读盘。拒绝或应用 B、重启、恢复原首页后，比对草稿 A 的完整规范化文本。应用同 ID 旧版时新草稿应保留，匹配的编辑器「保存并应用」后才清除草稿，重启核对新增节点和保存内容。
+  - `testDraftSurvivesOtherTextCancellationAndInvalidSaveAndApply` 先保存草稿 A，再取消 B 的权限确认。清空 B 的必填名称，分别点「存为草稿」和「保存并应用」，两次均应被拒绝且不弹出权限确认。冷启动后核对原首页、草稿 A 和已保存的 B，逐字节比对规范化文本。再次应用 B 时仍须确认，取消后「权限与记录」中的授权和操作记录均应为空。
+  - `testInvalidLaunchAndManifestKeepSavedTextAndDraftInSameDirectory` 在同一隔离目录主动重注入错误的文本种子与 `NK_INTERFACE_MANIFEST_DATA`。先核无效 Base64，再核与 B 同 ID 但入口不存在的文本和空清单。分别检查启动错误与点按「导入清单」后的错误。随后撤下文本种子，只注入合法清单，打开预览并取消。最终冷启动前移除两种输入，核对错误提示消失、原首页不变、草稿 A 和已保存 B 的规范化文本逐字节不变。
 - [ZZTideVersionRevocationTests](../UITests/ZZTideVersionRevocationTests.swift) 依次授权副本 B、A 的旧版和新版。在“权限与记录”用文本 ID 和可见的 12 位十六进制内容摘要前缀定位唯一一行，行内同一能力的撤销按钮也必须唯一。撤销旧版后新版仍可用，撤销新版后当前页降级。重启后核对两条撤销记录，应用 B 时不应再次弹出授权提示。界面用例不读取完整摘要或授权记录 UUID。用 `swift test --filter TideAuthorizationIsolationTests` 另核完整摘要与当前记录 ID，拒绝截短摘要和过期记录。
 
 另跑空库用例 `testDiscoverSectionOrderAndEmptyProfile` 时，使用与 `tide-visual` 不同的模拟器。空库用例会创建并清理临时资料库，视觉脚本会重装 App 并重建夹具。即使分设备，使用回环端口 18731 的视觉、阅读和登录验证用例也要串行。
