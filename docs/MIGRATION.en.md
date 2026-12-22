@@ -35,9 +35,13 @@ Calls for the same package in one directory are mutually exclusive. Installation
 
 [AppModel](../App/NekularityApp.swift) now calls `ServiceStore.prepareForSwitch(valid:waiting:)` first. Only an installation or removal in progress on the current instance triggers a wait for that specific write, related cleanup and list refresh. Show the target during the wait. Cancellation ends only the selection task, preserving the new profile and independent write. Failure displays the reason and leaves the original profile active. Neither outcome triggers an automatic switch on a later write.
 
-After a successful wait, recheck the service instance, opening generation, write identity, original profile and target validity. With no write in progress, proceed directly. `prepareForSwitch` calls `suspendForSwitch()` internally to invalidate old results. Only then does the app suspend source prompts, retire standard AI and begin widget and profile switching. If this later phase fails, `resumeAfterFailedSwitch()` lets the old service accept new operations while stale requests remain invalid.
+After a successful wait, recheck the service instance, opening generation, write identity, original profile and target validity. With no service package write in progress, proceed directly. `prepareForSwitch` calls `suspendForSwitch()` internally to invalidate old service results.
 
-Use `swift test --filter ServiceProfileSwitchTests` to check waiting, automatic switching, cancellation, target invalidation and retry after a failed build. The target name, cancel button, failure alert and ability to select a newly created profile after cancellation still need device verification.
+On return, call `retire()` on [MagpieAccounts](../Sources/NekularityKit/Magpie/MagpieAccounts.swift), suspend source prompts and retire standard AI. Enter `.starting` and call `await env.magpie.finishWrites()`. Wait only for credential, option or package file writes already underway. Package discovery, engine calls and sign-in polling need not finish. This step does not invoke the cancellable service package wait callback. Once writes finish, suspend widget publication and call `ProfileStore.prepareSwitch`.
+
+If the subsequent switch fails, the service and prompt queue resume admission via `resumeAfterFailedSwitch()`. Create a fresh Magpie instance with `makeMagpie(root:service:host:)` using the original profile directory, Keychain service name and `CoreHost`. Standard AI also gets a new `opening`. Never reuse old runners or option handles after rollback or reopening the same profile.
+
+Use `swift test --filter ServiceProfileSwitchTests` to check waiting, automatic switching, cancellation, target invalidation and retry after a failed build. Use `swift test --filter MagpieProfileLifecycleTests` to check completion of in-flight writes, rejection of late sign-in and refresh writes, and isolation after rollback and A → B → A. The target name, cancel button, failure alert and ability to select a newly created profile after cancellation still need device verification.
 
 ## Backup write receipts and retries
 

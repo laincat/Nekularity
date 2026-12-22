@@ -35,9 +35,13 @@
 
 [AppModel](../App/NekularityApp.swift) 改为先调用 `ServiceStore.prepareForSwitch(valid:waiting:)`。只有当前实例正在安装或移除服务包时才等待这一次写入、相关清理与列表刷新，期间显示目标。取消只结束选择任务，保留新建环境和独立写入。操作失败时提示原因并留在原环境。两种情况都不会在后续写入时自动切换。
 
-等待成功后复核服务实例、打开代次、写入身份、原环境及目标有效性。无写入时直接继续。`prepareForSwitch` 内部调用 `suspendForSwitch()` 使旧结果失效，随后 App 才暂停源提示、停用标准 AI 并进入小组件和环境切换流程。后续切换失败时调用 `resumeAfterFailedSwitch()` 恢复旧服务接收新操作，旧请求仍失效。
+等待成功后复核服务实例、打开代次、写入身份、原环境及目标有效性。没有服务包写入时直接继续。`prepareForSwitch` 内部调用 `suspendForSwitch()` 使旧服务结果失效。
 
-可用 `swift test --filter ServiceProfileSwitchTests` 检查等待、自动切换、取消、目标失效和构建失败后的重试。目标名称、取消按钮、失败提示及新建后取消仍能再次选择，尚需在设备上验证。
+返回后先调用 [MagpieAccounts](../Sources/NekularityKit/Magpie/MagpieAccounts.swift) 的 `retire()`，再暂停源提示、退役标准 AI，进入 `.starting` 后调用 `await env.magpie.finishWrites()`。只等待已开始的凭据、选项或包文件写入，无需等待包发现、引擎调用或登录轮询。此时不再触发服务包的可取消等待回调。写入结束后才暂停小组件发布并调用 `ProfileStore.prepareSwitch`。
+
+若后续切换失败，服务和提示队列用 `resumeAfterFailedSwitch()` 恢复接收。Magpie 则用原环境目录、Keychain 服务名及原 `CoreHost` 调用 `makeMagpie(root:service:host:)` 新建实例，标准 AI 也使用新的 `opening`。回滚或重新打开同一环境时，不得复用旧运行器或选项句柄。
+
+可用 `swift test --filter ServiceProfileSwitchTests` 检查等待、自动切换、取消、目标失效和构建失败后的重试。用 `swift test --filter MagpieProfileLifecycleTests` 检查已开始的写入能完成、旧登录与刷新结果不能回写，以及回滚和 A → B → A 后的隔离。目标名称、取消按钮、失败提示及新建后取消仍能再次选择，尚需在设备上验证。
 
 ## 备份导入的写入结果与重试
 
