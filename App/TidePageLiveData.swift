@@ -43,9 +43,10 @@ enum TidePageLiveData {
 
     /// Adds one video route to a watchlist snapshot using `JSONValue` so
     /// unknown fields on every other entry in the array stay byte-preserved.
+    /// Rejects damaged or schema-mismatched snapshots before any write.
     static func appendingWatchlistRoute(_ route: VideoRoute,
                                         to snapshot: ProfileStore.WatchlistSnapshot) throws -> Data {
-        if let reason = snapshot.error { throw CoreError(reason) }
+        _ = try decodeWatchlist(snapshot)
         var rows: [JSONValue]
         if let data = snapshot.data {
             guard let text = String(data: data, encoding: .utf8),

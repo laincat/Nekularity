@@ -248,7 +248,7 @@ struct TidePageRenderer: View {
         return document.pages.firstIndex { $0.id == pageID } ?? startIndex
     }
 
-    private var runtimeActions: TidePageActions {
+    private func runtimeActions(for bound: TidePageLiveData.CatalogInput?) -> TidePageActions {
         var runtime = actions
         runtime.openWork = { work in
             guard interactive else { return }
@@ -260,7 +260,7 @@ struct TidePageRenderer: View {
         }
         runtime.toggleFavorite = { work in
             guard interactive else { return }
-            toggleFavorite(work)
+            toggleFavorite(work, expecting: bound)
         }
         runtime.openSelected = {
             guard interactive, let work = catalog.works.first else { return }
@@ -351,20 +351,21 @@ struct TidePageRenderer: View {
     }
 
     private func pageView(_ page: TidePageSpec, index: Int, size: CGSize) -> some View {
-        TidePageCanvas(document: document, page: page, catalog: catalog,
-                       actions: runtimeActions, interactive: interactive,
-                       theme: theme, pageIndex: index, reduceMotion: reduceMotion,
-                       scriptRunner: policy.allowsScripts ? scriptRunner : nil)
+        let bound = displayedInput ?? liveInput
+        return TidePageCanvas(document: document, page: page, catalog: catalog,
+                              actions: runtimeActions(for: bound), interactive: interactive,
+                              theme: theme, pageIndex: index, reduceMotion: reduceMotion,
+                              scriptRunner: policy.allowsScripts ? scriptRunner : nil)
             .frame(width: size.width, height: size.height)
             .transition(TideMotionPolicy.morph(document.motion, reduceMotion: reduceMotion)
                         ? .opacity.combined(with: .scale(scale: 0.985)) : .identity)
     }
 
-    private func toggleFavorite(_ work: TidePageWork) {
+    private func toggleFavorite(_ work: TidePageWork, expecting bound: TidePageLiveData.CatalogInput?) {
         guard policy.allowsMutations else { return }
-        // Bind the mutation strictly to the snapshot that produced the visible
-        // card, never re-reading fresh snapshots at tap time.
-        guard let bound = displayedInput ?? liveInput else { return }
+        // Bind the mutation strictly to the immutable snapshot captured when
+        // the visible card was rendered, never re-reading fresh state at tap time.
+        guard let bound else { return }
         favoriteError = nil
         do {
             switch work.kind {

@@ -13,6 +13,7 @@ struct TideCollection: View {
     @State private var selecting = false
     @State private var selected = Set<String>()
     @State private var selectionOrigin: SelectionOrigin?
+    @State private var retryOrigin: SelectionOrigin?
     @Environment(ProfileStore.self) private var profiles
     private let profile: String
     @State private var receipts: [Removal] = []
@@ -72,11 +73,15 @@ struct TideCollection: View {
                     Button(selecting ? "取消" : "选择") {
                         selecting.toggle()
                         selected.removeAll()
-                        selectionOrigin = selecting
-                            ? SelectionOrigin(shelf: shelf.catalogSnapshot,
-                                              novels: novels.catalogSnapshot,
-                                              watchlist: watchlistSnapshot)
-                            : nil
+                        if selecting {
+                            selectionOrigin = SelectionOrigin(shelf: shelf.catalogSnapshot,
+                                                              novels: novels.catalogSnapshot,
+                                                              watchlist: watchlistSnapshot)
+                            retryIDs.removeAll()
+                            retryOrigin = nil
+                        } else {
+                            selectionOrigin = nil
+                        }
                     }
                         .frame(minHeight: 44).accessibilityIdentifier("tide.select")
                 }
@@ -100,9 +105,10 @@ struct TideCollection: View {
             if !retryIDs.isEmpty {
                 Button("重试未移除的作品") {
                     selected = retryIDs
-                    selectionOrigin = SelectionOrigin(shelf: shelf.catalogSnapshot,
-                                                      novels: novels.catalogSnapshot,
-                                                      watchlist: watchlistSnapshot)
+                    // Reuse the original failed selection's snapshots so any
+                    // re-added or modified item triggers a conflict instead of
+                    // silently deleting newer data.
+                    selectionOrigin = retryOrigin
                     removeSelection()
                 }
                     .accessibilityIdentifier("tide.retryRemoval")
@@ -202,8 +208,10 @@ struct TideCollection: View {
             }
         }
         if retryIDs.isEmpty {
+            retryOrigin = nil
             issue = nil
         } else {
+            retryOrigin = origin
             let detail = errors.isEmpty ? "" : " " + errors.joined(separator: "、")
             issue = "本次已移除 \(receipt.count) 部，仍有 \(retryIDs.count) 部未保存。\(detail)"
         }
@@ -250,6 +258,7 @@ struct TideCollection: View {
         }
         selected.removeAll()
         retryIDs.removeAll()
+        retryOrigin = nil
     }
 }
 
