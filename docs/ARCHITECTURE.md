@@ -38,9 +38,11 @@
 
 ## 环境切换的提交点
 
-`ProfileStore` 持有 `profiles.json`、凭据归属和 `Profiles/<id>/` 的定位。`AppModel.switchProfile` 在首次等待前暂停源提示并停用标准 AI，随后撤下小组件发布。`prepareSwitch` 先刷新旧书架、小说和改编，使用候选目录与服务名构建新环境，检查取消与身份，再刷新并保存选择。只有成功后才让旧下载与改编失去写权并发布新环境。
+`ProfileStore` 持有 `profiles.json`、凭据归属和 `Profiles/<id>/` 的定位。`AppModel.switchProfile` 先调用 `ServiceStore.prepareForSwitch(valid:waiting:)`。当前服务包正在安装或移除时，等待本次写入、相关清理和列表刷新完成，再复核原环境与目标。没有写入时通过校验即可继续。取消等待只取消本次切换，服务包操作继续。操作失败会提示原因。两种情况下都留在原环境，源提示、标准 AI 和小组件发布照常工作。详见[服务包调用方迁移](MIGRATION.md#服务包调用方)。
 
-失败时恢复旧环境、小组件和提示接收，为原环境重建标准 AI 实例。`activate` 只切标记。Kit 的 `ProfileEnvironment` 读取当前环境，候选构建期间当前 ID 仍指向旧环境。测试需覆盖生产装配、切换失败和 A → B → A。成功、失败、进度和结束清理都要核对请求身份，主 actor 不能阻止等待期间的替换。
+准备通过后，`prepareForSwitch` 在返回前调用 `suspendForSwitch()`，停止旧服务接收新操作并使旧结果失效。随后 App 暂停源提示、退役标准 AI 实例，再暂停小组件发布。`prepareSwitch` 先刷新旧书架、小说和改编，使用候选目录与服务名构建新环境，检查取消与身份，再刷新并保存选择。只有成功后才让旧下载与改编失去写权并发布新环境。
+
+若暂停小组件发布或 `prepareSwitch` 失败，App 回滚小组件发布，恢复原环境的服务和提示接收，并为原环境重建标准 AI 实例。旧请求仍然失效。`activate` 只切标记。Kit 的 `ProfileEnvironment` 读取当前环境，候选构建期间当前 ID 仍指向旧环境。测试需覆盖生产装配、切换失败和 A → B → A。成功、失败、进度和结束清理都要核对请求身份，主 actor 不能阻止等待期间的替换。
 
 ## 源分区与网络
 
