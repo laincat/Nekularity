@@ -102,7 +102,7 @@ public struct TideInterfaceText: Codable, Sendable, Hashable, Identifiable {
         case schemaVersion, id, name, author, main, look, network
     }
 
-    private struct LegacyWire: Codable {
+    struct LegacyWire: Codable {
         var schemaVersion: Int
         var id: String
         var name: String
@@ -588,6 +588,19 @@ public enum TideInterfaceCodec {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return String(decoding: try encoder.encode(text), as: UTF8.self)
+    }
+
+    /// Writes a v2-shaped file. It exists so a stored v2 document can be
+    /// produced and read again: the decoder upgrades it to v3 on load.
+    public static func encodeLegacyV2(_ text: TideInterfaceText) throws -> Data {
+        let legacy = LegacyWire(schemaVersion: 2, id: text.id, name: text.name,
+                                author: text.author, appearance: text.look.appearance,
+                                motion: text.look.motion,
+                                presentation: text.look.presentation,
+                                root: text.main.root, interfaces: text.main.interfaces)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(legacy)
     }
 
     public static func newUserID() -> String {

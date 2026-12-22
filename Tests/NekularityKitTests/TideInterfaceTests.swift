@@ -77,6 +77,9 @@ struct TideInterfaceTextTests {
         var future = try text()
         future.schemaVersion = 99
         #expect(throws: TidePageFailure.self) { try TideInterfaceCodec.validate(future) }
+        // A v2 file is accepted by the decoder and upgraded in memory.
+        let legacyData = try TideInterfaceCodec.encodeLegacyV2(try text())
+        #expect(try TideInterfaceCodec.decode(legacyData).schemaVersion == TideInterfaceText.currentVersion)
     }
 
     @Test("the narrow 320pt window keeps the phone layout and readable columns")
@@ -117,12 +120,11 @@ struct TideInterfaceTextTests {
     @Test("v2 text migrates to v3 with look separated from main")
     func v2ToV3Migration() throws {
         var legacy = try text()
-        legacy.schemaVersion = 2
         legacy.interfaces[0].nodes[0].style = "title"
         legacy.interfaces[0].nodes[0].gap = 7
         legacy.appearance = TidePageAppearance(accent: "#123456", radius: 22)
         legacy.motion.press = false
-        let data = try TideInterfaceCodec.encode(legacy)
+        let data = try TideInterfaceCodec.encodeLegacyV2(legacy)
         let decoded = try TideInterfaceCodec.decode(data)
         #expect(decoded.schemaVersion == TideInterfaceText.currentVersion)
         #expect(decoded.main.interfaces[0].nodes[0].style == nil)
@@ -352,10 +354,15 @@ struct TideInterfaceStoreTests {
         #expect(store.active?.schemaVersion == TideInterfaceText.currentVersion)
         #expect(store.userTexts.contains { $0.id == legacy.id })
 
+        // A file from a future generation is refused instead of being read.
         var future = try TideInterfaceCodec.migrate(legacy)
         future.schemaVersion = 99
-        let data = try JSONEncoder().encode(future)
-        #expect(throws: TidePageFailure.self) { try store.importText(data) }
+        let futureJSON = String(decoding: try JSONEncoder().encode(future), as: UTF8.self)
+            .replacingOccurrences(of: "\"schemaVersion\" : 3", with: "\"schemaVersion\" : 99")
+            .replacingOccurrences(of: "\"schemaVersion\":3", with: "\"schemaVersion\":99")
+        #expect(throws: TidePageFailure.self) {
+            try store.importText(Data(futureJSON.utf8))
+        }
         #expect(store.active?.schemaVersion == TideInterfaceText.currentVersion)
     }
 }

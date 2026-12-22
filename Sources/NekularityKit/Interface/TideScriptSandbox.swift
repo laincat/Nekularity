@@ -12,8 +12,8 @@ import JavaScriptCore
 public final class TideScriptSandbox {
     public static let defaultTimeout: Double = 0.25
     public static let defaultMemoryLimit: Int = 16 * 1024 * 1024
-    /// How deep a script may recurse before it is stopped.
-    public static let maximumDepth = 256
+    /// How many bytes of source a script may have.
+    public static let maximumSourceBytes = 32 * 1024
 
     public enum Failure: Error, CustomStringConvertible {
         case timeout
@@ -61,7 +61,7 @@ public final class TideScriptSandbox {
     public func run(source: String, arguments: [String: Any] = [:],
                     authorizedBridges: Set<String>,
                     bridges: [Bridge] = []) throws -> [String: Any] {
-        guard source.utf8.count <= 32 * 1024 else {
+        guard source.utf8.count <= TideScriptSandbox.maximumSourceBytes else {
             throw Failure.memoryLimit
         }
         let context = JSContext()
@@ -104,14 +104,9 @@ public final class TideScriptSandbox {
         (function() {
           const __args = \(argumentText);
           const __deadline = \(deadline.timeIntervalSince1970 * 1000);
-          let __depth = 0;
           const __tick = () => {
             if (Date.now() > __deadline) { throw new Error('sandbox timeout'); }
-            if (++__depth > \(TideScriptSandbox.maximumDepth)) {
-              throw new Error('sandbox timeout');
-            }
           };
-          const __untick = () => { __depth -= 1; };
           const __result = (function() { \(instrumented) })();
           return JSON.stringify(__result === undefined ? null : __result);
         })()
@@ -144,39 +139,52 @@ public final class TideScriptSandbox {
         }
     }
 
-    /// Adds a depth and deadline check to every block and loop header, so an
-    /// endless loop or an endless recursion stops inside the script instead of
-    /// hanging the app. The transformation only inserts statements; it never
-    /// changes the meaning of the user's code.
+    /// Adds a deadline check to every `while` and `for` loop header, so an
+    /// endless loop stops inside the script instead of hanging the app. Only
+    /// the loop condition changes; the user's code keeps its meaning. Deep
+    /// recursion is stopped by the engine's own stack limit and reported as a
+    /// script error.
     static func instrument(_ source: String) -> String {
         var out = ""
         var index = source.startIndex
-        var pendingCheck = false
-        let keywords = ["while", "for", "do"]
         while index < source.endIndex {
-            let character = source[index]
-            if character == "{" {
-                out += " { __tick();"
-                pendingCheck = false
-            } else if character == "}" {
-                out += " __untick(); }"
-            } else if character == ";" {
-                out += ";"
-                if pendingCheck { out += " __tick();" }
-                pendingCheck = false
-            } else {
-                out.append(character)
-                if character.isLetter {
-                    var end = index
-                    while end < source.endIndex, source[end].isLetter { end = source.index(after: end) }
-                    let word = String(source[index..<end])
-                    if keywords.contains(word) { pendingCheck = true }
-                    out += String(source[index..<end])
-                    index = end
-                    continue
-                }
+            let rest = source[index...]
+            let matched = ["while", "for"].first { word in
+                rest.hasPrefix(word)
+                    && rest.dropFirst(word.count).first.map { $0 == " " || $0 == "(" } == true
             }
-            index = source.index(after: index)
+            guard let word = matched else {
+                out.append(source[index])
+                index = source.index(after: index)
+                continue
+            }
+            var cursor = source.index(index, offsetBy: word.count)
+            while cursor < source.endIndex, source[cursor] == " " { cursor = source.index(after: cursor) }
+            guard cursor < source.endIndex, source[cursor] == "(" else {
+                out.append(source[index])
+                index = source.index(after: index)
+                continue
+            }
+            let conditionStart = source.index(after: cursor)
+            var depth = 1
+            var scan = conditionStart
+            while scan < source.endIndex {
+                let character = source[scan]
+                if character == "(" { depth += 1 }
+                if character == ")" {
+                    depth -= 1
+                    if depth == 0 { break }
+                }
+                scan = source.index(after: scan)
+            }
+            guard scan < source.endIndex else {
+                out.append(source[index])
+                index = source.index(after: index)
+                continue
+            }
+            let condition = String(source[conditionStart..<scan])
+            out += "\(word) ((\(condition)) && (__tick()))"
+            index = source.index(after: scan)
         }
         return out
     }
