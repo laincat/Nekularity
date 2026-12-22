@@ -64,7 +64,10 @@ private final class ConcurrentMagpieCore: MagpieRunner.Core, @unchecked Sendable
         return #"{"kind":"end"}"#
     }
     func chatCancel(handle: Int64) {}
-    func close() { lock.withLock { closeCount += 1 } }
+    func close() {
+        if stage == "close" { try? gate?.hold() }
+        lock.withLock { closeCount += 1 }
+    }
 }
 
 private final class PausedMagpieAuth: MagpieAuthStore, Sendable {
@@ -349,6 +352,223 @@ struct MagpieAccountIsolationTests {
             #expect(try auth.loadAuthJSON(provider: "A") == "new")
             #expect(try auth.loadAuthJSON(provider: "B") == "other")
             #expect(throws: CancellationError.self) { _ = try old.usage(provider: "A") }
+        }
+    }
+}
+
+private final class PausedRemovalAuth: MagpieAuthStore, Sendable {
+    let gate = MagpiePause()
+    let memory = MemoryMagpieAuthStore()
+    func loadAuthJSON(provider: String) throws -> String? { try memory.loadAuthJSON(provider: provider) }
+    func saveAuthJSON(provider: String, json: String) throws { try memory.saveAuthJSON(provider: provider, json: json) }
+    func remove(provider: String) throws {
+        try gate.hold()
+        try memory.remove(provider: provider)
+    }
+}
+
+@MainActor
+@Suite("Magpie production profile handoff")
+struct MagpieProfileLifecycleTests {
+    @MainActor private final class Fixture {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let defaults: UserDefaults
+        let profiles: ProfileStore
+        let a: String
+        let b: String
+        let authA = MemoryMagpieAuthStore(), authB = MemoryMagpieAuthStore()
+        let files = ["package.json": Data(#"{"name":"fixture","version":"1","main":"./index.mjs"}"#.utf8),
+                     "index.mjs": Data("export function Plugin() {}".utf8)]
+
+        init() throws {
+            defaults = UserDefaults(suiteName: root.lastPathComponent)!
+            profiles = ProfileStore(support: root, defaults: defaults)
+            a = profiles.activeID
+            b = try profiles.create(name: "B").id
+            for id in [a, b] { try packages(id).install(provider: "A", files: files) }
+            try authB.saveAuthJSON(provider: "A", json: "other profile")
+        }
+
+        func cleanup() {
+            defaults.removePersistentDomain(forName: root.lastPathComponent)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        func packages(_ id: String) -> MagpiePackageStore {
+            MagpiePackageStore(directory: profiles.directory(for: id).appending(path: "Magpie"))
+        }
+
+        func open(_ directory: URL, service: String, stage: String = "", gate: MagpiePause? = nil,
+                  injected: (any MagpieAuthStore)? = nil) -> MagpieAccounts {
+            let first = service == profiles.keychainService(for: a)
+            #expect(first || service == profiles.keychainService(for: b))
+            #expect(directory == profiles.directory(for: first ? a : b))
+            let auth: any MagpieAuthStore = injected ?? (first ? authA : authB)
+            let folder = directory.appending(path: "Magpie")
+            return MagpieAccounts(packages: MagpiePackageStore(directory: folder), auth: auth,
+                                  options: MagpieOptionStore(directory: folder), makeRunner: { id, files in
+                let runner = MagpieRunner(core: ConcurrentMagpieCore(id, stage: stage, gate: gate), store: auth)
+                try runner.install(provider: id, files: files)
+                return runner
+            }, makeCore: { ConcurrentMagpieCore("A", stage: stage, gate: gate) })
+        }
+
+        func current(stage: String = "", gate: MagpiePause? = nil, auth: (any MagpieAuthStore)? = nil) -> MagpieAccounts {
+            open(profiles.activeDirectory, service: profiles.keychainService(for: profiles.activeID), stage: stage,
+                 gate: gate, injected: auth)
+        }
+
+        func switchTo(_ target: String, from old: MagpieAccounts, fail: Bool = false) async throws -> MagpieAccounts {
+            old.retire()
+            await old.finishWrites()
+            do {
+                return try await profiles.prepareSwitch(to: target, flush: {}) { root, service in
+                    if fail { throw CocoaError(.fileReadCorruptFile) }
+                    return self.open(root, service: service)
+                }
+            } catch where fail { return current() }
+        }
+    }
+
+    @Test func returningToAOrRollingBackRejectsOldRefreshAndLoginWrites() async throws {
+        for fail in [false, true] {
+            for stage in ["refresh", "immediate", "poll", "chat"] {
+                let f = try Fixture()
+                defer { f.cleanup() }
+                let gate = MagpiePause(), old = f.current(stage: stage, gate: gate)
+                let runner = try await MagpieAccounts.background { try old.runner(for: "A") }
+                let delayed = Task { () throws -> Void in
+                    if stage == "refresh" {
+                        _ = try await MagpieAccounts.background { try runner.models(provider: "A") }
+                    } else if stage == "chat" {
+                        for try await _ in runner.makeChat(provider: "A").send(model: "m", messages: []) {}
+                    } else {
+                        let login = runner.makeSignIn(provider: "A")
+                        _ = try await MagpieAccounts.background { try login.start() }
+                        if case .success = await login.waitForResult() { Issue.record("Retired login published") }
+                    }
+                }
+                await gate.entered()
+                var fresh = try await f.switchTo(f.b, from: old, fail: fail)
+                if !fail { fresh = try await f.switchTo(f.a, from: fresh) }
+                #expect(f.profiles.activeID == f.a && !runner.isActive && fresh !== old)
+                try f.authA.saveAuthJSON(provider: "A", json: "fresh")
+                gate.release()
+                _ = try? await delayed.value
+                #expect(try f.authA.loadAuthJSON(provider: "A") == "fresh")
+                #expect(try f.authB.loadAuthJSON(provider: "A") == "other profile")
+                let reopened = fresh
+                let current = try await MagpieAccounts.background { try reopened.runner(for: "A") }
+                #expect(current.isActive && current !== runner)
+                #expect(throws: CancellationError.self) { _ = try old.runner(for: "A") }
+            }
+        }
+    }
+
+    @Test func suspendedImportOrRemovalCannotOverwriteReopenedFiles() async throws {
+        for stage in ["spec", "close"] {
+            let f = try Fixture()
+            defer { f.cleanup() }
+            let gate = MagpiePause(), old = f.current(stage: stage, gate: gate)
+            let files = f.files
+            let delayed = Task { try await MagpieAccounts.background {
+                if stage == "spec" { _ = try old.install(provider: "A", files: files) }
+                else { _ = try old.runner(for: "A"); try old.remove(provider: "A") }
+            } }
+            await gate.entered()
+            let b = try await f.switchTo(f.b, from: old)
+            let fresh = try await f.switchTo(f.a, from: b)
+            var replacement = files
+            replacement["index.mjs"] = Data("newer".utf8)
+            let selected = replacement
+            _ = try await MagpieAccounts.background { try fresh.install(provider: "A", files: selected) }
+            try f.authA.saveAuthJSON(provider: "A", json: "fresh")
+            gate.release()
+            await #expect(throws: CancellationError.self) { _ = try await delayed.value }
+            #expect(try f.packages(f.a).files(provider: "A") == replacement)
+            #expect(try f.packages(f.b).files(provider: "A") == files)
+            #expect(try f.authA.loadAuthJSON(provider: "A") == "fresh")
+        }
+    }
+
+    @Test func staleOptionHandlesAndLegacyListingCannotWriteAfterRollback() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let gate = MagpiePause(), old = f.current(stage: "spec", gate: gate)
+        let runner = try await MagpieAccounts.background { try old.runner(for: "A") }
+        let options = try #require(old.options)
+        let listing = Task { try await MagpieAccounts.background { try old.rows() } }
+        await gate.entered()
+        let fresh = try await f.switchTo(f.b, from: old, fail: true)
+        let current = try #require(fresh.options)
+        try current.set(provider: "A", key: "flag", value: true)
+        gate.release()
+        await #expect(throws: CancellationError.self) { _ = try await listing.value }
+        #expect(throws: CancellationError.self) { try runner.changeOption(provider: "A", key: "flag", value: false, store: options) }
+        #expect(throws: CancellationError.self) { try options.set(provider: "A", key: "flag", value: false) }
+        #expect(throws: CancellationError.self) { try old.signOut(provider: "A") }
+        #expect(throws: CancellationError.self) { try old.remove(provider: "A") }
+        #expect(try current.values(provider: "A") == ["flag": true])
+        #expect(try f.packages(f.a).list().first?.specJSON == nil)
+    }
+
+    @Test func pendingColdBuilderCannotPublishAfterReturningToA() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let pause = MagpiePause()
+        let auth = f.authA
+        let old = MagpieAccounts(packages: f.packages(f.a), auth: auth) { id, _ in
+            try pause.hold()
+            return MagpieRunner(core: ConcurrentMagpieCore(id), store: auth)
+        }
+        let cold = Task { try await MagpieAccounts.background { try old.runner(for: "A") } }
+        await pause.entered()
+        let b = try await f.switchTo(f.b, from: old)
+        let fresh = try await f.switchTo(f.a, from: b)
+        let next = try await MagpieAccounts.background { try fresh.runner(for: "A") }
+        let options = try #require(fresh.options)
+        try await MagpieAccounts.background { try next.changeOption(provider: "A", key: "flag", value: true, store: options) }
+        pause.release()
+        await #expect(throws: CancellationError.self) { _ = try await cold.value }
+        #expect(next.isActive)
+        #expect(try options.values(provider: "A") == ["flag": true])
+        #expect(try f.authB.loadAuthJSON(provider: "A") == "other profile")
+    }
+
+    @Test func admittedAuthAndRemovalWritesDrainBeforeTheNextOpening() async throws {
+        for removing in [false, true] {
+            let f = try Fixture()
+            defer { f.cleanup() }
+            let saving = PausedMagpieAuth(), deleting = PausedRemovalAuth()
+            let auth: any MagpieAuthStore
+            if removing { auth = deleting } else { auth = saving }
+            let gate = removing ? deleting.gate : saving.pause
+            let old = f.current(auth: auth)
+            let work = Task { try await MagpieAccounts.background {
+                if removing { try old.remove(provider: "A") }
+                else { _ = try old.usageJSON(provider: "A") }
+            } }
+            await gate.entered()
+            old.retire()
+            old.retire()
+            #expect(!old.isActive)
+            let (stream, ready) = AsyncStream<Void>.makeStream()
+            var drained = false
+            let drain = Task { @MainActor in
+                ready.finish()
+                await old.finishWrites()
+                drained = true
+            }
+            var iterator = stream.makeAsyncIterator()
+            _ = await iterator.next()
+            #expect(!drained)
+            gate.release()
+            await drain.value
+            _ = try? await work.value
+            #expect(drained)
+            if removing { #expect(try f.packages(f.a).list().isEmpty) }
+            else { #expect(try saving.loadAuthJSON(provider: "A")?.contains("obsolete") == true) }
+            #expect(try f.authB.loadAuthJSON(provider: "A") == "other profile")
         }
     }
 }

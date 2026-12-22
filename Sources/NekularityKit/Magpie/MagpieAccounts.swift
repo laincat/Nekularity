@@ -16,6 +16,40 @@ public struct MagpieProviderRow: Identifiable, Sendable, Hashable {
     public var id: String { provider }
 }
 
+/// Shared only by handles created during one opening of one environment.
+/// A switch closes admission synchronously and waits for durable writes only.
+/// Slow package discovery, engine calls and polling never hold this lock.
+final class MagpieOpening: @unchecked Sendable {
+    private let lock = NSLock()
+    private let writing = DispatchGroup()
+    private var open = true
+
+    var active: Bool { lock.withLock { open } }
+
+    func write<T>(_ body: () throws -> T) throws -> T {
+        try lock.withLock {
+            guard open else { throw CancellationError() }
+            writing.enter()
+        }
+        defer { writing.leave() }
+        return try body()
+    }
+
+    func retire() -> Bool {
+        lock.withLock {
+            guard open else { return false }
+            open = false
+            return true
+        }
+    }
+
+    func finishWrites() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            writing.notify(queue: .global(qos: .userInitiated)) { continuation.resume() }
+        }
+    }
+}
+
 /// The provider list: what is installed, who is signed in, and the runner for
 /// each package.
 ///
@@ -29,6 +63,7 @@ public final class MagpieAccounts: @unchecked Sendable {
     /// A Core that is not bound to a package, used to expand archives.
     public typealias CoreFactory = @Sendable () throws -> any MagpieRunner.Core
 
+    private let opening = MagpieOpening()
     private let packages: MagpiePackageStore
     private let auth: MagpieAuthStore
     private let makeRunner: RunnerFactory
@@ -49,8 +84,25 @@ public final class MagpieAccounts: @unchecked Sendable {
         }
     }
 
-    private func slot(_ id: String) -> Provider {
-        lock.withLock {
+    public var isActive: Bool { opening.active }
+
+    /// Old handles never become valid again, even if the switch rolls back.
+    public func retire() {
+        guard opening.retire() else { return }
+        let providers = lock.withLock {
+            revision = UUID()
+            let current = Array(slots.values)
+            slots.removeAll()
+            return current
+        }
+        for provider in providers { provider.retire() }
+    }
+
+    public func finishWrites() async { await opening.finishWrites() }
+
+    private func slot(_ id: String) throws -> Provider {
+        try lock.withLock {
+            guard opening.active else { throw CancellationError() }
             if let existing = slots[id] { return existing }
             let state = Provider()
             slots[id] = state
@@ -66,13 +118,27 @@ public final class MagpieAccounts: @unchecked Sendable {
         private var generation = UUID()
         private var building: UUID?
         private var changing = false
+        private var retired = false
         private var cached: MagpieRunner?
+
+        func retire() {
+            condition.lock()
+            retired = true
+            generation = UUID()
+            let previous = cached
+            cached = nil
+            condition.broadcast()
+            condition.unlock()
+            if let previous {
+                DispatchQueue.global(qos: .utility).async { previous.close() }
+            }
+        }
 
         func runner(build: () throws -> MagpieRunner) throws -> MagpieRunner {
             condition.lock()
             let ticket = generation
-            while ticket == generation && (changing || building != nil) { condition.wait() }
-            guard ticket == generation else { condition.unlock(); throw CancellationError() }
+            while !retired && ticket == generation && (changing || building != nil) { condition.wait() }
+            guard !retired, ticket == generation else { condition.unlock(); throw CancellationError() }
             if let cached { condition.unlock(); return cached }
             building = ticket
             condition.unlock()
@@ -90,9 +156,10 @@ public final class MagpieAccounts: @unchecked Sendable {
             return try result.get()
         }
 
-        func mutate<T>(_ work: (MagpieRunner?) throws -> T) rethrows -> T {
+        func mutate<T>(_ work: (MagpieRunner?) throws -> T) throws -> T {
             condition.lock()
-            while changing { condition.wait() }
+            while changing && !retired { condition.wait() }
+            guard !retired else { condition.unlock(); throw CancellationError() }
             changing = true
             let previous = cached
             generation = UUID()
@@ -110,8 +177,9 @@ public final class MagpieAccounts: @unchecked Sendable {
 
         /// Only called from the mutation owner. Release the old runner after
         /// unlocking, since even its final release may close an engine.
-        func replace(with runner: MagpieRunner?) {
+        func replace(with runner: MagpieRunner?) throws {
             condition.lock()
+            guard !retired else { condition.unlock(); throw CancellationError() }
             let previous = cached
             cached = runner
             condition.unlock()
@@ -139,7 +207,7 @@ public final class MagpieAccounts: @unchecked Sendable {
     ) {
         self.packages = packages
         self.auth = auth
-        self.options = options
+        self.options = options?.scoped(to: opening)
         self.makeRunner = makeRunner
         self.makeCore = makeCore
     }
@@ -148,6 +216,7 @@ public final class MagpieAccounts: @unchecked Sendable {
     /// signed in rather than dropped: the user installed it, and hiding it
     /// would look like the install failed.
     public func rows() throws -> [MagpieProviderRow] {
+        guard isActive else { throw CancellationError() }
         let initial = listRevision
         let rows = try packages.list().map { package in
             // A stored declaration is enough for the row; only packages installed
@@ -162,11 +231,11 @@ public final class MagpieAccounts: @unchecked Sendable {
             catch { spec = nil }
             if let encoded = declarationJSON(spec) {
                 // A late legacy listing must never recreate or overwrite a package.
-                try? packages.cacheDeclaration(encoded, matching: package)
+                try? opening.write { try packages.cacheDeclaration(encoded, matching: package) }
             }
             return row(for: package, spec: spec)
         }
-        guard initial == listRevision else { throw CancellationError() }
+        guard isActive, initial == listRevision else { throw CancellationError() }
         return rows
     }
 
@@ -199,6 +268,7 @@ public final class MagpieAccounts: @unchecked Sendable {
     /// The picker URL remains security-scoped for the entire synchronous read,
     /// extraction and installation on the calling worker.
     public func importPackage(at url: URL) throws {
+        guard isActive else { throw CancellationError() }
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         if try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
@@ -211,6 +281,7 @@ public final class MagpieAccounts: @unchecked Sendable {
     /// Installs a package from an archive the user downloaded (zip or tar.gz).
     @discardableResult
     public func install(provider: String, archive: URL) throws -> MagpieProviderRow {
+        guard isActive else { throw CancellationError() }
         let snapshot = lock.withLock { changes }
         return try installBound(provider: provider, files: archiveFiles(from: archive), snapshot: snapshot)
     }
@@ -219,6 +290,7 @@ public final class MagpieAccounts: @unchecked Sendable {
     /// rather than on the first sign-in.
     @discardableResult
     public func install(provider: String, folder: URL) throws -> MagpieProviderRow {
+        guard isActive else { throw CancellationError() }
         let snapshot = lock.withLock { changes }
         return try installBound(provider: provider, files: MagpiePackageReader.files(from: folder), snapshot: snapshot)
     }
@@ -237,20 +309,26 @@ public final class MagpieAccounts: @unchecked Sendable {
         // Core is the authority on whether this package can run: it compiles the
         // package before anything is stored, so a rejected package leaves no
         // half-installed row behind.
-        let state = slot(provider)
+        let state = try slot(provider)
         return try state.mutate { previous in
-            guard lock.withLock({ changes[provider] == snapshot[provider] }) else { throw CancellationError() }
+            guard isActive, lock.withLock({ changes[provider] == snapshot[provider] }) else { throw CancellationError() }
             // Drain already admitted writes before loading the replacement's
             // credentials. A rejected package leaves the old runtime usable.
             previous?.prepareReplacement()
             defer { previous?.finishReplacement() }
+            guard isActive else { throw CancellationError() }
             let runner = try makeRunner(provider, files)
             do {
+                try runner.bind(provider: provider, opening: opening)
                 let spec = try validatedSpec(runner, provider: provider)
-                let package = try packages.install(provider: provider, files: files, specJSON: declarationJSON(spec))
-                state.replace(with: runner)
+                let package = try opening.write {
+                    try packages.install(provider: provider, files: files, specJSON: declarationJSON(spec))
+                }
+                try state.replace(with: runner)
                 changed(provider)
-                return row(for: package, spec: spec)
+                let installed = row(for: package, spec: spec)
+                guard isActive else { throw CancellationError() }
+                return installed
             } catch {
                 runner.close()
                 throw error
@@ -278,6 +356,7 @@ public final class MagpieAccounts: @unchecked Sendable {
     /// Installs an archive without being told which provider it serves.
     @discardableResult
     public func install(archive: URL) throws -> MagpieProviderRow {
+        guard isActive else { throw CancellationError() }
         let snapshot = lock.withLock { changes }
         let files = try archiveFiles(from: archive)
         return try install(files: files, provisional: archive.deletingPathExtension().lastPathComponent, snapshot: snapshot)
@@ -289,6 +368,7 @@ public final class MagpieAccounts: @unchecked Sendable {
     /// like a broken package.
     @discardableResult
     public func install(folder: URL) throws -> MagpieProviderRow {
+        guard isActive else { throw CancellationError() }
         let snapshot = lock.withLock { changes }
         return try install(files: MagpiePackageReader.files(from: folder), provisional: folder.lastPathComponent, snapshot: snapshot)
     }
@@ -300,6 +380,7 @@ public final class MagpieAccounts: @unchecked Sendable {
         }
         // In the app the discovery runtime receives no Keychain credentials:
         // a folder name is not evidence that the package owns that account.
+        guard isActive else { throw CancellationError() }
         let runner: MagpieRunner
         if let makeCore {
             runner = MagpieRunner(core: try makeCore(), store: MemoryMagpieAuthStore())
@@ -320,21 +401,24 @@ public final class MagpieAccounts: @unchecked Sendable {
     }
 
     public func remove(provider: String) throws {
-        let state = slot(provider)
-        try state.mutate { _ in
-            state.replace(with: nil)
-            defer { changed(provider) }
-            try auth.remove(provider: provider)
-            try packages.remove(provider: provider)
-        }
+        try disconnect(provider, uninstall: true)
     }
 
     public func signOut(provider: String) throws {
-        let state = slot(provider)
+        try disconnect(provider, uninstall: false)
+    }
+
+    private func disconnect(_ provider: String, uninstall: Bool) throws {
+        let state = try slot(provider)
         try state.mutate { _ in
-            state.replace(with: nil)
+            try state.replace(with: nil)
             defer { changed(provider) }
-            try auth.remove(provider: provider)
+            // Closing a runtime may suspend before any write starts. Once the
+            // first removal begins, the entire cleanup owns one reservation.
+            try opening.write {
+                try auth.remove(provider: provider)
+                if uninstall { try packages.remove(provider: provider) }
+            }
         }
     }
 
@@ -372,8 +456,9 @@ public final class MagpieAccounts: @unchecked Sendable {
             guard let files = try packages.files(provider: provider) else {
                 throw MagpieError("这个供应商还没有安装")
             }
+            guard isActive else { throw CancellationError() }
             let runner = try makeRunner(provider, files)
-            try runner.bind(provider: provider)
+            try runner.bind(provider: provider, opening: opening)
             return runner
         }
     }

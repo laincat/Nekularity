@@ -7,10 +7,23 @@ import Foundation
 /// be seen rather than guessed at.
 public final class MagpieOptionStore: @unchecked Sendable {
     private let url: URL
-    private let index = DispatchQueue(label: "nekularity.magpie.options")
+    private let index: DispatchQueue
+    private let opening: MagpieOpening?
 
     public init(directory: URL) {
         self.url = directory.appendingPathComponent("magpie-options.json")
+        index = DispatchQueue(label: "nekularity.magpie.options")
+        opening = nil
+    }
+
+    private init(url: URL, index: DispatchQueue, opening: MagpieOpening) {
+        self.url = url
+        self.index = index
+        self.opening = opening
+    }
+
+    func scoped(to opening: MagpieOpening) -> MagpieOptionStore {
+        MagpieOptionStore(url: url, index: index, opening: opening)
     }
 
     /// Every switch for one provider, keyed by the plugin's own option key.
@@ -27,7 +40,8 @@ public final class MagpieOptionStore: @unchecked Sendable {
         try index.sync {
             var all = try read()
             all[provider + "|" + key] = value
-            try write(all)
+            if let opening { try opening.write { try write(all) } }
+            else { try write(all) }
         }
     }
 
@@ -64,6 +78,7 @@ public final class MagpieOptionStore: @unchecked Sendable {
     }
 
     private func read() throws -> [String: Bool] {
+        guard opening?.active != false else { throw CancellationError() }
         guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
         let data = try Data(contentsOf: url)
         return (try JSONSerialization.jsonObject(with: data) as? [String: Bool]) ?? [:]

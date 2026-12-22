@@ -9,30 +9,36 @@ final class MagpieRuntimeAccess: @unchecked Sendable {
     private var writing = false
     private var replacing = false
     private var provider: String?
+    private var opening: MagpieOpening?
 
-    var active: Bool { state.withLock { !closed } }
+    private var usable: Bool { !closed && opening?.active != false }
+    var active: Bool { state.withLock { usable } }
 
-    func bind(_ id: String) throws {
+    func bind(_ id: String, opening owner: MagpieOpening? = nil) throws {
         try state.withLock {
-            guard !closed, provider == nil || provider == id else { throw CancellationError() }
+            guard usable, provider == nil || provider == id else { throw CancellationError() }
+            if let owner {
+                guard owner.active, opening == nil || opening === owner else { throw CancellationError() }
+                opening = owner
+            }
             provider = id
         }
     }
 
     func permits(_ id: String) -> Bool {
-        state.withLock { !closed && (provider == nil || provider == id) }
+        state.withLock { usable && (provider == nil || provider == id) }
     }
 
     func perform<T>(_ work: () throws -> T) throws -> T {
         state.lock()
-        while (running || replacing) && !closed { state.wait() }
-        guard !closed else { state.unlock(); throw CancellationError() }
+        while (running || replacing) && usable { state.wait() }
+        guard usable else { state.unlock(); throw CancellationError() }
         running = true
         state.unlock()
         let result = Result { try work() }
         state.lock()
         running = false
-        let valid = !closed
+        let valid = usable
         state.broadcast()
         state.unlock()
         guard valid else { throw CancellationError() }
@@ -43,12 +49,17 @@ final class MagpieRuntimeAccess: @unchecked Sendable {
     /// finish behind it so a removed credential cannot reappear afterwards.
     func write(_ body: () throws -> Void) throws {
         state.lock()
-        while replacing && !closed { state.wait() }
-        guard !closed else { state.unlock(); throw CancellationError() }
+        while replacing && usable { state.wait() }
+        guard usable else { state.unlock(); throw CancellationError() }
         writing = true
         state.unlock()
         defer { state.lock(); writing = false; state.broadcast(); state.unlock() }
-        try body()
+        try commit(body)
+    }
+
+    func commit(_ body: () throws -> Void) throws {
+        if let owner = state.withLock({ opening }) { try owner.write(body) }
+        else { try body() }
     }
 
     func prepareReplacement() {
@@ -111,7 +122,9 @@ public final class MagpieRunner: @unchecked Sendable {
     private let store: MagpieAuthStore
     private let access = MagpieRuntimeAccess()
     public var isActive: Bool { access.active }
-    internal func bind(provider: String) throws { try access.bind(provider) }
+    internal func bind(provider: String, opening: MagpieOpening) throws {
+        try access.bind(provider, opening: opening)
+    }
     internal func prepareReplacement() { access.prepareReplacement() }
     internal func finishReplacement() { access.finishReplacement() }
 
@@ -270,7 +283,7 @@ public final class MagpieRunner: @unchecked Sendable {
         try access.bind(provider)
         guard access.retire() else { throw CancellationError() }
         core.close()
-        try store.remove(provider: provider)
+        try access.commit { try store.remove(provider: provider) }
     }
 
     private static func encode(_ value: some Encodable) throws -> String {

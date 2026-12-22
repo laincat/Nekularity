@@ -101,7 +101,7 @@ final class AppModel {
         let searches: SearchHistoryStore
         /// Installed AI provider packages and their accounts, separate from
         /// comic sources in every way.
-        let magpie: MagpieAccounts
+        var magpie: MagpieAccounts
         var standardAI: StandardAIProfile
         let downloads: DownloadStore
         let media: VideoLibraryStore
@@ -193,30 +193,7 @@ final class AppModel {
             host.ui = prompts
             let library = SourceLibrary(core: core, cookieJars: cookies)
             await library.restore()
-            let keychain = KeychainMagpieAuthStore(service: service)
-            let magpieDir = root.appending(path: "Magpie", directoryHint: .isDirectory)
-            let magpie = MagpieAccounts(
-                packages: MagpiePackageStore(directory: magpieDir),
-                auth: keychain,
-                options: MagpieOptionStore(directory: magpieDir),
-                makeRunner: { provider, files in
-                    // `install` loads the package and then hands Core its
-                    // provider, which is the call Core builds the package's
-                    // client bridge from. Doing it here rather than on the first
-                    // sign-in is what keeps `client.auth` from being missing.
-                    //
-                    // The chunked transport lets a package's reply arrive as the
-                    // server writes it, so a chat is drawn while it is still
-                    // being written.
-                    let runner = try MagpieRunner(
-                        core: CoreMagpie(host: host, stream: CoreStreamHost(transport: transport)),
-                        store: keychain)
-                    try runner.install(provider: provider, files: files)
-                    return runner
-                },
-                // Archive install needs a Core that is not bound to a package;
-                // MagpieAccounts closes it after expanding.
-                makeCore: { try CoreMagpie(host: host, stream: CoreStreamHost(transport: transport)) })
+            let magpie = makeMagpie(root: root, service: service, host: host)
             // Downloads are asked before the network, so a kept chapter opens
             // with no connection at all.
             let downloads = DownloadStore(root: root.appending(path: "Downloads", directoryHint: .isDirectory))
@@ -272,6 +249,23 @@ final class AppModel {
                 services: services)
     }
 
+    /// Open fresh runtime handles even on rollback. Preserve the original
+    /// profile's service, directory and host without reactivating retired work.
+    private func makeMagpie(root: URL, service: String, host: CoreHost) -> MagpieAccounts {
+        let keychain = KeychainMagpieAuthStore(service: service)
+        let directory = root.appending(path: "Magpie", directoryHint: .isDirectory)
+        return MagpieAccounts(
+            packages: MagpiePackageStore(directory: directory), auth: keychain,
+            options: MagpieOptionStore(directory: directory),
+            makeRunner: { provider, files in
+                let runner = try MagpieRunner(
+                    core: CoreMagpie(host: host, stream: CoreStreamHost(transport: host.transport)), store: keychain)
+                try runner.install(provider: provider, files: files)
+                return runner
+            },
+            makeCore: { try CoreMagpie(host: host, stream: CoreStreamHost(transport: host.transport)) })
+    }
+
     /// Opens another environment, rebuilding everything it owns.
     ///
     /// A switch is not a filter over the same objects: Core itself is built from
@@ -296,9 +290,11 @@ final class AppModel {
             return profiles.profiles.contains { $0.id == id }
         }, waiting: waiting)
         // No prompt, AI, widget or profile side effect before the write succeeds.
+        env.magpie.retire()
         env.prompts.suspendForSwitch()
         env.standardAI.retire()
         state = .starting
+        await env.magpie.finishWrites()
         do {
             try await widgets.suspendBeforeSwitch()
             let ready = try await profiles.prepareSwitch(to: id, flush: {
@@ -322,6 +318,9 @@ final class AppModel {
             env.prompts.resumeAfterFailedSwitch()
             // Reopen the previous scope without reactivating its old tasks or views.
             var restored = env
+            restored.magpie = makeMagpie(root: profiles.activeDirectory,
+                                         service: profiles.keychainService(for: profiles.activeID),
+                                         host: env.library.core.host)
             restored.standardAI = StandardAIProfile(root: profiles.activeDirectory,
                                                    service: profiles.keychainService(for: profiles.activeID), opening: UUID())
             state = .ready(restored)
