@@ -688,6 +688,13 @@ public enum TidePageCodec {
             break
         case .list, .tagGroup, .progress, .toggle, .imagePlaceholder, .chart:
             if let data = component.card { _ = data }
+        case .scriptValue:
+            guard let script = component.script, !script.isEmpty else {
+                throw TidePageFailure("脚本取值节点缺少脚本内容")
+            }
+            guard script.utf8.count <= 32 * 1024 else {
+                throw TidePageFailure("脚本超过 32 KB 限制")
+            }
         case .splitPane:
             guard let children = component.children, children.count == 2 else {
                 throw TidePageFailure("分割面板需要两个子组件")
