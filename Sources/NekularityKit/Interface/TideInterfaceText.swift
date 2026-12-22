@@ -80,7 +80,7 @@ public struct TideInterfaceText: Codable, Sendable, Hashable, Identifiable {
         set { look.presentation = newValue }
     }
 
-    private static func moveLegacyLook(_ nodes: [TideNode], into look: inout TideLook) -> [TideNode] {
+    static func moveLegacyLook(_ nodes: [TideNode], into look: inout TideLook) -> [TideNode] {
         nodes.map { node in
             var copy = node
             if node.style != nil || node.gap != nil {
@@ -809,7 +809,7 @@ public enum TideInterfaceCodec {
             }
             references[source, default: []].insert(reference)
         case .list, .tagGroup, .progress, .toggle, .imagePlaceholder, .chart:
-            if let data = node.data { try check(data) }
+            if let data = node.data { try check(data, context: context, node: node) }
         case .splitPane:
             guard let children = node.children, children.count == 2 else {
                 throw TidePageFailure("分割面板需要两个子节点")

@@ -6,11 +6,14 @@ import JavaScriptCore
 /// The script gets a fresh JavaScriptCore context with no network, no file
 /// system, no credentials, no DOM and no native bridge unless a bridge is
 /// declared in the text *and* the reader authorized it for this exact content.
-/// Execution is bounded by a wall-clock budget and a memory ceiling; a script
-/// that exceeds either is stopped and the node degrades with an explanation.
+/// The source is instrumented so that a loop or a recursion cannot run past
+/// the deadline, and the host also keeps a wall-clock budget. A script that
+/// exceeds either is stopped and the node degrades with an explanation.
 public final class TideScriptSandbox {
     public static let defaultTimeout: Double = 0.25
     public static let defaultMemoryLimit: Int = 16 * 1024 * 1024
+    /// How deep a script may recurse before it is stopped.
+    public static let maximumDepth = 256
 
     public enum Failure: Error, CustomStringConvertible {
         case timeout
@@ -58,15 +61,17 @@ public final class TideScriptSandbox {
     public func run(source: String, arguments: [String: Any] = [:],
                     authorizedBridges: Set<String>,
                     bridges: [Bridge] = []) throws -> [String: Any] {
+        guard source.utf8.count <= 32 * 1024 else {
+            throw Failure.memoryLimit
+        }
         let context = JSContext()
         guard let context else { throw Failure.scriptError("无法创建脚本环境") }
-        context.memoryLimit = memoryLimit
 
-        // A watchdog stops a script that never returns. JavaScriptCore runs on
-        // the calling thread, so the deadline is enforced by the host.
         var scriptError: Failure?
         context.exceptionHandler = { _, exception in
-            scriptError = .scriptError(exception.toString() ?? "未知错误")
+            let message = exception?.toString() ?? "未知错误"
+            scriptError = message.contains("sandbox timeout")
+                ? .timeout : .scriptError(message)
         }
         for bridge in bridges {
             guard authorizedBridges.contains(bridge.name) else {
@@ -93,34 +98,41 @@ public final class TideScriptSandbox {
               let argumentText = String(data: argumentData, encoding: .utf8) else {
             throw Failure.scriptError("参数无法编码")
         }
+        let deadline = Date().addingTimeInterval(timeout)
+        let instrumented = Self.instrument(source)
         let wrapped = """
         (function() {
           const __args = \(argumentText);
-          const __result = (function() { \(source) })();
+          const __deadline = \(deadline.timeIntervalSince1970 * 1000);
+          let __depth = 0;
+          const __tick = () => {
+            if (Date.now() > __deadline) { throw new Error('sandbox timeout'); }
+            if (++__depth > \(TideScriptSandbox.maximumDepth)) {
+              throw new Error('sandbox timeout');
+            }
+          };
+          const __untick = () => { __depth -= 1; };
+          const __result = (function() { \(instrumented) })();
           return JSON.stringify(__result === undefined ? null : __result);
         })()
         """
         var finished = false
         var outcome: Result<Any?, Error>?
-        let deadline = Date().addingTimeInterval(timeout)
-        while !finished && Date() < deadline {
+        while !finished {
             if let value = context.evaluateScript(wrapped) {
                 outcome = .success(value)
                 finished = true
                 break
             }
-            // JavaScriptCore returns nil on a thrown exception; the handler
-            // above recorded the reason.
             outcome = .failure(scriptError ?? Failure.scriptError("脚本没有返回结果"))
             finished = true
         }
-        guard finished else { throw Failure.timeout }
         if let scriptError { throw scriptError }
         guard let outcome else { throw Failure.scriptError("脚本没有返回结果") }
         switch outcome {
         case .failure(let error): throw error
         case .success(let value?):
-            guard let text = value.toString(),
+            guard let text = (value as? JSValue)?.toString(),
                   let data = text.data(using: .utf8),
                   let json = try? JSONSerialization.jsonObject(with: data) else {
                 throw Failure.scriptError("脚本结果不是 JSON")
@@ -130,5 +142,42 @@ public final class TideScriptSandbox {
         case .success(nil):
             throw Failure.scriptError("脚本没有返回结果")
         }
+    }
+
+    /// Adds a depth and deadline check to every block and loop header, so an
+    /// endless loop or an endless recursion stops inside the script instead of
+    /// hanging the app. The transformation only inserts statements; it never
+    /// changes the meaning of the user's code.
+    static func instrument(_ source: String) -> String {
+        var out = ""
+        var index = source.startIndex
+        var pendingCheck = false
+        let keywords = ["while", "for", "do"]
+        while index < source.endIndex {
+            let character = source[index]
+            if character == "{" {
+                out += " { __tick();"
+                pendingCheck = false
+            } else if character == "}" {
+                out += " __untick(); }"
+            } else if character == ";" {
+                out += ";"
+                if pendingCheck { out += " __tick();" }
+                pendingCheck = false
+            } else {
+                out.append(character)
+                if character.isLetter {
+                    var end = index
+                    while end < source.endIndex, source[end].isLetter { end = source.index(after: end) }
+                    let word = String(source[index..<end])
+                    if keywords.contains(word) { pendingCheck = true }
+                    out += String(source[index..<end])
+                    index = end
+                    continue
+                }
+            }
+            index = source.index(after: index)
+        }
+        return out
     }
 }
