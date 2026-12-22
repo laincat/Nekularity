@@ -97,7 +97,11 @@ public final class BangumiStore {
     /// so it is fetched whether or not an account is connected.
     public private(set) var calendar: [BangumiCalendarDay] = []
     public private(set) var failure: String?
-    public private(set) var busy = false
+    public var busy: Bool { signingIn || refreshID != nil }
+    private var signingIn = false
+    private var refreshID: UUID?
+    @ObservationIgnored private var accountGeneration = UUID()
+    @ObservationIgnored private var collectionFilter: CollectionType?
     public var hasToken: Bool {
         hasLegacyToken || serviceBridge.flatMap {
             try? $0.accounts.values(service: BangumiServiceAdapter.id)[BangumiServiceAdapter.tokenKey]
@@ -120,48 +124,85 @@ public final class BangumiStore {
     }
 
     private func client(anonymous: Bool = false) -> BangumiClient {
-        var client = makeClient(anonymous ? nil : try? tokens.load())
+        client(token: anonymous ? nil : try? tokens.load())
+    }
+
+    private func client(token: String?) -> BangumiClient {
+        var client = makeClient(token)
         client.service = serviceBridge.map { BangumiServiceAdapter(bridge: $0) }
         return client
+    }
+
+    /// The package vault can also be edited outside this screen. Compare the
+    /// credentials across suspensions and use a separate generation for A→B→A.
+    private struct Account: Equatable {
+        let generation: UUID
+        let native: String?
+        let package: String?
+    }
+
+    private var account: Account {
+        Account(generation: accountGeneration, native: try? tokens.load(), package: serviceBridge.flatMap {
+            try? $0.accounts.values(service: BangumiServiceAdapter.id)[BangumiServiceAdapter.tokenKey]
+        })
+    }
+
+    private func cancelled(_ error: Error) -> Bool {
+        Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
     /// Checks the token against Bangumi before keeping it: a token that only fails
     /// later would look like a broken screen rather than a wrong token.
     public func signIn(token rawToken: String) async {
+        guard !Task.isCancelled else { return }
         let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else {
             failure = "先粘贴一个 Bangumi 令牌"
             return
         }
-        busy = true
-        defer { busy = false }
+        let login = UUID()
+        accountGeneration = login
+        refreshID = nil
+        signingIn = true
+        defer { if accountGeneration == login { signingIn = false } }
         do {
             if let serviceBridge {
                 let candidate = MemoryServiceAccounts()
                 let id = BangumiServiceAdapter.id
                 let key = BangumiServiceAdapter.tokenKey
                 try candidate.set(service: id, key: key, value: token)
-                if let me = try await serviceBridge.invoke(id, method: "account.me", secretKeys: [key],
-                                                           accounts: candidate, as: BangumiUser.self) {
+                let verified = try await serviceBridge.invoke(id, method: "account.me", secretKeys: [key],
+                                                              accounts: candidate, as: BangumiUser.self)
+                guard accountGeneration == login, !Task.isCancelled else { return }
+                if let verified {
                     try serviceBridge.accounts.set(service: id, key: key, value: token)
-                    user = me
-                    failure = nil
-                    await refresh()
+                    await connected(verified)
                     return
                 }
             }
             let me = try await makeClient(token).me()
+            guard accountGeneration == login, !Task.isCancelled else { return }
             try tokens.save(token)
             hasLegacyToken = true
-            user = me
-            failure = nil
-            await refresh()
+            await connected(me)
         } catch {
+            guard accountGeneration == login, !cancelled(error) else { return }
             failure = BangumiErrorText.readable(error)
         }
     }
 
+    private func connected(_ me: BangumiUser) async {
+        signingIn = false
+        user = me
+        collections = []
+        failure = nil
+        await refresh(type: collectionFilter)
+    }
+
     public func signOut() {
+        accountGeneration = UUID()
+        refreshID = nil
+        signingIn = false
         do {
             try tokens.remove()
             hasLegacyToken = false
@@ -176,17 +217,28 @@ public final class BangumiStore {
 
     /// Reloads the collections, optionally only one state.
     public func refresh(type: CollectionType? = nil) async {
-        guard hasToken else { return }
-        let client = client()
-        busy = true
-        defer { busy = false }
+        guard !Task.isCancelled else { return }
+        collectionFilter = type
+        guard !signingIn else { return }
+        let owner = account
+        guard owner.native?.isEmpty == false || owner.package?.isEmpty == false else {
+            refreshID = nil
+            return
+        }
+        let request = UUID()
+        refreshID = request
+        defer { if refreshID == request { refreshID = nil } }
+        let client = client(token: owner.native)
         do {
-            let account = try await client.me()
+            let me = try await client.me()
+            guard !Task.isCancelled, refreshID == request, account == owner else { return }
             let entries = try await client.collections(type: type)
-            user = account
+            guard !Task.isCancelled, refreshID == request, account == owner else { return }
+            user = me
             collections = entries
             failure = nil
         } catch {
+            guard !cancelled(error), refreshID == request, account == owner else { return }
             failure = BangumiErrorText.readable(error)
         }
     }
@@ -234,12 +286,15 @@ public final class BangumiStore {
 
     public func set(type: CollectionType, rate: Int? = nil, epStatus: Int? = nil,
                     for subjectID: Int) async {
-        guard hasToken else { return }
+        guard !Task.isCancelled, !signingIn, hasToken else { return }
+        let owner = account
         do {
-            try await client().setCollection(subjectID: subjectID, type: type,
-                                           rate: rate, epStatus: epStatus)
-            await refresh()
+            try await client(token: owner.native).setCollection(subjectID: subjectID, type: type,
+                                                                rate: rate, epStatus: epStatus)
+            guard !Task.isCancelled, account == owner else { return }
+            await refresh(type: collectionFilter)
         } catch {
+            guard !cancelled(error), account == owner else { return }
             failure = BangumiErrorText.readable(error)
         }
     }
@@ -247,11 +302,14 @@ public final class BangumiStore {
     /// Marks one episode watched and moves the local count with it, so the row can
     /// show the change before the next refresh lands.
     public func markWatched(subjectID: Int, episodeID: Int) async {
-        guard hasToken else { return }
+        guard !Task.isCancelled, !signingIn, hasToken else { return }
+        let owner = account
         do {
-            try await client().markWatched(subjectID: subjectID, episodeID: episodeID)
-            await refresh()
+            try await client(token: owner.native).markWatched(subjectID: subjectID, episodeID: episodeID)
+            guard !Task.isCancelled, account == owner else { return }
+            await refresh(type: collectionFilter)
         } catch {
+            guard !cancelled(error), account == owner else { return }
             failure = BangumiErrorText.readable(error)
         }
     }

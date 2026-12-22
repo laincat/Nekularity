@@ -32,11 +32,8 @@ struct BangumiView: View {
         .themedPage()
         .navigationTitle("Bangumi")
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            if bangumi.hasToken { await bangumi.refresh(type: filter) }
-        }
-        .onChange(of: filter) { _, newValue in
-            Task { await bangumi.refresh(type: newValue) }
+        .task(id: filter) { [filter] in
+            await bangumi.refresh(type: filter)
         }
     }
 
