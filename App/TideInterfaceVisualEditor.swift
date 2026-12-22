@@ -614,7 +614,7 @@ struct TideInterfaceVisualEditor: View {
             }))
             ForEach(["press", "ribbon", "split", "morph", "mist"], id: \.self) { key in
                 Toggle(key, isOn: Binding(get: { motionValue(key) }, set: { value in
-                    mutateLook { setMotion(key, value, in: &$0) }
+                    mutateLook { setLookMotion(key, value, in: &$0) }
                 }))
                 .font(.caption)
                 .accessibilityIdentifier("interface.visual.motion." + key)
@@ -654,12 +654,16 @@ struct TideInterfaceVisualEditor: View {
     }
 
     private func setMotion(_ key: String, _ value: Bool, in text: inout TideInterfaceText) {
+        setLookMotion(key, value, in: &text.look)
+    }
+
+    private func setLookMotion(_ key: String, _ value: Bool, in look: inout TideLook) {
         switch key {
-        case "press": text.motion.press = value
-        case "ribbon": text.motion.ribbon = value
-        case "split": text.motion.split = value
-        case "morph": text.motion.morph = value
-        default: text.motion.mist = value
+        case "press": look.motion.press = value
+        case "ribbon": look.motion.ribbon = value
+        case "split": look.motion.split = value
+        case "morph": look.motion.morph = value
+        default: look.motion.mist = value
         }
     }
 
