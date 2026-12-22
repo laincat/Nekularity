@@ -425,7 +425,34 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
   - 主线程忙时，后台发送单片后，同一串行委托队列上的无关工作仍须推进，最终先收到 `piece` 再收到 `answer`。
   - 另测[每个请求的缓冲区](../Sources/NekularityKit/AI/StandardAIRequest.swift)满时取消。当前容量为 64 片，按片段计数，不代表字节上限或性能承诺。填满后后台再发送可能等待。取消后同一队列上的后续工作须能执行，任务须标为已取消，忙碌状态清除，不能交付任何片段、终值或错误。
   - 主线程同步连发 129 片，缓冲区满时直接交付最早的片段。不替换时，循环结束立即可见前 65 片，最终按序收到全部 129 片和 `answer`。若在首片 `0` 的回调中重入并启动替换请求，循环结束只应看到 `0`，随后只追加 `catalog`。两支结束时均须空闲。
-  - 取消请求或退役资料库后，任务应取消并退出忙碌状态，放行旧操作不得交付迟到片段、终值或错误。替换请求后，旧片段、旧结果和旧错误不得干扰新请求或提前清除其 `isRunning`。这些用例模拟请求接口。实际界面和本地 HTTP 传输另用 [ZZStandardAIStreamTests](../UITests/ZZStandardAIStreamTests.swift) 核对流式显示、完成与断流，并对照服务日志。外部服务另验。
+  - 取消请求或退役资料库后，任务应取消并退出忙碌状态，放行旧操作不得交付迟到片段、终值或错误。替换请求后，旧片段、旧结果和旧错误不得干扰新请求或提前清除其 `isRunning`。这些用例模拟请求接口。
+
+**标准 AI 实际回环**　[ZZStandardAIStreamTests](../UITests/ZZStandardAIStreamTests.swift) 仅在可丢弃的专用模拟器上运行，`OpenAI Chat` 须未配置。端点、模型和密钥均须为空，禁止预填配置或使用真实凭据。若配置无效、钥匙串拒读、出现意外弹窗或无法在已核实的表单内唯一定位密钥框，立即停止，不覆盖或清空已有数据。
+
+`shared-ui` 自行启动并在退出时停止共享服务。独立复跑时避开共享套件，独占 `127.0.0.1:18796`。每个方法都在第二个终端从仓库根目录启动一次[专用服务](../UITests/Fixtures/standard-ai/serve.py)，保留默认发送间隔。确认本进程输出 `ready` 且地址和端口正确，再在完成固定构建的原终端单跑对应命令。每轮复核并停服后再启动下一轮。
+
+```sh
+ai_run=$(mktemp -d) && python3 UITests/Fixtures/standard-ai/serve.py --port 18796 --log "$ai_run/ai.jsonl"
+```
+
+正常完成时须先看到正在写入，再按序显示完整的流式回答，写入提示消失。此例还通过 `GET /requests` 核对相对启动前只新增一个请求体，`stream=true` 且模型为 `fixture-model`。
+
+```sh
+xcodebuild "${pinned_ui[@]}" test-without-building \
+  -only-testing:NekularityUITests/ZZStandardAIStreamTests/testStreamedAnswer
+```
+
+断流时须显示未完成错误，写入提示消失，不保留半截回答或流式完成标签。两例都使用 `/v1`，由合成输入触发断流。
+
+```sh
+xcodebuild "${pinned_ui[@]}" test-without-building \
+  -only-testing:NekularityUITests/ZZStandardAIStreamTests/testStreamCutoff
+```
+
+- **用例直接断言**　两例在发送前记录 `GET /events` 的事件数，只检查该偏移之后的新增事件。须恰有一个 `request`，满足 `endpoint=chat/completions`、`authorized=true`、`cookie_present=false`。按该请求的整数 `id` 查找对应的 `stream_complete` 或 `stream_cut`。共享服务中按本次请求的实际 `id` 匹配，不要求等于 1。
+- **手动复核**　在 `ai.jsonl` 中按本次事件范围和同一 `id` 核对 `request` 之后有 `streamed` 且 `protocol=chat`。正常路径应为 `mode=normal`、`stream_complete`、`sent=4`，断流路径应为 `mode=cutoff`、`stream_cut`、`sent=2`，没有完成标记。`mode` 查 `streamed`，`sent` 查终止事件。服务不可用而跳过、任一证据文件缺失或不可解析、只有旧事件均不能算通过。请求无效或被拒绝时停止。
+- **清理与隐私**　若用例已修改表单，核对重启后配置仍符合本次写入阶段。仅在确认本例已保存密钥且状态一致时清除它，再核对无密钥、重置端点和模型并检查空表单。清理失败就停止复用该模拟器。`ai.jsonl.requests.jsonl` 保存合成请求体，`rejected` 事件也可能含正文。在独立服务的 `$ai_run` 或共享套件的 `$RUNNER_TEMP/shared-ui` 中就地核对两份文件，不粘贴或上传正文。独立服务用 `Ctrl+C` 停止，核验结束后删除本轮请求文件及事件日志。外部服务另验。
+
 - [媒体服务器回环](#媒体服务器回环)和[旧媒体书架升级](#旧媒体书架升级)分别检查播放请求与旧存档。
 - 工坊另查 `ZZInterfaceVisualEditorTests`、`ZZInterfaceCapabilityTests`、`ZZInterfaceGeneratorTests` 和 `ZZInterfaceLinkageTests`。相同条数换内容、取消权限提示、撤销另一版本、旋转和重新打开都要核对焦点和副作用。
 - 共享套件排除专用截图。`bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity tide-visual` 重建视觉数据并覆盖状态栏，`testBoardDragOrderSurvivesRelaunch` 验证拖动顺序。完整截图工程和清理顺序见[设计复核](DESIGN.md)。

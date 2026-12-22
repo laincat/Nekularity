@@ -425,7 +425,34 @@ python3 scripts/check-shared-ui.py "$RUNNER_TEMP/cases.json"
   - While the main thread is busy, unrelated work on the same serial delegate queue must proceed after a single background emission. Expect `piece` followed by `answer`.
   - Separately test cancellation with a full [per-request buffer](../Sources/NekularityKit/AI/StandardAIRequest.swift). Its current capacity of 64 pieces specifies neither a byte limit nor a performance guarantee. Further background sends may wait at capacity. After cancellation, subsequent work on the same queue must proceed. Verify a cancelled task, an idle request and no delivered pieces, result or error.
   - Emit 129 pieces synchronously on the main thread. At capacity, the oldest piece is delivered inline. Without replacement, the first 65 pieces must be visible immediately after the loop, then all 129 in order followed by `answer` at completion. If the callback for the first piece `0` starts a replacement request reentrantly, expect only `0` at loop exit and only `catalog` appended afterward. Both branches must finish idle.
-  - Cancelling the request or retiring its profile must cancel the task and clear the busy state. Releasing the old operation must deliver no late pieces, result or error. After replacement, late pieces, results and errors from the old request must leave the new request intact and cannot clear its `isRunning` early. These cases simulate the request interface. For actual UI and local HTTP transport, run [ZZStandardAIStreamTests](../UITests/ZZStandardAIStreamTests.swift) and compare streaming, completion and cutoff with server logs. Verify external services separately.
+  - Cancelling the request or retiring its profile must cancel the task and clear the busy state. Releasing the old operation must deliver no late pieces, result or error. After replacement, late pieces, results and errors from the old request must leave the new request intact and cannot clear its `isRunning` early. These cases simulate the request interface.
+
+**Standard AI loopback.** Run [ZZStandardAIStreamTests](../UITests/ZZStandardAIStreamTests.swift) only on a dedicated disposable simulator with `OpenAI Chat` unconfigured. Leave the endpoint, model and key empty. Never prefill settings or use real credentials. Stop on invalid configuration, denied Keychain access, an unexpected alert or an ambiguous or missing key field in the verified form. Do not overwrite or clear existing data.
+
+`shared-ui` starts its shared service and stops it on exit. For standalone runs, avoid overlap with the shared suite and reserve `127.0.0.1:18796`. For each method, start a fresh [dedicated service](../UITests/Fixtures/standard-ai/serve.py) from the repository root in a second terminal. Keep the default interval. Confirm that this process reports `ready` with the expected address and port. Run only the corresponding command in the original terminal used for the pinned build. Check the evidence and stop the service before starting the next run.
+
+```sh
+ai_run=$(mktemp -d) && python3 UITests/Fixtures/standard-ai/serve.py --port 18796 --log "$ai_run/ai.jsonl"
+```
+
+For normal completion, verify the writing indicator appears, the full streamed answer appears in order and the indicator disappears. This case also uses `GET /requests` to check for exactly one new request body since before app launch with `stream=true` and model `fixture-model`.
+
+```sh
+xcodebuild "${pinned_ui[@]}" test-without-building \
+  -only-testing:NekularityUITests/ZZStandardAIStreamTests/testStreamedAnswer
+```
+
+For cutoff, expect an incomplete-stream error. The writing indicator must disappear without a partial answer or a completed stream label. Both cases use `/v1`. Synthetic input triggers the cutoff.
+
+```sh
+xcodebuild "${pinned_ui[@]}" test-without-building \
+  -only-testing:NekularityUITests/ZZStandardAIStreamTests/testStreamCutoff
+```
+
+- **Direct assertions.** Both cases record the `GET /events` count immediately before sending and inspect only events after that offset. Require exactly one `request` with `endpoint=chat/completions`, `authorized=true` and `cookie_present=false`. Match `stream_complete` or `stream_cut` to that request’s integer `id`. On the shared service use the actual `id` for this request, which may differ from 1.
+- **Manual checks.** Within this run’s event range in `ai.jsonl`, follow the same `id` from `request` to `streamed` with `protocol=chat`. Expect `mode=normal`, `stream_complete` and `sent=4` for completion, or `mode=cutoff`, `stream_cut` and `sent=2` without a completion marker for cutoff. Read `mode` on `streamed` and `sent` on the terminal event. Do not count a pass if the service is unavailable and the case skips, either evidence file is missing or invalid, or only stale events are present. Stop on an invalid or rejected request.
+- **Cleanup and privacy.** If the case modified the form, verify after relaunch that the configuration still matches the stage reached. Clear the key only if this case saved it and the state is consistent. Verify the key is absent, reset the endpoint and model, and confirm the form is empty. Stop reusing the simulator if cleanup fails. `ai.jsonl.requests.jsonl` stores synthetic request bodies. A `rejected` event may also contain a body. Inspect both files locally in `$ai_run` for standalone runs or `$RUNNER_TEMP/shared-ui` for the shared suite. Never paste or upload bodies. Stop a standalone service with `Ctrl+C` and delete the run’s request file and event log after verification. Verify external services separately.
+
 - [Media server loopback](#media-server-loopback) and [legacy media shelf upgrade](#legacy-media-shelf-upgrade) cover playback requests and older archives separately.
 - Also check `ZZInterfaceVisualEditorTests`, `ZZInterfaceCapabilityTests`, `ZZInterfaceGeneratorTests` and `ZZInterfaceLinkageTests`. Verify focus and effects when replacing equal-count content, cancelling a prompt, revoking another revision, rotating and reopening.
 - Dedicated captures are excluded. `bash scripts/run-swiftui.sh Nekularity com.laincat.nekularity tide-visual` rebuilds visual data and overrides the status bar. `testBoardDragOrderSurvivesRelaunch` verifies drag order. See [design review](DESIGN.en.md) for the full capture project and cleanup.
