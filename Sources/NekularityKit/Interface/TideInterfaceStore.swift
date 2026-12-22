@@ -88,6 +88,20 @@ public final class TideInterfaceStore {
             directory: directory.appending(path: "authorizations", directoryHint: .isDirectory),
             now: now)
         load()
+        seedFromEnvironment()
+    }
+
+    /// Writes a text supplied through the environment, used by interface
+    /// tests to install a text with a capability request without a UI flow.
+    /// It is Debug-only and never applies the text.
+    private func seedFromEnvironment() {
+#if DEBUG
+        guard let encoded = ProcessInfo.processInfo.environment["NK_INTERFACE_SEED_TEXT"],
+              let data = Data(base64Encoded: encoded),
+              let text = try? TideInterfaceCodec.decode(data) else { return }
+        try? writeUser(text)
+        refreshUsers()
+#endif
     }
 
     public var official: TideInterfaceText {
@@ -198,6 +212,26 @@ public final class TideInterfaceStore {
                 result.insert(bridge)
             }
         }
+        // A node's own script names its bridges per node.
+        for node in TideAuthorizationStore.nodes(in: text) {
+            for bridge in node.scriptBridges ?? [] where authorization.isAuthorized(
+                textID: text.id, contentHash: hash, capabilityID: "script.\(node.id).\(bridge)") {
+                result.insert(bridge)
+            }
+        }
+        return result
+    }
+
+    /// Grants that apply to one node's script bridges.
+    public func authorizedBridges(for text: TideInterfaceText, nodeID: String) -> Set<String> {
+        let hash = TideAuthorizationStore.contentHash(text)
+        var result = Set<String>()
+        for node in TideAuthorizationStore.nodes(in: text) where node.id == nodeID {
+            for bridge in node.scriptBridges ?? [] where authorization.isAuthorized(
+                textID: text.id, contentHash: hash, capabilityID: "script.\(node.id).\(bridge)") {
+                result.insert(bridge)
+            }
+        }
         return result
     }
 
@@ -223,6 +257,9 @@ public final class TideInterfaceStore {
             for bridge in script.bridges { ids.append("\(script.id).\(bridge)") }
         }
         ids += text.network.map { "network.\($0.domain)" }
+        for node in TideAuthorizationStore.nodes(in: text) {
+            for bridge in node.scriptBridges ?? [] { ids.append("script.\(node.id).\(bridge)") }
+        }
         for id in ids {
             authorization.record(textID: text.id, contentHash: hash, capabilityID: id,
                                 decision: decision, detail: detail)
@@ -321,6 +358,56 @@ public final class TideInterfaceStore {
             result.formUnion(references(in: node.children ?? []))
         }
         return result
+    }
+
+    /// Reads a manifest list without installing anything. The studio shows the
+    /// entries and their required capabilities before the reader decides.
+    public func readManifestPackage(_ data: Data) throws -> TideManifestPackage {
+        try TideManifestPackageCodec.decode(data)
+    }
+
+    /// Stores a manifest list as a draft interface text. The manifest becomes
+    /// an interface whose nodes describe each entry, so the reader can review
+    /// and edit it like any other text before applying it.
+    @discardableResult
+    public func importManifestPackage(_ data: Data) throws -> TideInterfaceText {
+        let package = try readManifestPackage(data)
+        var interfaces: [TideInterface] = []
+        var used = Set<String>()
+        for manifest in package.manifests {
+            let interfaceID = TideInterfaceCodec.safeID(manifest.id)
+            var nodes: [TideNode] = [
+                TideNode(id: "header-\(interfaceID)", kind: .header,
+                         title: manifest.name,
+                         subtitle: "\(manifest.kind.rawValue) · \(manifest.version)")
+            ]
+            for capability in manifest.capabilities {
+                nodes.append(TideNode(id: "cap-\(interfaceID)-\(capability.id)", kind: .text,
+                                      text: "需要能力：\(capability.purpose)",
+                                      data: TideDataSpec(visible: true)))
+            }
+            if !manifest.main.isEmpty {
+                nodes.append(TideNode(id: "main-\(interfaceID)", kind: .text,
+                                      text: manifest.main))
+            }
+            if !manifest.look.isEmpty {
+                nodes.append(TideNode(id: "look-\(interfaceID)", kind: .text,
+                                      text: manifest.look))
+            }
+            interfaces.append(TideInterface(id: interfaceID, name: manifest.name, nodes: nodes))
+            used.insert(interfaceID)
+        }
+        let capabilities = package.manifests.flatMap(\.capabilities)
+        let text = TideInterfaceText(id: TideInterfaceCodec.newUserID(),
+                                     name: package.name,
+                                     main: TideMain(root: interfaces.first?.id ?? "manifest",
+                                                    interfaces: interfaces,
+                                                    capabilities: capabilities),
+                                     look: TideLook())
+        try TideInterfaceCodec.validate(text)
+        try writeUser(text)
+        refreshUsers()
+        return text
     }
 
     public func exportPackage(_ texts: [TideInterfaceText]) throws -> Data {

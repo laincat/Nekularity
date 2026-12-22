@@ -73,6 +73,7 @@ private final class Resolver {
         case .imagePlaceholder: kind = .imagePlaceholder
         case .chart: kind = .chart
         case .splitPane: kind = .splitPane
+        case .scriptValue: kind = .scriptValue
         }
         var children = node.children?.compactMap { component($0, params: params, path: path + "." + $0.id) }
         if node.kind == .reference, let reference = node.reference,

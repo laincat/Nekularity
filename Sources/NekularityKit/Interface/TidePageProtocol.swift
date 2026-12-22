@@ -258,6 +258,7 @@ public struct TideComponent: Codable, Sendable, Hashable {
         case imagePlaceholder
         case chart
         case splitPane
+        case scriptValue
 
         public var title: String {
             switch self {
@@ -280,6 +281,7 @@ public struct TideComponent: Codable, Sendable, Hashable {
             case .imagePlaceholder: "图片占位"
             case .chart: "图表"
             case .splitPane: "分割面板"
+            case .scriptValue: "脚本取值"
             }
         }
     }

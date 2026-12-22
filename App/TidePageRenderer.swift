@@ -129,6 +129,9 @@ struct TidePageRenderer: View {
     let document: TidePageDocument
     var interactive = true
     var actions = TidePageActions()
+    /// Runs a main-layer sandbox script. The closure decides what is allowed;
+    /// the renderer only shows the value or the reason it could not run.
+    var scriptRunner: ((String, [String], String?) -> Result<[String: Any], String>)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -468,6 +471,8 @@ struct TidePageCanvas: View {
         case .chart:
             return AnyView(TideChartComponentView(component: component, catalog: catalog,
                                                   theme: theme))
+        case .scriptValue:
+            return AnyView(TideScriptValueView(component: component, runner: scriptRunner))
         case .splitPane:
             return AnyView(HStack(alignment: .top, spacing: CGFloat(component.gap ?? 10)) {
                 ForEach(Array((component.children ?? []).enumerated()), id: \.offset) { _, child in
@@ -631,6 +636,58 @@ struct TideChartComponentView: View {
             .frame(height: 120, alignment: .bottom)
         }
         .padding(.horizontal, 20).padding(.vertical, 6)
+    }
+}
+
+/// A node whose value comes from a sandbox script. When the script cannot run —
+/// it timed out, it threw, or it used a bridge the reader did not authorize —
+/// the node says so instead of showing nothing.
+struct TideScriptValueView: View {
+    let component: TideComponent
+    let runner: ((String, [String], String?) -> Result<[String: Any], String>)?
+
+    @State private var result: String?
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let result {
+                Text(result).font(.callout)
+            } else if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 4)
+        .task(id: component.script) { run() }
+    }
+
+    private func run() {
+        guard let script = component.script, !script.isEmpty else {
+            failure = "这个节点没有脚本内容"
+            return
+        }
+        guard let runner else {
+            failure = "预览模式不运行脚本"
+            return
+        }
+        switch runner(script, component.scriptBridges ?? [], component.id) {
+        case .success(let value):
+            result = Self.describe(value)
+            failure = nil
+        case .failure(let message):
+            result = nil
+            failure = message
+        }
+    }
+
+    private static func describe(_ value: [String: Any]) -> String {
+        if let text = value["text"] as? String { return text }
+        if let number = value["value"] as? NSNumber { return number.stringValue }
+        return String(describing: value.keys.sorted())
     }
 }
 

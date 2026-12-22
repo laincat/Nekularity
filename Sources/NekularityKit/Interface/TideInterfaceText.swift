@@ -343,6 +343,7 @@ public struct TideNode: Codable, Sendable, Hashable, Identifiable {
         case imagePlaceholder
         case chart
         case splitPane
+        case scriptValue
 
         public var title: String {
             switch self {
@@ -366,6 +367,7 @@ public struct TideNode: Codable, Sendable, Hashable, Identifiable {
             case .imagePlaceholder: "图片占位"
             case .chart: "图表"
             case .splitPane: "分割面板"
+            case .scriptValue: "脚本取值"
             }
         }
     }
@@ -825,6 +827,17 @@ public enum TideInterfaceCodec {
             references[source, default: []].insert(reference)
         case .list, .tagGroup, .progress, .toggle, .imagePlaceholder, .chart:
             if let data = node.data { try check(data, context: context, node: node) }
+        case .scriptValue:
+            guard let script = node.script, !script.isEmpty else {
+                throw diagnostic("script.missing", context: context, node: node,
+                                 field: "script", requested: "运行一个主层脚本",
+                                 impact: "节点没有脚本内容，会降级为静态文本")
+            }
+            guard script.utf8.count <= TideScriptSandbox.maximumSourceBytes else {
+                throw diagnostic("script.size", context: context, node: node,
+                                 field: "script", requested: "运行一个超过 32 KB 的脚本",
+                                 impact: "脚本超过体积上限，不会被沙盒执行")
+            }
         case .splitPane:
             guard let children = node.children, children.count == 2 else {
                 throw TidePageFailure("分割面板需要两个子节点")
@@ -966,6 +979,12 @@ public enum TideInterfaceCodec {
                 }
             }
         }
+    }
+
+    /// Validates a standalone manifest list, used by the manifest importer.
+    public static func validate(manifests: [TideManifest]) throws {
+        guard !manifests.isEmpty else { throw TidePageFailure("清单里没有任何条目") }
+        try checkManifests(manifests)
     }
 
     private static func checkManifests(_ manifests: [TideManifest]) throws {

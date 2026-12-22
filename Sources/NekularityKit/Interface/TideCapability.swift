@@ -184,6 +184,21 @@ public final class TideAuthorizationStore {
         persist()
     }
 
+    /// Every node of the text, in document order.
+    static func nodes(in text: TideInterfaceText) -> [TideNode] {
+        var result: [TideNode] = []
+        for interface in text.main.interfaces {
+            func walk(_ nodes: [TideNode]) {
+                for node in nodes {
+                    result.append(node)
+                    walk(node.children ?? [])
+                }
+            }
+            walk(interface.nodes)
+        }
+        return result
+    }
+
     public func diagnostics(text: TideInterfaceText) -> [TideDiagnostic] {
         let hash = Self.contentHash(text)
         var requests = text.main.capabilities + text.main.manifests.flatMap(\.capabilities)
@@ -192,6 +207,15 @@ public final class TideAuthorizationStore {
                 requests.append(TideCapabilityRequest(id: "\(script.id).\(bridge)",
                                                     kind: .scriptBridge, target: bridge,
                                                     purpose: script.purpose))
+            }
+        }
+        // A node's own script needs the same treatment: its bridges are named
+        // per node, so a grant belongs to that node and that content.
+        for node in Self.nodes(in: text) {
+            for bridge in node.scriptBridges ?? [] {
+                requests.append(TideCapabilityRequest(id: "script.\(node.id).\(bridge)",
+                                                    kind: .scriptBridge, target: bridge,
+                                                    purpose: "节点 \(node.id) 的脚本需要桥接 \(bridge)"))
             }
         }
         for grant in text.network {

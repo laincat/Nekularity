@@ -9,10 +9,31 @@ struct TideInterfaceRenderer: View {
     var actions = TidePageActions()
     @Environment(TideInterfaceStore.self) private var store: TideInterfaceStore?
 
+    /// The sandbox runner for this text. Only bridges the reader authorized for
+    /// this exact content are exposed; anything else is refused inside the
+    /// sandbox and reported back as a degraded node.
+    private var runner: ((String, [String], String?) -> Result<[String: Any], String>)? {
+        guard let store else { return nil }
+        let sandbox = TideScriptSandbox(timeout: 0.25)
+        return { source, bridges, nodeID in
+            let authorized = nodeID.map { store.authorizedBridges(for: text, nodeID: $0) }
+                ?? store.authorizedBridges(for: text)
+            do {
+                let value = try sandbox.run(source: source,
+                                            authorizedBridges: authorized,
+                                            bridges: bridges.filter { authorized.contains($0) }
+                                                .map { TideScriptSandbox.Bridge(name: $0, value: nil) })
+                return .success(value)
+            } catch {
+                return .failure(TideInterfaceCodec.readable(error))
+            }
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             TidePageRenderer(document: text.resolvedDocument(), interactive: interactive,
-                             actions: actions)
+                             actions: actions, scriptRunner: runner)
                 .id(text)
             if let store {
                 let diagnostics = store.pendingDiagnostics(text)

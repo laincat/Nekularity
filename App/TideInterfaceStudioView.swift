@@ -29,6 +29,9 @@ struct TideInterfaceStudioView: View {
     @State private var pendingApply: TideInterfaceText?
     @State private var importing = false
     @State private var packageImporting = false
+    @State private var manifestImporting = false
+    @State private var manifestPreview: ManifestPreview?
+    @State private var manifestText: TideInterfaceText?
     @State private var exporting = false
     @State private var exportDocument = TidePageFileDocument(data: Data())
     @State private var exportName = "tide-interface.json"
@@ -46,6 +49,14 @@ struct TideInterfaceStudioView: View {
     private struct EditingSession: Identifiable {
         let id = UUID()
         let text: TideInterfaceText
+    }
+
+    /// A manifest list plus the bytes it came from, so the preview and the
+    /// import act on the same file.
+    struct ManifestPreview: Identifiable {
+        let id = UUID()
+        let package: TideManifestPackage
+        let data: Data
     }
 
     var body: some View {
@@ -152,6 +163,12 @@ struct TideInterfaceStudioView: View {
                     Label("导入界面包…", systemImage: "shippingbox")
                 }
                 .accessibilityIdentifier("interface.importPackage")
+                Button {
+                    manifestImporting = true
+                } label: {
+                    Label("导入清单（源/插件/扩展/主题）…", systemImage: "list.bullet.rectangle")
+                }
+                .accessibilityIdentifier("interface.importManifest")
                 Text("文本是唯一事实来源；导入、导出、渲染和差异都使用同一份规范化文本。")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -201,6 +218,21 @@ struct TideInterfaceStudioView: View {
         }
         .fileImporter(isPresented: $packageImporting, allowedContentTypes: [.json]) { result in
             importFile(result, package: true)
+        }
+        .fileImporter(isPresented: $manifestImporting, allowedContentTypes: [.json]) { result in
+            importManifest(result)
+        }
+        .sheet(item: $manifestPreview) { preview in
+            TideManifestPreviewView(preview: preview) {
+                do {
+                    let text = try store.importManifestPackage(preview.data)
+                    manifestText = text
+                    status = "已导入清单「\(text.name)」，尚未应用"
+                    editing = EditingSession(text: text)
+                } catch {
+                    status = "清单导入失败：\(TideInterfaceCodec.readable(error))"
+                }
+            }
         }
         .fileExporter(isPresented: $exporting, document: exportDocument,
                       contentType: .json, defaultFilename: exportName) { result in
@@ -306,6 +338,30 @@ struct TideInterfaceStudioView: View {
             }
         case .failure(let error):
             status = "导入失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func importManifest(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let values = try url.resourceValues(forKeys: [.fileSizeKey])
+                if let size = values.fileSize, size > TideManifestPackage.maximumBytes {
+                    throw TidePageFailure("清单文件超过 256 KB，未读取")
+                }
+                let data = try Data(contentsOf: url)
+                guard data.count <= TideManifestPackage.maximumBytes else {
+                    throw TidePageFailure("清单文件超过 256 KB，未读取")
+                }
+                let package = try store.readManifestPackage(data)
+                manifestPreview = ManifestPreview(package: package, data: data)
+            } catch {
+                status = "清单导入失败：\(TideInterfaceCodec.readable(error))"
+            }
+        case .failure(let error):
+            status = "清单导入失败：\(error.localizedDescription)"
         }
     }
 
