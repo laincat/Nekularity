@@ -164,7 +164,14 @@ public final class DownloadStore {
     /// Bumped whenever an attempt must stop counting: a removed chapter's write
     /// must not put itself back into the archive when it finishes later.
     private var generation: [String: Int] = [:]
-    private(set) var running = 0
+    /// Only a current writer owns its uncommitted folder. A cancelled task
+    /// still occupies its slot until the transport actually returns.
+    private struct Writer {
+        let task: Task<Void, Never>
+        var folder: URL?
+    }
+    @ObservationIgnored private var writers: [String: Writer] = [:]
+    @ObservationIgnored private(set) var running = 0
     private var retired = false
     /// Two at a time: a phone on a slow connection gains nothing from more, and
     /// every extra fetch is another way for a site to start refusing.
@@ -215,12 +222,12 @@ public final class DownloadStore {
     /// if this exact archive revision is still current.
     @discardableResult
     public func verifyArchive(_ chapter: Chapter) async -> Bool {
-        guard chapters[chapter.id] == chapter else { return false }
+        guard !retired, !Task.isCancelled, chapters[chapter.id] == chapter else { return false }
         let root = self.root
         let result = await Task.detached(priority: .utility) {
             Self.completeOnDisk(chapter, root: root)
         }.value
-        guard chapters[chapter.id] == chapter else { return false }
+        guard !retired, !Task.isCancelled, chapters[chapter.id] == chapter else { return false }
         archiveHealth[chapter.id] = result
         return result
     }
@@ -316,21 +323,29 @@ public final class DownloadStore {
     private var deletions: [String: Int] = [:]
     private var unreadableManifest = false
 
+    private func cancelWriter(_ id: String) {
+        generation[id, default: 0] += 1
+        guard let writer = writers.removeValue(forKey: id) else { return }
+        writer.task.cancel()
+        if let folder = writer.folder { try? FileManager.default.removeItem(at: folder) }
+    }
+
     /// Permanently disconnect this profile's writers before another store can
     /// open the same root. Finished chapters and saved failures stay on disk.
     public func retire() {
         guard !retired else { return }
         retired = true
         clearRevision += 1
-        for id in active.keys {
-            generation[id, default: 0] += 1
-            onActivity?(id, 0, 1, .cancelled)
-        }
+        let ids = Array(active.keys)
+        let notify = onActivity
         onActivity = nil
+        for id in ids { cancelWriter(id) }
+        listRequests.removeAll()
         queue.removeAll()
         active.removeAll()
         progress.removeAll()
         fallbackFetch = nil
+        for id in ids { notify?(id, 0, 1, .cancelled) }
     }
 
     public func forEachInBatch<Element>(_ items: [Element], id: (Element) -> String,
@@ -348,7 +363,7 @@ public final class DownloadStore {
     /// A page list can arrive after a delete or a newer download.
     public func enqueue(_ request: Request, pages: @MainActor () async throws -> [String],
                         fetch: @escaping Fetch) async throws -> Bool {
-        guard !retired else { throw CancellationError() }
+        guard !retired, !Task.isCancelled else { throw CancellationError() }
         let nonce = UUID()
         listRequests[request.id] = nonce
         defer { if listRequests[request.id] == nonce { listRequests[request.id] = nil } }
@@ -408,8 +423,7 @@ public final class DownloadStore {
             catch { failure = "删除下载清单记录失败，已保留原文件"; return }
         }
         deletions[id, default: 0] += 1
-        generation[id, default: 0] += 1
-        onActivity?(id, 0, 1, .cancelled)
+        cancelWriter(id)
         progress[id] = nil
         active[id] = nil
         failures[id] = nil
@@ -417,7 +431,7 @@ public final class DownloadStore {
         queue.removeAll { item in
             item.request.id == id
         }
-
+        onActivity?(id, 0, 1, .cancelled)
     }
 
     /// Runs a failed attempt again with the request and fetcher it kept.
@@ -451,8 +465,7 @@ public final class DownloadStore {
         var pending = Set(queue.map { $0.request.id })
         pending.formUnion(active.keys)
         for id in pending {
-            onActivity?(id, 0, 1, .cancelled)
-            generation[id, default: 0] += 1
+            cancelWriter(id)
             progress[id] = nil
             active[id] = nil
         }
@@ -460,6 +473,7 @@ public final class DownloadStore {
         if !chapters.isEmpty { failure = "部分章节未能删除，已保留原文件" }
         saveFailures()
         queue.removeAll()
+        for id in pending { onActivity?(id, 0, 1, .cancelled) }
     }
 
     private func pump() {
@@ -467,12 +481,13 @@ public final class DownloadStore {
             let (request, fetch, attempt) = queue.removeFirst()
             active[request.id] = request
             running += 1
-            onActivity?(request.id, 0, request.pages.count, .running)
-            Task {
+            let task = Task {
                 await write(request, fetch: fetch, attempt: attempt)
                 running -= 1
                 pump()
             }
+            writers[request.id] = Writer(task: task)
+            onActivity?(request.id, 0, request.pages.count, .running)
         }
     }
 
@@ -486,6 +501,7 @@ public final class DownloadStore {
         let revision = UUID()
         let relative = "\(request.sourceKey)/\(Chapter.digest(request.comicID))/\(revision.uuidString)"
         let folder = root.appending(path: relative, directoryHint: .isDirectory)
+        writers[id]?.folder = folder
         var files: [String] = []
         var saved: [String] = []
         var digests: [Data] = []
@@ -520,15 +536,18 @@ public final class DownloadStore {
                                   positionUpdatedAt: request.positionUpdatedAt, revision: revision, digests: digests)
             guard isComplete(chapter) else { throw CocoaError(.fileReadCorruptFile) }
             try publish(chapter, replacing: chapters[id])
-            onActivity?(id, saved.count, saved.count, .complete)
+            writers[id] = nil
             failures[id] = nil
             saveFailures()
             progress[id] = Progress(done: saved.count, total: request.pages.count, failure: nil)
             active[id] = nil
+            onActivity?(id, saved.count, saved.count, .complete)
         } catch {
-            try? FileManager.default.removeItem(at: folder)
+            // A revoked attempt has already surrendered its folder. It must
+            // never touch the old path or a replacement writer on late return.
             guard !retired, generation[id] == attempt else { return }
-            onActivity?(id, saved.count, request.pages.count, error is CancellationError ? .cancelled : .failed)
+            writers[id] = nil
+            try? FileManager.default.removeItem(at: folder)
             // Keep the attempt so the screen can name it and offer a retry; a
             // failure the user cannot see is a chapter that silently never
             // arrives.
@@ -540,6 +559,7 @@ public final class DownloadStore {
             progress[id] = Progress(done: 0, total: request.pages.count,
                                     failure: CoreError.readable(error.localizedDescription))
             active[id] = nil
+            onActivity?(id, saved.count, request.pages.count, error is CancellationError ? .cancelled : .failed)
         }
     }
 

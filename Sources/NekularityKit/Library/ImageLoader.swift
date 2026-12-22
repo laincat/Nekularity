@@ -322,6 +322,7 @@ public actor ImageLoader {
     /// callback again. A mirror that fails, or a body that cannot decode, is
     /// still followed to the next one.
     public func raw(_ key: Key) async throws -> Data {
+        try Task.checkCancellation()
         let generation = core.host.cookies.generation(key.partition)
         guard core.host.cookies.accepts(key.partition, generation: generation) else { throw CancellationError() }
         var req = try await key.request(core: core)
@@ -330,7 +331,9 @@ public actor ImageLoader {
         var lastError: Error = CoreError("not an image")
         for _ in 0..<4 {
             do {
+                try Task.checkCancellation()
                 var body = try await Self.fetch(req, id: 0, partition: partition, base: base, core: core, generation: generation)
+                try Task.checkCancellation()
                 if req.has("onLoadFailed"), Self.looksLikeHTML(body) {
                     throw CoreError("image response is an HTML page")
                 }
@@ -338,6 +341,7 @@ public actor ImageLoader {
                    let rewritten = try await core.applyImageResponse(key: key.source, handle: req.handle, body: body) {
                     body = rewritten
                 }
+                try Task.checkCancellation()
                 // Saving an undecodable body would mark a chapter complete that
                 // the reader cannot open. Validate with a tiny thumbnail, not a
                 // full-resolution bitmap; the bytes themselves stay untouched.
@@ -345,6 +349,9 @@ public actor ImageLoader {
                 guard core.host.cookies.accepts(partition, generation: generation) else { throw CancellationError() }
                 return body
             } catch {
+                // Cancelling a download is not a failed mirror. A fallback
+                // can execute source code even if the next send never starts.
+                try Task.checkCancellation()
                 lastError = error
                 guard req.has("onLoadFailed"),
                       let next = try? await core.imageFallback(key: key.source, handle: req.handle) else { throw error }
