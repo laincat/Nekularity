@@ -148,7 +148,8 @@ final class ZZTidePreviewIsolationTests: XCTestCase {
     /// Require two stable samples of its title and tappable control in the
     /// actual scrolling viewport, not just an element in the accessibility tree.
     @MainActor private func settledPage(_ app: XCUIApplication, title: String, button: XCUIElement,
-                                       leaving previous: XCUIElement) throws -> (deck: XCUIElement, view: CGRect, top: CGFloat) {
+                                       leaving previous: XCUIElement, contentTop: CGFloat) throws
+        -> (deck: XCUIElement, view: CGRect, top: CGFloat) {
         let heading = app.staticTexts[title]
         let deck = app.scrollViews.containing(NSPredicate(format: "label == %@", title)).element
         let footer = app.staticTexts["isolation.receipt"]
@@ -178,13 +179,17 @@ final class ZZTidePreviewIsolationTests: XCTestCase {
             let overlay = geometry.frame
             // The renderer reserves 38 points at the bottom for its ribbon.
             // Keep the fixture's geometry label and receipt outside the gesture.
+            // The scroll view can extend under the status bar. Its content
+            // starts at the first live node, measured before leaving page one.
+            let upper = max(viewport.minY, contentTop)
             let lower = min(viewport.maxY - 38, receipt.minY, overlay.minY)
-            let area = CGRect(x: viewport.minX, y: viewport.minY, width: viewport.width,
-                              height: max(0, lower - viewport.minY))
-            details = "app=\(bounds) deck=\(viewport) usable=\(area) receipt=\(receipt) overlay=\(overlay) "
+            let area = CGRect(x: viewport.minX, y: upper, width: viewport.width,
+                              height: max(0, lower - upper))
+            details = "app=\(bounds) deck=\(viewport) firstNodeTop=\(contentTop) usable=\(area) receipt=\(receipt) overlay=\(overlay) "
                 + "heading=\(headingFrame) hit=\(headingHit) control=\(control) hit=\(buttonHit) previousHit=\(priorHit)"
             if headingHit, buttonHit, !priorHit, area.height > 200, !headingFrame.isEmpty, !control.isEmpty,
-               area.contains(headingFrame), area.contains(control), headingFrame.minY < area.minY + 64,
+               area.contains(headingFrame), area.contains(control),
+               headingFrame.minY >= upper, headingFrame.minY < upper + 64,
                control.midY > headingFrame.midY {
                 if let last, last.0 == viewport, abs(last.1.minY - headingFrame.minY) <= 0.5,
                    abs(last.2.midY - control.midY) <= 0.5 {
@@ -297,11 +302,19 @@ final class ZZTidePreviewIsolationTests: XCTestCase {
         let back = link(app, "Back to first")
         visible(first)
         XCTAssertFalse(next.exists && next.isHittable)
+        // The first component of the same live deck has no leading spacer.
+        // Capture its actual screen position after rotation and redraw.
+        let probe = script(app, node: "probe", contains: "Live script", count: "1")
+        let firstFrame = probe.frame
+        XCTAssertTrue(app.frame.contains(firstFrame) && !firstFrame.isEmpty)
+        XCTAssertLessThan(firstFrame.maxY, first.frame.minY)
         first.tap()
-        let second = try settledPage(app, title: "Second page", button: next, leaving: first)
+        let second = try settledPage(app, title: "Second page", button: next, leaving: first,
+                                     contentTop: firstFrame.minY)
         XCTAssertFalse(back.exists && back.isHittable)
         swipeToThird(second.deck, in: second.view, avoiding: next)
-        let third = try settledPage(app, title: "Third page anchor", button: back, leaving: next)
+        let third = try settledPage(app, title: "Third page anchor", button: back, leaving: next,
+                                    contentTop: firstFrame.minY)
         XCTAssertEqual(third.top, second.top, accuracy: 2)
         visible(back)
         let anchor = script(app, node: "trace", contains: "Anchor script", count: "1")
