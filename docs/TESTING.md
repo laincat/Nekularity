@@ -76,6 +76,25 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
 
 [LocalImageServer](../UITests/LocalImageServer.swift) 在测试进程监听 18731。换用 `testDownloadedChapterReadsWithNoServer` 验证停服后仍显示实际页图，`testDownloadedChapterBadImageFailsThenRetries` 验证坏字节、重试和再次离线。清理本例章节，防止旧下载误过。HTTP 200、章节名和收藏按钮都不能证明页图可见。
 
+## 串行复跑源提示与 Magpie 交互
+
+准备好 Core 后，按上文选择一台专用的空白 iPhone 模拟器，沿用 `NK_UI_DEVICE` 和 `RUNNER_TEMP`。两组用例可共用这台模拟器，无需源种子或真实账号。重新生成工程后用两个完整类选择器，勿用 `NK_UI_ONLY`。确保回环端口 18731 空闲，运行期间不要并发执行阅读用例或 `LegacyBaselineTests`。
+
+```sh
+xcodegen generate
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/prompt-magpie" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZSourcePromptTests \
+  -only-testing:NekularityUITests/ZZMagpieInteractionTests test
+```
+
+[启动入口](../App/NekularityApp.swift) 仅在 Debug 模拟器中启用这两个独立场景。启动变量由各用例设置。复跑时在测试报告中逐项核对两个类实际执行的用例及其断言。
+
+- [ZZSourcePromptTests](../UITests/ZZSourcePromptTests.swift) 将 `NK_SOURCE_PROMPT_TEST` 设为 `queue` 或 `verify`。[提示夹具](../App/SourcePromptFixture.swift) 使用正式弹层，检查连续应答、下拉取消和迟到回调。验证用例自行启动 `http://127.0.0.1:18731/login`，通过 WebView 检查旧会话的 Cookie 被拒绝、回滚后新会话可验证。夹具直接暂停和恢复提示队列，不覆盖真实站点登录或完整环境切换。
+- [ZZMagpieInteractionTests](../UITests/ZZMagpieInteractionTests.swift) 设置 `NK_MAGPIE_INTERACTION_TEST=1`。[本地供应商夹具](../App/MagpieInteractionFixture.swift) 将临时文件夹传给 `importPackage(at:)`，由真实 `CoreMagpie` 加载有效包。用内存假凭据检查登录、开关、退出、拒绝坏包后保留原包和成功替换后使用新运行器。重开在同一进程中重建 `MagpieAccounts`，复用内存凭据并从目录读取包和选项。系统文件选择器、真实供应商网络与账号、跨进程钥匙串恢复和真机行为需另验。
+
 ## 独立复跑服务包写入期间的环境切换
 
 在上文选定的独立模拟器上运行 [ZZServiceProfileSwitchTests](../UITests/ZZServiceProfileSwitchTests.swift)。沿用同一终端中的 `NK_UI_DEVICE` 和 `RUNNER_TEMP`。以下命令自行构建并运行 Debug 用例，无需注入源种子或启动回环服务。
@@ -93,6 +112,8 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 ### 工坊启动注入的限制
 
 工坊的[启动注入](../Sources/NekularityKit/Interface/TideInterfaceLaunch.swift) 与上述场景独立。仅 Debug 接受 `NK_INTERFACE_DIR`、`NK_INTERFACE_SEED_TEXT` 和 `NK_INTERFACE_MANIFEST_DATA`。文本和清单输入使用 Base64。文本种子要求目录名以 `interface-` 开头、总长不超过 80 个字符，仅含字母、数字、短横线和下划线。[存储层](../Sources/NekularityKit/Interface/TideInterfaceStore.swift) 还会检查实际目录末段前缀和恢复状态。种子通过正式校验后只写用户文本，不自动应用。缺少或无效的目录名回退到 `Interface` 并拒绝种子写入。点按导入清单时，调试输入进入清单预览，仍需确认才能导入草稿。Release 忽略这些启动覆盖，即使直接构造启动配置也不会注入种子或清单。
+
+单独复跑预览时，在上一节的 `xcodebuild` 命令中将 `-only-testing:NekularityUITests/ZZServiceProfileSwitchTests` 替换为 `-only-testing:NekularityUITests/ZZInterfaceCapabilityTests/testRealPreviewZeroSideEffectsAndRenderIsolation`。[该用例](../UITests/ZZInterfaceCapabilityTests.swift) 自行设置 `NK_INTERFACE_TRACE_RUNS=1`。仅 Debug 的[渲染器](../App/TidePageRenderer.swift) 按节点 ID 在进程内累计脚本运行器调用次数，通过 `interface.script.node-live` 的辅助功能值读取。预览及旋转重绘应保持 0，确认应用后应为 1，拒绝另一份文本的权限后仍应为 1。计数只说明调用次数。分别核对传输层实际请求、预览前后的文件变动，以及授权记录和一次许可余量。权限页为空或脚本计数为零都不能单独证明这些副作用未发生。
 
 ## 共享套件和界面取证
 

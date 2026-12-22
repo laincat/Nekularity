@@ -76,6 +76,25 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity \
 
 [LocalImageServer](../UITests/LocalImageServer.swift) listens on 18731 in the test runner. Substitute `testDownloadedChapterReadsWithNoServer` to verify the page remains visible after shutdown, and `testDownloadedChapterBadImageFailsThenRetries` for bad bytes, retry and another offline read. Clean up chapters per case. HTTP 200, chapter titles and favorite controls do not prove an image is visible.
 
+## Run source prompts and Magpie interactions serially
+
+With Core ready, select a dedicated blank iPhone simulator as above. Keep `NK_UI_DEVICE` and `RUNNER_TEMP` in the same shell. Both suites can share this simulator without seeded sources or real accounts. Regenerate the project and use both full class selectors. Do not use `NK_UI_ONLY`. Keep loopback port 18731 free and avoid concurrent reader cases or `LegacyBaselineTests`.
+
+```sh
+xcodegen generate
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/prompt-magpie" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZSourcePromptTests \
+  -only-testing:NekularityUITests/ZZMagpieInteractionTests test
+```
+
+The [launch entry](../App/NekularityApp.swift) enables these isolated scenes only in Debug simulator builds. Each case sets its own launch variables. Inspect the test report for actual case execution and assertions in both classes.
+
+- [ZZSourcePromptTests](../UITests/ZZSourcePromptTests.swift) sets `NK_SOURCE_PROMPT_TEST` to `queue` or `verify`. The [prompt fixture](../App/SourcePromptFixture.swift) exercises the production sheets for consecutive replies, swipe dismissal and late callbacks. The verification case serves `http://127.0.0.1:18731/login` itself. Check in the WebView that stale cookies are rejected and a fresh session can verify after rollback. The fixture suspends and resumes the prompt queue directly. Live site sign-in and the complete profile switch remain outside its scope.
+- [ZZMagpieInteractionTests](../UITests/ZZMagpieInteractionTests.swift) sets `NK_MAGPIE_INTERACTION_TEST=1`. The [local provider fixture](../App/MagpieInteractionFixture.swift) passes a temporary folder to `importPackage(at:)` and loads valid packages through the real `CoreMagpie`. Use dummy in-memory credentials to check sign-in, options, sign-out, retention after a rejected package and a new runner after successful replacement. Reopening rebuilds `MagpieAccounts` in the same process, reusing in-memory credentials and reading packages and options from disk. Verify the system file picker, provider network and real accounts, Keychain recovery across launches and physical devices separately.
+
 ## Run profile switching during service package writes in isolation
 
 Run [ZZServiceProfileSwitchTests](../UITests/ZZServiceProfileSwitchTests.swift) on the disposable simulator selected above. Keep `NK_UI_DEVICE` and `RUNNER_TEMP` in the same terminal. This command builds and runs the Debug cases directly without a source seed or loopback servers.
@@ -93,6 +112,8 @@ The [launch entry](../App/NekularityApp.swift) checks `NK_SERVICE_SWITCH_TEST` o
 ### Studio launch restrictions
 
 Studio [launch overrides](../Sources/NekularityKit/Interface/TideInterfaceLaunch.swift) are independent of this scene. Only Debug accepts `NK_INTERFACE_DIR`, `NK_INTERFACE_SEED_TEXT` and `NK_INTERFACE_MANIFEST_DATA`. Text and manifest inputs use Base64. A text seed requires a directory name beginning with `interface-`, at most 80 characters total, using only letters, digits, hyphens and underscores. The [store](../Sources/NekularityKit/Interface/TideInterfaceStore.swift) also checks the actual directory’s final component prefix and recovery state. After normal validation a seed writes user text without applying it. A missing or invalid directory name falls back to `Interface` and refuses seed writes. Tapping Import manifest opens the injected manifest in preview. Importing it as a draft still requires confirmation. Release ignores these overrides, including seed and manifest inputs passed directly to the launch initializer.
+
+To rerun preview alone, replace `-only-testing:NekularityUITests/ZZServiceProfileSwitchTests` in the preceding `xcodebuild` command with `-only-testing:NekularityUITests/ZZInterfaceCapabilityTests/testRealPreviewZeroSideEffectsAndRenderIsolation`. [This case](../UITests/ZZInterfaceCapabilityTests.swift) sets `NK_INTERFACE_TRACE_RUNS=1` itself. Only in Debug does the [renderer](../App/TidePageRenderer.swift) count script runner invocations by node ID across the process. Read the accessibility value of `interface.script.node-live`. Expect 0 throughout preview and rotation, 1 after applying, and still 1 after denying permissions for another text. The counter measures invocations only. Check actual transport requests, file changes across preview, authorization records and remaining one-time grants separately. An empty permission list or a zero script count alone cannot establish absence of those effects.
 
 ## Shared tests and UI evidence
 
