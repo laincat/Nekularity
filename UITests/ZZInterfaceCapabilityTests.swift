@@ -581,4 +581,96 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         XCTAssertTrue(scrollTo("permission.revoke.capB").exists, "capB 应为当前长期授权")
         XCTAssertFalse(element("permission.revoke.capA").exists, "capA 为单次授权并在应用时消耗，不应升为长期授权")
     }
+
+    func testRealPreviewZeroSideEffectsAndRenderIsolation() throws {
+        launchIsolated()
+        seedText("""
+        {
+          "schemaVersion": 3,
+          "id": "user.previewlive",
+          "name": "预览对照文本",
+          "main": {
+            "root": "home",
+            "interfaces": [
+              {
+                "id": "home",
+                "name": "首页",
+                "nodes": [
+                  { "id": "node-header", "kind": "header", "title": "预览对照文本" },
+                  { "id": "node-live", "kind": "scriptValue", "script": "return { text: 'A-live' };" },
+                  { "id": "node-grid", "kind": "posterGrid", "data": { "source": "all", "filters": [], "sort": "recent", "fields": ["title"], "limit": 2 } }
+                ]
+              }
+            ],
+            "capabilities": [
+              { "id": "capLive", "kind": "data", "purpose": "读取展示数据" }
+            ],
+            "scripts": [],
+            "manifests": []
+          },
+          "look": {},
+          "network": []
+        }
+        """)
+        app.launch()
+        openStudio()
+
+        // 1. Real SwiftUI Preview (`interactive == false`) + rotation redraws: 0 script runs, 0 grants.
+        let editBtn = scrollTo("interface.edit.user.previewlive")
+        XCTAssertTrue(editBtn.exists, "工坊应显示预览对照文本的编辑按钮")
+        editBtn.tap()
+
+        let previewScript = element("interface.script.node-live")
+        XCTAssertTrue(previewScript.waitForExistence(timeout: 15), "预览应显示脚本节点")
+        XCTAssertTrue(previewScript.label.contains("预览模式不运行脚本"), "预览不得运行脚本")
+        XCTAssertEqual(previewScript.value as? String, "0", "预览脚本真实执行计数应为 0")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(previewScript.waitForExistence(timeout: 10))
+        XCTAssertEqual(previewScript.value as? String, "0", "横屏重绘后预览脚本执行计数仍应为 0")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(previewScript.waitForExistence(timeout: 10))
+        XCTAssertEqual(previewScript.value as? String, "0", "竖屏重绘后预览脚本执行计数仍应为 0")
+
+        app.buttons["关闭"].firstMatch.tap()
+
+        backToSettings()
+        openPermissionCenterFromSettings()
+        XCTAssertTrue(app.staticTexts["还没有授权记录"].waitForExistence(timeout: 10),
+                      "预览与旋转不应产生任何授权记录")
+
+        // 2. Positive control: apply (`interactive == true`) -> script runs exactly once (`value == "1"`).
+        backToSettings()
+        scrollTo("settings.interface").tap()
+        scrollTo("interface.apply.user.previewlive").tap()
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15))
+        scrollTo("capability.allowAlways.capLive").tap()
+
+        tapTab("发现")
+        XCTAssertTrue(element("interface.openStudio").waitForExistence(timeout: 20))
+        let liveScript = element("interface.script.node-live")
+        XCTAssertTrue(liveScript.waitForExistence(timeout: 15), "已应用页应渲染脚本节点")
+        XCTAssertTrue(liveScript.label.contains("A-live"), "已应用页应运行真实脚本输出 A-live")
+        XCTAssertEqual(liveScript.value as? String, "1", "已应用页脚本应恰好执行 1 次")
+        XCTAssertFalse(element("interface.degraded").exists, "已授权时不应降级")
+
+        // 3. Opening and closing Studio overlay without changing A's grants must NOT re-run A's script.
+        element("interface.openStudio").tap()
+        XCTAssertTrue(element("interface.current").waitForExistence(timeout: 15))
+        app.buttons["关闭"].firstMatch.tap()
+        XCTAssertTrue(liveScript.waitForExistence(timeout: 15))
+        XCTAssertEqual(liveScript.value as? String, "1", "无关界面操作不应重跑 A 的脚本")
+
+        // 4. Revoking A's own capability invalidates A and displays degraded banner.
+        openSettings()
+        backToSettings()
+        openPermissionCenterFromSettings()
+        let revokeBtn = scrollTo("permission.revoke.capLive")
+        XCTAssertTrue(revokeBtn.exists)
+        revokeBtn.tap()
+        tapTab("发现")
+        XCTAssertTrue(element("interface.degraded").waitForExistence(timeout: 20),
+                      "撤销当前版本权限后已应用页应立即降级")
+    }
 }

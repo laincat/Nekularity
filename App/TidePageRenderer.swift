@@ -713,6 +713,7 @@ struct TideScriptValueView: View {
 
     @State private var result: String?
     @State private var failure: String?
+    @State private var runCount = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -729,6 +730,7 @@ struct TideScriptValueView: View {
         .padding(.horizontal, 20).padding(.vertical, 4)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("interface.script.\(component.id ?? "node")")
+        .accessibilityValue("\(runCount)")
         .task(id: component.script) { run() }
     }
 
@@ -741,6 +743,7 @@ struct TideScriptValueView: View {
             failure = "预览模式不运行脚本"
             return
         }
+        runCount += 1
         switch runner(script, component.scriptBridges ?? [], component.id) {
         case .value(let value):
             result = TideScriptSandbox.Outcome.text(of: value)
