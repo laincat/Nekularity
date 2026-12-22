@@ -471,19 +471,40 @@ public final class TideInterfaceStore {
         return TidePageFailure("\(kind)超过 \(limit) MiB 上限，\(outcome)")
     }
 
+    // Decoding upgrades the v2 shape in memory, even when a v1 page also
+    // supplies those fields. Keep the wire version from the same decoder.
+    private struct ImportCandidate: Decodable {
+        private enum Key: String, CodingKey { case schemaVersion }
+        let version: Int
+        let text: TideInterfaceText
+
+        init(from decoder: Decoder) throws {
+            version = try decoder.container(keyedBy: Key.self).decode(Int.self, forKey: .schemaVersion)
+            text = try TideInterfaceText(from: decoder)
+        }
+    }
+
+    private static func decodeImport(_ data: Data) throws -> TideInterfaceText {
+        if let candidate = try? JSONDecoder().decode(ImportCandidate.self, from: data) {
+            do {
+                try TideInterfaceCodec.validate(candidate.text)
+                return candidate.text
+            } catch {
+                // The v1 codec cannot accept a v2 or v3 document. Preserve
+                // the original failure, including any structured diagnostic.
+                if candidate.version == 2 || candidate.version == 3 { throw error }
+            }
+        }
+        return try TideInterfaceCodec.migrate(TidePageCodec.decode(data))
+    }
+
     @discardableResult
     public func importText(_ data: Data, apply applyNow: Bool = false) throws -> TideInterfaceText {
         // A legacy decode would mask this failure with its smaller page limit.
         guard data.count <= TideInterfaceText.maximumBytes else {
             throw Self.importSizeFailure(package: false, alreadyRead: true)
         }
-        var text: TideInterfaceText
-        do {
-            text = try TideInterfaceCodec.decode(data)
-        } catch {
-            // First-generation page files are migrated into canonical text.
-            text = try TideInterfaceCodec.migrate(TidePageCodec.decode(data))
-        }
+        var text = try Self.decodeImport(data)
         if text.id == official.id || userTexts.contains(where: { $0.id == text.id }) {
             text.id = TideInterfaceCodec.newUserID()
         }

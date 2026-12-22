@@ -87,6 +87,65 @@ struct TideInterfaceImportLimitTests {
         }
     }
 
+    @Test(arguments: [2, 3])
+    func invalidRootKeepsItsDiagnosticAtEverySize(version: Int) throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TideInterfaceStore(directory: directory)
+        let home = text("user.home")
+        try store.apply(home)
+        let draft = text("user.draft")
+        let revision = try store.saveDraft(draft, expecting: nil)
+        let activeURL = directory.appending(path: "active.json")
+        let draftURL = directory.appending(path: "draft.json")
+        let activeBytes = try Data(contentsOf: activeURL)
+        let draftBytes = try Data(contentsOf: draftURL)
+
+        var invalid = text("user.invalid")
+        invalid.root = "missing"
+        // The normal export validates before encoding, so build the invalid
+        // wire document directly and verify the codec's reason independently.
+        let json: Data
+        if version == 2 { json = try TideInterfaceCodec.encodeLegacyV2(invalid) }
+        else { json = try JSONEncoder().encode(invalid) }
+        try #require(json.count < legacyLimit)
+        let reason = TidePageFailure("入口界面 missing 不存在")
+        for bytes in [json.count, legacyLimit + 1, modernLimit] {
+            let file = try padded(json, to: bytes)
+            #expect(throws: reason) { try TideInterfaceCodec.decode(file) }
+            #expect(throws: reason) { try store.importText(file, apply: true) }
+            #expect(store.active == home && store.draft == draft)
+            #expect(store.draftRevision == revision && store.userTexts == [home])
+            #expect(try Data(contentsOf: activeURL) == activeBytes)
+            #expect(try Data(contentsOf: draftURL) == draftBytes)
+        }
+        let cold = TideInterfaceStore(directory: directory)
+        #expect(cold.active == home && cold.draft == draft && cold.userTexts == [home])
+    }
+
+    @Test func upgradedV2AndLegacyPageWithExtraFieldsStillImport() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TideInterfaceStore(directory: directory)
+        let modern = text("user.v2")
+        let v2 = try padded(TideInterfaceCodec.encodeLegacyV2(modern), to: modernLimit)
+        let upgraded = try store.importText(v2)
+        #expect(upgraded == modern)
+
+        // Extra top-level fields can also decode as a v2 shape. Its invalid
+        // root must not prevent migration of the valid v1 pages.
+        var page = TidePageCodec.official()
+        page.id = "user.mixed"
+        var data = try TidePageCodec.encode(page)
+        try #require(data.first == 0x7b)
+        data.insert(contentsOf: #""root":"missing","interfaces":[],"#.utf8, at: 1)
+        let candidate = try JSONDecoder().decode(TideInterfaceText.self, from: data)
+        #expect(throws: TidePageFailure.self) { try TideInterfaceCodec.validate(candidate) }
+        let migrated = try store.importText(data)
+        #expect(try TideInterfaceCodec.migrate(page) == migrated)
+        #expect(store.active == nil && store.draft == nil)
+    }
+
     @Test func manifestAndLegacyPageKeepTheirOwnLimits() throws {
         #expect(TideManifestPackage.maximumBytes == legacyLimit)
         #expect(TidePageDocument.maximumBytes == legacyLimit)
