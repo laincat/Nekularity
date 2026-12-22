@@ -820,11 +820,30 @@ final class ZZMediaServerAuthTests: XCTestCase {
         XCTAssertLessThan(rewoundTicks, 40_000_000,
                           "回退后上报 ticks(\(rewoundTicks)) 应明显小于原 6.5s 起点")
 
-        // 3. Reopen the same item from MediaBrowserView and verify reopened start stays at rewound position (<= 3s).
+        // 3. Navigate back to MediaServersView and re-enter the server so MediaBrowserView
+        // fetches fresh UserData.PlaybackPositionTicks from the server, then reopen and verify
+        // playback starts at the rewound position (<= 3s, NOT stale 6.5s).
+        let backToServers = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(backToServers.waitForExistence(timeout: 10), "应能从媒体浏览页返回服务器列表")
+        backToServers.tap()
+        XCTAssertTrue(app.navigationBars["媒体服务器"].waitForExistence(timeout: 15), "应返回媒体服务器列表")
+        guard let stableID = createdID else { XCTFail("缺少服务器稳定 ID"); return }
+        let itemsBeforeReenter = server.stats().itemsHits
+        let serverRow = app.buttons[stableID].firstMatch
+        XCTAssertTrue(serverRow.waitForExistence(timeout: 10), "重新进入前应能找到目标服务器行")
+        serverRow.tap()
+
+        let reloadDeadline = Date().addingTimeInterval(15)
+        while Date() < reloadDeadline {
+            if server.stats().itemsHits > itemsBeforeReenter { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        XCTAssertGreaterThan(server.stats().itemsHits, itemsBeforeReenter, "重进服务器应重新拉取最新影片列表与进度")
+
         let itemRow = app.buttons
             .matching(NSPredicate(format: "identifier BEGINSWITH 'media.item.' AND label CONTAINS %@", "回退探测片"))
             .firstMatch
-        XCTAssertTrue(itemRow.waitForExistence(timeout: 15), "返回媒体浏览页后应能再次看到目标影片")
+        XCTAssertTrue(itemRow.waitForExistence(timeout: 15), "重进媒体浏览页后应能再次看到目标影片")
         let beforeReopen = server.stats()
         itemRow.tap()
 
