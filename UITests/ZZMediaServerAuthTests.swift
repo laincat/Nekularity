@@ -24,14 +24,17 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 
     struct Stats: Sendable {
         var authCount = 0
-        var viewsCount = 0
-        var itemsCount = 0
-        var artworkCount = 0
+        var viewsHits = 0
+        var viewsAuthed = 0
+        var itemsHits = 0
+        var itemsAuthed = 0
+        var artworkHits = 0
         var artworkAllHadAuth = true
-        var streamCount = 0
+        var streamHits = 0
         var streamRangeCount = 0
         var streamAllHadAuth = true
         var stream401Count = 0
+        var notFoundCount = 0
         var anyURLContainedToken = false
         var anyRedirectReceivedToken = false
         var redirectCount = 0
@@ -212,16 +215,16 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         }
 
         if method == "GET", target.hasPrefix("/Users/u1/Views") {
+            lock.lock(); _stats.viewsHits += 1; if hasAuth { _stats.viewsAuthed += 1 }; lock.unlock()
             guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
-            lock.lock(); _stats.viewsCount += 1; lock.unlock()
             let json = "{\"Items\":[{\"Id\":\"lib1\",\"Name\":\"\(libraryName)\",\"CollectionType\":\"movies\"}]}"
             send(fd, status: "200 OK", type: "application/json", body: Data(json.utf8))
             return
         }
 
         if method == "GET", target.hasPrefix("/Users/u1/Items"), !target.contains("/UserData") {
+            lock.lock(); _stats.itemsHits += 1; if hasAuth { _stats.itemsAuthed += 1 }; lock.unlock()
             guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
-            lock.lock(); _stats.itemsCount += 1; lock.unlock()
             let json = "{\"Items\":[{\"Id\":\"item-7\",\"Name\":\"\(itemTitle)\",\"Type\":\"Movie\",\"PrimaryImageTag\":\"t1\",\"RunTimeTicks\":6000000000}]}"
             send(fd, status: "200 OK", type: "application/json", body: Data(json.utf8))
             return
@@ -229,7 +232,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 
         if target.hasPrefix("/Items/item-7/Images/Primary") {
             lock.lock()
-            _stats.artworkCount += 1
+            _stats.artworkHits += 1
             if !hasAuth { _stats.artworkAllHadAuth = false }
             lock.unlock()
             guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
@@ -239,7 +242,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
 
         if target.hasPrefix("/Videos/item-7/stream") {
             lock.lock()
-            _stats.streamCount += 1
+            _stats.streamHits += 1
             if headers["range"] != nil { _stats.streamRangeCount += 1 }
             if !hasAuth { _stats.streamAllHadAuth = false }
             if rejectStreamWith401 || !hasAuth { _stats.stream401Count += 1 }
@@ -258,6 +261,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             return
         }
 
+        lock.lock(); _stats.notFoundCount += 1; lock.unlock()
         send(fd, status: "404 Not Found", type: "text/plain", body: Data())
     }
 
@@ -351,35 +355,52 @@ final class ZZMediaServerAuthTests: XCTestCase {
         }
     }
 
+    @discardableResult
     private func openServerItem(_ app: XCUIApplication, serverName: String, itemTitle: String,
-                                server: LoopbackEmbyServer) {
+                                server: LoopbackEmbyServer) -> String {
         let row = app.buttons
             .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.' AND label CONTAINS %@", serverName))
             .firstMatch
-        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
+        // Wait for the newly added row BEFORE swiping so we don't scroll a top row off-screen.
         XCTAssertTrue(row.waitForExistence(timeout: 20),
-                      "添加后应显示服务器行 (auth=\(server.stats().authCount), views=\(server.stats().viewsCount))")
+                      "添加后应显示服务器行 (auth=\(server.stats().authCount), viewsHits=\(server.stats().viewsHits), viewsAuthed=\(server.stats().viewsAuthed))")
+        let stableID = row.identifier
+        if !row.isHittable {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        }
+        if !row.isHittable {
+            for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        }
         row.tap()
+
+        XCTAssertTrue(app.navigationBars[serverName].waitForExistence(timeout: 15),
+                      "点击服务器行后应进入媒体浏览页 \(serverName)")
 
         let item = app.buttons
             .matching(NSPredicate(format: "label CONTAINS %@", itemTitle))
             .firstMatch
-        for _ in 0..<6 where !(item.exists && item.isHittable) { app.swipeUp() }
         XCTAssertTrue(item.waitForExistence(timeout: 20),
-                      "服务器浏览页应列出影片 (views=\(server.stats().viewsCount), items=\(server.stats().itemsCount))")
+                      "服务器浏览页应列出影片 (viewsHits=\(server.stats().viewsHits), viewsAuthed=\(server.stats().viewsAuthed), itemsHits=\(server.stats().itemsHits), itemsAuthed=\(server.stats().itemsAuthed), 404=\(server.stats().notFoundCount))")
         item.tap()
+        return stableID
     }
 
-    private func removeServer(_ app: XCUIApplication, named name: String) {
-        // Navigate back from player/browser if needed, then swipe-delete our test row.
-        for _ in 0..<4 {
-            let row = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS %@", name))
-                .firstMatch
-            if row.exists, app.buttons["media.add"].firstMatch.exists {
-                row.swipeLeft()
-                let del = app.buttons["移除"].firstMatch
-                if del.waitForExistence(timeout: 5) { del.tap() }
+    private func removeServer(_ app: XCUIApplication, stableID: String?, fallbackName name: String) {
+        for _ in 0..<5 {
+            if app.buttons["media.add"].firstMatch.exists {
+                let row: XCUIElement
+                if let stableID, !stableID.isEmpty {
+                    row = app.buttons[stableID].firstMatch
+                } else {
+                    row = app.buttons
+                        .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.' AND label CONTAINS %@", name))
+                        .firstMatch
+                }
+                if row.exists {
+                    row.swipeLeft()
+                    let del = app.buttons["移除"].firstMatch
+                    if del.waitForExistence(timeout: 5) { del.tap() }
+                }
                 return
             }
             let close = app.buttons["关闭"].firstMatch
@@ -399,24 +420,25 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
         app.launch()
-        defer { removeServer(app, named: name) }
+        var createdID: String?
+        defer { removeServer(app, stableID: createdID, fallbackName: name) }
 
         try openMediaServers(app)
         addServer(app, address: "http://127.0.0.1:18741", name: name)
-        openServerItem(app, serverName: name, itemTitle: "本地探测片", server: server)
+        createdID = openServerItem(app, serverName: name, itemTitle: "本地探测片", server: server)
 
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             let s = server.stats()
-            if s.streamCount > 0 && s.streamRangeCount > 0 && s.artworkCount > 0 { break }
+            if s.streamHits > 0 && s.streamRangeCount > 0 && s.artworkHits > 0 { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
 
         let s = server.stats()
         XCTAssertGreaterThan(s.authCount, 0, "应完成认证请求")
-        XCTAssertGreaterThan(s.artworkCount, 0, "应发起封面请求")
+        XCTAssertGreaterThan(s.artworkHits, 0, "应发起封面请求")
         XCTAssertTrue(s.artworkAllHadAuth, "封面请求均应携带鉴权头")
-        XCTAssertGreaterThan(s.streamCount, 0, "播放器应发起媒体流请求")
+        XCTAssertGreaterThan(s.streamHits, 0, "播放器应发起媒体流请求")
         XCTAssertGreaterThan(s.streamRangeCount, 0, "播放器应发起带 Range 的媒体流请求")
         XCTAssertTrue(s.streamAllHadAuth, "首请求与 Range 请求均应携带鉴权头")
         XCTAssertFalse(s.anyURLContainedToken, "任何请求 URL 均不得包含凭据标记")
@@ -434,11 +456,12 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
         app.launch()
-        defer { removeServer(app, named: name) }
+        var createdID: String?
+        defer { removeServer(app, stableID: createdID, fallbackName: name) }
 
         try openMediaServers(app)
         addServer(app, address: "http://127.0.0.1:18744", name: name)
-        openServerItem(app, serverName: name, itemTitle: "受限探测片", server: server)
+        createdID = openServerItem(app, serverName: name, itemTitle: "受限探测片", server: server)
 
         let deadline = Date().addingTimeInterval(12)
         while Date() < deadline {
@@ -469,26 +492,26 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
         app.launch()
-        defer { removeServer(app, named: name) }
+        var createdID: String?
+        defer { removeServer(app, stableID: createdID, fallbackName: name) }
 
         try openMediaServers(app)
         addServer(app, address: "http://127.0.0.1:18742", name: name)
-        openServerItem(app, serverName: name, itemTitle: "跳转探测片", server: origin)
+        createdID = openServerItem(app, serverName: name, itemTitle: "跳转探测片", server: origin)
 
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
-            if origin.stats().streamCount > 0 && target.stats().redirectCount > 0 { break }
+            if origin.stats().streamHits > 0 && target.stats().redirectCount > 0 { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
 
         let os = origin.stats()
         let ts = target.stats()
-        XCTAssertGreaterThan(os.streamCount, 0, "源服务器应收到流请求")
+        XCTAssertGreaterThan(os.streamHits, 0, "源服务器应收到流请求")
         XCTAssertTrue(os.streamAllHadAuth, "源服务器流请求应携带鉴权头")
         XCTAssertFalse(os.anyURLContainedToken, "源服务器 URL 不得含凭据标记")
         XCTAssertFalse(ts.anyURLContainedToken, "跨源跳转 URL 不得含凭据标记")
         XCTAssertFalse(ts.anyRedirectReceivedToken, "跨源跳转不得转发敏感鉴权头")
-        // Record whether the player blocked cross-origin redirect vs followed it stripped.
-        print("MEDIA_REDIRECT_OUTCOME: originStreams=\(os.streamCount) targetRedirects=\(ts.redirectCount) targetAuthLeaked=\(ts.anyRedirectReceivedToken)")
+        print("MEDIA_REDIRECT_OUTCOME: originStreams=\(os.streamHits) targetRedirects=\(ts.redirectCount) targetAuthLeaked=\(ts.anyRedirectReceivedToken)")
     }
 }
