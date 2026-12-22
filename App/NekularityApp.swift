@@ -7,6 +7,10 @@ import SwiftUI
 enum NekularityLaunch {
     @MainActor static func main() {
         #if DEBUG && targetEnvironment(simulator)
+        if let mode = SourcePromptFixture.mode, mode == "queue" || mode == "verify" {
+            SourcePromptFixture.main()
+            return
+        }
         if ServiceProfileSwitchFixture.operation != nil {
             ServiceProfileSwitchFixture.main()
             return
