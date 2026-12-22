@@ -356,6 +356,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let row = app.buttons
             .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.' AND label CONTAINS %@", serverName))
             .firstMatch
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 20),
                       "添加后应显示服务器行 (auth=\(server.stats().authCount), views=\(server.stats().viewsCount))")
         row.tap()
@@ -363,6 +364,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let item = app.buttons
             .matching(NSPredicate(format: "label CONTAINS %@", itemTitle))
             .firstMatch
+        for _ in 0..<6 where !(item.exists && item.isHittable) { app.swipeUp() }
         XCTAssertTrue(item.waitForExistence(timeout: 20),
                       "服务器浏览页应列出影片 (views=\(server.stats().viewsCount), items=\(server.stats().itemsCount))")
         item.tap()
