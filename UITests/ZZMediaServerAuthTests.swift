@@ -30,9 +30,9 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         var itemsAuthed = 0
         var artworkHits = 0
         var artworkAllHadAuth = true
-        var streamHits = 0
+        var streamGetHits = 0
+        var streamGetRange206Count = 0
         var streamHeadHits = 0
-        var streamRangeCount = 0
         var streamAllHadAuth = true
         var stream401Count = 0
         var notFoundCount = 0
@@ -242,10 +242,12 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         }
 
         if target.hasPrefix("/Videos/item-7/stream") {
+            let isHead = method == "HEAD"
+            let isGet = method == "GET"
+            let hasRange = headers["range"]?.hasPrefix("bytes=") == true
             lock.lock()
-            _stats.streamHits += 1
-            if method == "HEAD" { _stats.streamHeadHits += 1 }
-            if headers["range"] != nil { _stats.streamRangeCount += 1 }
+            if isHead { _stats.streamHeadHits += 1 }
+            else if isGet { _stats.streamGetHits += 1 }
             if !hasAuth { _stats.streamAllHadAuth = false }
             if rejectStreamWith401 || !hasAuth { _stats.stream401Count += 1 }
             lock.unlock()
@@ -258,11 +260,14 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
                      extra: ["Location": redirectStreamTo])
                 return
             }
-            let body = method == "HEAD" ? Data() : clip
-            send(fd, status: "200 OK", type: "video/mp4", body: body,
-                 range: method == "HEAD" ? nil : headers["range"],
-                 extra: ["Accept-Ranges": "bytes"],
-                 declaredLength: method == "HEAD" ? clip.count : nil)
+            let body = isHead ? Data() : clip
+            let sent206 = send(fd, status: "200 OK", type: "video/mp4", body: body,
+                               range: isHead ? nil : headers["range"],
+                               extra: ["Accept-Ranges": "bytes"],
+                               declaredLength: isHead ? clip.count : nil)
+            if isGet && hasRange && sent206 {
+                lock.lock(); _stats.streamGetRange206Count += 1; lock.unlock()
+            }
             return
         }
 
@@ -270,12 +275,14 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         send(fd, status: "404 Not Found", type: "text/plain", body: Data())
     }
 
+    @discardableResult
     private func send(_ fd: Int32, status: String, type: String, body: Data,
                       range: String? = nil, extra: [String: String] = [:],
-                      declaredLength: Int? = nil) {
+                      declaredLength: Int? = nil) -> Bool {
         var payload = body
         var code = status
         var contentRange = ""
+        var sent206NonEmpty = false
         if code == "200 OK", let range, range.hasPrefix("bytes=") {
             let spec = range.dropFirst(6).split(separator: "-")
             let start = Int(spec.first ?? "") ?? 0
@@ -285,6 +292,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
                 payload = body.subdata(in: start..<(last + 1))
                 code = "206 Partial Content"
                 contentRange = "Content-Range: bytes \(start)-\(last)/\(body.count)\r\n"
+                sent206NonEmpty = !payload.isEmpty
             }
         }
         let length = declaredLength ?? payload.count
@@ -303,6 +311,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
                 offset += n
             }
         }
+        return sent206NonEmpty
     }
 }
 
@@ -383,9 +392,9 @@ final class ZZMediaServerAuthTests: XCTestCase {
             return
         }
         let row = app.buttons[stableID].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "唯一新增服务器行应存在：\(stableID)")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "唯一新增服务器行应存在")
         XCTAssertTrue(row.label.contains(serverName) && row.label.contains(address),
-                      "新增服务器行应匹配名称与回环地址，实际：\(row.label)")
+                      "新增服务器行应匹配名称与回环地址")
         // Register cleanup handle immediately BEFORE attempting navigation.
         onCreated(stableID)
 
@@ -436,11 +445,14 @@ final class ZZMediaServerAuthTests: XCTestCase {
         guard let stableID, !stableID.isEmpty else { return }
         for _ in 0..<5 {
             if app.buttons["media.add"].firstMatch.exists {
+                let cell = app.cells.containing(NSPredicate(format: "identifier == %@", stableID)).firstMatch
                 let row = app.buttons[stableID].firstMatch
-                if row.exists {
-                    row.swipeLeft()
-                    let del = app.buttons["移除"].firstMatch
+                if cell.exists {
+                    cell.swipeLeft()
+                    let del = cell.buttons["移除"].firstMatch
                     if del.waitForExistence(timeout: 5) { del.tap() }
+                } else if row.exists {
+                    row.swipeLeft()
                 }
                 return
             }
@@ -474,21 +486,21 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             let s = server.stats()
-            if s.streamHits > 0 && s.streamRangeCount > 0 && s.artworkHits > 0 { break }
+            if s.streamGetHits > 0 && s.streamGetRange206Count > 0 && s.artworkHits > 0 { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
 
         let s = server.stats()
         let hasClose = app.buttons["video.close"].firstMatch.exists
-        let hasPlay = app.buttons["video.play"].firstMatch.exists
+        let hasPlayPause = app.buttons["video.playPause"].firstMatch.exists
         let hasFailure = app.staticTexts["video.failure"].firstMatch.exists
             || app.otherElements["video.failure"].firstMatch.exists
         XCTAssertGreaterThan(s.authCount, 0, "应完成认证请求")
         XCTAssertGreaterThan(s.artworkHits, 0, "应发起封面请求")
         XCTAssertTrue(s.artworkAllHadAuth, "封面请求均应携带鉴权头")
-        XCTAssertGreaterThan(s.streamHits, 0,
-                             "播放器应发起媒体流请求 (art=\(s.artworkHits), head=\(s.streamHeadHits), 404=\(s.notFoundCount), close=\(hasClose), play=\(hasPlay), fail=\(hasFailure))")
-        XCTAssertGreaterThan(s.streamRangeCount, 0, "播放器应发起带 Range 的媒体流请求")
+        XCTAssertGreaterThan(s.streamGetHits, 0,
+                             "播放器应发起 GET 媒体流请求 (art=\(s.artworkHits), head=\(s.streamHeadHits), 404=\(s.notFoundCount), close=\(hasClose), playPause=\(hasPlayPause), fail=\(hasFailure))")
+        XCTAssertGreaterThan(s.streamGetRange206Count, 0, "播放器应发起带 Range 的 GET 请求并收到非空 206")
         XCTAssertTrue(s.streamAllHadAuth, "首请求与 Range 请求均应携带鉴权头")
         XCTAssertFalse(s.anyURLContainedToken, "任何请求 URL 均不得包含凭据标记")
     }
@@ -556,17 +568,17 @@ final class ZZMediaServerAuthTests: XCTestCase {
 
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
-            if origin.stats().streamHits > 0 && target.stats().redirectCount > 0 { break }
+            if origin.stats().streamGetHits > 0 && target.stats().redirectCount > 0 { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
 
         let os = origin.stats()
         let ts = target.stats()
-        XCTAssertGreaterThan(os.streamHits, 0, "源服务器应收到流请求")
+        XCTAssertGreaterThan(os.streamGetHits, 0, "源服务器应收到 GET 流请求")
         XCTAssertTrue(os.streamAllHadAuth, "源服务器流请求应携带鉴权头")
         XCTAssertFalse(os.anyURLContainedToken, "源服务器 URL 不得含凭据标记")
         XCTAssertFalse(ts.anyURLContainedToken, "跨源跳转 URL 不得含凭据标记")
         XCTAssertFalse(ts.anyRedirectReceivedToken, "跨源跳转不得转发敏感鉴权头")
-        print("MEDIA_REDIRECT_OUTCOME: originStreams=\(os.streamHits) targetRedirects=\(ts.redirectCount) targetAuthLeaked=\(ts.anyRedirectReceivedToken)")
+        print("MEDIA_REDIRECT_OUTCOME: originGetStreams=\(os.streamGetHits) originHead=\(os.streamHeadHits) targetRedirects=\(ts.redirectCount) targetAuthLeaked=\(ts.anyRedirectReceivedToken)")
     }
 }
