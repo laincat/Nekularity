@@ -1,6 +1,23 @@
 /// Reinsert only missing items next to an original survivor, leaving newer
 /// metadata and additions in place. New novels and videos arrive at the front.
 public enum ShelfUndo {
+    /// A receipt owns the ticket. Stores keep only the latest live removal
+    /// for each missing item, so discarding an undo does not retain its data.
+    final class Ticket: Sendable {}
+
+    struct Tickets {
+        private struct Reference { weak var ticket: Ticket? }
+        private var latest: [String: Reference] = [:]
+
+        mutating func record(_ keys: [String], ticket: Ticket) {
+            latest = latest.filter { $0.value.ticket != nil }
+            for key in keys { latest[key] = Reference(ticket: ticket) }
+        }
+
+        func accepts(_ key: String, ticket: Ticket) -> Bool { latest[key]?.ticket === ticket }
+        mutating func invalidate(_ key: String) { latest[key] = nil }
+    }
+
     public struct RetryOrder {
         private var blocked: Set<Kind> = []
         public enum Kind: Hashable { case comics, novels, videos }

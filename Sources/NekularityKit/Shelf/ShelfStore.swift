@@ -286,7 +286,23 @@ public final class ShelfStore {
     public static let historyLimit = 500
 
     public private(set) var history: [ShelfHistory] = []
-    public private(set) var folders: [ShelfFolder] = []
+    public private(set) var folders: [ShelfFolder] = [] {
+        didSet { if oldValue != folders { favoritesRevision = UUID() } }
+    }
+
+    /// Read on the main actor. Value equality covers order, progress and
+    /// metadata, including same-second revisions at the history limit.
+    public struct CatalogSnapshot: Hashable, Sendable {
+        public let history: [ShelfHistory]
+        public let folders: [ShelfFolder]
+        fileprivate let owner: UUID
+        fileprivate let favoritesRevision: UUID
+    }
+
+    private var favoritesRevision = UUID()
+    public var catalogSnapshot: CatalogSnapshot {
+        CatalogSnapshot(history: history, folders: folders, owner: receiptOwner, favoritesRevision: favoritesRevision)
+    }
     /// Pages kept from a chapter, newest first.
     public private(set) var pictures: [KeptPage] = []
     /// Reading page for an individual downloaded chapter whose catalog cannot
@@ -298,7 +314,7 @@ public final class ShelfStore {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     @ObservationIgnored private var batchDepth = 0
-    @ObservationIgnored private var dirty = false
+    private var dirty = false
     public var hasPendingWrites: Bool { dirty }
     @ObservationIgnored private var progressSaveTask: Task<Void, Never>?
     @ObservationIgnored var progressSaveDelay: Duration = .milliseconds(800)
@@ -655,10 +671,40 @@ public final class ShelfStore {
         if history.count != before { save() }
     }
 
+    private func checkSelection(_ expected: CatalogSnapshot) throws {
+        guard expected.owner == receiptOwner, expected.favoritesRevision == favoritesRevision else {
+            throw CoreError("收藏已更新或环境已切换，请刷新后重试。")
+        }
+        guard batchDepth == 0 else { throw CoreError("书架仍在批量写入，请稍后重试。") }
+    }
+
+    /// Set membership explicitly. Only the favorites portion must still match:
+    /// a new reading position is preserved and committed along with this edit.
+    @discardableResult
+    public func setFavorite(_ comic: ShelfComic, kept: Bool, expecting expected: CatalogSnapshot) throws -> CatalogSnapshot {
+        try checkSelection(expected)
+        guard !comic.source.isEmpty, !comic.id.isEmpty else { throw CoreError("缺少收藏来源或作品标识。") }
+        let present = folderHolding(source: comic.source, id: comic.id) != nil
+        if present == kept {
+            if dirty { try replaceFavorites(with: folders) }
+        } else if kept {
+            try insertFavorite(comic, into: Self.defaultFolder, at: nil)
+        } else {
+            _ = try removeFromAllFolders([comic])
+        }
+        return catalogSnapshot
+    }
+
     /// Keeps a comic in a folder, creating the folder. Returns whether it was
     /// new there.
     @discardableResult
     public func add(_ comic: ShelfComic, to folderName: String = ShelfStore.defaultFolder, at position: Int? = nil) -> Bool {
+        do { return try insertFavorite(comic, into: folderName, at: position) }
+        catch { lastError = "未能保存书架变更：\(error.localizedDescription)"; return false }
+    }
+
+    @discardableResult
+    private func insertFavorite(_ comic: ShelfComic, into folderName: String, at position: Int?) throws -> Bool {
         let name = folderName.isEmpty ? Self.defaultFolder : folderName
         var updated = folders
         if let index = updated.firstIndex(where: { $0.name == name }) {
@@ -668,8 +714,10 @@ public final class ShelfStore {
         } else {
             updated.append(ShelfFolder(name: name, items: [comic]))
         }
-        do { try replaceFavorites(with: updated); lastError = nil; return true }
-        catch { lastError = "未能保存书架变更：\(error.localizedDescription)"; return false }
+        try replaceFavorites(with: updated)
+        removals[name]?.invalidate(comic.key)
+        lastError = nil
+        return true
     }
 
     public func remove(_ comic: ShelfComic, from folderName: String? = nil) {
@@ -692,11 +740,20 @@ public final class ShelfStore {
         let comic: ShelfComic
         let originalKeys: [String]
         let owner: UUID
+        let ticket: ShelfUndo.Ticket
     }
 
     private let receiptOwner = UUID()
+    @ObservationIgnored private var removals: [String: ShelfUndo.Tickets] = [:]
+
+    public func removeFromAllFolders(_ comics: [ShelfComic], expecting expected: CatalogSnapshot) throws -> [RemovedFavorite] {
+        try checkSelection(expected)
+        return try removeFromAllFolders(comics)
+    }
 
     public func removeFromAllFolders(_ comics: [ShelfComic]) throws -> [RemovedFavorite] {
+        guard batchDepth == 0 else { throw CoreError("书架仍在批量写入，请稍后重试。") }
+        let ticket = ShelfUndo.Ticket()
         let idsBySource = Dictionary(grouping: comics, by: \.source).mapValues { Set($0.map(\.id)) }
         func selected(_ comic: ShelfComic) -> Bool { idsBySource[comic.source]?.contains(comic.id) == true }
         var updated = folders
@@ -706,16 +763,22 @@ public final class ShelfStore {
             let keys = folder.items.map(\.key)
             for (position, item) in folder.items.enumerated() where selected(item) {
                 removed.append(RemovedFavorite(folder: folder.name, index: position, comic: item,
-                                                originalKeys: keys, owner: receiptOwner))
+                                                originalKeys: keys, owner: receiptOwner, ticket: ticket))
             }
             updated[index].items.removeAll(where: selected)
         }
-        if !removed.isEmpty { try replaceFavorites(with: updated) }
+        if !removed.isEmpty || dirty {
+            try replaceFavorites(with: updated)
+            for (name, receipts) in Dictionary(grouping: removed, by: \.folder) {
+                removals[name, default: ShelfUndo.Tickets()].record(receipts.map(\.workKey), ticket: ticket)
+            }
+        }
         return removed
     }
 
     public func restoreFavorites(_ removed: [RemovedFavorite]) throws {
         guard !removed.isEmpty else { return }
+        guard batchDepth == 0 else { throw CoreError("书架仍在批量写入，请稍后重试。") }
         guard removed.allSatisfy({ $0.owner == receiptOwner }) else { throw CoreError("无法跨环境撤销收藏。") }
         var updated = folders
         let folderNames = Set(removed.map(\.folder))
@@ -727,11 +790,18 @@ public final class ShelfStore {
         for name in folderNames {
             let receipts = removed.filter { $0.folder == name }.sorted { $0.index < $1.index }
             guard let folderIndex = updated.firstIndex(where: { $0.name == name }) else { continue }
+            let present = Set(updated[folderIndex].items.map(\.key))
+            for receipt in receipts where !present.contains(receipt.workKey) {
+                guard removals[name]?.accepts(receipt.workKey, ticket: receipt.ticket) == true else {
+                    throw CoreError("这条收藏已再次变更，不能撤销旧操作。")
+                }
+            }
             updated[folderIndex].items = ShelfUndo.restore(original: receipts[0].originalKeys,
                 removed: receipts.map(\.comic), current: updated[folderIndex].items,
                 additionsAtFront: false, key: { $0.key })
         }
-        if updated != folders { try replaceFavorites(with: updated) }
+        if updated != folders || dirty { try replaceFavorites(with: updated) }
+        for receipt in removed { removals[receipt.folder]?.invalidate(receipt.workKey) }
     }
 
     /// Moves a comic between folders, reporting whether anything changed.
@@ -750,8 +820,11 @@ public final class ShelfStore {
             }
             updated[target].items.append(stored)
         } else { updated.append(ShelfFolder(name: name, items: [stored])) }
-        do { try replaceFavorites(with: updated); return true }
-        catch { lastError = error.localizedDescription; return false }
+        do {
+            try replaceFavorites(with: updated)
+            removals[name]?.invalidate(stored.key)
+            return true
+        } catch { lastError = error.localizedDescription; return false }
     }
 
     public func createFolder(_ name: String) {
@@ -768,6 +841,8 @@ public final class ShelfStore {
               let index = folders.firstIndex(where: { $0.name == name })
         else { return }
         folders[index].name = trimmed
+        let tickets = removals.removeValue(forKey: name)
+        removals[trimmed] = tickets
         save()
     }
 
@@ -775,6 +850,7 @@ public final class ShelfStore {
         let before = folders.count
         folders.removeAll { $0.name == name }
         guard folders.count != before else { return }
+        removals[name] = nil
         save()
     }
 
