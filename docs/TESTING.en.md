@@ -116,9 +116,35 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
   -only-testing:NekularityUITests/NekularityUITests/testResponsiveNavigationHasOneOwnerAtAccessibilitySize test
 ```
 
-- Rotate to landscape and back to portrait. In each orientation wait for the foreground home window to settle. Read `content` in `NK_NAV`, the intersection of the home window and the visible app frame. On Featured, Library and return to Featured, check that a single navigation surface is active and all five destinations are tappable. The tests derive expectations from the launch request logged as `requestedCategory`. Verify the effective Dynamic Type size in the app separately. [RootView](../App/RootView.swift) uses that effective size.
+**Compare the launch request with app readings.** The two navigation cases and the draft case below explicitly set `NK_TIDE_WINDOW_DIAGNOSTIC=1` only on a Debug simulator. Only then does [RootView](../App/RootView.swift) append four fields to `tide.window.diagnostic`. SwiftUI supplies `dynamicType` and `reduceMotion`. UIKit supplies `uiCategory` and `systemMotion`. All four come from the app process. Require a single diagnostic element and exactly one valid value for each field. Both motion readings must agree and be either `off` or `on`.
+
+- Both cases rotate to landscape and then portrait. In each orientation, wait for the foreground home window to settle and inspect `NK_NAV`. The `content` frame is the intersection of the home window and the visible app frame. The raw launch request appears in `requestedCategory` and determines the expected `minimumHeight`. For regular type, require `dynamicType=large` and `uiCategory=large`. For accessibility type, require `dynamicType=accessibility3` and `uiCategory=accessibilityExtraLarge`. The app lays out its views using the effective SwiftUI size.
+- On Featured, in Library and back on Featured, check that a single navigation surface is active and all five destinations are tappable. On return, the case rereads the diagnostic. Size, category and motion must match the readings taken before entering Library in that orientation. Inspect the `.xcresult` text attachments `navigation-home-<orientation>`, `navigation-shelf-<orientation>` and `navigation-return-<orientation>`, with `landscape` or `portrait` as the suffix. All three reuse the same `NK_NAV` line for that orientation. The assertions check the new readings on return.
 - Use measured window dimensions. At widths of at least 620 pt, the rail starts at 500 pt high for regular type and 640 pt for accessibility type. At those widths and heights of 500–639 pt, expect a rail for regular type and the system tab bar for accessibility type. Below 620 pt wide or 500 pt high, both use the system tab bar.
-- Rotation covers only the sizes actually reached. Manually resize an iPad split view or short floating window. Compare both type categories at the same dimensions and record the window size, effective type and visible navigation. `testVisualComparison` uses a fixed 500 pt height threshold and cannot establish accessibility behavior in a short floating window. Independently verify the system Reduce Motion setting and compare the same interaction with it off and on.
+- Rotation covers only the sizes actually reached. Manually resize an iPad split view or short floating window. Compare both type categories at the same dimensions and record the window size, effective type and visible navigation. `testVisualComparison` uses a fixed 500 pt height threshold and cannot establish accessibility behavior in a short floating window.
+
+**Reduce Motion and draft editing.** On the same dedicated simulator, first record the device ID, system text size and original setting under Settings → Accessibility → Motion → Reduce Motion. Keep the text size fixed. At the prompts, manually turn the system setting off and then on. Type `off` or `on` after confirming each change. Each run of the [draft case](../UITests/ZZInterfaceDeviceTests.swift) starts a fresh app process with `app.launch()`. The command labels the result bundles without changing the system setting. Restore the original setting after completion or interruption.
+
+```sh
+(
+  set -eu
+  results=$(mktemp -d "${RUNNER_TEMP:?}/motion.XXXXXX")
+  printf 'Results > %s\n' "$results"
+  for motion in off on; do
+    printf 'Set Reduce Motion to %s on %s, then type %s > ' "$motion" "${NK_UI_DEVICE:?}" "$motion"
+    read -r confirmed
+    test "$confirmed" = "$motion" || exit 1
+    xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+      -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+      -derivedDataPath "$RUNNER_TEMP/navigation" -parallel-testing-enabled NO \
+      -resultBundlePath "$results/$motion.xcresult" -testLanguage zh-Hans -testRegion CN \
+      -only-testing:NekularityUITests/ZZInterfaceDeviceTests/testReducedMotionStillAllowsDraftEditing test
+  done
+)
+```
+
+- Copy the official interface, add a text element and check for the diff heading. After cancelling, verify that the current home label reappears. It reads the diagnostic before copying and after returning. Type size, UIKit category and motion must remain unchanged. In both `off.xcresult` and `on.xcresult`, compare the `draft-edit-accessibility` text attachment with the `NK_DRAFT_EDIT` console line. The report includes `dynamicType`. The case checks `uiCategory` internally and omits it from the report.
+- Check `reduceMotionBefore`, `reduceMotionAfter`, `systemMotionBefore` and `systemMotionAfter`. With the setting disabled, expect all four to be `off` and `reducedMotionCovered=false`. A pass covers only the editing regression. Count editing with Reduce Motion enabled only if the case passes with all four values `on` and `reducedMotionCovered=true`. Exclude runs with missing evidence or readings that disagree with the intended setting. The case does not assess the animation itself. Compare the same interaction visually under both settings separately.
 
 ## Source preflight and right-to-left paging
 

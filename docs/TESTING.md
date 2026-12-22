@@ -116,9 +116,35 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
   -only-testing:NekularityUITests/NekularityUITests/testResponsiveNavigationHasOneOwnerAtAccessibilitySize test
 ```
 
-- 旋转到横屏再回到竖屏。每次等前台首页窗口稳定，查看 `NK_NAV` 中的 `content`（首页窗口与 App 可见区域的交集）。在精选、书架和返回精选后，核对只有一套可操作的导航，五个入口都可点。`requestedCategory` 记录启动请求，用例据此计算预期。另核 App 实际生效的动态字号，[RootView](../App/RootView.swift) 按实际字号布局。
+**区分启动请求与 App 实测值**　这两个导航用例和下方草稿用例只在 Debug 模拟器上显式设置 `NK_TIDE_WINDOW_DIAGNOSTIC=1`。[RootView](../App/RootView.swift) 此时才在 `tide.window.diagnostic` 中附加四项读数。SwiftUI 提供 `dynamicType` 和 `reduceMotion`，UIKit 提供 `uiCategory` 和 `systemMotion`，均来自 App 进程。诊断元素必须唯一，四个字段各出现一次且值合法。两项减动读数须一致，取值为 `off` 或 `on`。
+
+- 两个用例都先横屏再竖屏。每个方向等前台首页窗口稳定后，检查 `NK_NAV`。`content` 是首页窗口与 App 可见区域的交集。`requestedCategory` 记录启动请求的原始值，用例按请求计算 `minimumHeight`。普通字号须读到 `dynamicType=large` 和 `uiCategory=large`，辅助字号须读到 `dynamicType=accessibility3` 和 `uiCategory=accessibilityExtraLarge`。App 按实际 SwiftUI 字号布局。
+- 在精选、书架、返回精选三个时点，核对只有一套可操作的导航，五个入口均可点。返回后重新读取诊断，字号、类别和减动状态须与该方向进入书架前一致。查看 `.xcresult` 中的文本附件 `navigation-home-<orientation>`、`navigation-shelf-<orientation>`、`navigation-return-<orientation>`，方向为 `landscape` 或 `portrait`。同一方向的三份附件复用同一条 `NK_NAV`。返回后新读到的值由断言核对。
 - 按实测窗口尺寸判定。宽度至少 620 pt 时，普通字号从高度 500 pt 起显示侧栏，辅助字号从 640 pt 起显示侧栏。在上述宽度下，高度 500–639 pt 时，普通字号应显示侧栏，辅助字号应显示系统标签栏。宽不足 620 pt 或高不足 500 pt 时，两档均用系统标签栏。
-- 旋转只覆盖实际到达的尺寸。手动调整 iPad 分屏或短浮窗，在相同尺寸下分别核对两档字号，记录窗口尺寸、实际字号和可见导航。`testVisualComparison` 固定用 500 pt 高度门槛，不能作为辅助字号短浮窗的验收证据。减弱动态效果需独立确认系统开关，并对照开关前后的同一操作。
+- 旋转只覆盖实际到达的尺寸。手动调整 iPad 分屏或短浮窗，在相同尺寸下分别核对两档字号，记录窗口尺寸、实际字号和可见导航。`testVisualComparison` 固定用 500 pt 高度门槛，不能作为辅助字号短浮窗的验收证据。
+
+**减弱动态效果与草稿编辑**　在同一台专用模拟器上先记录设备标识、系统字号和“设置 → 辅助功能 → 动态效果 → 减弱动态效果”的原值。保持字号不变。按终端提示手动将系统开关先关闭再开启，每次确认设置后输入 `off` 或 `on`。每轮单独运行[草稿用例](../UITests/ZZInterfaceDeviceTests.swift)，由 `app.launch()` 冷启动 App。命令只按输入区分结果文件，不会切换系统设置。结束或中断后恢复原值。
+
+```sh
+(
+  set -eu
+  results=$(mktemp -d "${RUNNER_TEMP:?}/motion.XXXXXX")
+  printf 'Results > %s\n' "$results"
+  for motion in off on; do
+    printf 'Set Reduce Motion to %s on %s, then type %s > ' "$motion" "${NK_UI_DEVICE:?}" "$motion"
+    read -r confirmed
+    test "$confirmed" = "$motion" || exit 1
+    xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+      -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+      -derivedDataPath "$RUNNER_TEMP/navigation" -parallel-testing-enabled NO \
+      -resultBundlePath "$results/$motion.xcresult" -testLanguage zh-Hans -testRegion CN \
+      -only-testing:NekularityUITests/ZZInterfaceDeviceTests/testReducedMotionStillAllowsDraftEditing test
+  done
+)
+```
+
+- 复制官方界面，添加“文本”，核对“差异对比”标题出现，取消后须重新看到“当前首页”。用例在复制前和取消返回后分别读取诊断，要求字号、UIKit 类别和减动状态保持不变。分别查看 `off.xcresult` 和 `on.xcresult` 中的 `draft-edit-accessibility` 文本附件，与控制台的 `NK_DRAFT_EDIT` 核对。报告包含 `dynamicType`，用例还会比对 `uiCategory`，但报告中不列出该字段。
+- 核对 `reduceMotionBefore`、`reduceMotionAfter`、`systemMotionBefore`、`systemMotionAfter` 四项。关闭轮应全部为 `off` 且 `reducedMotionCovered=false`，通过只算编辑回归。开启轮须全部为 `on` 且 `reducedMotionCovered=true`，用例通过才算覆盖开启减动时的编辑。缺少记录或实测值与目标设置不符时，不计该轮覆盖。用例未检查实际动画效果，须另行对照同一操作的画面。
 
 ## 测试源预检与逆向翻页
 
