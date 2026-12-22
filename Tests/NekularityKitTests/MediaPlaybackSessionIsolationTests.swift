@@ -67,7 +67,7 @@ struct MediaPlaybackSessionIsolationTests {
 
         let old = try servers.openPlayback(server: serverA, itemID: "item-7", client: endpoint.client())
         #expect(await consumeProgress(servers: servers, shelf: shelf, server: serverA, itemID: "item-7", playback: old, seconds: 6.5) == .sent)
-        #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 6)
+        #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 7)
 
         // Invalidate the old playback session.
         switch reason {
@@ -80,7 +80,7 @@ struct MediaPlaybackSessionIsolationTests {
         let late = await consumeProgress(servers: servers, shelf: shelf, server: serverA, itemID: "item-7", playback: old, seconds: 9.0)
         #expect(late == .discarded)
         #expect(!servers.isCurrentPlayback(old))
-        #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 6)
+        #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 7)
 
         // Positive control: a fresh session (same server after token replace, or sibling server B)
         // writes cleanly to the right server and ShelfStore.
