@@ -15,7 +15,9 @@ struct SourcePromptFixture: App {
         WindowGroup {
             VStack {
                 if let receipt = run.receipt {
-                    Text(verbatim: receipt).accessibilityIdentifier("prompt.fixture.receipt")
+                    Text(verbatim: receipt)
+                        .accessibilityIdentifier("prompt.fixture.receipt")
+                        .accessibilityValue(Text(verbatim: run.diagnostics))
                 } else { Text("Prompt fixture") }
             }
             .sourcePrompts(run.center)
@@ -35,6 +37,8 @@ private final class PromptRun {
     private var started = false
     private var restored = false
     private var failure: String?
+    private(set) var diagnostics = ""
+    @ObservationIgnored private var expiredGeneration: Int?
     @ObservationIgnored private var previous: PromptCenter.Prompt?
     @ObservationIgnored private var observation: NSKeyValueObservation?
     @ObservationIgnored private var decorated: UUID?
@@ -67,10 +71,16 @@ private final class PromptRun {
         do {
             let json = #"{"url":"\#(url.absoluteString)","kind":"webview","partition":"\#(partition)","sameHost":true,"requiredCookies":["prompt_clearance"]}"#
             let challenge = try OrderedJSONDecoder.decode(Challenge.self, from: json)
+            let generation = cookies.generation(partition)
             let result = await center.verify(challenge)
             if fresh {
-                let header = cookies.header(partition: partition, url: url)
-                replies.append(result != nil && header == "prompt_clearance=fresh" ? "fresh=accepted" : "fresh=failed")
+                let returned = result != nil
+                let received = cookies.header(partition: partition, url: url) == "prompt_clearance=fresh"
+                let renewed = expiredGeneration.map { $0 != generation } == true
+                let current = cookies.accepts(partition, generation: generation)
+                diagnostics = "returned=\(returned),cookie=\(received),renewed=\(renewed),current=\(current)"
+                let passed = returned && received && renewed && current
+                replies.append(passed ? "fresh=accepted" : "fresh=failed")
             } else { replies.append(result == nil ? "old=nil" : "old=unexpected") }
         } catch { failure = error.localizedDescription }
     }
@@ -146,6 +156,7 @@ private final class PromptRun {
             } else if web.title == "Expire", !restored {
                 observation = nil
                 let oldGeneration = cookies.generation(partition)
+                expiredGeneration = oldGeneration
                 try cookies.beginRemoval(partition)
                 center.suspendForSwitch()
                 let blocked = await center.askChoice(title: "不应显示", options: ["Blocked"], initialIndex: nil)

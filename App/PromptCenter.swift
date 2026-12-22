@@ -69,12 +69,43 @@ extension View {
 
 private struct PromptPresenter: ViewModifier {
     let center: PromptCenter
+    @State private var presented: PromptCenter.Prompt?
+    @State private var dismissing: UUID?
+
+    // SwiftUI may write nil after the disappearing content has gone away.
+    // Keep that entire dismissal bound to one ID, even if a reply has already
+    // advanced the queue or a suspended session has been rolled back.
+    private func beginDismissal(_ id: UUID) {
+        guard presented?.id == id, dismissing == nil else { return }
+        dismissing = id
+        presented = nil
+    }
+
+    private func reconcile() {
+        guard dismissing == nil else { return }
+        if let presented {
+            if presented.id != center.queue.current?.id { beginDismissal(presented.id) }
+        } else {
+            presented = center.queue.current
+        }
+    }
+
+    private func dismissed(_ id: UUID?) {
+        guard let id, id == dismissing || id == presented?.id else { return }
+        presented = nil
+        // A swipe still owns the current item. A completed reply, cancellation
+        // or switch already detached it, so the ID check makes this a no-op.
+        center.queue.cancel(id: id)
+        dismissing = nil
+        reconcile()
+    }
 
     func body(content: Content) -> some View {
         let queue = center.queue
-        let presented = queue.current
-        let sheet = Binding<PromptCenter.Prompt?>(get: { presented }, set: { value in
-            if value == nil, let presented { queue.cancel(id: presented.id) }
+        let shown = presented
+        let sheetID = shown?.id ?? dismissing
+        let sheet = Binding<PromptCenter.Prompt?>(get: { shown }, set: { value in
+            if value == nil, let shown { beginDismissal(shown.id) }
         })
         return content
             .overlay(alignment: .bottom) {
@@ -95,7 +126,8 @@ private struct PromptPresenter: ViewModifier {
                 }
             }
             .animation(.default, value: queue.toast)
-            .sheet(item: sheet) { prompt in
+            .onChange(of: queue.current?.id, initial: true) { _, _ in reconcile() }
+            .sheet(item: sheet, onDismiss: { dismissed(sheetID) }) { prompt in
                 PromptSheet(prompt: prompt, center: center)
                     .interactiveDismissDisabled(isVerify(prompt))
             }
@@ -119,8 +151,6 @@ private struct PromptSheet: View {
                 }
         }
         .presentationDetents(detents)
-        // A swipe-down counts as cancel.
-        .onDisappear { cancel() }
     }
 
     private var detents: Set<PresentationDetent> {

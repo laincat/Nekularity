@@ -12,10 +12,13 @@ final class ZZSourcePromptTests: XCTestCase {
 
     @MainActor private func assertReceipt(_ app: XCUIApplication, _ expected: String) {
         let result = app.staticTexts["prompt.fixture.receipt"]
-        XCTAssertTrue(result.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(result.waitForExistence(timeout: 15))
+        if expected.contains("fresh=accepted") {
+            XCTAssertEqual(result.value as? String, "returned=true,cookie=true,renewed=true,current=true")
+        }
         XCTAssertEqual(result.label, expected)
-        XCTAssertFalse(app.navigationBars["人机验证"].exists)
-        XCTAssertFalse(app.navigationBars["下一步"].exists)
+        XCTAssertTrue(app.navigationBars["人机验证"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["下一步"].waitForNonExistence(timeout: 10))
     }
 
     @MainActor func testConsecutiveSheetsAndSwipeCompleteEachRequestOnce() {
@@ -48,7 +51,10 @@ final class ZZSourcePromptTests: XCTestCase {
         XCTAssertFalse(app.navigationBars["不应显示"].exists)
         app.buttons["继续阅读"].tap()
         let fresh = app.webViews.buttons["Complete fresh verification"]
-        XCTAssertTrue(fresh.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(fresh.waitForExistence(timeout: 20), app.staticTexts["prompt.fixture.receipt"].exists
+                      ? (app.staticTexts["prompt.fixture.receipt"].value as? String ?? "No verification result")
+                      : "No fresh verification page")
+        XCTAssertTrue(fresh.isHittable)
         fresh.tap()
         assertReceipt(app, "blocked=nil,follow=0,fresh=accepted,old=nil,queued=nil,stale=rejected")
     }
