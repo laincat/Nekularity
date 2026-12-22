@@ -152,7 +152,7 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["界面主题与编排"].waitForExistence(timeout: 15), "拒绝后应回到界面工坊")
         let currentAfterDeny = scrollToTop("interface.current")
         XCTAssertTrue(currentAfterDeny.waitForExistence(timeout: 15), "拒绝后应回到界面工坊")
-        let status = scrollToTop("interface.status")
+        let status = scrollTo("interface.status")
         XCTAssertTrue(status.waitForExistence(timeout: 10), "拒绝后应提示拒绝原因")
         XCTAssertTrue(status.label.contains("已拒绝"), "状态应说明已拒绝：\(status.label)")
 
