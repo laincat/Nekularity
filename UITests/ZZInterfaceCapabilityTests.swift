@@ -140,6 +140,9 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         XCTAssertTrue(denyAll.exists, "权限确认缺少全部拒绝按钮")
         denyAll.tap()
 
+        XCTAssertTrue(app.navigationBars["界面主题与编排"].waitForExistence(timeout: 15), "拒绝后应回到界面工坊")
+        app.swipeDown()
+        app.swipeDown()
         XCTAssertTrue(element("interface.current").waitForExistence(timeout: 15), "拒绝后应回到界面工坊")
         let status = element("interface.status")
         XCTAssertTrue(status.waitForExistence(timeout: 10), "拒绝后应提示拒绝原因")
