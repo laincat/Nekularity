@@ -9,10 +9,18 @@ import SwiftUI
 /// belongs on the "AI 供应商" list instead. Keeping them apart is honest about
 /// which of the two paths will work on a fresh install.
 struct StandardAIView: View {
-    @Environment(SourceLibrary.self) private var library
+    @Environment(StandardAIProfile.self) private var profile
 
+    var body: some View {
+        StandardAIForm(profile: profile).id(profile.opening)
+    }
+}
+
+private struct StandardAIForm: View {
+    let profile: StandardAIProfile
+    @Environment(SourceLibrary.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var config = StandardAISettingsStore().load()
+    private var config: StandardAIConfig { profile.config }
     @State private var apiKey = ""
     @State private var keyLoaded = false
 
@@ -29,16 +37,27 @@ struct StandardAIView: View {
     /// finished answer comes from one place (the conversation) rather than two.
     @State private var partial = ""
 
-    private let keys = StandardAIKeyStore()
-    private let settings = StandardAISettingsStore()
+    private var settings: Binding<StandardAIConfig> {
+        Binding(get: { profile.config }, set: { saveConfig($0) })
+    }
+
+    private func saveConfig(_ value: StandardAIConfig) {
+        do {
+            try profile.save(value)
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
 
     var body: some View {
         Form {
             Section {
-                Picker("接口", selection: $config.protocol) {
+                Picker("接口", selection: Binding(get: { config.protocol }, set: { standard in
+                    do { try profile.select(standard) }
+                    catch { self.error = error.localizedDescription }
+                })) {
                     ForEach(StandardProtocol.allCases) { Text($0.title).tag($0) }
                 }
-                TextField(config.protocol.defaultBaseURL, text: $config.baseURL)
+                TextField(config.protocol.defaultBaseURL, text: settings.baseURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
@@ -49,7 +68,7 @@ struct StandardAIView: View {
                     .accessibilityIdentifier("standardAI.baseURL")
                 HStack {
                     Text("模型")
-                    TextField("模型名", text: $config.model)
+                    TextField("模型名", text: settings.model)
                         .accessibilityLabel("模型名")
                         .accessibilityIdentifier("standardAI.model")
                         .multilineTextAlignment(.trailing)
@@ -57,7 +76,7 @@ struct StandardAIView: View {
                         .autocorrectionDisabled()
                 }
                 if !models.isEmpty {
-                    Picker("目录里的模型", selection: $config.model) {
+                    Picker("目录里的模型", selection: settings.model) {
                         Text("（自己填）").tag(config.model)
                         ForEach(models, id: \.self) { Text($0).tag($0) }
                     }
@@ -65,15 +84,17 @@ struct StandardAIView: View {
                 }
                 if config.protocol == .messages {
                     LabeledContent("最大 token") {
-                        TextField("4096", value: $config.maxTokens, format: .number)
+                        TextField("4096", value: settings.maxTokens, format: .number)
                             .multilineTextAlignment(.trailing)
                             .keyboardType(.numberPad)
                     }
                 }
                 Button("清空自定义地址和模型") {
                     stop()
-                    config.baseURL = ""
-                    config.model = ""
+                    var cleared = config
+                    cleared.baseURL = ""
+                    cleared.model = ""
+                    saveConfig(cleared)
                     models = []
                     modelsNote = nil
                 }
@@ -100,7 +121,7 @@ struct StandardAIView: View {
             } header: {
                 Text("密钥")
             } footer: {
-                Text("密钥只写进这台设备的钥匙串，不随备份迁移；Core 不持久化它，请求时只放在鉴权头里。")
+                Text("密钥仅保存在这台设备的当前环境。升级前的共享配置和密钥已保留，请在各环境重新填写。")
             }
 
             Section("对话") {
@@ -147,13 +168,18 @@ struct StandardAIView: View {
         .themedPage()
         .navigationTitle("标准接口")
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: config) { settings.save(config) }
+        .disabled(!profile.isActive)
+        .onChange(of: profile.keyRevision) { loadKey() }
         .onChange(of: config.baseURL) {
             stop()
             models = []
             modelsNote = nil
         }
-        .onChange(of: config.protocol) { loadKey() }
+        .onChange(of: config.protocol.vendor) {
+            conversation = StandardConversation()
+            prompt = ""
+            loadKey()
+        }
         .task { loadKey() }
         .onDisappear { stop() }
     }
@@ -164,10 +190,12 @@ struct StandardAIView: View {
     private func loadKey() {
         stop()
         do {
-            apiKey = try keys.load(vendor: config.protocol.vendor) ?? ""
+            apiKey = try profile.loadKey() ?? ""
             keyLoaded = !apiKey.isEmpty
+            error = nil
         } catch {
-            self.error = error.localizedDescription
+            apiKey = ""
+            self.error = profile.settingsError ?? error.localizedDescription
             keyLoaded = false
         }
         models = []
@@ -177,7 +205,7 @@ struct StandardAIView: View {
     private func saveKey() {
         stop()
         do {
-            try keys.save(vendor: config.protocol.vendor, key: apiKey)
+            try profile.saveKey(apiKey)
             keyLoaded = true
             error = nil
         } catch {
@@ -188,7 +216,7 @@ struct StandardAIView: View {
     private func clearKey() {
         stop()
         do {
-            try keys.remove(vendor: config.protocol.vendor)
+            try profile.removeKey()
             apiKey = ""
             keyLoaded = false
             models = []
@@ -202,12 +230,16 @@ struct StandardAIView: View {
         guard !busy else { return }
         let snapshot = config
         let key = apiKey
-        request.start(operation: { [client, snapshot, key] in
+        request.start(in: profile, operation: { [client, snapshot, key] in
             try await client.models(config: snapshot, apiKey: key)
         }, receive: { list in
             self.models = list
             self.modelsNote = list.isEmpty ? "这家没有列出模型" : "共 \(list.count) 个模型"
-            if self.config.model.isEmpty, let first = list.first { self.config.model = first }
+            if self.config.model.isEmpty, let first = list.first {
+                var updated = self.config
+                updated.model = first
+                self.saveConfig(updated)
+            }
         }, failure: { error in
             self.models = []
             self.modelsNote = nil
@@ -224,7 +256,7 @@ struct StandardAIView: View {
         let snapshot = config
         let key = apiKey
         partial = ""
-        request.startStream(operation: { [client, snapshot, key, history] emit in
+        request.startStream(in: profile, operation: { [client, snapshot, key, history] emit in
             try await client.replyStreaming(config: snapshot, apiKey: key, messages: history) { piece in
                 emit(piece)
             }
@@ -242,5 +274,6 @@ struct StandardAIView: View {
 
     private func stop() {
         request.cancel()
+        partial = ""
     }
 }

@@ -26,6 +26,7 @@ struct NekularityApp: App {
                     RootView(magpie: env.magpie)
                         .modifier(TideWidgetHost(env: env, bridge: app.widgets, token: app.widgetToken, incoming: $app.incoming))
                         .environment(env.library)
+                        .environment(env.standardAI)
                         .environment(env.prompts)
                         .environment(env.shelf)
                         .environment(env.novelShelf)
@@ -101,6 +102,7 @@ final class AppModel {
         /// Installed AI provider packages and their accounts, separate from
         /// comic sources in every way.
         let magpie: MagpieAccounts
+        var standardAI: StandardAIProfile
         let downloads: DownloadStore
         let media: VideoLibraryStore
         /// Media servers (Jellyfin, Emby, Plex): an account with a library, kept apart
@@ -241,6 +243,7 @@ final class AppModel {
                         service: service + ".adapt")),
                 searches: SearchHistoryStore(directory: root, filename: Self.searchHistoryFile),
                 magpie: magpie,
+                standardAI: StandardAIProfile(root: root, service: service, opening: UUID()),
                 downloads: downloads,
                 media: VideoLibraryStore(directory: root.appending(path: "Media", directoryHint: .isDirectory)),
                 servers: MediaServerStore(
@@ -282,6 +285,8 @@ final class AppModel {
     func switchProfile(to id: String) async {
         guard let profiles = profileStore, profiles.activeID != id,
               profiles.profiles.contains(where: { $0.id == id }), case .ready(let env) = state else { return }
+        // Invalidate before the first suspension, including queued stream deltas.
+        env.standardAI.retire()
         state = .starting
         do {
             try await widgets.suspendBeforeSwitch()
@@ -302,7 +307,11 @@ final class AppModel {
             state = .ready(ready)
         } catch {
             widgets.rollbackSwitch()
-            state = .ready(env)
+            // Reopen the previous scope without reactivating its old tasks or views.
+            var restored = env
+            restored.standardAI = StandardAIProfile(root: profiles.activeDirectory,
+                                                   service: profiles.keychainService(for: profiles.activeID), opening: UUID())
+            state = .ready(restored)
             switchError = error.localizedDescription
         }
     }

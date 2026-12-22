@@ -15,6 +15,7 @@ public struct ProfileEnvironment {
 
     public let root: URL
     let keychainService: String
+    public let standardAI: StandardAIProfile
     public let cookies: CookieJars
     public let shelf: ShelfStore
     public let novelShelf: NovelShelfStore
@@ -33,6 +34,7 @@ public struct ProfileEnvironment {
     public init(profiles: ProfileStore, shelfFilename: String = "shelf.json") {
         root = profiles.activeDirectory
         keychainService = profiles.keychainService(for: profiles.activeID)
+        standardAI = StandardAIProfile(root: root, service: keychainService, opening: UUID())
         cookies = CookieJars(file: root.appending(path: "cookies.json"))
         shelf = ShelfStore(directory: root, filename: shelfFilename)
         novelShelf = NovelShelfStore(directory: root)

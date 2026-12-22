@@ -37,14 +37,13 @@ struct TideInterfaceStudioView: View {
     @State private var exportName = "tide-interface.json"
     @State private var status: String?
     @State private var instruction = ""
-    @State private var generating = false
+    @Environment(StandardAIProfile.self) private var ai: StandardAIProfile?
     @State private var generated: TideInterfaceText?
+    @State private var generatedFor: UUID?
     @State private var generationNote: String?
-    @State private var aiConfig = StandardAISettingsStore().load()
-    @State private var aiKey = ""
+    @State private var hasAIKey = false
     @State private var aiRequest = StandardAIRequest()
-    private let aiSettings = StandardAISettingsStore()
-    private let aiKeys = StandardAIKeyStore()
+    private var generating: Bool { aiRequest.isRunning }
 
     private struct EditingSession: Identifiable {
         let id = UUID()
@@ -143,7 +142,7 @@ struct TideInterfaceStudioView: View {
                 if let generationNote {
                     Text(generationNote).font(.caption).foregroundStyle(Design.danger)
                 }
-                if let generated {
+                if let generated, let ai, ai.isActive, generatedFor == ai.opening {
                     Text("已生成草稿「\(generated.name)」，尚未保存或应用。")
                         .font(.caption)
                     Button("审查差异") { editing = EditingSession(text: generated) }
@@ -198,9 +197,19 @@ struct TideInterfaceStudioView: View {
         }
         .themedPage()
         .navigationTitle("界面主题与编排")
-        .task {
-            aiConfig = aiSettings.load()
-            aiKey = (try? aiKeys.load(vendor: aiConfig.protocol.vendor)) ?? ""
+        .task(id: ai?.opening) {
+            refreshAIKey()
+        }
+        .onChange(of: ai?.opening) {
+            aiRequest.cancel()
+            instruction = ""
+            generated = nil
+            generationNote = nil
+        }
+        .onChange(of: ai?.revision) {
+            refreshAIKey()
+            generated = nil
+            generationNote = nil
         }
         .onDisappear { aiRequest.cancel() }
         .sheet(item: $editing) { session in
@@ -259,50 +268,59 @@ struct TideInterfaceStudioView: View {
         }
     }
 
+    private func refreshAIKey() {
+        guard let ai, ai.isActive, !ai.config.model.isEmpty else { hasAIKey = false; return }
+        hasAIKey = (try? ai.loadKey())?.isEmpty == false
+    }
+
     private var aiDependency: String? {
-        guard library != nil else { return "需要先连接 Core；当前没有可用的生成通道。" }
-        guard !aiConfig.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard library != nil, let ai, ai.isActive else { return "需要先连接 Core；当前没有可用的生成通道。" }
+        if let reason = ai.settingsError { return reason }
+        guard !ai.config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return "未配置模型：请先在“设置 → AI 供应商与标准接口”填写模型。"
         }
-        guard !aiKey.isEmpty else {
+        guard hasAIKey else {
             return "未配置 API 密钥：请先在“设置 → AI 供应商与标准接口”保存密钥。"
         }
         return nil
     }
 
     private func generate() {
-        guard let library, aiDependency == nil else {
+        guard let library, let ai, aiDependency == nil else {
             generationNote = aiDependency
             return
         }
+        guard let key = try? ai.loadKey(), !key.isEmpty else {
+            hasAIKey = false
+            return
+        }
+        let config = ai.config
+        let client = StandardAI(core: library.core)
         let base = store.active ?? store.official
         let prompt = """
-        只返回一个符合 Nekularity 界面文本 v2 的 JSON 对象，不要返回解释、Markdown 或代码围栏。
+        只返回一个符合 Nekularity 界面文本 v\(TideInterfaceText.currentVersion) 的 JSON 对象，不要返回解释、Markdown 或代码围栏。
         只能使用稳定界面 id、节点 id、reference、openInterface 和受控 data 字段；不得加入脚本、URL、凭据或个人信息。
         当前文本：
         \((try? TideInterfaceCodec.formatted(base)) ?? "")
         用户描述：
         \(instruction)
         """
-        let config = aiConfig
-        let key = aiKey
-        generating = true
+        generated = nil
         generationNote = nil
-        aiRequest.start(operation: {
-            try await StandardAI(core: library.core).reply(
+        aiRequest.start(in: ai, operation: {
+            try await client.reply(
                 config: config, apiKey: key,
                 messages: [StandardMessage(role: "user", content: prompt)])
         }, receive: { reply in
-            generating = false
             do {
                 generated = try Self.generatedText(reply.text)
+                generatedFor = ai.opening
                 generationNote = "已生成预览，尚未保存或应用"
             } catch {
                 generated = nil
                 generationNote = "生成结果未通过协议校验：\(TideInterfaceCodec.readable(error))"
             }
         }, failure: { failure in
-            generating = false
             generated = nil
             generationNote = "生成失败：\(failure.localizedDescription)"
         })

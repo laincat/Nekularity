@@ -12,26 +12,40 @@ public final class StandardAIRequest {
 
     @ObservationIgnored private var task: Task<Void, Never>?
     private let generation = SearchGeneration()
+    @ObservationIgnored private weak var owner: StandardAIProfile?
 
     public init() {}
 
+    private func begin(in profile: StandardAIProfile?) -> Int? {
+        guard profile?.isActive != false else { return nil }
+        cancel()
+        owner = profile
+        profile?.register(self)
+        isRunning = true
+        return generation.currentToken
+    }
+
+    private func finish(_ token: Int) {
+        generation.commit(token) {
+            self.owner?.unregister(self)
+            self.owner = nil
+            self.task = nil
+            self.isRunning = false
+        }
+    }
+
     @discardableResult
     public func start<Value: Sendable>(
+        in profile: StandardAIProfile? = nil,
         operation: @escaping @Sendable () async throws -> Value,
         receive: @escaping @MainActor (Value) -> Void,
         failure: @escaping @MainActor (any Error) -> Void
     ) -> Task<Void, Never> {
-        let token = generation.begin()
-        task?.cancel()
-        isRunning = true
+        guard let token = begin(in: profile) else { return Task {} }
         let current = Task { @MainActor in
-            defer {
-                generation.commit(token) {
-                    self.task = nil
-                    self.isRunning = false
-                }
-            }
+            defer { finish(token) }
             do {
+                try Task.checkCancellation()
                 let value = try await operation()
                 guard !Task.isCancelled else { return }
                 generation.commit(token) { receive(value) }
@@ -51,24 +65,21 @@ public final class StandardAIRequest {
     /// cancelled stream cannot paint into the next question.
     @discardableResult
     public func startStream<Value: Sendable>(
+        in profile: StandardAIProfile? = nil,
         operation: @escaping @Sendable (@escaping @Sendable (String) -> Void) async throws -> Value,
         receive: @escaping @MainActor (Value) -> Void,
         delta: @escaping @MainActor (String) -> Void,
         failure: @escaping @MainActor (any Error) -> Void
     ) -> Task<Void, Never> {
-        let token = generation.begin()
-        task?.cancel()
-        isRunning = true
+        guard let token = begin(in: profile) else { return Task {} }
+        let revision = profile?.revision
         let current = Task { @MainActor in
-            defer {
-                generation.commit(token) {
-                    self.task = nil
-                    self.isRunning = false
-                }
-            }
+            defer { finish(token) }
             do {
+                try Task.checkCancellation()
                 let value = try await operation { piece in
                     Task { @MainActor [weak self] in
+                        guard profile?.isActive != false, profile?.revision == revision else { return }
                         self?.generation.commit(token) { delta(piece) }
                     }
                 }
@@ -85,6 +96,8 @@ public final class StandardAIRequest {
 
     public func cancel() {
         _ = generation.begin()
+        owner?.unregister(self)
+        owner = nil
         let current = task
         task = nil
         isRunning = false
