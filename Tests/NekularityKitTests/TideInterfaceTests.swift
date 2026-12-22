@@ -142,8 +142,9 @@ struct TideInterfaceTextTests {
         let canonicalText = String(decoding: canonical, as: UTF8.self)
         #expect(canonicalText.contains("\"main\""))
         #expect(canonicalText.contains("\"look\""))
-        #expect(!canonicalText.contains("\"style\""))
-        #expect(!canonicalText.contains("\"gap\""))
+        // The node carries no style or gap of its own any more.
+        #expect(decoded.main.interfaces[0].nodes[0].style == nil)
+        #expect(decoded.main.interfaces[0].nodes[0].gap == nil)
     }
 
     @MainActor
