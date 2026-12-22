@@ -205,11 +205,12 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 
 **同名双服务器复验**
 
-上方类选择器已包含双服务器用例，单跑时用下方第三条选择器。保持模拟器和 App 容器不变，让用例自行终止并重启 App。18745 经媒体中心和 `RexContinueWatching` 续播，双服务器用例走服务器浏览页复开。分别核对以下三项。
+上方类选择器已包含双服务器用例，单跑时用下方第三条选择器。保持模拟器和 App 容器不变。先依次播放 A、B，再由用例重启 App，按原稳定 ID 从[服务器浏览页](../App/MediaServersView.swift)依次复开 A、B。四轮都要核对请求起点、实际观测的整秒时钟和回写。18745 的 `RexContinueWatching` 入口另测。
 
-1. **请求起点**　从 `video.diagnostic` 读取 `start=`。`PlaybackProgress.seconds(fromTicks:)` 把各服务器的注入刻度换算并截到整秒。冷启动后，[浏览页](../App/MediaServersView.swift) 取服务器整秒位置和该服务器、该条目的本地可续播秒数中的较大值。用例将各端首轮最后一次 `PlaybackPositionTicks` 换算成秒并四舍五入，作为本地位置的预期值。另核[书架](../Sources/NekularityKit/Shelf/ShelfStore.swift)实际保存的整秒位置和可续播条件。回写刻度不等于直接读回本地记录。
-2. **播放时钟**　分别采样 `video.duration` 的辅助功能值（当前播放时间），核对引擎实际起播位置和时钟推进。当前双服务器用例首轮会等待时钟变化，超时后仍可继续，没有断言已到达目标时间。冷启动后的取流计数也不能证明时钟推进。起点、时钟和回写要分别取证。
-3. **两端流量**　轮流播放 A 和 B，每次打开前记录两端计数。目标端应新增流 `GET` 和关闭后的 `UserData` 回写，两者都须在 `X-Emby-Authorization` 中携带该端令牌。另一端这两项计数均不得增加。首轮检查目标端回写刻度超过该端截整后的起点，另核目标端 `GET` 增量。冷启动后用例分别断言两端的取流和回写增量。真实服务器持久化需另验。
+1. **首次播放**　`video.diagnostic` 的 `start=` 应等于该端注入刻度经 `PlaybackProgress.seconds(fromTicks:)` 截取的整秒值。`video.duration` 的辅助功能值是当前播放时间四舍五入后的整秒读数。两端都必须观测到读数高于各自起点，超时未达标则断言失败。
+2. **保存点**　每端首轮最后一次 `PlaybackPositionTicks` 须严格高于该端原始注入刻度。将回写刻度换算为秒并四舍五入，得到预期的[书架](../Sources/NekularityKit/Shelf/ShelfStore.swift)保存点。两个保存点须彼此不同，各自高于截整起点且低于测试片的 95% 片尾阈值，确保仍可续播。整秒读数不能替代原始刻度比较。
+3. **冷启动复开**　`start=` 须精确等于该端的预期保存点。整秒时钟读数须达到该点，允许相等。另按端截取本轮新增的 `UserData` 回写，每端至少一条刻度须严格大于该端本次 `start=` 换算的刻度。这样可以检查不足一秒的进度变化，无需整秒时钟再跳一格。
+4. **四轮流量隔离**　每轮目标端须新增流 `GET`、完整发送的非空 206 `Range` 响应和关闭后的 `UserData` 回写。流请求与回写均须在 `X-Emby-Authorization` 中携带该端令牌，每次回写都要有合法非负整数刻度。非目标端的流 `GET` 和回写计数不得增加。任一端的 URL 和请求头都不得出现另一端的令牌。回环只核对收到的回写，真实服务器持久化须另验。
 
 **逐次启动核对诊断**
 
@@ -219,9 +220,9 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 - `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testLoopbackMediaHubAndContinueWatchingWithProgressWriteback`
 - `-only-testing:NekularityUITests/ZZMediaServerAuthTests/testSameNameDualServersResumeAndWritebackIsolation`
 
-用例不自动检查 `Documents/engine.log`。按模拟器、方法和启动时间区分日志，每次启动前记录文件状态，下一次启动前确认本次有新写入、非空且可读，仅在本地扫描本次新增内容中的凭据标记。双服务器方法会重启进程，末次扫描不能证明首启。未能单独取证的启动标为证据不足。分开记录读取状态与命中数。缺失、空文件、无新写入或读取失败均不能算零命中。不要展示日志正文、凭据或测试标记。
+用例不自动检查 `Documents/engine.log`。按模拟器、方法和启动时间区分日志，每次启动前记录文件状态，下一次启动前确认本次有新写入、非空且可读，仅在本地扫描本次新增内容中的凭据标记。双服务器方法分别在首启和冷启动时播放，清理后还会再次启动检查列表。按次区分日志，末次扫描不能证明前两次播放的日志情况。未能单独取证的启动标为证据不足。分开记录读取状态与命中数。缺失、空文件、无新写入或读取失败均不能算零命中。不要展示日志正文、凭据或测试标记。
 
-用例按新增服务器的稳定 ID 尝试移除对应行。检查是否有 `MEDIA_CLEANUP_SKIPPED` 或残留，勿按名称删除其他行。保留结果后清理本次专用模拟器。
+**核对清理结果**　双服务器用例先核对每次唯一新增行的稳定 ID、共享名称和对应地址，再登记清理目标。正常结束时按 ID 先移除 B 并确认 A 仍在，再移除 A。对仍在列表中的目标，核对移除后 ID 集合只少该目标。确认两个 ID 都消失后，再重启 App 回到服务器列表，核对两者均未恢复。中途失败时的兜底移除不具备同等验证，需另查残留。保留结果后清理本次专用模拟器。
 
 ### 旧媒体书架升级
 
