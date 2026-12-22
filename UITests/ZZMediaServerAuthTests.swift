@@ -143,7 +143,23 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             buffer.append(contentsOf: chunk.prefix(n))
             if let sep = buffer.range(of: Data("\r\n\r\n".utf8)) {
                 let head = String(decoding: buffer[..<sep.lowerBound], as: UTF8.self)
+                // Drain POST body if Content-Length is declared so URLSession
+                // never receives a TCP RST before reading our response.
+                let bodyHave = buffer.count - sep.upperBound
+                let contentLength = head.components(separatedBy: "\r\n").compactMap { line -> Int? in
+                    let low = line.lowercased()
+                    guard low.hasPrefix("content-length:") else { return nil }
+                    return Int(low.dropFirst(15).trimmingCharacters(in: .whitespaces))
+                }.first ?? 0
+                var remaining = max(0, contentLength - bodyHave)
+                while remaining > 0 {
+                    let m = chunk.withUnsafeMutableBytes { recv(fd, $0.baseAddress, min($0.count, remaining), 0) }
+                    if m < 0 && errno == EINTR { continue }
+                    guard m > 0 else { break }
+                    remaining -= m
+                }
                 respond(fd, head: head)
+                shutdown(fd, SHUT_WR)
                 return
             }
         }
@@ -322,6 +338,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
         }
 
         let connect = app.buttons["media.connect"].firstMatch
+        for _ in 0..<4 where !(connect.exists && connect.isHittable) { app.swipeUp() }
         XCTAssertTrue(connect.waitForExistence(timeout: 10), "缺少连接按钮")
         connect.tap()
     }
@@ -363,7 +380,8 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let row = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", name))
             .firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "添加后应显示服务器行")
+        XCTAssertTrue(row.waitForExistence(timeout: 20),
+                      "添加后应显示服务器行 (authCount=\(server.stats().authCount))")
         row.tap()
 
         let item = app.descendants(matching: .any)
