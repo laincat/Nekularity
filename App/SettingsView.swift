@@ -208,7 +208,7 @@ struct SettingsView: View {
                     } label: {
                         Label("立即同步提醒", systemImage: "bell.badge")
                     }
-                    .disabled(!reminders.enabled || !reminders.authorised)
+                    .disabled(!reminders.enabled)
                     .accessibilityIdentifier("settings.reminders.sync")
                     if reminders.authorised {
                         Text("已安排 \(reminders.pending) 条").font(.caption).foregroundStyle(.secondary)

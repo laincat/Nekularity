@@ -71,14 +71,14 @@ struct AiringReminderSyncTests {
         center.rejected = ["airing.v2:standalone:tmdb/2"]
         let plan = [item(1), item(2), item(3)]
         await sync.start(.enable, valid: { true }) { plan }.value
-        #expect(sync.pending == 3 && sync.message == "已安排 2 条提醒，1 条未能安排，请重试")
-        #expect(center.removals == ["airing.v2:standalone:tmdb/old"])
+        #expect(sync.pending == 4 && sync.message == "已安排 2 条提醒，1 条未能安排，请重试")
+        #expect(center.removals.isEmpty && center.pending["airing.v2:standalone:tmdb/old"] == "obsolete")
         #expect(center.pending["airing.v2:standalone:tmdb/2"] == "Prior" && center.pending["other"] == "unrelated")
         center.rejected = []
         for _ in 0..<2 {
             await sync.start(.sync, valid: { true }) { plan }.value
-            #expect(sync.pending == 3 && sync.message == "已安排 3 条提醒")
-            #expect(center.pending.count == 4 && center.pending["airing.v2:standalone:tmdb/2"] == "Show")
+            #expect(sync.pending == 4 && sync.message == "已安排 3 条提醒")
+            #expect(center.pending.count == 5 && center.pending["airing.v2:standalone:tmdb/2"] == "Show")
         }
         #expect(center.requests == 1)
     }
@@ -96,10 +96,10 @@ struct AiringReminderSyncTests {
         center.rejected = ["airing.v2:standalone:tmdb/1", "airing.v2:standalone:tmdb/2"]
         let plan = [item(1), item(2)]
         await sync.start(.enable, valid: { true }) { plan }.value
-        #expect(sync.pending == 0 && sync.message == "2 条提醒均未能安排，请重试")
+        #expect(sync.pending == 1 && sync.message == "2 条提醒均未能安排，请重试")
         await sync.start(.sync, valid: { true }) { [] }.value
-        #expect(sync.message == "现在没有需要提醒的剧集")
-        #expect(center.pending == ["other": "unrelated"])
+        #expect(sync.message == "本次没有新增提醒" && sync.pending == 1)
+        #expect(center.pending == ["other": "unrelated", "airing.v2:standalone:tmdb/old": "obsolete"])
     }
 
     @Test(arguments: [false, true])
@@ -128,7 +128,7 @@ struct AiringReminderSyncTests {
         gate.resume()
         await first.value
         let expected = close ? [String]() : ["airing.v2:standalone:tmdb/2"]
-        #expect(center.attempted == expected && sync.pending == expected.count)
+        #expect(center.attempted == expected && sync.pending == (close ? 0 : 2))
         #expect(sync.message == (close ? "已取消全部提醒" : "已安排 1 条提醒"))
     }
 
@@ -145,7 +145,7 @@ struct AiringReminderSyncTests {
         gate.resume()
         await first.value
         #expect(old.message == nil && old.pending == 0)
-        #expect(center.attempted == ["airing.v2:standalone:tmdb/2"] && new.pending == 1)
+        #expect(center.attempted == ["airing.v2:standalone:tmdb/2"] && new.pending == 2)
         #expect(center.pending["other"] == "unrelated")
     }
 
@@ -186,7 +186,7 @@ struct AiringReminderSyncTests {
         if cancel {
             #expect(center.pending.count == 1 && sync.message == "已取消全部提醒")
         } else {
-            #expect(center.pending.count == 2 && center.pending["airing.v2:standalone:tmdb/1"] == "New")
+            #expect(center.pending.count == 3 && center.pending["airing.v2:standalone:tmdb/1"] == "New")
             #expect(sync.message == "已安排 1 条提醒")
         }
     }

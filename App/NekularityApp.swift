@@ -160,7 +160,7 @@ final class AppModel {
     private var started = false
     var switchError: String?
     let widgets = TideWidgetBridge()
-    private let reminderOwner = AiringReminderCoordinator(center: AiringReminders())
+    private let reminderOwner = AiringReminderCoordinator(center: AiringReminders(), preferences: AppModel.support)
     var widgetToken = UUID()
     var incoming: URL?
     /// Kept so a switch can rebuild the graph; the environment hands it to the
@@ -181,7 +181,7 @@ final class AppModel {
             let ready = try await build(profiles, root: profiles.activeDirectory,
                                         service: profiles.keychainService(for: profiles.activeID))
             await widgets.finishAll()
-            activateReminders(ready)
+            bindReminderActions(ready)
             widgetToken = widgets.attach(ready)
             state = .ready(ready)
         } catch {
@@ -273,7 +273,7 @@ final class AppModel {
                 services: services)
     }
 
-    private func activateReminders(_ env: Environment) {
+    private func bindReminderActions(_ env: Environment) {
         reminderOwner.activate(env.reminders) { [metadata = env.metadata, source = env.reminderSource] in
             try await AiringReminders.plan(metadata: metadata, bangumi: source())
         }
@@ -337,7 +337,7 @@ final class AppModel {
             }, build: { root, service in
                 try await self.build(profiles, root: root, service: service)
             })
-            activateReminders(ready)
+            bindReminderActions(ready)
             env.downloads.retire()
             env.novelAdapt.store.retire()
             widgets.clear()
