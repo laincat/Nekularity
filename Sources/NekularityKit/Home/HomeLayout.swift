@@ -347,7 +347,11 @@ public final class HomeLayout {
     }
 
     private static var shipped: [HomeBlock] { HomeBlock.Template.allCases.map { HomeBlock(template: $0) } }
-    private static func location(_ root: URL) -> URL { root.appending(path: "home-layout.json").standardizedFileURL }
+    private static func location(_ root: URL) -> URL {
+        // Normalize the parent only. A directory obstructing the file must
+        // fail the snapshot check without changing the writer's URL identity.
+        root.standardizedFileURL.appending(path: "home-layout.json", directoryHint: .notDirectory)
+    }
 
     public var visible: [HomeBlock] { blocks.filter(\.enabled) }
 

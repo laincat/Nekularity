@@ -222,10 +222,23 @@ struct HomeColumnVisibilityTests {
         defer { f.close() }
         let home = f.open()
         let original = home.blocks
-        let path = f.profiles.activeDirectory.appending(path: "home-layout.json")
+        let directory = f.profiles.activeDirectory
+        let path = directory.appending(path: "home-layout.json", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
         home.setEnabled(.history, false)
-        #expect(home.blocks == original && home.lastError != nil)
+        #expect(home.blocks == original)
+        #expect(home.lastError != nil)
+        #expect(f.prefs.data(forKey: "homeBlocksV2") == f.raw)
+        let info = try path.resourceValues(forKeys: [.isDirectoryKey])
+        #expect(info.isDirectory == true)
+
+        // Removing the obstruction must let the same active writer retry.
+        try FileManager.default.removeItem(at: path)
+        home.setEnabled(.history, false)
+        #expect(home.lastError == nil)
+        let cold = HomeLayout(directory: directory, profiles: f.profiles, legacy: f.prefs)
+        #expect(!cold.visible.contains { $0.kind == .template(.history) })
+        #expect(cold.blocks == home.blocks)
         #expect(f.prefs.data(forKey: "homeBlocksV2") == f.raw)
     }
 }
