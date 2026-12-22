@@ -38,21 +38,21 @@ struct MediaPlaybackSessionIsolationTests {
         try tokens.save(id: serverA.id, token: "TOK-A")
         try tokens.save(id: serverB.id, token: "TOK-B")
         let servers = MediaServerStore(directory: dir, tokens: tokens)
-        let shelf = ShelfStore(file: dir.appending(path: "shelf.json"))
+        let shelf = ShelfStore()
         return (servers, shelf)
     }
 
     /// Mirrors the App consumer callback: gate shelf write on `isCurrentPlayback`
     /// and forward progress through `reportProgress`.
     private func consumeProgress(servers: MediaServerStore, shelf: ShelfStore,
+                                 server: MediaServer, itemID: String,
                                  playback: MediaServerStore.Playback, seconds: Double) async -> MediaServerStore.ProgressResult {
         let report = await servers.reportProgress(playback, seconds: seconds).value
         if servers.isCurrentPlayback(playback) {
-            shelf.record(source: playback.server.id, id: playback.itemID,
-                         title: "探测片", chapter: "第 1 集",
-                         page: Int(seconds.rounded(.down)), total: 10,
-                         cover: "", media: .video,
-                         episode: playback.itemID, serverID: playback.server.id)
+            shelf.recordVideo(provider: server.name, videoID: itemID,
+                              title: "探测片", episode: "第 1 集",
+                              serverID: server.id,
+                              seconds: Int(seconds.rounded(.down)), duration: 10)
         }
         return report
     }
@@ -66,8 +66,8 @@ struct MediaPlaybackSessionIsolationTests {
         let endpoint = RecordingEndpoint()
 
         let old = try servers.openPlayback(server: serverA, itemID: "item-7", client: endpoint.client())
-        #expect(await consumeProgress(servers: servers, shelf: shelf, playback: old, seconds: 6.5) == .sent)
-        #expect(shelf.history.first(where: { $0.serverID == serverA.id && $0.id == "item-7" })?.page == 6)
+        #expect(await consumeProgress(servers: servers, shelf: shelf, server: serverA, itemID: "item-7", playback: old, seconds: 6.5) == .sent)
+        #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 6)
 
         // Invalidate the old playback session.
         switch reason {
@@ -77,25 +77,25 @@ struct MediaPlaybackSessionIsolationTests {
         }
 
         // Late callback from invalidated session must NOT hit server OR overwrite ShelfStore.
-        let late = await consumeProgress(servers: servers, shelf: shelf, playback: old, seconds: 9.0)
+        let late = await consumeProgress(servers: servers, shelf: shelf, server: serverA, itemID: "item-7", playback: old, seconds: 9.0)
         #expect(late == .discarded)
         #expect(!servers.isCurrentPlayback(old))
-        #expect(shelf.history.first(where: { $0.serverID == serverA.id && $0.id == "item-7" })?.page == 6)
+        #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 6)
 
         // Positive control: a fresh session (same server after token replace, or sibling server B)
         // writes cleanly to the right server and ShelfStore.
         if reason == "replace" {
             let freshA = try servers.openPlayback(server: serverA, itemID: "item-7", client: endpoint.client())
-            #expect(await consumeProgress(servers: servers, shelf: shelf, playback: freshA, seconds: 1.0) == .sent)
-            #expect(shelf.history.first(where: { $0.serverID == serverA.id && $0.id == "item-7" })?.page == 1)
+            #expect(await consumeProgress(servers: servers, shelf: shelf, server: serverA, itemID: "item-7", playback: freshA, seconds: 1.0) == .sent)
+            #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 1)
             let calls = await endpoint.calls
             #expect(calls.count == 2)
             #expect(calls.last?.auth.contains("TOK-A-NEW") == true)
             #expect(calls.last?.ticks == 10_000_000)
         } else if reason == "remove" {
             let freshB = try servers.openPlayback(server: serverB, itemID: "item-7", client: endpoint.client())
-            #expect(await consumeProgress(servers: servers, shelf: shelf, playback: freshB, seconds: 2.0) == .sent)
-            #expect(shelf.history.first(where: { $0.serverID == serverB.id && $0.id == "item-7" })?.page == 2)
+            #expect(await consumeProgress(servers: servers, shelf: shelf, server: serverB, itemID: "item-7", playback: freshB, seconds: 2.0) == .sent)
+            #expect(shelf.entry(serverID: serverB.id, id: "item-7")?.seconds == 2)
             let calls = await endpoint.calls
             #expect(calls.count == 2)
             #expect(calls.last?.url.hasPrefix("https://b.invalid/") == true)
@@ -104,8 +104,8 @@ struct MediaPlaybackSessionIsolationTests {
             await servers.finishProgressReports()
             let freshStore = MediaServerStore(directory: dir, tokens: tokens)
             let freshA = try freshStore.openPlayback(server: serverA, itemID: "item-7", client: endpoint.client())
-            #expect(await consumeProgress(servers: freshStore, shelf: shelf, playback: freshA, seconds: 0.0) == .sent)
-            #expect(shelf.history.first(where: { $0.serverID == serverA.id && $0.id == "item-7" })?.page == 0)
+            #expect(await consumeProgress(servers: freshStore, shelf: shelf, server: serverA, itemID: "item-7", playback: freshA, seconds: 0.0) == .sent)
+            #expect(shelf.entry(serverID: serverA.id, id: "item-7")?.seconds == 0)
             let calls = await endpoint.calls
             #expect(calls.count == 2)
             #expect(calls.last?.ticks == 0)
