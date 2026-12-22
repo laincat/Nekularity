@@ -3500,15 +3500,52 @@ final class NekularityUITests: XCTestCase {
         let server = try LocalImageServer()
         try server.start()
         addTeardownBlock { server.stop() }
-        // The first page request fails, so the attempt fails once; the retry gets
-        // the fixture's real bytes.
-        server.failNextPageRequests(1)
-
         let app = launch()
-        // A chapter already on disk is not fetched again, so the forced failure
-        // would never happen on a machine that ran this before. Start clean, the
-        // way a user would: remove it from the downloads screen.
-        removeDownloadedProbeChapter(app)
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '下载'"))
+        let bar = app.navigationBars["下载"]
+        let failures = app.cells.containing(.staticText, identifier: "Probe Comic")
+            .containing(.staticText, identifier: "Chapter 1").containing(.button, identifier: "download.retry")
+        let retries = app.buttons.matching(identifier: "download.retry")
+        let saved = app.buttons.matching(NSPredicate(format: "label MATCHES %@",
+            #"(?s)Chapter 1[、,，\s]+(?:1/1(?![0-9])|1\s*页).*"#))
+        let title = app.staticTexts.matching(NSPredicate(format: "label MATCHES[c] %@",
+            #"Probe Comic(?:[、,，\s]+1\s*话\s*·.*)?"#))
+
+        // A persisted failure can supply a stale retry. A saved chapter skips
+        // the fetch altogether. Only clear an unambiguous fixture on this device.
+        tab(app, "我的")
+        XCTAssertTrue(entry.firstMatch.waitForExistence(timeout: 15), "我的 has no downloads entry for cleanup")
+        XCTAssertEqual(entry.count, 1)
+        let previous = entry.element.label
+        entry.element.tap()
+        XCTAssertTrue(bar.waitForExistence(timeout: 15))
+        if title.firstMatch.waitForExistence(timeout: 3) {
+            let row: XCUIElement
+            if retries.count == 1, failures.count == 1, !downloadedProbeChapter(app).exists {
+                row = failures.element
+            } else if previous == "下载（1 话）", retries.count == 0, title.count == 1, saved.count == 1 {
+                row = saved.element
+            } else { throw BehaviorFailure("cannot isolate the previous Probe Comic download") }
+            let delete = app.buttons.matching(NSPredicate(format: "label == '删除'"))
+            guard row.isHittable, delete.count == 0 else { throw BehaviorFailure("ambiguous download cleanup") }
+            let band = row.frame
+            let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
+            let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+            guard delete.firstMatch.waitForExistence(timeout: 5), delete.count == 1,
+                  delete.element.isEnabled, delete.element.isHittable,
+                  band.contains(CGPoint(x: delete.element.frame.midX, y: delete.element.frame.midY)) else {
+                throw BehaviorFailure("no unique delete action on the fixture row")
+            }
+            delete.element.tap()
+            XCTAssertTrue(title.firstMatch.waitForNonExistence(timeout: 10), "the previous fixture download survived cleanup")
+        }
+        XCTAssertFalse(retries.firstMatch.exists)
+        XCTAssertFalse(downloadedProbeChapter(app).exists)
+        let back = bar.buttons.matching(NSPredicate(format: "label IN {'足迹','返回','Back'}"))
+        guard back.count == 1, back.element.isHittable else { throw BehaviorFailure("no unique downloads back button") }
+        back.element.tap()
+        XCTAssertTrue(entry.firstMatch.waitForExistence(timeout: 10), "我的 has no downloads entry after the cleanup")
         try openSearch(app)
         try chooseSource(app, "Callback Probe")
 
@@ -3518,37 +3555,54 @@ final class NekularityUITests: XCTestCase {
         field.typeText("probe")
         app.typeText("\n")
 
-        let card = app.scrollViews.buttons
-            .matching(NSPredicate(format: "label CONTAINS 'Probe Comic'")).firstMatch
-        guard card.waitForExistence(timeout: 60) else {
-            throw BehaviorFailure("the source did not answer search")
+        let card = app.scrollViews.buttons.matching(identifier: "search.hit.callback_probe/1")
+        guard card.firstMatch.waitForExistence(timeout: 60), card.count == 1,
+              card.element.label.contains("Probe Comic") else {
+            throw BehaviorFailure("the source did not answer search with the fixture comic")
         }
-        card.tap()
+        card.element.tap()
 
         let chapter = element(app, "detail.chapter.0")
         XCTAssertTrue(scrollToExist(app, chapter), "the detail page lists no chapter")
         XCTAssertTrue(scrollToHittable(app, chapter), "the chapter row never became tappable")
         chapter.press(forDuration: 1.2)
-        let download = app.buttons["下载这一话"].firstMatch
-        guard download.waitForExistence(timeout: 10) else {
+        let download = app.buttons["下载这一话"]
+        guard download.waitForExistence(timeout: 10), download.isEnabled, download.isHittable else {
             throw BehaviorFailure("no download action on a chapter row")
         }
+        // The server counts /page.png requests, not chapter identities.
+        server.failNextPageRequests(1)
         download.tap()
+        let queued = app.alerts["已加入下载"]
+        guard queued.waitForExistence(timeout: 15), app.alerts.count == 1,
+              queued.buttons.count == 1, queued.buttons["好"].exists,
+              queued.buttons["好"].isEnabled, queued.buttons["好"].isHittable else {
+            throw BehaviorFailure("missing the download queue acknowledgement")
+        }
+        queued.buttons["好"].tap()
+        XCTAssertTrue(queued.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(app.alerts.count, 0)
 
         tab(app, "我的")
-        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '下载'")).firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 15), "我的 has no downloads entry")
-        entry.tap()
+        XCTAssertTrue(entry.firstMatch.waitForExistence(timeout: 15), "我的 has no downloads entry")
+        XCTAssertEqual(entry.count, 1)
+        entry.element.tap()
+        XCTAssertTrue(bar.waitForExistence(timeout: 15))
 
-        // The failed attempt is listed with a retry button; nothing else on this
-        // screen can make the chapter arrive.
-        let retry = app.buttons["download.retry"].firstMatch
-        XCTAssertTrue(retry.waitForExistence(timeout: 30),
-                      "the failed download is not listed, so it can never be retried")
-        retry.tap()
+        let retry = failures.buttons.matching(identifier: "download.retry")
+        guard retry.firstMatch.waitForExistence(timeout: 30), failures.count == 1,
+              retries.count == 1, retry.count == 1, retry.element.isEnabled, retry.element.isHittable else {
+            throw BehaviorFailure("the failed download is not listed with a unique retry")
+        }
+        XCTAssertTrue(failures.element.staticTexts["源返回错误:image HTTP 500"].exists)
+        XCTAssertFalse(downloadedProbeChapter(app).exists)
+        retry.element.tap()
 
-        XCTAssertTrue(downloadedProbeChapter(app).waitForExistence(timeout: 90),
+        XCTAssertTrue(saved.firstMatch.waitForExistence(timeout: 90),
                       "the retry did not produce a downloaded chapter")
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(title.count, 1)
+        XCTAssertTrue(downloadedProbeChapter(app).exists)
         XCTAssertFalse(app.buttons["download.retry"].exists,
                        "the failure is still listed after a successful retry")
     }
