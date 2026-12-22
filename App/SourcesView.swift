@@ -120,9 +120,6 @@ struct SourcesView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button { showAdd = true } label: { Label("添加", systemImage: "plus") }
                     .accessibilityIdentifier("sources.add")
-#if DEBUG && targetEnvironment(simulator)
-                    .modifier(SourceFixtureCheck.Status(library: library))
-#endif
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -167,6 +164,9 @@ struct SourcesView: View {
             Button("好") { notice = nil }
         } message: { Text($0.text) }
         .refreshable { await library.refresh() }
+#if DEBUG && targetEnvironment(simulator)
+        .modifier(SourceFixtureCheck.Status(library: library, busy: showAdd || updatingAll))
+#endif
     }
 
     /// Runs the batch update and says what happened.

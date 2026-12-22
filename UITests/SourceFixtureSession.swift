@@ -21,19 +21,46 @@ struct SourceFixtureSession: Sendable {
         app.launchEnvironment["NK_SEARCH_HISTORY_FILE"] = "privacy-\(id.uuidString).json"
     }
 
-    @MainActor private func matched(_ app: XCUIApplication) throws -> Bool {
-        let button = app.buttons["sources.add"]
-        guard button.waitForExistence(timeout: 15) else { throw BehaviorFailure("Source preflight unavailable") }
+    private enum Phase: String { case original, installed, returned, removal, removed }
+    private enum Status: String { case absent, multiple, unknown, checking, rejected, empty, matched }
+
+    struct InventoryFailure: LocalizedError {
+        let errorDescription: String?
+    }
+
+    @MainActor private func inventory(_ app: XCUIApplication, phase: Phase) throws -> Status {
+        let controls = app.staticTexts.matching(identifier: "sources.fixture.inventory")
         let deadline = Date().addingTimeInterval(10)
+        var status = Status.absent
+        var count = 0
+        var visible = false
         repeat {
-            switch button.value as? String {
-            case "matched": return true
-            case "empty": return false
-            case "rejected": throw BehaviorFailure("Source inventory rejected")
-            default: continue
+            count = controls.count
+            visible = false
+            guard count == 1 else {
+                status = count == 0 ? .absent : .multiple
+                continue
             }
+            let control = controls.firstMatch
+            guard control.exists else { status = .absent; continue }
+            visible = control.frame.intersects(app.frame) && control.isHittable
+            status = Status(rawValue: control.label) ?? .unknown
+            if status == .rejected { break }
+            guard visible else { continue }
+            if status == .matched { return .matched }
+            if status == .empty && (phase == .original || phase == .removed) { return .empty }
         } while Date() < deadline
-        throw BehaviorFailure("Missing verified source inventory")
+
+        // Keep arbitrary labels, source identifiers, paths and hierarchy out of
+        // the attachment and error, including when a control was unexpected.
+        let summary = "stage=\(phase.rawValue) count=\(count) visible=\(visible) state=\(status.rawValue)"
+        XCTContext.runActivity(named: "Source preflight") { activity in
+            let report = XCTAttachment(string: summary)
+            report.name = "Source preflight"
+            report.lifetime = .keepAlways
+            activity.add(report)
+        }
+        throw InventoryFailure(errorDescription: "Source preflight failed (\(summary))")
     }
 
     @MainActor func openSources(_ app: XCUIApplication) throws {
@@ -71,7 +98,16 @@ struct SourceFixtureSession: Sendable {
     }
 
     @MainActor func original(_ app: XCUIApplication) throws -> Original {
-        let base: Base = try matched(app) ? .seed : .empty
+        try original(app, phase: .original)
+    }
+
+    @MainActor private func original(_ app: XCUIApplication, phase: Phase) throws -> Original {
+        let base: Base
+        switch try inventory(app, phase: phase) {
+        case .matched: base = .seed
+        case .empty: base = .empty
+        default: throw BehaviorFailure("Unverified source inventory")
+        }
         let labels = try rows(app)
         let wanted: Set<String> = base == .empty ? [] : ["source.callback_probe", "source.privacy_probe"]
         guard Set(labels.keys) == wanted, labels["source." + key] == nil,
@@ -81,8 +117,8 @@ struct SourceFixtureSession: Sendable {
         return Original(base: base, rows: labels)
     }
 
-    @MainActor private func ownedRow(_ app: XCUIApplication, original: Original) throws -> XCUIElement {
-        guard try matched(app) else { throw BehaviorFailure("Missing full installation proof") }
+    @MainActor private func ownedRow(_ app: XCUIApplication, original: Original, phase: Phase) throws -> XCUIElement {
+        guard try inventory(app, phase: phase) == .matched else { throw BehaviorFailure("Missing full installation proof") }
         var remaining = try rows(app)
         let identifier = "source." + key
         let matches = app.descendants(matching: .any).matching(identifier: identifier)
@@ -93,7 +129,7 @@ struct SourceFixtureSession: Sendable {
     }
 
     @MainActor func verifyInstallation(_ app: XCUIApplication, original: Original) throws {
-        try ownedRow(app, original: original).tap()
+        try ownedRow(app, original: original, phase: .installed).tap()
         let detail = app.navigationBars[name]
         let address = app.descendants(matching: .any).matching(NSPredicate(
             format: "(label == '来源' AND value == %@) OR label IN %@", origin,
@@ -102,7 +138,7 @@ struct SourceFixtureSession: Sendable {
             throw BehaviorFailure("Cannot confirm the fixture loopback address")
         }
         detail.buttons.element(boundBy: 0).tap()
-        _ = try ownedRow(app, original: original)
+        _ = try ownedRow(app, original: original, phase: .returned)
     }
 
     @MainActor func cleanup(_ original: Original) throws {
@@ -125,7 +161,7 @@ struct SourceFixtureSession: Sendable {
         try verifyInstallation(app, original: original)
         let cells = app.cells.containing(NSPredicate(format: "identifier == %@", "source." + key))
         guard cells.count == 1 else { throw BehaviorFailure("Cannot isolate the fixture cell for removal") }
-        let row = try ownedRow(app, original: original)
+        let row = try ownedRow(app, original: original, phase: .removal)
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.5))
         let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
@@ -134,7 +170,7 @@ struct SourceFixtureSession: Sendable {
             throw BehaviorFailure("No unambiguous delete action inside the fixture cell")
         }
         delete.element.tap()
-        guard row.waitForNonExistence(timeout: 15), try self.original(app) == original else {
+        guard row.waitForNonExistence(timeout: 15), try self.original(app, phase: .removed) == original else {
             throw BehaviorFailure("Removal did not restore the original source inventory")
         }
     }

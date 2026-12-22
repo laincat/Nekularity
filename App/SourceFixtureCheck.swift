@@ -153,25 +153,61 @@ struct SourceFixtureCheck {
         return try check(actual, launching: false, failures: library.restoreFailures)
     }
 
-    /// A fresh check on each appearance and after each source list change.
-    /// Never publish a previous check against a changed set of rows.
+    /// The toolbar can bridge its button to UIKit without forwarding dynamic
+    /// accessibility values. Keep this observer on the page, outside lazy rows.
     struct Status: ViewModifier {
         let library: SourceLibrary
-        @State private var receipt: (rows: [PluginRecord], status: String)?
+        let busy: Bool
 
         @ViewBuilder func body(content: Content) -> some View {
-            if let request = SourceFixtureCheck.request {
-                let rows = library.sources
-                let value = receipt?.rows == rows ? receipt?.status : nil
-                content.accessibilityValue(Text(verbatim: value ?? ""))
-                    .task(id: rows) {
-                        receipt = nil
-                        let status: String
-                        do { status = try await SourceFixtureCheck(request).verify(library) }
-                        catch { status = "rejected" }
-                        if !Task.isCancelled, rows == library.sources { receipt = (rows, status) }
-                    }
+            if let request = SourceFixtureCheck.request, let check = try? SourceFixtureCheck(request) {
+                let input = InventoryInput(library, busy: busy)
+                content.safeAreaInset(edge: .bottom, spacing: 0) {
+                    // Replace just the receipt, never the list or its selection.
+                    // A new input starts in checking even before its task runs.
+                    Receipt(check: check, library: library, input: input)
+                        .id(input)
+                }
             } else { content }
+        }
+    }
+
+    private struct InventoryInput: Hashable {
+        let owner: ObjectIdentifier
+        let rows: [PluginRecord]
+        let failures: [String: String]
+        let busy: Bool
+
+        @MainActor init(_ library: SourceLibrary, busy: Bool) {
+            self.busy = busy
+            owner = ObjectIdentifier(library)
+            rows = library.sources
+            failures = library.restoreFailures
+        }
+    }
+
+    private struct Receipt: View {
+        let check: SourceFixtureCheck
+        let library: SourceLibrary
+        let input: InventoryInput
+        @State private var status = "checking"
+
+        var body: some View {
+            Text(verbatim: status)
+                .font(.caption.monospaced())
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .background(.bar)
+                .accessibilityIdentifier("sources.fixture.inventory")
+                .task {
+                    status = "checking"
+                    guard !input.busy else { return }
+                    let next: String
+                    do { next = try await check.verify(library) }
+                    catch { next = "rejected" }
+                    guard !Task.isCancelled, input == InventoryInput(library, busy: false) else { return }
+                    status = next
+                }
+                .onDisappear { status = "checking" }
         }
     }
 }
