@@ -725,11 +725,16 @@ struct TideScriptValueView: View {
     private var nodeKey: String { component.id ?? "node" }
 
     var body: some View {
+#if DEBUG
+        let traceCount = TideScriptDebugTrace.enabled ? TideScriptDebugTrace.counts[nodeKey, default: 0] : nil
+#else
+        let traceCount: Int? = nil
+#endif
         content
             .padding(.horizontal, 20).padding(.vertical, 4)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("interface.script.\(nodeKey)")
-            .modifier(DebugRunCountAccessibility(key: nodeKey))
+            .modifier(DebugRunCountAccessibility(count: traceCount))
             .task(id: component.script) { run() }
     }
 
@@ -774,11 +779,11 @@ struct TideScriptValueView: View {
 }
 
 private struct DebugRunCountAccessibility: ViewModifier {
-    let key: String
+    let count: Int?
     func body(content: Content) -> some View {
 #if DEBUG
-        if TideScriptDebugTrace.enabled {
-            content.accessibilityValue("\(TideScriptDebugTrace.counts[key, default: 0])")
+        if let count {
+            content.accessibilityValue("\(count)")
         } else {
             content
         }
