@@ -132,7 +132,7 @@ private struct PermissionPersistenceView: View {
         let store = TideInterfaceStore(directory: root)
         self.store = store
         for text in [control, target] {
-            guard store.authorize(text, decisions: [Self.capability: .always]) else { throw Failure() }
+            guard store.authorize(text, decisions: [Self.capability: .always], detailPrefix: "本地测试：") else { throw Failure() }
         }
         grants = store.authorization.records
         audit = store.authorization.events
