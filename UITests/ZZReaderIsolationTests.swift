@@ -181,6 +181,12 @@ private struct ReaderSelection: Sendable {
 
 /// Run on a disposable empty simulator or the exact four-source shared seed.
 final class ZZReaderIsolationTests: XCTestCase {
+    private enum Stage: String {
+        case open, input, dismissKeyboard, locate, enabled, install
+        case sources, ownership, search, detail, chapter, reading
+    }
+    @MainActor private var stage = Stage.sources
+
     @MainActor private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
@@ -219,7 +225,7 @@ final class ZZReaderIsolationTests: XCTestCase {
             guard area.height > 90, area.width > 0 else { throw BehaviorFailure("Add form has no usable viewport") }
             let frame = item.exists ? item.frame : .zero
             let visible = area.contains(CGPoint(x: frame.midX, y: frame.midY)) && !frame.isEmpty
-            trace.append("step=\(attempt) area=\(area) control=\(frame) visible=\(visible)")
+            trace.append("area=\(area) control=\(frame) visible=\(visible)")
             // Scrolling cannot enable a disabled row. Wait for its binding
             // separately before tapping the control.
             if visible && (!item.isEnabled || item.isHittable) { return }
@@ -236,80 +242,70 @@ final class ZZReaderIsolationTests: XCTestCase {
         throw BehaviorFailure("Control missing or obscured in the add form")
     }
 
-    /// Only record the form controls, never the subscription values, keyboard
-    /// contents, application tree or a full-screen shot of the add sheet.
-    @MainActor private func installEvidence(_ app: XCUIApplication, stage: String, trace: [String]) {
-        var lines = trace + ["stage=\(stage) viewport=\(formArea(app))"]
-        let keyboard = app.keyboards.firstMatch
-        lines.append("keyboard=\(keyboard.exists ? String(describing: keyboard.frame) : "absent")")
+    /// These manual diagnostics are separate from XCTest's own failure capture.
+    /// Only the verified synthetic page checks below attach screenshots.
+    @MainActor private func installEvidence(_ app: XCUIApplication, trace: [String]) {
+        var lines = trace + ["stage=\(stage.rawValue) viewport=\(formArea(app))",
+                             "keyboardVisible=\(app.keyboards.firstMatch.exists)"]
         for id in ["sources.add", "sources.scriptURL", "sources.installScript"] {
-            let items = app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex
-            lines.append("\(id) count=\(items.count)")
-            for item in items where item.exists {
-                lines.append("  type=\(item.elementType.rawValue) frame=\(item.frame) enabled=\(item.isEnabled) hittable=\(item.isHittable)")
-            }
+            let item = element(app, id)
+            guard item.exists else { lines.append("\(id) present=false"); continue }
+            lines.append("\(id) present=true frame=\(item.frame) enabled=\(item.isEnabled) hittable=\(item.isHittable)")
         }
         let report = XCTAttachment(string: lines.joined(separator: "\n"))
         report.name = "Reader installation controls"
         report.lifetime = .keepAlways
         add(report)
-        let title = app.navigationBars["添加漫画源"].staticTexts["添加漫画源"].firstMatch
-        let install = element(app, "sources.installScript")
-        for item in [title, install] where item.exists && item.isHittable && item.frame.height <= 80 {
-            guard item.label == "添加漫画源" || item.label == "安装" else { continue }
-            let shot = XCTAttachment(screenshot: item.screenshot())
-            shot.name = "Reader installation - " + item.label
-            shot.lifetime = .keepAlways
-            add(shot)
-        }
     }
 
     @MainActor private func install(_ app: XCUIApplication, selection: ReaderSelection) throws {
         let url = selection.session.origin
         let key = selection.session.key
-        var stage = "open"
+        stage = .open
         var trace: [String] = []
         do {
             try tap(app.buttons["sources.add"], "Add")
             guard app.navigationBars["添加漫画源"].waitForExistence(timeout: 10) else {
                 throw BehaviorFailure("Add source sheet did not open")
             }
-            stage = "input"
+            stage = .input
             let field = app.textFields["sources.scriptURL"]
             try revealInForm(field, in: app, trace: &trace)
             try tap(field, "Script URL")
             field.typeText(url)
             guard field.value as? String == url else { throw BehaviorFailure("Script URL did not arrive intact") }
-            stage = "return"
-            trace.append("input matched, viewport before Return=\(formArea(app))")
+            stage = .dismissKeyboard
+            trace.append("inputMatched=true beforeReturn=\(formArea(app))")
             field.typeText("\n")
             _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
             guard field.exists, field.value as? String == url else { throw BehaviorFailure("URL changed after Return") }
-            stage = "locate"
-            trace.append("input matched, viewport after Return=\(formArea(app))")
+            stage = .locate
+            trace.append("inputMatched=true afterReturn=\(formArea(app))")
             let install = element(app, "sources.installScript")
             try revealInForm(install, in: app, trace: &trace)
-            stage = "enabled"
+            stage = .enabled
             guard install.wait(for: \.isEnabled, toEqual: true, timeout: 5), install.isHittable,
                   formArea(app).contains(CGPoint(x: install.frame.midX, y: install.frame.midY)),
                   field.exists, field.value as? String == url else {
                 throw BehaviorFailure("Installation not enabled or not reachable for the verified URL")
             }
             addTeardownBlock { () async throws -> Void in try await selection.cleanup() }
-            stage = "install"
+            stage = .install
             install.tap()
             guard field.waitForNonExistence(timeout: 20), element(app, "source." + key).waitForExistence(timeout: 20) else {
                 throw BehaviorFailure("Loopback source was not installed")
             }
         } catch {
-            installEvidence(app, stage: stage, trace: trace)
-            throw BehaviorFailure("Reader install (\(stage)): \(error.localizedDescription)")
+            installEvidence(app, trace: trace)
+            throw BehaviorFailure("Reader install failed at \(stage.rawValue)")
         }
     }
 
     @MainActor private func detail(_ app: XCUIApplication, selection: ReaderSelection) throws {
         let key = selection.session.key
+        stage = .ownership
         try selection.session.verifyInstallation(app, original: selection.original)
+        stage = .search
         try selection.choose(app, selection.session.name)
         let field = app.textFields["search.field"]
         try tap(field, "Search field")
@@ -321,6 +317,7 @@ final class ZZReaderIsolationTests: XCTestCase {
               app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'search.hit.'")).count == 1 else {
             throw BehaviorFailure("Expected only the installed reader fixture's result")
         }
+        stage = .detail
         try tap(card, "Reader Book")
         guard element(app, "detail.start").waitForExistence(timeout: 15) else {
             throw BehaviorFailure("Reader Book did not open")
@@ -344,14 +341,19 @@ final class ZZReaderIsolationTests: XCTestCase {
         session.configure(app, restoring: selection.original.base)
         do {
             try detail(app, selection: selection)
+            stage = .chapter
             try tap(element(app, "detail.chapter.0"), "Chapter A", scroll: app)
+            stage = .reading
             try body(app, gate, selection)
         } catch {
-            let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = "Reader failure, B/1 requests=\(gate.count)"
-            add(shot)
-            add(XCTAttachment(string: app.debugDescription))
-            throw error
+            let preflight = error is SourceFixtureSession.InventoryFailure
+            let summary = "stage=\(stage.rawValue) preflightFailed=\(preflight) requests=\(gate.count)"
+            let report = XCTAttachment(string: summary)
+            report.name = "Reader failure"
+            report.lifetime = .keepAlways
+            add(report)
+            if stage == .reading, let failure = error as? BehaviorFailure { throw failure }
+            throw BehaviorFailure("Reader check failed (\(summary))")
         }
     }
 
@@ -484,11 +486,13 @@ final class ZZReaderIsolationTests: XCTestCase {
             turn(app)
             try verify(app, "B", 3)
             try backFromB(app)
+            stage = .sources
             app.terminate()
             app.launch()
             try selection.session.openSources(app)
             try detail(app, selection: selection)
             try resumeB(app, page: 3)
+            stage = .reading
             try verify(app, "B", 3)
             try switchChapter(app, "上一章")
             try verify(app, "A", 2)
