@@ -240,11 +240,15 @@ final class BrowseModel {
     /// Bumped by each new source or browse, so a slow answer for an old one
     /// is dropped instead of showing under the new tab.
     private var generation = 0
+    // Selecting a page supersedes the default page, but the catalog still
+    // owns its category lookup until a new lookup or source replaces it.
+    private var categoryOwner: Int?
     private var requestedPage = 1
     private var requestedCursor = ""
 
     func clear() {
         generation += 1
+        categoryOwner = nil
         selection = nil
         catalog = .pending
         pages = []
@@ -289,24 +293,29 @@ final class BrowseModel {
         guard !Task.isCancelled, catalog == .needsCategory else { return }
         generation += 1
         let gen = generation
+        categoryOwner = gen
         error = nil
         loading = true
-        defer { if gen == generation { loading = false } }
+        defer {
+            if categoryOwner == gen { categoryOwner = nil }
+            if gen == generation { loading = false }
+        }
         let category: CategoryPage?
         do {
             category = try await core.categoryPage(key: source)
         } catch {
-            guard gen == generation, !Task.isCancelled else { return }
+            guard categoryOwner == gen, !Task.isCancelled else { return }
             if isCancellation(error) {
-                if result == nil { self.error = error.localizedDescription }
+                if gen == generation, result == nil { self.error = error.localizedDescription }
                 return
             }
             // Sources without a usable optional category still offer explores.
             category = nil
         }
-        guard gen == generation, !Task.isCancelled else { return }
+        guard categoryOwner == gen, !Task.isCancelled else { return }
         hasCategory = category != nil
         catalog = .ready
+        guard gen == generation else { return }
         guard !pages.isEmpty else {
             showCategory = hasCategory
             return
