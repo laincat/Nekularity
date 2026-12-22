@@ -169,6 +169,7 @@ struct TideInterfaceVisualEditor: View {
                 Text("子节点 \(node.children?.count ?? 0) 个；选中节点后点“添加节点”可插入子节点。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            lookEditor(node)
             VStack(alignment: .leading, spacing: 4) {
                 Text("受控样式源码（不会被可视化字段覆盖）")
                     .font(.caption).foregroundStyle(.secondary)
@@ -184,6 +185,59 @@ struct TideInterfaceVisualEditor: View {
         }
         .padding(10)
         .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder
+    private func lookEditor(_ node: TideNode) -> some View {
+        let override = text.look.nodes[node.id] ?? TideNodeLook()
+        VStack(alignment: .leading, spacing: 4) {
+            Text("次层外观（不影响行为）").font(.caption.weight(.semibold))
+            HStack {
+                Text("字号 \(Int(override.fontSize ?? 15))")
+                Slider(value: Binding(get: { override.fontSize ?? 15 }, set: { value in
+                    setLook(node.id) { $0.fontSize = value }
+                }), in: 8...72)
+            }
+            HStack {
+                Text("圆角 \(Int(override.size ?? 14))")
+                Slider(value: Binding(get: { override.size ?? 14 }, set: { value in
+                    setLook(node.id) { $0.size = value }
+                }), in: 0...40)
+            }
+            HStack {
+                Text("延迟 \(String(format: "%.2f", override.delay ?? 0)) 秒")
+                Slider(value: Binding(get: { override.delay ?? 0 }, set: { value in
+                    setLook(node.id) { $0.delay = value }
+                }), in: 0...4)
+            }
+            HStack {
+                Text("阈值 \(Int(override.threshold ?? 60))")
+                Slider(value: Binding(get: { override.threshold ?? 60 }, set: { value in
+                    setLook(node.id) { $0.threshold = value }
+                }), in: 0...400)
+            }
+            HStack {
+                Text("不透明度 \(String(format: "%.2f", override.opacity ?? 1))")
+                Slider(value: Binding(get: { override.opacity ?? 1 }, set: { value in
+                    setLook(node.id) { $0.opacity = value }
+                }), in: 0...1)
+            }
+            TextField("颜色 #RRGGBB", text: Binding(get: { override.color ?? "" }, set: { value in
+                setLook(node.id) { $0.color = value.isEmpty ? nil : value }
+            }))
+            .textFieldStyle(.roundedBorder)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+        }
+        .font(.caption)
+    }
+
+    private func setLook(_ nodeID: String, _ body: @escaping (inout TideNodeLook) -> Void) {
+        mutateLook { look in
+            var override = look.nodes[nodeID] ?? TideNodeLook()
+            body(&override)
+            look.nodes[nodeID] = override
+        }
     }
 
     @ViewBuilder
@@ -516,7 +570,7 @@ struct TideInterfaceVisualEditor: View {
             Text("展示、导航与动效").font(.subheadline.weight(.semibold))
             let presentation = text.presentation ?? TidePresentationSpec()
             Picker("详情", selection: Binding(get: { presentation.detail.mode }, set: { value in
-                mutate { $0.presentation = TidePresentationSpec(
+                mutateLook { $0.presentation = TidePresentationSpec(
                     detail: TideSurfaceSpec(mode: value), reader: presentation.reader,
                     player: presentation.player, navigation: presentation.navigation) }
             })) {
@@ -525,7 +579,7 @@ struct TideInterfaceVisualEditor: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("interface.visual.detail")
             Picker("阅读器", selection: Binding(get: { presentation.reader.mode }, set: { value in
-                mutate { $0.presentation = TidePresentationSpec(
+                mutateLook { $0.presentation = TidePresentationSpec(
                     detail: presentation.detail, reader: TideSurfaceSpec(mode: value),
                     player: presentation.player, navigation: presentation.navigation) }
             })) {
@@ -534,7 +588,7 @@ struct TideInterfaceVisualEditor: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("interface.visual.reader")
             Picker("播放器", selection: Binding(get: { presentation.player.mode }, set: { value in
-                mutate { $0.presentation = TidePresentationSpec(
+                mutateLook { $0.presentation = TidePresentationSpec(
                     detail: presentation.detail, reader: presentation.reader,
                     player: TideSurfaceSpec(mode: value), navigation: presentation.navigation) }
             })) {
@@ -543,17 +597,24 @@ struct TideInterfaceVisualEditor: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("interface.visual.player")
             Toggle("隐藏底部标签栏", isOn: Binding(get: { presentation.navigation.hidesTabBar }, set: { value in
-                mutate { $0.presentation = TidePresentationSpec(
+                mutateLook { $0.presentation = TidePresentationSpec(
                     detail: presentation.detail, reader: presentation.reader, player: presentation.player,
                     navigation: TideNavigationSpec(hidesTabBar: value)) }
             }))
             .accessibilityIdentifier("interface.visual.navigation")
+            HStack {
+                Text("圆角 \(Int(text.appearance.radius.rounded()))")
+                Slider(value: Binding(get: { text.appearance.radius }, set: { value in
+                    mutateLook { $0.appearance.radius = value }
+                }), in: 0...40)
+            }
+            .font(.caption)
             Toggle("启用液态动效", isOn: Binding(get: { text.motion.enabled }, set: { value in
-                mutate { $0.motion.enabled = value }
+                mutateLook { $0.motion.enabled = value }
             }))
             ForEach(["press", "ribbon", "split", "morph", "mist"], id: \.self) { key in
                 Toggle(key, isOn: Binding(get: { motionValue(key) }, set: { value in
-                    mutate { setMotion(key, value, in: &$0) }
+                    mutateLook { setMotion(key, value, in: &$0) }
                 }))
                 .font(.caption)
                 .accessibilityIdentifier("interface.visual.motion." + key)
@@ -561,13 +622,13 @@ struct TideInterfaceVisualEditor: View {
             HStack {
                 Text("按压时长 \(String(format: "%.2f", text.motion.pressDuration))")
                 Slider(value: Binding(get: { text.motion.pressDuration }, set: { value in
-                    mutate { $0.motion.pressDuration = min(0.8, max(0.05, value)) }
+                    mutateLook { $0.motion.pressDuration = min(0.8, max(0.05, value)) }
                 }), in: 0.05...0.8)
             }
             HStack {
                 Text("翻页时长 \(String(format: "%.2f", text.motion.pageDuration))")
                 Slider(value: Binding(get: { text.motion.pageDuration }, set: { value in
-                    mutate { $0.motion.pageDuration = min(0.8, max(0.05, value)) }
+                    mutateLook { $0.motion.pageDuration = min(0.8, max(0.05, value)) }
                 }), in: 0.05...0.8)
             }
             .font(.caption)
@@ -611,6 +672,18 @@ struct TideInterfaceVisualEditor: View {
     private func mutate(_ body: (inout TideInterfaceText) -> Void) {
         var next = text
         body(&next)
+        text = next
+        changed()
+    }
+
+    /// Look-layer edits only change appearance. They live in `look`, never in
+    /// the node's main-layer fields, so they cannot grant a capability or
+    /// change behaviour.
+    private func mutateLook(_ body: (inout TideLook) -> Void) {
+        var next = text
+        var look = next.look
+        body(&look)
+        next.look = look
         text = next
         changed()
     }

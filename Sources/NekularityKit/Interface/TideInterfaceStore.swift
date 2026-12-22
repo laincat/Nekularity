@@ -187,6 +187,48 @@ public final class TideInterfaceStore {
         authorization.diagnostics(text: text)
     }
 
+    /// The bridge names a script may call for this content, based on the
+    /// grants the reader approved.
+    public func authorizedBridges(for text: TideInterfaceText) -> Set<String> {
+        let hash = TideAuthorizationStore.contentHash(text)
+        var result = Set<String>()
+        for request in text.main.scripts {
+            for bridge in request.bridges where authorization.isAuthorized(
+                textID: text.id, contentHash: hash, capabilityID: "\(request.id).\(bridge)") {
+                result.insert(bridge)
+            }
+        }
+        return result
+    }
+
+    /// Domains this content may reach, only when a matching grant was given.
+    public func authorizedDomains(for text: TideInterfaceText) -> Set<String> {
+        let hash = TideAuthorizationStore.contentHash(text)
+        var result = Set<String>()
+        for grant in text.network where authorization.isAuthorized(
+            textID: text.id, contentHash: hash, capabilityID: "network.\(grant.domain)") {
+            result.insert(grant.domain)
+        }
+        return result
+    }
+
+    /// Grants every capability a text asks for with one decision. This is the
+    /// "允许这份文本" button; it never grants across texts.
+    public func authorizeAll(_ text: TideInterfaceText,
+                              decision: TideAuthorizationDecision, detail: String) {
+        let hash = TideAuthorizationStore.contentHash(text)
+        var ids = text.main.capabilities.map(\.id)
+        ids += text.main.manifests.flatMap { $0.capabilities.map(\.id) }
+        for script in text.main.scripts {
+            for bridge in script.bridges { ids.append("\(script.id).\(bridge)") }
+        }
+        ids += text.network.map { "network.\($0.domain)" }
+        for id in ids {
+            authorization.record(textID: text.id, contentHash: hash, capabilityID: id,
+                                decision: decision, detail: detail)
+        }
+    }
+
     public func authorize(_ text: TideInterfaceText, capabilityID: String,
                           decision: TideAuthorizationDecision, detail: String) {
         authorization.record(textID: text.id,
@@ -394,8 +436,18 @@ public final class TideInterfaceStore {
     }
 
     private func decodeAny(_ data: Data) throws -> TideInterfaceText {
+        // The decoder itself upgrades a v2 document, so one path covers every
+        // stored generation.
         do { return try TideInterfaceCodec.decode(data) }
         catch { return try TideInterfaceCodec.migrate(TidePageCodec.decode(data)) }
+    }
+
+    /// Reads a stored text of any known generation and returns the current
+    /// shape. A v2 file migrates once and is written back in v3 form.
+    public func loadMigrated(_ data: Data) throws -> TideInterfaceText {
+        let text = try decodeAny(data)
+        guard text.schemaVersion < TideInterfaceText.currentVersion else { return text }
+        return try TideInterfaceCodec.migrate(fromV2: text)
     }
 
     private func refreshUsers() {
@@ -460,6 +512,9 @@ public final class TideInterfaceStore {
             let data = try Data(contentsOf: activeURL)
             if let canonical = try? TideInterfaceCodec.decode(data) {
                 active = canonical
+                if canonical.schemaVersion < TideInterfaceText.currentVersion {
+                    try? persistActive(canonical)
+                }
             } else {
                 // A first-generation active file is migrated once, so the
                 // canonical text becomes the only persisted source afterwards.

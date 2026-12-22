@@ -22,16 +22,20 @@ public struct TideInterfaceText: Codable, Sendable, Hashable, Identifiable {
     public var main: TideMain
     /// Look: appearance, motion, presentation and per-node overrides.
     public var look: TideLook
+    /// Network grants are per domain and never share credentials.
+    public var network: [TideNetworkGrant]
 
     public init(schemaVersion: Int = TideInterfaceText.currentVersion,
                 id: String, name: String, author: String? = nil,
-                main: TideMain, look: TideLook = TideLook()) {
+                main: TideMain, look: TideLook = TideLook(),
+                network: [TideNetworkGrant] = []) {
         self.schemaVersion = schemaVersion
         self.id = id
         self.name = name
         self.author = author
         self.main = main
         self.look = look
+        self.network = network
     }
 
     /// Compatibility initializer for v2-shaped callers. The resulting text is
@@ -95,7 +99,7 @@ public struct TideInterfaceText: Codable, Sendable, Hashable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, id, name, author, main, look
+        case schemaVersion, id, name, author, main, look, network
     }
 
     private struct LegacyWire: Codable {
@@ -120,6 +124,7 @@ public struct TideInterfaceText: Codable, Sendable, Hashable, Identifiable {
             author = try container.decodeIfPresent(String.self, forKey: .author)
             main = try container.decode(TideMain.self, forKey: .main)
             look = try container.decodeIfPresent(TideLook.self, forKey: .look) ?? TideLook()
+            network = try container.decodeIfPresent([TideNetworkGrant].self, forKey: .network) ?? []
         } else {
             let legacy = try LegacyWire(from: decoder)
             var look = TideLook(appearance: legacy.appearance, motion: legacy.motion,
@@ -134,6 +139,7 @@ public struct TideInterfaceText: Codable, Sendable, Hashable, Identifiable {
             author = legacy.author
             main = TideMain(root: legacy.root, interfaces: interfaces)
             self.look = look
+            network = []
         }
     }
 
@@ -147,6 +153,7 @@ public struct TideInterfaceText: Codable, Sendable, Hashable, Identifiable {
         // section is the only persisted appearance source.
         try container.encode(main.canonical(), forKey: .main)
         try container.encode(look, forKey: .look)
+        try container.encode(network, forKey: .network)
     }
 }
 
@@ -220,6 +227,20 @@ public struct TideNodeLook: Codable, Sendable, Hashable {
         self.style = style
         self.gap = gap
         self.opacity = opacity
+    }
+}
+
+public struct TideNetworkGrant: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var domain: String
+    public var purpose: String
+    public var paths: [String]
+
+    public init(id: String, domain: String, purpose: String, paths: [String] = []) {
+        self.id = id
+        self.domain = domain
+        self.purpose = purpose
+        self.paths = paths
     }
 }
 
@@ -501,6 +522,7 @@ public enum TideInterfaceCodec {
         try checkMotion(text.look.motion)
         try checkLook(text.look)
         try checkCapabilities(text.main.capabilities)
+        try checkNetwork(text.network)
         try checkScripts(text.main.scripts)
         try checkManifests(text.main.manifests)
         guard !text.interfaces.isEmpty, text.interfaces.count <= TideInterfaceText.maximumInterfaces else {
@@ -579,6 +601,23 @@ public enum TideInterfaceCodec {
     public static func readable(_ error: Error) -> String {
         if let failure = error as? TidePageFailure { return failure.message }
         return error.localizedDescription
+    }
+
+    /// Migrates a v2-shaped text into v3: structure, actions, data and
+    /// expressions stay in the main layer, while appearance, motion and the
+    /// per-node style/gap values move into the look layer.
+    public static func migrate(fromV2 legacy: TideInterfaceText) throws -> TideInterfaceText {
+        var look = TideLook(appearance: legacy.appearance, motion: legacy.motion,
+                            presentation: legacy.presentation)
+        let interfaces = legacy.interfaces.map { interface in
+            TideInterface(id: interface.id, name: interface.name,
+                          nodes: TideInterfaceText.moveLegacyLook(interface.nodes, into: &look))
+        }
+        let text = TideInterfaceText(id: legacy.id, name: legacy.name, author: legacy.author,
+                                     main: TideMain(root: legacy.root, interfaces: interfaces),
+                                     look: look)
+        try validate(text)
+        return text
     }
 
     /// Migrates the first-generation page document into canonical text.
@@ -879,6 +918,22 @@ public enum TideInterfaceCodec {
                       !target.contains("/"), !target.contains("://") else {
                     throw TidePageFailure("联网能力必须声明具体域名")
                 }
+            }
+        }
+    }
+
+    private static func checkNetwork(_ grants: [TideNetworkGrant]) throws {
+        var ids = Set<String>()
+        for grant in grants {
+            guard ids.insert(grant.id).inserted else { throw TidePageFailure("联网授权 id 重复：\(grant.id)") }
+            try checkID(grant.id, field: "联网授权 id")
+            guard (1...253).contains(grant.domain.count),
+                  grant.domain.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }) else {
+                throw TidePageFailure("联网授权必须写明具体域名")
+            }
+            try checkText(grant.purpose, field: "联网用途", limit: 160)
+            for path in grant.paths where !path.hasPrefix("/") {
+                throw TidePageFailure("联网授权路径需以 / 开头")
             }
         }
     }

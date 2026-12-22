@@ -31,6 +31,7 @@ struct TideCapabilityPrompt: View {
                     }
                 }
                 Section {
+                    Button("允许这份文本的全部能力") { allowAll() }
                     Button("全部拒绝", role: .destructive) { denyAll() }
                     Button("取消") { dismiss() }
                 }
@@ -49,6 +50,12 @@ struct TideCapabilityPrompt: View {
             dismiss()
             retry()
         }
+    }
+
+    private func allowAll() {
+        store.authorizeAll(text, decision: .always, detail: "用户在弹窗中允许这份文本的全部能力")
+        dismiss()
+        retry()
     }
 
     private func denyAll() {

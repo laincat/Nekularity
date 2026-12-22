@@ -274,6 +274,9 @@ struct TideInterfaceStudioView: View {
         var text: TideInterfaceText
         do { text = try TideInterfaceCodec.decode(data) }
         catch { text = try TideInterfaceCodec.migrate(TidePageCodec.decode(data)) }
+        if text.schemaVersion < TideInterfaceText.currentVersion {
+            text = try TideInterfaceCodec.migrate(fromV2: text)
+        }
         text.id = TideInterfaceCodec.newUserID()
         text.name = "AI 草稿"
         try TideInterfaceCodec.validate(text)

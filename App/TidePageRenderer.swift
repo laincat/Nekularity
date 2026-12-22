@@ -392,6 +392,7 @@ struct TidePageCanvas: View {
 
     private func render(_ component: TideComponent) -> AnyView {
         if component.visible == false { return AnyView(EmptyView()) }
+        let look = component.id.flatMap { document.look.nodes[$0] }
         switch component.kind {
         case .header:
             return AnyView(TidePageHeaderView(component: component, document: document,
@@ -426,8 +427,10 @@ struct TidePageCanvas: View {
                                                 theme: theme,
                                                 duration: document.motion.pressDuration))
         case .text:
-            return AnyView(TidePageText(text: component.text ?? "", style: component.style ?? "plain")
-                .padding(.horizontal, 20).padding(.vertical, 4))
+            return AnyView(TidePageText(text: component.text ?? "", style: component.style ?? "plain",
+                                       fontSize: look?.fontSize, color: look?.color)
+                .padding(.horizontal, 20).padding(.vertical, 4)
+                .opacity(look?.opacity ?? 1))
         case .spacer:
             return AnyView(Color.clear.frame(height: CGFloat(component.gap ?? 12)))
         case .divider:
@@ -700,22 +703,30 @@ struct TideSearchBarView: View {
 struct TidePageText: View {
     let text: String
     let style: String
+    var fontSize: Double?
+    var color: String?
 
     var body: some View {
+        base
+            .font(fontSize.map { Font.system(size: $0, design: .serif) } ?? defaultFont)
+            .foregroundStyle(color.flatMap { Color(hex: $0) } ?? Color.primary)
+    }
+
+    private var defaultFont: Font {
         switch style {
-        case "title":
-            Text(text).font(.system(.title2, design: .serif).weight(.bold))
-        case "subtitle":
-            Text(text).font(.subheadline).foregroundStyle(.secondary)
-        case "caption":
-            Text(text).font(.caption).foregroundStyle(.secondary)
-        case "serif":
-            Text(text).font(.system(.title3, design: .serif))
-        case "accent":
-            Text(text).font(.headline).foregroundStyle(.tint)
-        default:
-            Text(text).font(.body)
+        case "title": return .system(.title2, design: .serif).weight(.bold)
+        case "subtitle": return .subheadline
+        case "caption": return .caption
+        case "serif": return .system(.title3, design: .serif)
+        case "accent": return .headline
+        default: return .body
         }
+    }
+
+    private var base: some View {
+        Text(text)
+            .font(defaultFont)
+            .foregroundStyle(style == "subtitle" || style == "caption" ? Color.secondary : Color.primary)
     }
 }
 

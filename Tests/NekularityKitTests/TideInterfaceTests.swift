@@ -114,6 +114,78 @@ struct TideInterfaceTextTests {
         #expect(decoded.interfaces[2].nodes[1].data?.layout?.columns == 3)
     }
 
+    @Test("v2 text migrates to v3 with look separated from main")
+    func v2ToV3Migration() throws {
+        var legacy = try text()
+        legacy.schemaVersion = 2
+        legacy.interfaces[0].nodes[0].style = "title"
+        legacy.interfaces[0].nodes[0].gap = 7
+        legacy.appearance = TidePageAppearance(accent: "#123456", radius: 22)
+        legacy.motion.press = false
+        let data = try TideInterfaceCodec.encode(legacy)
+        let decoded = try TideInterfaceCodec.decode(data)
+        #expect(decoded.schemaVersion == TideInterfaceText.currentVersion)
+        #expect(decoded.main.interfaces[0].nodes[0].style == nil)
+        #expect(decoded.main.interfaces[0].nodes[0].gap == nil)
+        #expect(decoded.look.nodes[decoded.main.interfaces[0].nodes[0].id]?.style == "title")
+        #expect(decoded.look.nodes[decoded.main.interfaces[0].nodes[0].id]?.gap == 7)
+        #expect(decoded.look.appearance.accent == "#123456")
+        #expect(decoded.look.appearance.radius == 22)
+        #expect(decoded.look.motion.press == false)
+        // The canonical file keeps one appearance source only.
+        let json = String(decoding: data, as: UTF8.self)
+        #expect(json.contains("\"main\""))
+    }
+
+    @Test("diagnostics name the place, the intent and the impact")
+    func structuredDiagnostics() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "tide-diag-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TideInterfaceStore(directory: directory)
+        var broken = try text()
+        broken.main.capabilities = [TideCapabilityRequest(id: "net", kind: .network,
+                                                           target: "example.com",
+                                                           purpose: "读取封面信息")]
+        let diagnostics = store.pendingDiagnostics(broken)
+        #expect(diagnostics.count == 1)
+        let diagnostic = diagnostics[0]
+        #expect(diagnostic.textID == broken.id)
+        #expect(diagnostic.fieldPath == "main.capabilities.net")
+        #expect(diagnostic.requested.contains("读取封面信息"))
+        #expect(diagnostic.impact.contains("example.com"))
+        #expect(diagnostic.options.contains("允许这一次"))
+        #expect(diagnostic.message.contains("文本"))
+        #expect(diagnostic.message.contains("字段"))
+
+        store.authorize(broken, capabilityID: "net", decision: .always, detail: "测试")
+        #expect(store.pendingDiagnostics(broken).isEmpty)
+        // A changed main layer changes the content hash and invalidates the grant.
+        var changed = broken
+        changed.main.capabilities[0].purpose = "读取封面信息（改）"
+        #expect(store.pendingDiagnostics(changed).count == 1)
+        store.revoke(textID: broken.id, capabilityID: "net")
+        #expect(store.pendingDiagnostics(broken).count == 1)
+    }
+
+    @Test("the sandbox runs a script, refuses an unauthorized bridge and times out")
+    func scriptSandbox() throws {
+        let sandbox = TideScriptSandbox(timeout: 0.5)
+        let result = try sandbox.run(source: "return { value: 41 + 1 };",
+                                     authorizedBridges: [])
+        #expect(result["value"] as? Int == 42)
+
+        #expect(throws: TideScriptSandbox.Failure.self) {
+            try sandbox.run(source: "return bridge({});", authorizedBridges: [])
+        }
+        #expect(throws: TideScriptSandbox.Failure.self) {
+            try sandbox.run(source: "while (true) {} return 1;", authorizedBridges: [])
+        }
+        #expect(throws: TideScriptSandbox.Failure.self) {
+            try sandbox.run(source: "throw new Error('boom');", authorizedBridges: [])
+        }
+    }
+
     @Test("motion policy and work merging keep the documented rules")
     func motionAndMerge() {
         var motion = TideMotionSpec()

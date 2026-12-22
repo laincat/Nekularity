@@ -186,7 +186,19 @@ public final class TideAuthorizationStore {
 
     public func diagnostics(text: TideInterfaceText) -> [TideDiagnostic] {
         let hash = Self.contentHash(text)
-        let requests = text.main.capabilities + text.main.manifests.flatMap(\.capabilities)
+        var requests = text.main.capabilities + text.main.manifests.flatMap(\.capabilities)
+        for script in text.main.scripts {
+            for bridge in script.bridges {
+                requests.append(TideCapabilityRequest(id: "\(script.id).\(bridge)",
+                                                    kind: .scriptBridge, target: bridge,
+                                                    purpose: script.purpose))
+            }
+        }
+        for grant in text.network {
+            requests.append(TideCapabilityRequest(id: "network.\(grant.domain)",
+                                                kind: .network, target: grant.domain,
+                                                purpose: grant.purpose))
+        }
         return requests.compactMap { request in
             guard !isAuthorized(textID: text.id, contentHash: hash, capabilityID: request.id) else {
                 return nil
