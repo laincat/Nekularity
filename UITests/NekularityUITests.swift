@@ -134,12 +134,12 @@ final class NekularityUITests: XCTestCase {
         control.tap()
         let option = dialogButton(app, wanted)
         if option.waitForExistence(timeout: 5) { option.tap() }
-        // Read the restored size label before tapping 完成, which exits
-        // arranging mode and removes `home.size.*` from the accessibility tree.
-        let restored = control.exists ? control.label : wanted
-        edit.tap()
+        // Confirm the restored label while still in arranging mode, before
+        // tapping 完成 removes `home.size.*`. Never treat a missing control as restored.
+        let restored: String? = control.waitForExistence(timeout: 5) ? control.label : nil
+        if edit.exists && edit.label == "完成" { edit.tap() }
         if restored != wanted {
-            print("NK_SIZE_RESTORE_NO_EFFECT: board is at \(restored), wanted \(wanted)")
+            print("NK_SIZE_RESTORE_NO_EFFECT: board is at \(restored ?? "missing"), wanted \(wanted)")
         }
     }
 

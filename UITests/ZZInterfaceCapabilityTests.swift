@@ -283,10 +283,29 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         app.launch()
         openStudio()
 
+        // 1. 编辑预览模式（interactive == false）：脚本不执行，旋转重绘后仍不执行。
+        let editButton = scrollTo("interface.edit.user.script")
+        XCTAssertTrue(editButton.exists, "工坊里应能看到「脚本文本」编辑按钮")
+        editButton.tap()
+        let previewScript = element("interface.script.node-script")
+        XCTAssertTrue(previewScript.waitForExistence(timeout: 15), "预览中应显示脚本节点占位状态")
+        XCTAssertTrue(previewScript.label.contains("预览模式不运行脚本"),
+                      "编辑预览不应执行脚本，实际：\(previewScript.label)")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(previewScript.waitForExistence(timeout: 10))
+        XCTAssertTrue(previewScript.label.contains("预览模式不运行脚本"),
+                      "横屏重绘后预览仍不应执行脚本，实际：\(previewScript.label)")
+        XCUIDevice.shared.orientation = .portrait
+        app.buttons["关闭"].firstMatch.tap()
+
+        // 2. 应用后（interactive == true）：真实沙盒运行脚本并按超时降级。
         let applyButton = scrollTo("interface.apply.user.script")
         XCTAssertTrue(applyButton.exists, "工坊里应能看到「脚本文本」应用按钮")
         applyButton.tap()
 
+        app.swipeDown()
+        app.swipeDown()
         let status = element("interface.status")
         XCTAssertTrue(status.waitForExistence(timeout: 15))
         XCTAssertTrue(status.label.contains("已应用"), "无额外能力的脚本文本应可直接应用")
