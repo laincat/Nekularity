@@ -115,6 +115,27 @@ xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug
 
 单独复跑预览时，在上一节的 `xcodebuild` 命令中将 `-only-testing:NekularityUITests/ZZServiceProfileSwitchTests` 替换为 `-only-testing:NekularityUITests/ZZInterfaceCapabilityTests/testRealPreviewZeroSideEffectsAndRenderIsolation`。[该用例](../UITests/ZZInterfaceCapabilityTests.swift) 自行设置 `NK_INTERFACE_TRACE_RUNS=1`。仅 Debug 的[渲染器](../App/TidePageRenderer.swift) 按节点 ID 在进程内累计脚本运行器调用次数，通过 `interface.script.node-live` 的辅助功能值读取。预览及旋转重绘应保持 0，确认应用后应为 1，拒绝另一份文本的权限后仍应为 1。计数只说明调用次数。分别核对传输层实际请求、预览前后的文件变动，以及授权记录和一次许可余量。权限页为空或脚本计数为零都不能单独证明这些副作用未发生。
 
+### 复跑预览隔离与封面对照
+
+准备好 Core，在上文选定的独立 iPhone 模拟器上运行 [ZZTidePreviewIsolationTests](../UITests/ZZTidePreviewIsolationTests.swift)。[启动入口](../App/NekularityApp.swift) 只在 Debug 模拟器中启用[隔离场景](../App/TidePreviewIsolationFixture.swift)。测试进程自行监听 `127.0.0.1` 的动态端口，生成随机路由并传入启动参数。夹具安装内置测试源并使用内存媒体令牌，无需外部源、账号或手动启动服务。
+
+```sh
+xcodegen generate
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/preview-isolation" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZTidePreviewIsolationTests/testPreviewThenLiveTransportAndUnrelatedAuthorizationsKeepTheScrolledPage test
+```
+
+同一份文本 A 和同一组临时存储先用于预览，卸载预览后再用正常交互模式展示。结合用例断言和 `.xcresult` 中的 `Preview isolation and positive controls` 附件核对以下证据。
+
+1. 预览显示示例作品，旋转和重绘后 `probe` 脚本计数应保持 0。直至卸载后的观察期结束，回环端收到的普通封面、媒体封面和异常请求均应为零。每次 `Check` 比较临时目录内文件的路径、字节、修改时间和文件编号，以及独立 defaults、应用文本、草稿、授权与审计记录。A 的一次许可 ID 不变，`usesRemaining` 应为 1，且无待写授权或持久化错误。
+2. `Live` 应显示夹具漫画和视频，`probe` 计数应为 1。分别检查两条路径的请求接收数和 PNG 响应成功发送数均大于零。普通封面 `comic.png` 不带 `X-Emby-Authorization`，媒体封面 `Items/episode/Images/Primary?maxHeight=480` 须带含测试令牌的该请求头。发送成功本身不能证明图片已在屏幕解码。
+3. 用 `Enter second` 进入第二页，再上滑至 `Third page anchor`，记录 `trace` 节点中心。依次授权不同 ID 的 B 和与 A 同 ID、内容不同的 A2。每次应新增一条独立审计事件，A 的许可 ID、余量和原事件 ID 不变。第三页锚点与返回按钮仍可见，`trace` 计数保持 1，中心横纵坐标变化各不超过 2 pt，首页入口不可点。最后返回首页并检查清理完成。
+
+覆盖范围限于从 `TideInterfaceRenderer` 进入的两条封面路径及上述快照。绕过上层直接调用私有 Artwork 组件、产品按域联网和真实站点行为均需另验。
+
 ## 共享套件和界面取证
 
 在上述 `build-for-testing` 成功后运行。每轮用新的输出目录，保留模拟器签名以覆盖 Keychain。

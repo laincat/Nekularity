@@ -115,6 +115,27 @@ Studio [launch overrides](../Sources/NekularityKit/Interface/TideInterfaceLaunch
 
 To rerun preview alone, replace `-only-testing:NekularityUITests/ZZServiceProfileSwitchTests` in the preceding `xcodebuild` command with `-only-testing:NekularityUITests/ZZInterfaceCapabilityTests/testRealPreviewZeroSideEffectsAndRenderIsolation`. [This case](../UITests/ZZInterfaceCapabilityTests.swift) sets `NK_INTERFACE_TRACE_RUNS=1` itself. Only in Debug does the [renderer](../App/TidePageRenderer.swift) count script runner invocations by node ID across the process. Read the accessibility value of `interface.script.node-live`. Expect 0 throughout preview and rotation, 1 after applying, and still 1 after denying permissions for another text. The counter measures invocations only. Check actual transport requests, file changes across preview, authorization records and remaining one-time grants separately. An empty permission list or a zero script count alone cannot establish absence of those effects.
 
+### Rerun preview isolation with live cover controls
+
+With Core ready, run [ZZTidePreviewIsolationTests](../UITests/ZZTidePreviewIsolationTests.swift) on the dedicated iPhone simulator selected above. The [launch entry](../App/NekularityApp.swift) enables the [isolated scene](../App/TidePreviewIsolationFixture.swift) only in Debug simulator builds. The test runner listens on a dynamic port at `127.0.0.1`, generates a random route and supplies the launch parameters. The fixture installs a bundled test source and uses an in-memory media token. No external source, account or manually started server is needed.
+
+```sh
+xcodegen generate
+xcodebuild -project Nekularity.xcodeproj -scheme Nekularity -configuration Debug \
+  -destination "platform=iOS Simulator,id=${NK_UI_DEVICE:?}" \
+  -derivedDataPath "${RUNNER_TEMP:?}/preview-isolation" -parallel-testing-enabled NO \
+  -testLanguage zh-Hans -testRegion CN \
+  -only-testing:NekularityUITests/ZZTidePreviewIsolationTests/testPreviewThenLiveTransportAndUnrelatedAuthorizationsKeepTheScrolledPage test
+```
+
+Use the same text A and temporary stores for preview first, then unmount preview and render in normal interactive mode. Check the assertions alongside the `Preview isolation and positive controls` attachment in `.xcresult`.
+
+1. Preview shows sample works. The `probe` script count should remain 0 across rotation and redraws. The loopback server should receive zero ordinary cover, media cover or unexpected requests through the observation period after unmounting. Each `Check` compares file paths, bytes, modification times and file numbers under the temporary root, plus isolated defaults, applied text, draft, grants and audit records. A’s one-time grant should retain its ID and `usesRemaining` of 1 with no pending authorization writes or persistence errors.
+2. `Live` should show the fixture comic and video and a `probe` count of 1. For each route, verify positive counts for both requests received and PNG responses successfully sent. The ordinary cover `comic.png` must omit `X-Emby-Authorization`. The media cover `Items/episode/Images/Primary?maxHeight=480` requires that header with the test token. Sending a response alone cannot establish on-screen image decoding.
+3. Tap `Enter second`, swipe up to `Third page anchor` and record the center of the `trace` node. Grant access first to B with a different ID, then to A2 with A’s ID and different content. Each grant should add a separate audit event while A’s grant ID, remaining use and original event ID stay unchanged. Keep the third-page anchor and return button visible, the `trace` count at 1 and each center coordinate within 2 pt of its original value. The first-page entry should be untappable. Return home and verify cleanup.
+
+Coverage is limited to the two cover paths through `TideInterfaceRenderer` and the snapshots above. Direct calls to private Artwork components bypassing the parent renderer, product-level per-domain networking and live site behavior require separate verification.
+
 ## Shared tests and UI evidence
 
 Run after the preceding `build-for-testing` succeeds. Use a fresh output directory per run and keep simulator signing enabled for Keychain coverage.
