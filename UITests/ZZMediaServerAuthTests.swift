@@ -34,10 +34,15 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         var streamGetRange206Count = 0
         var streamHeadHits = 0
         var streamAllHadAuth = true
+        var streamAllHadEmbyAuth = true
         var stream401Count = 0
+        var progressReportHits = 0
+        var progressReportAllAuthed = true
+        var reportedTicks: [Int64] = []
         var notFoundCount = 0
         var anyURLContainedToken = false
         var anyRedirectReceivedToken = false
+        var anyRedirectReceivedSensitiveHeader = false
         var redirectCount = 0
     }
 
@@ -157,21 +162,23 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
                     guard low.hasPrefix("content-length:") else { return nil }
                     return Int(low.dropFirst(15).trimmingCharacters(in: .whitespaces))
                 }.first ?? 0
+                var bodyData = Data(buffer[sep.upperBound...])
                 var remaining = max(0, contentLength - bodyHave)
                 while remaining > 0 {
                     let m = chunk.withUnsafeMutableBytes { recv(fd, $0.baseAddress, min($0.count, remaining), 0) }
                     if m < 0 && errno == EINTR { continue }
                     guard m > 0 else { break }
+                    bodyData.append(contentsOf: chunk.prefix(m))
                     remaining -= m
                 }
-                respond(fd, head: head)
+                respond(fd, head: head, body: bodyData)
                 shutdown(fd, SHUT_WR)
                 return
             }
         }
     }
 
-    private func respond(_ fd: Int32, head: String) {
+    private func respond(_ fd: Int32, head: String, body: Data) {
         let lines = head.components(separatedBy: "\r\n")
         let parts = lines.first?.split(separator: " ") ?? []
         let method = parts.first.map(String.init) ?? "GET"
@@ -184,9 +191,10 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             headers[k] = v
         }
         let tokenInURL = target.contains(expectedToken)
-        // Check all incoming headers (including X-Emby-Authorization, X-Emby-Token,
-        // X-MediaBrowser-Token, Authorization) without ever logging the token value.
+        let embyAuth = headers["x-emby-authorization"]?.contains(expectedToken) == true
         let hasAuth = headers.values.contains { $0.contains(expectedToken) }
+        let sensitiveNames = ["x-emby-authorization", "x-emby-token", "x-mediabrowser-token", "authorization"]
+        let hasSensitiveHeaderName = sensitiveNames.contains { headers[$0] != nil }
 
         if tokenInURL {
             lock.lock(); _stats.anyURLContainedToken = true; lock.unlock()
@@ -196,6 +204,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             lock.lock()
             _stats.redirectCount += 1
             if hasAuth { _stats.anyRedirectReceivedToken = true }
+            if hasSensitiveHeaderName { _stats.anyRedirectReceivedSensitiveHeader = true }
             lock.unlock()
             send(fd, status: "200 OK", type: "video/mp4", body: clip, range: headers["range"],
                  extra: ["Accept-Ranges": "bytes"])
@@ -210,7 +219,18 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
         }
 
         if method == "POST", target.hasPrefix("/Sessions/Playing") || target.contains("/UserData") {
-            guard hasAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
+            let ticks: Int64? = {
+                guard let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+                if let n = obj["PositionTicks"] as? NSNumber { return n.int64Value }
+                if let n = obj["PlaybackPositionTicks"] as? NSNumber { return n.int64Value }
+                return nil
+            }()
+            lock.lock()
+            _stats.progressReportHits += 1
+            if !embyAuth { _stats.progressReportAllAuthed = false }
+            if let ticks { _stats.reportedTicks.append(ticks) }
+            lock.unlock()
+            guard embyAuth else { send(fd, status: "401 Unauthorized", type: "text/plain", body: Data()); return }
             send(fd, status: "204 No Content", type: "text/plain", body: Data())
             return
         }
@@ -249,6 +269,7 @@ private final class LoopbackEmbyServer: @unchecked Sendable {
             if isHead { _stats.streamHeadHits += 1 }
             else if isGet { _stats.streamGetHits += 1 }
             if !hasAuth { _stats.streamAllHadAuth = false }
+            if !embyAuth { _stats.streamAllHadEmbyAuth = false }
             lock.unlock()
             if rejectStreamWith401 || !hasAuth {
                 let sent = send(fd, status: "401 Unauthorized", type: "text/plain", body: Data())
@@ -508,6 +529,7 @@ final class ZZMediaServerAuthTests: XCTestCase {
                              "播放器应发起 GET 媒体流请求 (art=\(s.artworkHits), head=\(s.streamHeadHits), 404=\(s.notFoundCount), browserFail=\(hasBrowserFailure), close=\(hasClose), playPause=\(hasPlayPause), fail=\(hasFailure), sheets=\(app.sheets.count))")
         XCTAssertGreaterThan(s.streamGetRange206Count, 0, "播放器应发起带 Range 的 GET 请求并收到非空 206")
         XCTAssertTrue(s.streamAllHadAuth, "首请求与 Range 请求均应携带鉴权头")
+        XCTAssertTrue(s.streamAllHadEmbyAuth, "原站流请求应明确携带 X-Emby-Authorization")
         XCTAssertFalse(s.anyURLContainedToken, "任何请求 URL 均不得包含凭据标记")
     }
 
@@ -582,9 +604,97 @@ final class ZZMediaServerAuthTests: XCTestCase {
         let ts = target.stats()
         XCTAssertGreaterThan(os.streamGetHits, 0, "源服务器应收到 GET 流请求")
         XCTAssertTrue(os.streamAllHadAuth, "源服务器流请求应携带鉴权头")
+        XCTAssertTrue(os.streamAllHadEmbyAuth, "源服务器应明确收到 X-Emby-Authorization")
         XCTAssertFalse(os.anyURLContainedToken, "源服务器 URL 不得含凭据标记")
         XCTAssertFalse(ts.anyURLContainedToken, "跨源跳转 URL 不得含凭据标记")
-        XCTAssertFalse(ts.anyRedirectReceivedToken, "跨源跳转不得转发敏感鉴权头")
-        print("MEDIA_REDIRECT_OUTCOME: originGetStreams=\(os.streamGetHits) originHead=\(os.streamHeadHits) targetRedirects=\(ts.redirectCount) targetAuthLeaked=\(ts.anyRedirectReceivedToken)")
+        XCTAssertFalse(ts.anyRedirectReceivedToken, "跨源跳转不得转发凭据标记")
+        XCTAssertFalse(ts.anyRedirectReceivedSensitiveHeader, "跨源跳转不得出现任何敏感鉴权头名")
+        print("MEDIA_REDIRECT_OUTCOME: originGetStreams=\(os.streamGetHits) originHead=\(os.streamHeadHits) targetRedirects=\(ts.redirectCount) targetAuthLeaked=\(ts.anyRedirectReceivedToken) targetSensitiveHeader=\(ts.anyRedirectReceivedSensitiveHeader)")
+    }
+
+    func testLoopbackMediaHubAndContinueWatchingWithProgressWriteback() throws {
+        let marker = "vmk-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let name = "中心-" + String(UUID().uuidString.prefix(4))
+        let address = "http://127.0.0.1:18745"
+        let server = try LoopbackEmbyServer(port: 18745, expectedToken: marker, itemTitle: "中心探测片")
+        try server.start()
+        defer { server.stop() }
+
+        let app = XCUIApplication()
+        app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+        app.launch()
+        var createdID: String?
+        defer { removeServer(app, stableID: createdID) }
+
+        // 1. Add loopback server and capture its stable ID.
+        try openMediaServers(app)
+        let beforeIDs = currentServerIDs(app)
+        addServer(app, address: address, name: name)
+        let addDeadline = Date().addingTimeInterval(20)
+        while Date() < addDeadline {
+            let diff = currentServerIDs(app).subtracting(beforeIDs)
+            if diff.count == 1, let only = diff.first { createdID = only; break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        XCTAssertNotNil(createdID, "应记录新增服务器唯一 ID")
+
+        // 2. Navigate back to 资源库 -> MediaHubView (`library.mediaHub`) and play from Hub.
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        if back.waitForExistence(timeout: 10), back.isHittable { back.tap() }
+        let hubEntry = try libraryAction(app, "library.mediaHub", returningUp: true)
+        hubEntry.tap()
+
+        let hubRow = app.buttons
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'mediaHub.entry.' AND label CONTAINS %@", "中心探测片"))
+            .firstMatch
+        XCTAssertTrue(hubRow.waitForExistence(timeout: 20), "媒体中心应列出服务器探测片")
+        let hubVisible = hubRow.frame.intersection(app.frame)
+        if hubRow.isHittable {
+            hubRow.tap()
+        } else if !hubVisible.isNull && hubVisible.width >= 20 && hubVisible.height >= 10 {
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: hubVisible.midX, dy: hubVisible.midY))
+                .tap()
+        } else {
+            XCTFail("媒体中心影片行不可见")
+        }
+
+        // Wait for authenticated GET + non-empty 206 Range stream from MediaHubView.
+        let streamDeadline = Date().addingTimeInterval(15)
+        while Date() < streamDeadline {
+            let s = server.stats()
+            if s.streamGetHits > 0 && s.streamGetRange206Count > 0 && s.artworkHits > 0 { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        let s1 = server.stats()
+        XCTAssertGreaterThan(s1.artworkHits, 0, "MediaHubView 应发起鉴权封面请求")
+        XCTAssertTrue(s1.artworkAllHadAuth)
+        XCTAssertGreaterThan(s1.streamGetHits, 0, "MediaHubView 应发起 GET 媒体流请求")
+        XCTAssertGreaterThan(s1.streamGetRange206Count, 0, "MediaHubView 应收到非空 206 Range")
+        XCTAssertTrue(s1.streamAllHadEmbyAuth, "MediaHubView 流请求应携带 X-Emby-Authorization")
+        XCTAssertFalse(s1.anyURLContainedToken, "MediaHubView URL 不得含凭据标记")
+
+        // Let playback advance briefly, then close player to trigger progress writeback.
+        RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+        let closeBtn = app.buttons["video.close"].firstMatch
+        if !closeBtn.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        if closeBtn.waitForExistence(timeout: 8), closeBtn.isHittable {
+            closeBtn.tap()
+        } else {
+            app.swipeDown()
+        }
+
+        // Wait for progress report writeback (`POST /Sessions/Playing` or `/UserData`).
+        let reportDeadline = Date().addingTimeInterval(10)
+        while Date() < reportDeadline {
+            if server.stats().progressReportHits > 0 { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        let s2 = server.stats()
+        print("MEDIA_HUB_PROGRESS: reports=\(s2.progressReportHits) authed=\(s2.progressReportAllAuthed) ticksCount=\(s2.reportedTicks.count) urlClean=\(!s2.anyURLContainedToken)")
+        XCTAssertTrue(s2.progressReportAllAuthed, "进度回写均须携带 X-Emby-Authorization")
+        XCTAssertFalse(s2.anyURLContainedToken, "任何请求 URL 均不得包含凭据标记")
     }
 }
