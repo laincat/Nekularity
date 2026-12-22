@@ -31,7 +31,7 @@ struct TideInterfaceStudioView: View {
     @State private var packageImporting = false
     @State private var manifestImporting = false
     @State private var manifestPreview: ManifestPreview?
-    @State private var manifestText: TideInterfaceText?
+    @State private var manifestSession: EditingSession?
     @State private var exporting = false
     @State private var exportDocument = TidePageFileDocument(data: Data())
     @State private var exportName = "tide-interface.json"
@@ -48,7 +48,7 @@ struct TideInterfaceStudioView: View {
     private struct EditingSession: Identifiable {
         let id = UUID()
         let text: TideInterfaceText
-        var openedFromDraft: TideInterfaceText? = nil
+        var draftRevision: TideInterfaceStore.DraftRevision? = nil
     }
 
     /// A manifest list plus the bytes it came from, so the preview and the
@@ -88,15 +88,19 @@ struct TideInterfaceStudioView: View {
                     .accessibilityIdentifier("interface.restoreLegacy")
                 }
                 .buttonStyle(.bordered)
-                if let draft = store.draft {
+                if let draft = store.draft, let revision = store.draftRevision {
                     HStack(spacing: 10) {
                         Button("继续草稿") {
-                            editing = EditingSession(text: draft, openedFromDraft: draft)
+                            editing = EditingSession(text: draft, draftRevision: revision)
                         }
                             .accessibilityIdentifier("interface.continueDraft")
                         Button("丢弃草稿", role: .destructive) {
-                            store.discardDraft()
-                            status = "已丢弃草稿"
+                            do {
+                                try store.discardDraft(expecting: revision)
+                                status = "已丢弃草稿"
+                            } catch {
+                                status = "未能丢弃草稿：\(TideInterfaceCodec.readable(error))"
+                            }
                         }
                     }
                     .buttonStyle(.bordered)
@@ -214,7 +218,8 @@ struct TideInterfaceStudioView: View {
         .onDisappear { aiRequest.cancel() }
         .sheet(item: $editing) { session in
             NavigationStack {
-                TideInterfaceEditorView(text: session.text, openedFromDraft: session.openedFromDraft)
+                TideInterfaceEditorView(text: session.text, draftRevision: session.draftRevision)
+                    .id(session.id)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("关闭") { editing = nil }
@@ -244,15 +249,15 @@ struct TideInterfaceStudioView: View {
             importManifest(result)
         }
         .sheet(item: $manifestPreview, onDismiss: {
-            if let pending = manifestText {
-                manifestText = nil
-                editing = EditingSession(text: pending, openedFromDraft: pending)
+            if let pending = manifestSession {
+                manifestSession = nil
+                editing = pending
             }
         }) { preview in
             TideManifestPreviewView(preview: preview) {
                 do {
                     let text = try store.importManifestPackage(preview.data)
-                    manifestText = text
+                    manifestSession = EditingSession(text: text, draftRevision: store.draftRevision)
                     status = "已导入清单草稿「\(text.name)」，尚未应用"
                 } catch {
                     status = "清单导入失败：\(TideInterfaceCodec.readable(error))"
@@ -502,7 +507,6 @@ struct TideInterfaceEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
     let original: TideInterfaceText
-    let openedFromDraft: TideInterfaceText?
     @State private var text: TideInterfaceText
     @State private var source: String
     @State private var lastValid: TideInterfaceText
@@ -514,11 +518,11 @@ struct TideInterfaceEditorView: View {
     @State private var exportDocument = TidePageFileDocument(data: Data())
     @State private var exportName = "tide-interface.json"
     @State private var capabilityText: TideInterfaceText?
-    @State private var sessionDraft: TideInterfaceText?
+    @State private var draftRevision: TideInterfaceStore.DraftRevision?
 
-    init(text: TideInterfaceText, openedFromDraft: TideInterfaceText? = nil) {
+    init(text: TideInterfaceText, draftRevision: TideInterfaceStore.DraftRevision? = nil) {
         original = text
-        self.openedFromDraft = openedFromDraft
+        _draftRevision = State(initialValue: draftRevision)
         _text = State(initialValue: text)
         _lastValid = State(initialValue: text)
         _preview = State(initialValue: text)
@@ -679,14 +683,8 @@ struct TideInterfaceEditorView: View {
             message = "当前文本未通过校验，未保存草稿（原草稿与正在使用的界面均未改变）。请修正文本或点“由编排生成”恢复。"
             return
         }
-        let expected = sessionDraft ?? openedFromDraft
-        if let existing = store.draft, existing != expected {
-            message = "已有其他未保存的草稿「\(existing.name)」，未覆盖；请先在工坊继续或丢弃原草稿。"
-            return
-        }
         do {
-            try store.saveDraft(text)
-            sessionDraft = text
+            draftRevision = try store.saveDraft(text, expecting: draftRevision)
             message = "已存为草稿，正在使用的界面未改变"
         } catch {
             message = "草稿未保存：\(TideInterfaceCodec.readable(error))"
@@ -699,11 +697,9 @@ struct TideInterfaceEditorView: View {
             return
         }
         do {
-            // Apply directly and clear the stored draft ONLY if it matches the
-            // exact draft version opened or saved in this editing session.
-            let applied = try store.commit(text, replacingDraft: sessionDraft ?? openedFromDraft)
-            sessionDraft = nil
-            message = "已保存并应用「\(applied.name)」"
+            let applied = try store.commit(text, expectingDraft: draftRevision)
+            if store.lastError == nil { draftRevision = nil }
+            message = store.lastError ?? "已保存并应用「\(applied.name)」"
             diff = store.diff(applied, base: original)
         } catch let failure as TidePageFailure where failure.diagnostic?.capabilityID != nil {
             capabilityText = text

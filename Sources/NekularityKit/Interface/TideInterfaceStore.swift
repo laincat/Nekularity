@@ -50,6 +50,30 @@ public struct TideInterfacePackage: Codable, Sendable, Hashable {
 public final class TideInterfaceStore {
     public private(set) var active: TideInterfaceText?
     public private(set) var draft: TideInterfaceText?
+    public private(set) var draftRevision: DraftRevision?
+    @ObservationIgnored private var draftBytes: Data?
+    @ObservationIgnored var beforeStorageStep: ((String) throws -> Void)?
+
+    /// An editor can only replace the exact draft it opened or last saved.
+    /// Reopening the store issues a fresh handle, even for identical text.
+    public struct DraftRevision: Sendable, Hashable {
+        public let textID: String
+        fileprivate let generation = UUID()
+    }
+
+    /// Keep the canonical top-level fields readable by older clients. The extra
+    /// generation lets another open store detect a delete-and-recreate cycle.
+    private struct DraftFile: Encodable {
+        let text: TideInterfaceText
+        let generation: UUID
+        private enum Metadata: String, CodingKey { case draftGeneration }
+        func encode(to encoder: Encoder) throws {
+            try text.encode(to: encoder)
+            var metadata = encoder.container(keyedBy: Metadata.self)
+            try metadata.encode(generation, forKey: .draftGeneration)
+        }
+    }
+
     public private(set) var userTexts: [TideInterfaceText] = []
     public private(set) var versions: [TideInterfaceVersion] = []
     public private(set) var history: [TideInterfaceHistoryRecord] = []
@@ -161,19 +185,23 @@ public final class TideInterfaceStore {
         return text
     }
 
-    /// Commits `text` and clears `draft` ONLY when the stored draft matches
-    /// either `text` itself or the exact `expectedDraft` content version that
-    /// was opened for editing. Plain `apply(_:)` and `rollback(to:)` never
-    /// clear a draft, even if it shares the same `id`.
+    /// Compatibility for content-based callers. An unmatched expectation still
+    /// applies the selected version but cannot take ownership of another draft.
     @discardableResult
     public func commit(_ text: TideInterfaceText,
                        replacingDraft expectedDraft: TideInterfaceText? = nil) throws -> TideInterfaceText {
+        guard let expectedDraft, expectedDraft.id == text.id, draft == expectedDraft else { return try apply(text) }
+        return try commit(text, expectingDraft: draftRevision)
+    }
+
+    /// A nil handle is an independent editor. It never consumes a stored draft.
+    @discardableResult
+    public func commit(_ text: TideInterfaceText, expectingDraft expected: DraftRevision?) throws -> TideInterfaceText {
+        guard let expected else { return try apply(text) }
+        try checkDraft(expected, textID: text.id)
         let applied = try apply(text)
-        if let current = draft,
-           current == text || (expectedDraft != nil && current == expectedDraft) {
-            draft = nil
-            try? FileManager.default.removeItem(at: draftURL)
-        }
+        do { try discardDraft(expecting: expected) }
+        catch { lastError = "已应用，但草稿未能删除，请重试丢弃草稿。" }
         return applied
     }
 
@@ -203,33 +231,73 @@ public final class TideInterfaceStore {
         return copy
     }
 
+    private func readIfPresent(_ file: URL) throws -> Data? {
+        do { return try Data(contentsOf: file) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return nil }
+    }
+
+    private func checkDraft(_ expected: DraftRevision?, textID: String) throws {
+        guard expected == draftRevision, expected == nil || expected?.textID == textID,
+              try readIfPresent(draftURL) == draftBytes else {
+            throw TidePageFailure("草稿已更新、被丢弃或属于其他文本，未更改。请重新打开当前草稿。")
+        }
+    }
+
+    /// Without a revision the caller may only create a draft in an empty slot.
     public func saveDraft(_ text: TideInterfaceText) throws {
+        try saveDraft(text, expecting: nil)
+    }
+
+    @discardableResult
+    public func saveDraft(_ text: TideInterfaceText, expecting expected: DraftRevision?) throws -> DraftRevision {
+        try checkDraft(expected, textID: text.id)
+        return try writeDraft(text)
+    }
+
+    private func writeDraft(_ text: TideInterfaceText) throws -> DraftRevision {
         try TideInterfaceCodec.validate(text)
+        let revision = DraftRevision(textID: text.id)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(DraftFile(text: text, generation: revision.generation))
+        guard data.count <= TideInterfaceText.maximumBytes else { throw TidePageFailure("草稿过大，未保存。") }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try TideInterfaceCodec.encode(text).write(to: draftURL, options: .atomic)
+        try beforeStorageStep?("draft.save")
+        try data.write(to: draftURL, options: .atomic)
+        draftBytes = data
+        draftRevision = revision
         draft = text
+        lastError = nil
+        return revision
+    }
+
+    public func discardDraft(expecting expected: DraftRevision) throws {
+        try checkDraft(expected, textID: expected.textID)
+        try beforeStorageStep?("draft.delete")
+        try FileManager.default.removeItem(at: draftURL)
+        draftBytes = nil
+        draftRevision = nil
+        draft = nil
         lastError = nil
     }
 
-    /// Discards the draft. An editor may pass its text id so cancelling one
-    /// editor cannot delete an unrelated draft that is waiting in the studio.
+    /// Legacy commands operate on the current slot. Editors must use the
+    /// revision overload rather than resolving a captured ID again at tap time.
     public func discardDraft(ifID id: String? = nil) {
-        if let id, draft?.id != id { return }
-        draft = nil
-        try? FileManager.default.removeItem(at: draftURL)
+        guard let current = draftRevision, id == nil || current.textID == id else { return }
+        do { try discardDraft(expecting: current) }
+        catch { lastError = "未能丢弃草稿：\(TideInterfaceCodec.readable(error))" }
     }
 
-    /// Discards the draft only when its exact content version matches `expected`.
     public func discardDraft(ifMatching expected: TideInterfaceText) {
         guard draft == expected else { return }
-        draft = nil
-        try? FileManager.default.removeItem(at: draftURL)
+        discardDraft(ifID: expected.id)
     }
 
     @discardableResult
     public func commitDraft() throws -> TideInterfaceText {
-        guard let current = draft else { throw TidePageFailure("没有草稿可保存") }
-        return try commit(current, replacingDraft: current)
+        guard let current = draft, let revision = draftRevision else { throw TidePageFailure("没有草稿可保存") }
+        return try commit(current, expectingDraft: revision)
     }
 
     public func pendingDiagnostics(_ text: TideInterfaceText) -> [TideDiagnostic] {
@@ -495,7 +563,12 @@ public final class TideInterfaceStore {
                                                     scripts: [],
                                                     manifests: package.manifests),
                                      look: TideLook())
-        try saveDraft(text)
+        if replaceExistingDraft, let current = draftRevision {
+            try checkDraft(current, textID: current.textID)
+            _ = try writeDraft(text)
+        } else {
+            try saveDraft(text)
+        }
         return text
     }
 
@@ -702,9 +775,15 @@ public final class TideInterfaceStore {
         refreshHistory()
         cleanupHistory()
 
-        if FileManager.default.fileExists(atPath: draftURL.path),
-           let data = try? Data(contentsOf: draftURL), let saved = try? decodeAny(data) {
-            draft = saved
+        do {
+            if let data = try readIfPresent(draftURL) {
+                let saved = try decodeAny(data)
+                draft = saved
+                draftRevision = DraftRevision(textID: saved.id)
+                draftBytes = data
+            }
+        } catch {
+            lastError = "草稿无法读取，原文件已保留。请恢复后重新打开。"
         }
 
         guard FileManager.default.fileExists(atPath: activeURL.path) else {
