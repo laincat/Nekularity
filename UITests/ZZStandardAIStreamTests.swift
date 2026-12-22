@@ -19,11 +19,14 @@ import XCTest
 ///   marker is reported as an error, and the half answer is not kept as a
 ///   finished one.
 ///
-/// Run on a disposable test profile: cleanup clears the test protocol's key,
-/// custom endpoint and model; it does not restore their previous values.
+/// Use a disposable profile with an unconfigured OpenAI Chat form. Sources
+/// and provider plugins may already be installed. Never replace existing data.
 final class ZZStandardAIStreamTests: XCTestCase {
     private let port: UInt16 = 18796
     private var app: XCUIApplication!
+    private var root: String { "http://127.0.0.1:\(port)/v1" }
+    private enum FixtureState { case untouched, endpoint, model, saved }
+    private var fixture = FixtureState.untouched
 
     override func setUp() {
         continueAfterFailure = false
@@ -61,94 +64,184 @@ final class ZZStandardAIStreamTests: XCTestCase {
 
     // MARK: - Reaching the screen
 
-    private func settingsTab() -> XCUIElement {
-        let inBar = app.tabBars.buttons["设置"].firstMatch
-        return inBar.exists ? inBar : app.buttons.matching(NSPredicate(format: "label == %@", "设置")).firstMatch
+    private func one(_ query: XCUIElementQuery, _ stage: String, timeout: TimeInterval = 10) throws -> XCUIElement {
+        guard query.firstMatch.waitForExistence(timeout: timeout), query.count == 1, app.alerts.count == 0 else {
+            throw BehaviorFailure(stage)
+        }
+        return query.element
     }
 
-    private func openStandardScreen() {
-        let tab = settingsTab()
-        XCTAssertTrue(tab.waitForExistence(timeout: 30), "no 设置 section")
-        tab.tap()
-        let ai = app.buttons["settings.ai"].firstMatch
-        for _ in 0..<8 where !ai.isHittable { app.swipeUp() }
-        XCTAssertTrue(ai.waitForExistence(timeout: 10), "no AI entry in 设置")
-        ai.tap()
-        // The row is a `NavigationLink` inside a `List`: depending on the idiom
-        // it surfaces as a button, a cell or plain text, and a case that only
-        // looked for the button reported "no 标准接口 row" on a screen that was
-        // drawing it.
-        let standard = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH %@", "标准接口")).firstMatch
-        if !standard.waitForExistence(timeout: 20) {
-            // The sheet animates and the first tap can land before it settles.
-            ai.tap()
-        }
-        XCTAssertTrue(standard.waitForExistence(timeout: 20), "no 标准接口 row on the AI list")
-        standard.tap()
-        XCTAssertTrue(app.navigationBars["标准接口"].waitForExistence(timeout: 20), "the standard screen did not open")
+    // Wait for a stable frame across observations, including sheet transitions.
+    private func settle(_ control: XCUIElement, _ stage: String, actionable: Bool) throws {
+        let deadline = Date().addingTimeInterval(5)
+        var previous = CGRect.null
+        repeat {
+            guard app.alerts.count == 0 else { throw BehaviorFailure(stage) }
+            if control.exists, !actionable || (control.isEnabled && control.isHittable) {
+                let frame = control.frame
+                if !frame.isEmpty, frame == previous { return }
+                previous = frame
+            } else { previous = .null }
+        } while Date() < deadline
+        throw BehaviorFailure(stage)
     }
 
-    /// Picks OpenAI Chat, points it at `root` and stores the fixture key.
-    ///
-    /// Every case uses the same root, so the address field is written once per
-    /// launch rather than rewritten between cases.
-    private func configure(root: String) {
-        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "接口")).firstMatch
-        if picker.waitForExistence(timeout: 5) {
-            picker.tap()
-            let chat = app.buttons["OpenAI Chat"].firstMatch
-            if chat.waitForExistence(timeout: 5) { chat.tap() }
+    private func tap(_ control: XCUIElement, _ stage: String) throws {
+        try settle(control, stage, actionable: true)
+        control.tap()
+    }
+
+    // The AI row follows Services and precedes the calendar settings. When
+    // SwiftUI hasn't materialized it, only visible neighbours give a direction.
+    private func settingsDirection() -> Bool? {
+        let above = ["settings.profiles", "settings.reading", "settings.playbackRate", "settings.sources",
+                     "settings.backup", "settings.services"]
+        let below = ["settings.tmdbKey", "settings.reminders", "settings.reminders.sync", "settings.appearance",
+                     "settings.importTheme", "settings.themeFromLink", "settings.interface", "settings.diagnostics"]
+        let anchors = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier IN %@", (above + below) as NSArray))
+        var before = false, after = false
+        for anchor in anchors.allElementsBoundByIndex where anchor.isHittable {
+            if above.contains(anchor.identifier) { before = true }
+            if below.contains(anchor.identifier) { after = true }
         }
-        // By identifier, not by index: the field carries no label of its own, and
-        // on a newer iOS the model field came first, so an index typed the URL into
-        // the model (the screenshot showed 模型名 = fixture-model and a lost focus).
-        let address = app.textFields["standardAI.baseURL"].firstMatch
-        XCTAssertTrue(address.waitForExistence(timeout: 10), "no address field")
-        replace(address, with: root, where: "the endpoint URL")
-        let model = app.textFields["standardAI.model"].firstMatch
-        XCTAssertTrue(model.waitForExistence(timeout: 10), "no model field")
-        replace(model, with: "fixture-model", where: "the model name")
-        let key = app.secureTextFields.firstMatch
-        XCTAssertTrue(key.waitForExistence(timeout: 10), "no key field")
-        // A secure field reads back as bullets, so the value cannot be compared
-        // to the key. What can be checked is that something arrived: the last
-        // failure was typed text that never reached the field, which left the
-        // save button disabled and looked like a keychain problem.
-        key.tap()
-        key.typeText("fixture-key")
-        let filled = (key.value as? String ?? "").isEmpty == false
-        XCTAssertTrue(filled, "the key did not reach the secure field")
-        let save = app.buttons["保存密钥"].firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 5), "no 保存密钥 button")
-        XCTAssertTrue(save.isEnabled, "the save button is disabled, so the field is empty")
-        save.tap()
-        let stored = app.buttons["清除密钥"].firstMatch.waitForExistence(timeout: 10)
-        if !stored {
-            // The screen says why when a store fails (a keychain that refuses a
-            // write reports errSecMissingEntitlement). Without this the failure
-            // reads as "the button did not appear" and hides that reason.
-            // Collected with a loop rather than `map(\.label)`: a key path to a
-            // main-actor property does not compile in Swift 6.
-            var labels: [String] = []
-            for element in app.staticTexts.allElementsBoundByIndex where !element.label.isEmpty {
-                labels.append(element.label)
+        return before == after ? nil : after
+    }
+
+    // A nil fallback denotes the Settings list. Wait for a stable direction
+    // before moving, then recheck the target after each short drag.
+    private func reveal(_ query: XCUIElementQuery, _ stage: String, towardTop: Bool? = nil) throws -> XCUIElement {
+        let deadline = Date().addingTimeInterval(15)
+        var previous: Bool?
+        var moves = 0
+        repeat {
+            guard app.alerts.count == 0, query.count <= 1 else { throw BehaviorFailure(stage) }
+            var direction = towardTop
+            let screen = app.frame
+            if query.count == 1, !query.element.frame.isEmpty {
+                let target = query.element
+                if target.isHittable, target.frame.intersects(screen) { return target }
+                direction = target.frame.midY < screen.midY
+            } else if towardTop == nil {
+                direction = settingsDirection()
             }
-            let all = labels.joined(separator: " | ")
-            capture("00-key-not-stored")
-            XCTFail("the key was not stored; the screen says: \(all)")
+            guard let up = direction, previous == up else { previous = direction; continue }
+            guard moves < 8 else { break }
+            let bottom: CGFloat = app.keyboards.count == 0 ? 0.66 : 0.53
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.30 : bottom))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? bottom : 0.30))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+            previous = nil
+            moves += 1
+        } while Date() < deadline
+        throw BehaviorFailure(stage)
+    }
+
+    private func openStandardScreen() throws {
+        let tab = sectionControl(app, "设置")
+        guard tab.waitForExistence(timeout: 30) else { throw BehaviorFailure("settings section missing") }
+        if !tab.isSelected { try tap(tab, "settings tab unavailable") }
+        let settings = app.navigationBars["设置"]
+        guard settings.waitForExistence(timeout: 10) else { throw BehaviorFailure("settings did not open") }
+        try settle(settings, "settings page did not settle", actionable: false)
+        let ai = try reveal(app.buttons.matching(identifier: "settings.ai"), "settings AI row unavailable")
+        guard settings.exists, !app.navigationBars["AI 供应商"].exists else { throw BehaviorFailure("unexpected settings route") }
+        try tap(ai, "settings AI row did not settle")
+        guard app.navigationBars["AI 供应商"].waitForExistence(timeout: 20) else { throw BehaviorFailure("provider sheet missing") }
+
+        // A NavigationLink can expose the same title on its cell, button and
+        // nested text. All matching nodes must belong to one row.
+        let label = "标准接口(OpenAI / Anthropic)"
+        let matches = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
+        guard matches.firstMatch.waitForExistence(timeout: 10) else { throw BehaviorFailure("standard row missing") }
+        let direct = app.cells.matching(NSPredicate(format: "label == %@", label))
+        let parents = app.cells.containing(NSPredicate(format: "label == %@", label))
+        let a = direct.count, b = parents.count
+        guard a <= 1, b <= 1, a + b > 0 else { throw BehaviorFailure("ambiguous standard row") }
+        let row = a == 1 ? direct.element : parents.element
+        let buttons = row.buttons.matching(NSPredicate(format: "label == %@", label))
+        let texts = row.staticTexts.matching(NSPredicate(format: "label == %@", label))
+        let actions = buttons.count, captions = texts.count
+        guard actions <= 1, captions <= 1, row.buttons.count == actions,
+              matches.count == a + actions + captions else { throw BehaviorFailure("unverified standard row") }
+        if actions == 1, captions == 1 {
+            guard buttons.element.staticTexts.matching(NSPredicate(format: "label == %@", label)).count == 1 else {
+                throw BehaviorFailure("ambiguous standard action")
+            }
+        }
+        try tap(actions == 1 ? buttons.element : (a == 1 ? row : texts.element), "standard row unavailable")
+        guard app.navigationBars["标准接口"].waitForExistence(timeout: 20) else { throw BehaviorFailure("standard form missing") }
+    }
+
+    private var saveButtons: XCUIElementQuery { app.buttons.matching(NSPredicate(format: "label == '保存密钥'")) }
+    private var clearButtons: XCUIElementQuery { app.buttons.matching(NSPredicate(format: "label == '清除密钥'")) }
+    private var resetButtons: XCUIElementQuery { app.buttons.matching(identifier: "standardAI.resetEndpoint") }
+    private var catalogButtons: XCUIElementQuery { app.buttons.matching(NSPredicate(format: "label == '读取模型目录'")) }
+
+    private func empty(_ field: XCUIElement) -> Bool {
+        guard field.exists else { return false }
+        let raw = field.value
+        guard let value = raw as? String else { return raw == nil }
+        return value.isEmpty || value == field.placeholderValue
+    }
+
+    private func checkFields(_ state: FixtureState) throws {
+        let chat = app.buttons.matching(NSPredicate(format:
+            "label == 'OpenAI Chat' OR value == 'OpenAI Chat' OR label IN {'接口、OpenAI Chat','接口, OpenAI Chat','接口，OpenAI Chat'}"))
+        _ = try one(chat, "unexpected standard protocol")
+        let address = try one(app.textFields.matching(identifier: "standardAI.baseURL"), "endpoint unavailable")
+        let model = try one(app.textFields.matching(identifier: "standardAI.model"), "model unavailable")
+        let reset = try one(resetButtons, "reset unavailable")
+        let addressMatches = state == .untouched ? empty(address) : address.value as? String == root
+        let modelMatches = (state == .untouched || state == .endpoint) ? empty(model) : model.value as? String == "fixture-model"
+        guard reset.isEnabled == (state != .untouched), addressMatches, modelMatches else {
+            throw BehaviorFailure("unexpected standard configuration")
         }
     }
 
-    private func replace(_ field: XCUIElement, with text: String, where note: String) {
-        let value = field.value as? String ?? ""
-        if value == text || (text.isEmpty && value == field.placeholderValue) { return }
-        for _ in 0..<6 where !field.isHittable { app.swipeDown() }
-        field.tap()
-        field.typeKey("a", modifierFlags: .command)
-        field.typeText(text.isEmpty ? XCUIKeyboardKey.delete.rawValue : text)
-        let updated = field.value as? String ?? ""
-        XCTAssertEqual(updated == field.placeholderValue ? "" : updated, text, note)
+    // A failed key load can also disable Save. Inspect the error area by
+    // the prompt before writing anything, without reading credentials.
+    private func checkUnconfiguredKey() throws {
+        let errors = app.staticTexts.matching(NSPredicate(format: "label IN %@", [
+            "这个账号存的密钥不是文本", "钥匙串拒绝读取密钥", "请先修复当前环境的标准接口配置。",
+            "当前环境的标准接口配置无法读取，原文件已保留。请检查后重新配置。"
+        ] as NSArray))
+        let save = try one(saveButtons, "save state unavailable")
+        guard !save.isEnabled, clearButtons.count == 0 else { throw BehaviorFailure("existing credential state") }
+        _ = try reveal(app.textFields.matching(identifier: "说点什么"), "credential status unavailable", towardTop: false)
+        let catalog = try one(catalogButtons, "catalog state unavailable")
+        guard errors.count == 0, clearButtons.count == 0, !catalog.isEnabled else {
+            throw BehaviorFailure("credential status unverified")
+        }
+        _ = try reveal(app.textFields.matching(identifier: "standardAI.baseURL"), "endpoint unavailable", towardTop: true)
+    }
+
+    private func configure() throws {
+        try checkFields(.untouched)
+        try checkUnconfiguredKey()
+        let address = app.textFields["standardAI.baseURL"]
+        try tap(address, "endpoint not ready")
+        address.typeText(root)
+        guard address.value as? String == root else { throw BehaviorFailure("fixture endpoint not accepted") }
+        fixture = .endpoint
+        let model = app.textFields["standardAI.model"]
+        try tap(model, "model not ready")
+        model.typeText("fixture-model")
+        guard model.value as? String == "fixture-model" else { throw BehaviorFailure("fixture model not accepted") }
+        fixture = .model
+        let key = try reveal(app.secureTextFields, "key field unavailable", towardTop: false)
+        let save = try one(saveButtons, "save unavailable")
+        guard key.label == "OpenAI API 密钥" || key.placeholderValue == "OpenAI API 密钥",
+              clearButtons.count == 0, !save.isEnabled else { throw BehaviorFailure("credential state changed") }
+        try tap(key, "key field not ready")
+        key.typeText("fixture-key")
+        guard (key.value as? String ?? "").isEmpty == false, save.exists, save.isEnabled, clearButtons.count == 0 else {
+            throw BehaviorFailure("fixture key input not accepted")
+        }
+        let visibleSave = try reveal(saveButtons, "save unavailable after input", towardTop: false)
+        try tap(visibleSave, "save unavailable after input")
+        _ = try one(clearButtons, "fixture key was not stored")
+        fixture = .saved
     }
 
     private func ask(_ text: String) {
@@ -162,26 +255,31 @@ final class ZZStandardAIStreamTests: XCTestCase {
         send.tap()
     }
 
-    /// Clears what the case stored, through the same screen a person uses.
+    /// A matching endpoint alone never authorizes deleting a stored key.
     private func restore() {
-        // Reopen the form at the top, not underneath the conversation's keyboard.
+        guard fixture != .untouched else { return }
         app.terminate()
         app.launch()
-        openStandardScreen()
-        let clear = app.buttons["清除密钥"].firstMatch
-        for _ in 0..<4 where !clear.isHittable { app.swipeDown() }
-        if clear.waitForExistence(timeout: 5) { clear.tap() }
-        let reset = app.buttons["standardAI.resetEndpoint"].firstMatch
-        for _ in 0..<5 where !reset.isHittable { app.swipeDown() }
-        XCTAssertTrue(reset.waitForExistence(timeout: 5))
-        reset.tap()
-        for _ in 0..<4 where !app.textFields["standardAI.baseURL"].isHittable { app.swipeDown() }
-        for id in ["standardAI.baseURL", "standardAI.model"] {
-            let field = app.textFields[id].firstMatch
-            XCTAssertTrue(field.waitForExistence(timeout: 5))
-            let value = field.value as? String ?? ""
-            XCTAssertTrue(value.isEmpty || value == field.placeholderValue, "\(id) still holds: \(value)")
-        }
+        do {
+            try openStandardScreen()
+            try checkFields(fixture)
+            if fixture == .saved {
+                let clear = try reveal(clearButtons, "stored fixture key missing after relaunch", towardTop: false)
+                let save = try one(saveButtons, "stored key state unavailable")
+                let catalog = try one(catalogButtons, "stored catalog state unavailable")
+                guard save.isEnabled, catalog.isEnabled else { throw BehaviorFailure("stored key state inconsistent") }
+                try tap(clear, "fixture clear not ready")
+                guard clear.waitForNonExistence(timeout: 10) else { throw BehaviorFailure("fixture clear failed") }
+            }
+            try checkUnconfiguredKey()
+            let reset = try reveal(resetButtons, "reset unavailable", towardTop: true)
+            try checkFields(fixture)
+            try tap(reset, "reset not ready")
+            try checkFields(.untouched)
+            fixture = .untouched
+        } catch let failure as BehaviorFailure {
+            XCTFail(failure.errorDescription ?? "fixture cleanup failed")
+        } catch { XCTFail("fixture cleanup failed") }
     }
 
     private func staticText(containing text: String) -> XCUIElement {
@@ -196,8 +294,8 @@ final class ZZStandardAIStreamTests: XCTestCase {
         app = XCUIApplication()
         app.launch()
         defer { restore(); app.terminate() }
-        openStandardScreen()
-        configure(root: "http://127.0.0.1:\(port)/v1")
+        try openStandardScreen()
+        try configure()
         ask("说一段")
 
         // Mid-answer: the fixture sends a piece every 1.2 s, so the writing row
@@ -217,8 +315,8 @@ final class ZZStandardAIStreamTests: XCTestCase {
 
         let bodies = Array(requestBodies().dropFirst(before))
         XCTAssertEqual(bodies.count, 1, "the fixture saw \(bodies.count) requests for one question")
-        XCTAssertEqual(bodies.first?["stream"] as? Bool, true, "the app did not ask for a stream")
-        XCTAssertEqual(bodies.first?["model"] as? String, "fixture-model")
+        XCTAssertTrue(bodies.first?["stream"] as? Bool == true, "the app did not ask for a stream")
+        XCTAssertTrue(bodies.first?["model"] as? String == "fixture-model", "unexpected fixture model")
     }
 
     func testStreamCutoff() throws {
@@ -226,8 +324,8 @@ final class ZZStandardAIStreamTests: XCTestCase {
         app = XCUIApplication()
         app.launch()
         defer { restore(); app.terminate() }
-        openStandardScreen()
-        configure(root: "http://127.0.0.1:\(port)/v1")
+        try openStandardScreen()
+        try configure()
         // The fixture cuts a stream when the prompt says 断流, so both cases use
         // one root and the address field is never rewritten mid-run.
         ask("断流：说一段")
