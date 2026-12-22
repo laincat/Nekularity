@@ -757,6 +757,8 @@ struct TideInterfaceVisualEditor: View {
         case .reference:
             next.reference = next.reference ?? text.root
             // Keep the existing parameters when a reference is created.
+        case .scriptValue:
+            next.script = next.script ?? "return { text: '脚本结果' };"
         case .list, .tagGroup, .progress, .chart:
             next.data = next.data ?? TideDataSpec(source: .all, limit: 8,
                                                   layout: TideCardStyle(), visible: true)
