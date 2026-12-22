@@ -45,15 +45,31 @@ final class ZZMagpieInteractionTests: XCTestCase {
         app.buttons["开关"].tap()
         let sheet = app.navigationBars["本地供应商 开关"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 10))
-        let toggle = app.switches.matching(NSPredicate(format: "label == %@", label)).element
-        XCTAssertTrue(toggle.waitForExistence(timeout: 15), app.debugDescription)
-        if change {
-            XCTAssertEqual(toggle.value as? String, "1")
-            toggle.tap()
+        // SwiftUI exposes both the labelled row and its physical switch as
+        // switches. Tapping the centre of the row can miss the actual control.
+        let row = app.switches.matching(NSPredicate(format: "label == %@", label)).element
+        XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
+        let controls = row.descendants(matching: .switch)
+        let actionable = controls.allElementsBoundByIndex.filter { $0.isEnabled && $0.isHittable }
+        guard actionable.count == 1, let control = actionable.first else {
+            XCTFail("Expected one hittable switch inside \(label), found \(actionable.count) of \(controls.count)")
+            return
         }
-        let saved = app.switches.matching(NSPredicate(format: "label == %@ AND value == '0'", label)).element
-        XCTAssertTrue(saved.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(saved.isEnabled)
+        XCTAssertTrue(row.frame.contains(control.frame))
+        XCTAssertLessThan(control.frame.width, row.frame.width)
+        if change {
+            XCTAssertEqual(row.value as? String, "1")
+            XCTAssertEqual(control.value as? String, "1")
+            control.tap()
+        }
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 15), .completed, app.debugDescription)
+        XCTAssertTrue(row.isEnabled)
+        XCTAssertEqual(row.value as? String, "0")
+        let updated = row.descendants(matching: .switch).matching(NSPredicate(format: "value == '0'")).element
+        XCTAssertTrue(updated.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(updated.isEnabled && updated.isHittable)
+        XCTAssertEqual(updated.value as? String, "0")
         app.buttons["关闭"].tap()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
     }
