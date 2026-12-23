@@ -123,7 +123,7 @@ final class VideoPlayerModel {
             .languages()
     }
 
-    /// Stored per environment by `UserDefaults`, like the reader's layout.
+    /// Stored as a device-wide `UserDefaults` preference, like the reader's layout.
     static var subtitlePreferenceKey: String { VideoPlayerView.subtitlePreferenceKey }
 
     /// AVPlayer's legible output is the one source of cue text on the bypass.
@@ -237,7 +237,7 @@ final class VideoPlayerModel {
 /// A video that plays only in full screen and cannot be paused is an unfinished
 /// screen, so the pause control is here rather than left to a system overlay.
 struct VideoPlayerView: View {
-    /// Where the remembered subtitle choice lives, per environment.
+    /// Where the device-wide remembered subtitle choice lives in `UserDefaults`.
     static let subtitlePreferenceKey = "videoSubtitlePreference"
 
     let title: String

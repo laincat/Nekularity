@@ -1224,4 +1224,81 @@ struct TideInterfaceStoreTests {
         #expect(!FileManager.default.fileExists(atPath: relDir.appending(path: "texts").path))
 #endif
     }
+
+    @Test("duplicate network domains (case-insensitive) and duplicate script bridges within one script or node are rejected")
+    func rejectsDuplicateNetworkDomainsAndDuplicateBridges() throws {
+        let base = try TideInterfaceCodec.migrate(TidePageCodec.official())
+
+        // 1. Negative: duplicate domain (identical case and mixed case) in text.network.
+        for secondDomain in ["api.example.com", "API.Example.COM"] {
+            var dupDomain = base
+            dupDomain.network = [
+                TideNetworkGrant(id: "g1", domain: "api.example.com", purpose: "接口甲", paths: ["/v1/"]),
+                TideNetworkGrant(id: "g2", domain: secondDomain, purpose: "接口乙", paths: ["/v2/"])
+            ]
+            #expect(throws: TidePageFailure.self) {
+                try TideInterfaceCodec.validate(dupDomain)
+            }
+            let raw = try JSONEncoder().encode(dupDomain)
+            #expect(throws: TidePageFailure.self) {
+                _ = try TideInterfaceCodec.decode(raw)
+            }
+        }
+
+        // 2. Negative: duplicate bridge name inside one TideScript.
+        var dupScriptBridge = base
+        dupScriptBridge.main.scripts = [
+            TideScript(id: "s1", source: "return { value: 1 };", bridges: ["alpha", "alpha"], purpose: "脚本甲")
+        ]
+        #expect(throws: TidePageFailure.self) {
+            try TideInterfaceCodec.validate(dupScriptBridge)
+        }
+
+        // 3. Negative: duplicate bridge name inside one TideNode (including nested child nodes).
+        let dupNodePage = TideInterface(id: "home", name: "首页", nodes: [
+            TideNode(id: "pane", kind: .splitPane, children: [
+                TideNode(id: "left", kind: .text, text: "左"),
+                TideNode(id: "right", kind: .scriptValue, script: "return { text: 'ok' };",
+                         scriptBridges: ["bridgeA", "bridgeA"])
+            ])
+        ])
+        let dupNodeDoc = TideInterfaceText(id: "user.dupnode", name: "重复桥节点",
+                                           main: TideMain(root: "home", interfaces: [dupNodePage]))
+        do {
+            try TideInterfaceCodec.validate(dupNodeDoc)
+            Issue.record("expected duplicate node scriptBridges failure")
+        } catch let failure as TidePageFailure {
+            #expect(failure.diagnostic?.code == "script.bridge.duplicate")
+        }
+
+        // 4. Positive: distinct domains (including multiple paths under one domain) and
+        // distinct bridges within a script/node (or same bridge name across separate scripts/nodes) pass.
+        let validPage = TideInterface(id: "home", name: "首页", nodes: [
+            TideNode(id: "n1", kind: .scriptValue, script: "return { text: '1' };",
+                     scriptBridges: ["bridgeA", "bridgeB"]),
+            TideNode(id: "n2", kind: .scriptValue, script: "return { text: '2' };",
+                     scriptBridges: ["bridgeA"])
+        ])
+        let validDoc = TideInterfaceText(
+            id: "user.distinctcaps",
+            name: "合法多能力",
+            main: TideMain(
+                root: "home",
+                interfaces: [validPage],
+                scripts: [
+                    TideScript(id: "s1", source: "return 1;", bridges: ["alpha", "beta"], purpose: "脚本一"),
+                    TideScript(id: "s2", source: "return 2;", bridges: ["alpha"], purpose: "脚本二")
+                ]
+            ),
+            network: [
+                TideNetworkGrant(id: "g1", domain: "a.example.com", purpose: "目录甲", paths: ["/v1/", "/v2/"]),
+                TideNetworkGrant(id: "g2", domain: "b.example.com", purpose: "目录乙", paths: ["/feed"])
+            ]
+        )
+        try TideInterfaceCodec.validate(validDoc)
+        let roundTripped = try TideInterfaceCodec.decode(try TideInterfaceCodec.encode(validDoc))
+        let capIDs = TideAuthorizationStore.capabilityIDs(for: roundTripped)
+        #expect(capIDs.count == 8)
+        #expect(Set(capIDs).count == capIDs.count)
+    }
 }

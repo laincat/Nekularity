@@ -438,10 +438,15 @@ final class ZZMediaServerAuthTests: XCTestCase {
     }
 
     private func currentServerIDs(_ app: XCUIApplication) -> Set<String> {
-        Set(app.buttons
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.'"))
-            .allElementsBoundByIndex
-            .map { $0.identifier })
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'media.server.'"))
+        var ids = Set<String>()
+        for row in rows.allElementsBoundByAccessibilityElement where row.exists {
+            let id = row.identifier
+            if id.hasPrefix("media.server.") {
+                ids.insert(id)
+            }
+        }
+        return ids
     }
 
     private func addServer(_ app: XCUIApplication, address: String, name: String) {

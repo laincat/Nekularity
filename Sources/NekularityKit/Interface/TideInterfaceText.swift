@@ -790,11 +790,19 @@ public enum TideInterfaceCodec {
             }
         }
         if let bridges = node.scriptBridges {
-            for bridge in bridges where !(1...64).contains(bridge.count)
-                || !bridge.allSatisfy({ safeIDCharacters.contains($0) }) {
-                throw diagnostic("script.bridge", context: context, node: node,
-                                 field: "scriptBridges", requested: "声明脚本桥接 \(bridge)",
-                                 impact: "桥接名不合法，沙盒不会暴露任何桥")
+            var seen = Set<String>()
+            for bridge in bridges {
+                guard (1...64).contains(bridge.count),
+                      bridge.allSatisfy({ safeIDCharacters.contains($0) }) else {
+                    throw diagnostic("script.bridge", context: context, node: node,
+                                     field: "scriptBridges", requested: "声明脚本桥接 \(bridge)",
+                                     impact: "桥接名不合法，沙盒不会暴露任何桥")
+                }
+                guard seen.insert(bridge).inserted else {
+                    throw diagnostic("script.bridge.duplicate", context: context, node: node,
+                                     field: "scriptBridges", requested: "重复声明脚本桥接 \(bridge)",
+                                     impact: "同一节点的桥接名必须唯一")
+                }
             }
         }
         if let params = node.params { try checkParams(params, context: context, node: node) }
@@ -977,12 +985,16 @@ public enum TideInterfaceCodec {
 
     private static func checkNetwork(_ grants: [TideNetworkGrant]) throws {
         var ids = Set<String>()
+        var domains = Set<String>()
         for grant in grants {
             guard ids.insert(grant.id).inserted else { throw TidePageFailure("联网授权 id 重复：\(grant.id)") }
             try checkID(grant.id, field: "联网授权 id")
             guard (1...253).contains(grant.domain.count),
                   grant.domain.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }) else {
                 throw TidePageFailure("联网授权必须写明具体域名")
+            }
+            guard domains.insert(grant.domain.lowercased()).inserted else {
+                throw TidePageFailure("联网授权域名重复：\(grant.domain)")
             }
             try checkText(grant.purpose, field: "联网用途", limit: 160)
             for path in grant.paths where !path.hasPrefix("/") {
@@ -998,9 +1010,13 @@ public enum TideInterfaceCodec {
             try checkID(script.id, field: "脚本 id")
             try checkText(script.purpose, field: "脚本用途", limit: 160)
             guard script.source.utf8.count <= 32 * 1024 else { throw TidePageFailure("脚本超过 32 KB 限制") }
+            var bridges = Set<String>()
             for bridge in script.bridges {
                 guard (1...64).contains(bridge.count), bridge.allSatisfy({ safeIDCharacters.contains($0) }) else {
                     throw TidePageFailure("脚本桥接名不合法")
+                }
+                guard bridges.insert(bridge).inserted else {
+                    throw TidePageFailure("脚本桥接声明重复：\(bridge)")
                 }
             }
         }
