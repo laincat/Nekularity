@@ -32,11 +32,11 @@
 
 | 字段 | 约束与扩展点 |
 |---|---|
-| `main` | `root` 指向已有界面。`interfaces`、`capabilities`、`scripts`、`manifests` 承载结构和行为。ID 使用 ASCII 字母、数字、点、短横线或下划线，长度 1–64。文本上限 1 MiB，界面 1–128 个，节点总数最多 2048，节点深度 24，引用深度 16 |
-| `nodes` | 界面 ID 不重复，节点 ID 在整份文本唯一。`reference` 嵌套其他界面，引用图不能成环。`openInterface` 按目标跳转。类型和必填字段见 `TideNode.Kind` 与校验分支 |
+| `main` | `root` 指向已有界面。`interfaces`、`capabilities`、`scripts`、`manifests` 承载结构和行为，单个脚本的 `bridges` 不得重复同一桥名。ID 使用 ASCII 字母、数字、点、短横线或下划线，长度 1–64。文本上限 1 MiB，界面 1–128 个，节点总数最多 2048，节点深度 24，引用深度 16 |
+| `nodes` | 界面 ID 不重复，节点 ID 在整份文本唯一，单个节点的 `scriptBridges` 不得重复同一桥名（`script.bridge.duplicate`）；不同脚本或不同节点仍可分别声明同名桥。`reference` 嵌套其他界面，引用图不能成环。`openInterface` 按目标跳转。类型和必填字段见 `TideNode.Kind` 与校验分支 |
 | `data` 和 `params` | 数据数量 0–100。链接只接受 `source`、`filter`、`sort`、`field` 的受控枚举及 `limit` 的 1–100 字符串值。`TidePageSource` 声明的数据类型仍须在 `TidePageLiveData` 有实际投影 |
 | `look` | `appearance`、`motion`、`presentation` 和按节点 ID 的覆盖只管显示，不能扩大数据或权限。`cardScript` 用 `TideStyleExpression` 受限表达式计算布局，保留原表达式 |
-| `network` | 顶层声明指定 ID、用途、域名和可选路径前缀，前缀须以 `/` 开头。它与 `main` 的能力用途说明分别校验，不能据此取得凭据、文件、数据库或任意原生调用 |
+| `network` | 顶层声明指定唯一 ID、用途、`domain` 和以 `/` 开头的可选路径前缀；同一文本内拒绝忽略大小写重复的 `domain`，同一域名下的多条前缀写在同一项 `paths` 中。它与 `main` 的能力用途说明分别校验，不能据此取得凭据、文件、数据库或任意原生调用 |
 
 新增节点要同步检查解码、校验、`TideInterfaceResolve.swift`、差异、可视化编辑和 `TidePageRenderer`，再验证大字号与减少动效。局部导出会追踪 `reference` 依赖。另查链接目标和样式是否完整，需完整往返时导出全文。`importInterfaces(_:into:)` 是 Kit 的合并操作，按界面 ID 替换或追加，整图校验后只写已有用户目标。
 
@@ -64,4 +64,4 @@ v1 清单包和第一代页面各限 256 KiB。工坊对超限清单按阶段提
 
 发布先准备 `application-v1.undo`，再改用户文本、有效前版、`versions/`、`history/`、匹配草稿和 `active.json`，移除恢复记录才算提交。启动先核对并撤回未提交写入。冲突或损坏时 `recoveryRequired` 阻止继续写，保留原件和恢复记录，检查存储后重开。当前文件损坏时尝试 `active.previous.json`，再回原首页。差异保留 7 天，版本单独保存。Kit 的 `rollback(to:)` 重新应用并复核授权。
 
-验收用 `swift test --filter 'TideInterface|TideDraftRevision|TideAuthorizationIsolation'`。逐步注入写入及恢复故障，保留 A 草稿并应用 B 后重启，撤销 B 时核对 A 的脚本次数和返回位置不变。界面测试见[复跑指南](TESTING.md)。
+验收用 `swift test --filter 'TideInterface|TideDraftRevision|TideAuthorizationIsolation'`（含 `rejectsDuplicateNetworkDomainsAndDuplicateBridges`）。逐步注入写入及恢复故障，保留 A 草稿并应用 B 后重启，撤销 B 时核对 A 的脚本次数和返回位置不变。界面测试见[复跑指南](TESTING.md)。

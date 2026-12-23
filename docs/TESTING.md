@@ -530,7 +530,7 @@ swift test --no-parallel --filter 'MediaPlaybackSessionIsolationTests|MediaProgr
   - 新会话应返回 `.sent`。换令牌后 A 记 1 秒，B 仍无记录。移除 A 后 B 记 2 秒，A 保持 7 秒。手动退役并等待上报完成后，新建存储实例，A 记 0 秒，B 仍无记录。每种情形均只应收到两次请求，逐次核对目标 URL、鉴权头中的令牌和刻度。
 - [MediaProgressReportTests](../Tests/NekularityKitTests/MediaProgressReportTests.swift) 用可挂起首个响应的替身检查同账号同条目的上报顺序、回退、归零、失败后继续发送、重开与换账号。分别核对收到和完成的请求，已发送的写入可能在会话失效后才完成。
 
-两套测试直接调用 `retireProgressReports()` 和 `finishProgressReports()`，不启动播放器或访问真实服务器。当前 `AppModel` 切库流程未调用这两个接口，手动退役用例不能证明生产切库行为。
+两套测试直接调用 `retireProgressReports()` 和 `finishProgressReports()`。[AppModel](../App/NekularityApp.swift) 的 `switchProfile` 已按同一时序接线：在 `prepareSwitch` 完成最终落盘提交后同步对旧 `MediaServerStore` 调用 `retireProgressReports()`，并按原资料库 ID 登记后台 `finishProgressReports()`；切到不同资料库不等待旧请求，快速回开同一资料库 ID 时在 `build` 前等待该收尾任务并执行 `Task.checkCancellation()`；切换失败回滚及切换界面、隐藏栏目均不触发退役。[MediaProfileSwitchTests](../Tests/NekularityKitTests/MediaProfileSwitchTests.swift)（`swift test --filter MediaProfileSwitchTests`）在 Kit 层配合 `ProfileStore.prepareSwitch` 与 `ServiceStore.prepareForSwitch` 按宿主时序直接验证 `MediaServerStore`、取消等待与切换失败，但未直接运行 `AppModel`、启动播放器或访问外部服务器。
 
 ### 旧媒体书架升级
 

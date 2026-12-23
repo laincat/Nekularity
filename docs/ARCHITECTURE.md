@@ -55,7 +55,7 @@
 
 准备通过后，`prepareForSwitch` 在返回前调用 `suspendForSwitch()`，停止旧服务接收新操作并使旧结果失效。随后 App 调用 `env.magpie.retire()` 撤销旧实例的写权，暂停源提示，退役标准 AI 实例并进入 `.starting`。`await env.magpie.finishWrites()` 只等待退役前已开始的持久化写入完成。这一步不提供“取消切换”。
 
-写入收尾后，App 才暂停小组件发布。`prepareSwitch` 先刷新旧书架、小说和改编，使用候选目录与服务名构建新环境，检查取消与身份，再刷新并保存选择。候选布局只读。首次启动完成装配或切换成功后，App 调用 `ready.home.activate()` 启用布局写入，再用 `bindReminderActions` 绑定下一次手动操作。启动和切换本身不查询通知权限、不枚举、重排或取消通知。切换成功后才让旧下载与改编失去写权并发布新环境。
+写入收尾后，App 才暂停小组件发布。`prepareSwitch` 先刷新旧书架、小说和改编；若目标资料库 ID 仍有上次退出登记的媒体上报收尾任务，在构建候选环境前先等待其完成并执行 `Task.checkCancellation()`，切到其他资料库则不等待旧库请求；随后使用候选目录与服务名构建新环境，检查取消与身份，再刷新并保存选择。`prepareSwitch` 提交后，App 立即对旧 `MediaServerStore` 同步调用 `retireProgressReports()`，并按原资料库 ID 登记后台 `finishProgressReports()`；切换失败回滚或仅切换界面、隐藏栏目均不触发媒体退役。候选布局只读。首次启动完成装配或切换成功后，App 调用 `ready.home.activate()` 启用布局写入，再用 `bindReminderActions` 绑定下一次手动操作。启动和切换本身不查询通知权限、不枚举、重排或取消通知。切换成功后才让旧媒体上报、下载与改编失去写权并发布新环境。
 
 若暂停小组件发布或 `prepareSwitch` 失败，App 回滚小组件发布，恢复原环境的服务和提示接收，并为原环境新建 `MagpieAccounts` 和 `StandardAIProfile` 实例。旧实例的写权和旧请求均不恢复。`ProfileStore.activate(_:)` 只更新环境选择与待看快照，不会激活布局写入。Kit 的 `ProfileEnvironment` 读取当前环境，候选构建期间当前 ID 仍指向旧环境。测试需覆盖生产装配、切换失败和 A → B → A。成功、失败、进度和结束清理都要核对请求身份，主 actor 不能阻止等待期间的替换。
 

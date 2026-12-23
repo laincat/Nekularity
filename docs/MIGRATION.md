@@ -20,7 +20,7 @@
 
 [服务器浏览](../App/MediaServersView.swift)、[媒体库](../App/MediaHubView.swift)和[继续观看](../App/RexContinueWatching.swift)的服务器分支都在开播时绑定服务器、账号、令牌和条目。播放器回调先用 `isCurrentPlayback(_:)` 核对句柄，再记本地历史并直接调用 `reportProgress(_:seconds:)` 入队。不要另起任务打乱入队顺序，也不要为旧回调重取新令牌。
 
-[MediaServerStore](../Sources/NekularityKit/Media/MediaServerStore.swift) 在单个实例内按服务器 ID、类型、根地址、用户 ID 和条目 ID 串行上报。同一组按回调顺序发送，允许后退和从零重播。前一次失败不阻塞下一次。重开同一条目会淘汰旧句柄，新上报仍等待已发出的请求结束。返回任务的 `.sent`、`.failed` 和 `.discarded` 表示本地处理结果，丢弃迟到结果不能撤回已发送的请求。Kit 提供 `retireProgressReports()` 和 `finishProgressReports()`，此版本的环境切换尚未调用它们。跨实例顺序和真实服务器进度须另验。
+[MediaServerStore](../Sources/NekularityKit/Media/MediaServerStore.swift) 在单个实例内按服务器 ID、类型、根地址、用户 ID 和条目 ID 串行上报。同一组按回调顺序发送，允许后退和从零重播。前一次失败不阻塞下一次。重开同一条目会淘汰旧句柄，新上报仍等待已发出的请求结束。返回任务的 `.sent`、`.failed` 和 `.discarded` 表示本地处理结果，撤销准入或丢弃迟到结果都不能撤回已发出的网络请求。[AppModel](../App/NekularityApp.swift) 在 `prepareSwitch` 完成最终落盘并提交后，同步对旧实例调用 `retireProgressReports()`，再按原资料库 ID 登记后台 `finishProgressReports()`。切到不同资料库不等待旧库请求；快速回开同一资料库 ID 时，在 `build` 前等待该库后台收尾任务完成并执行 `Task.checkCancellation()`。切换取消或失败回滚，以及切换界面或隐藏栏目均不触发退役，界面层与阅读、观看进度保持解耦。真实服务器进度须另验。
 
 ## 归档读取与取消
 
