@@ -216,27 +216,36 @@ struct TidePageRenderer: View {
     private var theme: TidePageTheme { TidePageTheme(document: document) }
 
     private var liveInput: TidePageLiveData.CatalogInput? {
-        guard policy.allowsLiveCatalog, let shelf, let novels, let searches, let downloads,
-              let local, let media, let library, let profiles else { return nil }
+        guard policy.allowsLiveCatalog, let shelf, let novels, let profiles else { return nil }
+        var missing: Set<TidePageCatalog.Missing> = []
+        if shelf.lastError != nil { missing.insert(.shelf) }
+        if novels.lastError != nil { missing.insert(.novels) }
+        if searches == nil || searches?.lastError != nil { missing.insert(.searches) }
+        if downloads == nil || downloads?.failure != nil { missing.insert(.downloads) }
+        if local == nil || local?.failure != nil { missing.insert(.localComics) }
+        if media == nil || media?.failure != nil { missing.insert(.localVideos) }
+        if library?.restoreFailures.isEmpty != true { missing.insert(.sources) }
         return TidePageLiveData.CatalogInput(
             shelf: shelf.catalogSnapshot,
             novels: novels.catalogSnapshot,
             watchlist: profiles.watchlistSnapshot,
-            searches: searches.queries,
-            downloadsCount: downloads.chapters.count,
-            localComicsCount: local.comics.count,
-            localVideosCount: media.items.count,
-            enabledSources: library.sources.filter(\.enabled).count)
+            searches: searches?.queries ?? [],
+            downloadsCount: downloads?.chapters.count ?? 0,
+            localComicsCount: local?.comics.count ?? 0,
+            localVideosCount: media?.items.count ?? 0,
+            enabledSources: library?.sources.filter(\.enabled).count ?? 0,
+            missing: missing)
     }
 
-    private var catalog: TidePageCatalog {
-        guard policy.allowsLiveCatalog else { return .previewSample }
-        if let projection { return projection.catalog }
-        return liveInput.map { TidePageLiveData.project(from: $0).catalog } ?? TidePageCatalog()
-    }
-
-    private var displayedBannerError: String? {
-        favoriteError ?? (policy.allowsLiveCatalog ? projection?.watchlistError : nil)
+    private func currentProjection(_ input: TidePageLiveData.CatalogInput?) -> TidePageLiveData.Projection {
+        guard policy.allowsLiveCatalog else { return .init(catalog: .previewSample, watchlistError: nil) }
+        guard let input else {
+            var unavailable = TidePageCatalog()
+            unavailable.missing = Set(TidePageCatalog.Missing.allCases)
+            return .init(catalog: unavailable, watchlistError: nil)
+        }
+        if displayedInput == input, let projection { return projection }
+        return TidePageLiveData.project(from: input)
     }
 
     private var startIndex: Int {
@@ -248,7 +257,7 @@ struct TidePageRenderer: View {
         return document.pages.firstIndex { $0.id == pageID } ?? startIndex
     }
 
-    private func runtimeActions(for bound: TidePageLiveData.CatalogInput?) -> TidePageActions {
+    private func runtimeActions(for bound: TidePageLiveData.CatalogInput?, catalog: TidePageCatalog) -> TidePageActions {
         var runtime = actions
         runtime.openWork = { work in
             guard interactive else { return }
@@ -299,16 +308,22 @@ struct TidePageRenderer: View {
     }
 
     var body: some View {
+        // The displayed rows, totals and mutation receipts must all describe
+        // the same opening, even on the first frame after a profile change.
+        let input = liveInput
+        let current = currentProjection(input)
+        let runtime = runtimeActions(for: input, catalog: current.catalog)
         GeometryReader { proxy in
             Group {
                 if document.pages.isEmpty {
-                    TidePageEmptyView(document: document, catalog: catalog,
-                                      actions: runtimeActions(for: displayedInput ?? liveInput))
+                    TidePageEmptyView(document: document, catalog: current.catalog, actions: runtime,
+                                      unavailable: current.catalog.workPage(for: .all, limit: 0).hasUnavailableInput)
                 } else if document.pages.count == 1 {
-                    pageView(document.pages[startIndex], index: startIndex, size: proxy.size)
+                    pageView(document.pages[startIndex], index: startIndex, size: proxy.size,
+                             catalog: current.catalog, runtime: runtime)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                 } else {
-                    pageDeck(size: proxy.size)
+                    pageDeck(size: proxy.size, catalog: current.catalog, runtime: runtime)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -325,7 +340,7 @@ struct TidePageRenderer: View {
         }
         .environment(\.tidePreviewMode, !policy.allowsLiveArtwork)
         .overlay(alignment: .bottom) {
-            if let banner = displayedBannerError {
+            if let banner = favoriteError ?? current.watchlistError {
                 HStack(spacing: 8) {
                     Text(banner).font(.caption).foregroundStyle(Design.danger)
                     if favoriteError != nil {
@@ -338,10 +353,9 @@ struct TidePageRenderer: View {
                 .accessibilityIdentifier("tide.favoriteError")
             }
         }
-        .task(id: liveInput) {
-            guard policy.allowsLiveCatalog, let liveInput else { return }
-            displayedInput = liveInput
-            projection = TidePageLiveData.project(from: liveInput)
+        .onChange(of: input, initial: true) { _, value in
+            displayedInput = value
+            projection = value == nil ? nil : current
         }
         .onChange(of: document.pages.map(\.id)) { _, ids in
             guard !ids.isEmpty else { return }
@@ -350,12 +364,12 @@ struct TidePageRenderer: View {
         }
     }
 
-    private func pageView(_ page: TidePageSpec, index: Int, size: CGSize) -> some View {
-        let bound = displayedInput ?? liveInput
-        return TidePageCanvas(document: document, page: page, catalog: catalog,
-                              actions: runtimeActions(for: bound), interactive: interactive,
-                              theme: theme, pageIndex: index, reduceMotion: reduceMotion,
-                              scriptRunner: policy.allowsScripts ? scriptRunner : nil)
+    private func pageView(_ page: TidePageSpec, index: Int, size: CGSize,
+                          catalog: TidePageCatalog, runtime: TidePageActions) -> some View {
+        TidePageCanvas(document: document, page: page, catalog: catalog,
+                       actions: runtime, interactive: interactive,
+                       theme: theme, pageIndex: index, reduceMotion: reduceMotion,
+                       scriptRunner: policy.allowsScripts ? scriptRunner : nil)
             .frame(width: size.width, height: size.height)
             .transition(TideMotionPolicy.morph(document.motion, reduceMotion: reduceMotion)
                         ? .opacity.combined(with: .scale(scale: 0.985)) : .identity)
@@ -402,13 +416,13 @@ struct TidePageRenderer: View {
     }
 
     @ViewBuilder
-    private func pageDeck(size: CGSize) -> some View {
+    private func pageDeck(size: CGSize, catalog: TidePageCatalog, runtime: TidePageActions) -> some View {
         let mistOn = document.motion.enabled && document.motion.mist && !reduceMotion
         ZStack(alignment: .bottom) {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(document.pages.enumerated()), id: \.element.id) { index, item in
-                        pageView(item, index: index, size: size)
+                        pageView(item, index: index, size: size, catalog: catalog, runtime: runtime)
                             .frame(width: size.width, height: size.height)
                             .clipped()
                             .id(item.id)
@@ -550,25 +564,29 @@ struct TidePageCanvas: View {
     }
 }
 
+private extension TidePageCatalog {
+    func workPage(_ component: TideComponent, defaultLimit: Int) -> Page<TidePageWork> {
+        workPage(for: component.source ?? .all, modules: component.modules ?? [],
+                 limit: max(1, component.limit ?? defaultLimit), sort: component.sort ?? .recent)
+    }
+}
+
 struct TideSimpleListView: View {
     let component: TideComponent
     let catalog: TidePageCatalog
     let actions: TidePageActions
     let theme: TidePageTheme
 
-    private var works: [TidePageWork] {
-        catalog.works(for: component.source ?? .all, modules: component.modules ?? [],
-                      limit: component.limit ?? 12, sort: component.sort ?? .recent)
-    }
-
     var body: some View {
+        let page = catalog.workPage(component, defaultLimit: 12)
+        let records = catalog.recordPage(for: component.source ?? .all, limit: max(1, component.limit ?? 12))
         VStack(alignment: .leading, spacing: 8) {
             if let title = component.title { Text(title).font(.headline) }
-            let records = catalog.records(for: component.source ?? .all, limit: component.limit ?? 12)
-            if works.isEmpty && records.isEmpty {
-                Text("当前筛选下没有作品").font(.caption).foregroundStyle(.secondary)
-            } else if works.isEmpty {
-                ForEach(records) { record in
+            if page.items.isEmpty && records.items.isEmpty {
+                Text(page.hasUnavailableInput || records.hasUnavailableInput ? "数据暂不可用" : "当前筛选下没有作品")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if page.items.isEmpty {
+                ForEach(records.items) { record in
                     HStack {
                         Text(record.title).font(.callout)
                         Spacer()
@@ -576,7 +594,7 @@ struct TideSimpleListView: View {
                     }
                 }
             } else {
-                ForEach(works) { work in
+                ForEach(page.items) { work in
                     Button { actions.openWork(work) } label: {
                         HStack(spacing: 10) {
                             TidePageArtwork(work: work).frame(width: 42, height: 56)
@@ -605,11 +623,14 @@ struct TideTagGroupView: View {
     let duration: Double
 
     var body: some View {
-        let words = Array(catalog.searchQueries.prefix(component.limit ?? 8))
+        let page = catalog.recordPage(for: .searches, limit: component.limit ?? 8)
+        let words = page.items.map(\.title)
         VStack(alignment: .leading, spacing: 8) {
             if let title = component.title { Text(title).font(.headline) }
             if words.isEmpty {
-                Text("还没有搜索记录").font(.caption).foregroundStyle(.secondary)
+                if component.limit != 0 {
+                    Text(page.hasUnavailableInput ? "搜索记录暂不可用" : "还没有搜索记录").font(.caption).foregroundStyle(.secondary)
+                }
             } else {
                 FlowRow(items: words) { word in
                     TideLiquidButton(action: { actions.openSearchWith(word) }, duration: duration) {
@@ -628,18 +649,13 @@ struct TideProgressComponentView: View {
     let catalog: TidePageCatalog
     let theme: TidePageTheme
 
-    private var value: Double {
-        let works = catalog.works(for: component.source ?? .all, modules: component.modules ?? [],
-                                 limit: component.limit ?? 24, sort: component.sort ?? .recent)
-        guard !works.isEmpty else { return 0 }
-        return works.map(\.progress).reduce(0, +) / Double(works.count)
-    }
-
     var body: some View {
+        let works = catalog.workPage(component, defaultLimit: 24).items
+        let value: Double? = works.isEmpty ? nil : works.map(\.progress).reduce(0, +) / Double(works.count)
         VStack(alignment: .leading, spacing: 8) {
             if let title = component.title { Text(title).font(.headline) }
-            ProgressView(value: value).tint(theme.accent)
-            Text("\(Int((value * 100).rounded()))%").font(.caption.monospacedDigit())
+            ProgressView(value: value ?? 0).tint(theme.accent).accessibilityHidden(value == nil)
+            Text(value.map { "\(Int(($0 * 100).rounded()))%" } ?? "—").font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 20).padding(.vertical, 6)
@@ -681,8 +697,7 @@ struct TideChartComponentView: View {
     let theme: TidePageTheme
 
     private var works: [TidePageWork] {
-        catalog.works(for: component.source ?? .all, modules: component.modules ?? [],
-                      limit: component.limit ?? 8, sort: component.sort ?? .recent)
+        catalog.workPage(component, defaultLimit: 8).items
     }
 
     var body: some View {
@@ -842,9 +857,8 @@ struct TideSearchBarView: View {
             }
             .accessibilityLabel(placeholder)
             .accessibilityIdentifier("tide.search.entry")
-            let limit = component.limit ?? 3
-            if limit > 0, !catalog.searchQueries.isEmpty {
-                let words = Array(catalog.searchQueries.prefix(limit))
+            let words = catalog.searchBarPage(limit: component.limit ?? 3).items.map(\.title)
+            if !words.isEmpty {
                 FlowRow(items: words) { word in
                     TideLiquidButton(action: { actions.openSearchWith(word) }, duration: duration) {
                         Text(word).font(.caption).lineLimit(1)
@@ -931,8 +945,12 @@ struct TidePageEmptyView: View {
     let catalog: TidePageCatalog
     let actions: TidePageActions
 
+    var unavailable = false
+
     private var detail: String {
-        if catalog.enabledSources == 0 && catalog.works.isEmpty {
+        if unavailable { return "当前数据暂不可用。" }
+        if catalog.recordPage(for: .sources, limit: 0).total == 0 && catalog.works.isEmpty
+            && catalog.workPage(for: .all, limit: 0).total == 0 {
             return "还没有内容源，也没有本地记录。"
         }
         return "当前筛选下没有作品。"
@@ -943,7 +961,7 @@ struct TidePageEmptyView: View {
             Image(systemName: "books.vertical")
                 .font(.system(size: 42, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("这里暂时没有作品")
+            Text(unavailable ? "暂时无法显示作品" : "这里暂时没有作品")
                 .font(.system(.title3, design: .serif).weight(.semibold))
             Text(detail).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack(spacing: 10) {
@@ -961,8 +979,9 @@ struct TidePageEmptyView: View {
                         .background(.ultraThinMaterial, in: Capsule())
                 }
             }
-            if catalog.localComicsCount + catalog.localVideosCount > 0 {
-                Text("本机还有 \(catalog.localComicsCount) 部漫画、\(catalog.localVideosCount) 个视频。")
+            if let comics = catalog.recordPage(for: .localComics, limit: 0).total,
+               let videos = catalog.recordPage(for: .localVideos, limit: 0).total, comics > 0 || videos > 0 {
+                Text("本机还有 \(comics) 部漫画、\(videos) 个视频。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -1028,6 +1047,13 @@ struct TideActionButtonView: View {
 
 // MARK: - 翻选海报（第一屏）
 
+private func deckPosition(_ work: TidePageWork, _ index: Int, _ page: TidePageCatalog.Page<TidePageWork>) -> String {
+    let position = "\(index + 1) / \(page.items.count)"
+    guard let total = page.total else { return "\(work.kindTitle) · 本组 \(position)" }
+    if total > page.items.count { return "\(work.kindTitle) · 本组 \(position) · 共 \(total) 部" }
+    return "\(work.kindTitle) · \(position)"
+}
+
 struct TideFlipDeckView: View {
     let component: TideComponent
     let document: TidePageDocument
@@ -1040,18 +1066,13 @@ struct TideFlipDeckView: View {
     @State private var index = 0
     @GestureState private var drag: CGSize = .zero
 
-    private var works: [TidePageWork] {
-        catalog.works(for: component.source ?? .all,
-                      modules: component.modules ?? [],
-                      limit: component.limit ?? 8,
-                      sort: component.sort ?? .recent)
-    }
     private var motionOn: Bool { TideMotionPolicy.liquid(document.motion, reduceMotion: reduceMotion) }
 
     var body: some View {
-        let items = works
+        let page = catalog.workPage(component, defaultLimit: 8)
+        let items = page.items
         if items.isEmpty {
-            TidePageEmptyView(document: document, catalog: catalog, actions: actions)
+            TidePageEmptyView(document: document, catalog: catalog, actions: actions, unavailable: page.hasUnavailableInput)
         } else {
             GeometryReader { geo in
                 let current = min(max(index, 0), items.count - 1)
@@ -1071,7 +1092,7 @@ struct TideFlipDeckView: View {
                         .allowsHitTesting(false)
                     VStack(alignment: .leading, spacing: 8) {
                         Spacer(minLength: 0)
-                        Text("\(work.kindTitle) · \(current + 1) / \(items.count)")
+                        Text(deckPosition(work, current, page))
                             .font(.caption.weight(.bold))
                             .tracking(1.6)
                             .foregroundStyle(.white.opacity(0.86))
@@ -1176,8 +1197,8 @@ struct TideFlipDeckView: View {
                 )
                 .animation(motionOn ? .spring(response: document.motion.pressDuration, dampingFraction: 0.82) : nil,
                            value: drag)
-                .onChange(of: items.map(\.id)) { _, _ in
-                    if index >= items.count { index = 0 }
+                .onChange(of: items.map(\.id)) { old, new in
+                    index = old.indices.contains(index) ? (new.firstIndex(of: old[index]) ?? 0) : 0
                 }
             }
         }
@@ -1217,18 +1238,13 @@ struct TideStackDeckView: View {
     @State private var index = 0
     @GestureState private var drag: CGSize = .zero
 
-    private var works: [TidePageWork] {
-        catalog.works(for: component.source ?? .all,
-                      modules: component.modules ?? [],
-                      limit: component.limit ?? 9,
-                      sort: component.sort ?? .recent)
-    }
     private var motionOn: Bool { TideMotionPolicy.liquid(document.motion, reduceMotion: reduceMotion) }
 
     var body: some View {
-        let items = works
+        let page = catalog.workPage(component, defaultLimit: 9)
+        let items = page.items
         if items.isEmpty {
-            TidePageEmptyView(document: document, catalog: catalog, actions: actions)
+            TidePageEmptyView(document: document, catalog: catalog, actions: actions, unavailable: page.hasUnavailableInput)
         } else {
             GeometryReader { geo in
                 let current = min(max(index, 0), items.count - 1)
@@ -1276,7 +1292,7 @@ struct TideStackDeckView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
                     VStack(spacing: 6) {
-                        Text("\(work.kindTitle) · \(current + 1) / \(items.count)")
+                        Text(deckPosition(work, current, page))
                             .font(.caption2.weight(.bold))
                             .tracking(1.4)
                             .foregroundStyle(.secondary)
@@ -1344,8 +1360,8 @@ struct TideStackDeckView: View {
                 )
                 .animation(motionOn ? .spring(response: document.motion.pageDuration, dampingFraction: 0.78) : nil,
                            value: drag)
-                .onChange(of: items.map(\.id)) { _, _ in
-                    if index >= items.count { index = 0 }
+                .onChange(of: items.map(\.id)) { old, new in
+                    index = old.indices.contains(index) ? (new.firstIndex(of: old[index]) ?? 0) : 0
                 }
             }
         }
@@ -1424,17 +1440,11 @@ struct TidePosterGridView: View {
     let theme: TidePageTheme
     let reduceMotion: Bool
 
-    private var works: [TidePageWork] {
-        catalog.works(for: component.source ?? .all,
-                      modules: component.modules ?? [],
-                      limit: component.limit ?? 12,
-                      sort: component.sort ?? .recent)
-    }
-
     var body: some View {
-        let items = works
+        let page = catalog.workPage(component, defaultLimit: 12)
+        let items = page.items
         if items.isEmpty {
-            TidePageEmptyView(document: document, catalog: catalog, actions: actions)
+            TidePageEmptyView(document: document, catalog: catalog, actions: actions, unavailable: page.hasUnavailableInput)
         } else {
             let style = component.card ?? TideCardStyle()
             GeometryReader { geo in
@@ -1443,9 +1453,9 @@ struct TidePosterGridView: View {
                     try? TideStyleExpression.evaluate(source, type: scriptType, width: geo.size.width)
                 }
                 if let plans {
-                    scriptGrid(items: items, plans: plans, geo: geo)
+                    scriptGrid(items: items, total: page.total, plans: plans, geo: geo)
                 } else {
-                    standardGrid(items: items, style: style, geo: geo,
+                    standardGrid(items: items, total: page.total, style: style, geo: geo,
                                  note: script?.isEmpty == false
                                      ? "此尺寸样式无效，已回退默认拼贴。" : nil)
                 }
@@ -1462,7 +1472,7 @@ struct TidePosterGridView: View {
     }
 
     @ViewBuilder
-    private func standardGrid(items: [TidePageWork], style: TideCardStyle,
+    private func standardGrid(items: [TidePageWork], total: Int?, style: TideCardStyle,
                               geo: GeometryProxy, note: String?) -> some View {
         let horizontal: CGFloat = 20
         let available = max(1, geo.size.width - horizontal * 2)
@@ -1499,14 +1509,19 @@ struct TidePosterGridView: View {
                     }
                 }
             }
-            if items.count > visible.count {
-                Text("共 \(items.count) 部 · 已显示 \(visible.count) 部")
-                    .font(.caption2).foregroundStyle(.secondary)
-            }
+            quantity(total: total, visible: visible.count)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, horizontal)
         .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private func quantity(total: Int?, visible: Int) -> some View {
+        if let total, total > visible {
+            Text("共 \(total) 部 · 已显示 \(visible) 部")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
     }
 
     private struct ScriptEntry: Identifiable {
@@ -1516,24 +1531,17 @@ struct TidePosterGridView: View {
     }
 
     private func scriptRows(items: [TidePageWork], plans: [TideCardStyle],
-                            columns: Int) -> [[ScriptEntry]] {
-        var rows: [[ScriptEntry]] = [[]]
-        var used = 0
-        for (index, work) in items.enumerated() {
-            let style = plans[index % plans.count]
-            let span = max(1, min(style.span, columns))
-            if used > 0, used + span > columns {
-                rows.append([])
-                used = 0
-            }
-            rows[rows.count - 1].append(ScriptEntry(id: work.id, work: work, style: style))
-            used += span
+                            columns: Int, rows: Int) -> [[ScriptEntry]] {
+        guard !plans.isEmpty else { return [] }
+        let entries = items.enumerated().map { index, work in
+            ScriptEntry(id: work.id, work: work, style: plans[index % plans.count])
         }
-        return rows
+        let ranges = TidePageCatalog.visibleRows(spans: entries.map { $0.style.span }, columns: columns, rows: rows)
+        return ranges.map { Array(entries[$0]) }
     }
 
     @ViewBuilder
-    private func scriptGrid(items: [TidePageWork], plans: [TideCardStyle],
+    private func scriptGrid(items: [TidePageWork], total: Int?, plans: [TideCardStyle],
                             geo: GeometryProxy) -> some View {
         let horizontal: CGFloat = 20
         let available = max(1, geo.size.width - horizontal * 2)
@@ -1544,9 +1552,10 @@ struct TidePosterGridView: View {
         let tallest = plans.map { (baseCardW * CGFloat($0.span) + gap * CGFloat($0.span - 1))
             / CGFloat(max(0.6, $0.ratio)) }.max() ?? 120
         let rows = max(1, Int((geo.size.height - 8) / max(1, tallest + labelH + gap)))
-        let maxItems = rows * columns
-        let visible = Array(items.prefix(maxItems))
-        let rowsOut = scriptRows(items: visible, plans: plans, columns: columns)
+        // Multi-column cards consume more than one slot. Count only the
+        // packed rows that fit the existing height budget.
+        let rowsOut = scriptRows(items: items, plans: plans, columns: columns, rows: rows)
+        let visibleCount = rowsOut.reduce(0) { $0 + $1.count }
         VStack(alignment: .leading, spacing: gap) {
             ForEach(Array(rowsOut.enumerated()), id: \.offset) { _, row in
                 HStack(alignment: .top, spacing: gap) {
@@ -1574,10 +1583,7 @@ struct TidePosterGridView: View {
                     Spacer(minLength: 0)
                 }
             }
-            if items.count > visible.count {
-                Text("共 \(items.count) 部 · 已显示 \(visible.count) 部")
-                    .font(.caption2).foregroundStyle(.secondary)
-            }
+            quantity(total: total, visible: visibleCount)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, horizontal)

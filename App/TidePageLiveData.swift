@@ -1,15 +1,11 @@
 import Foundation
 import NekularityKit
 
-/// Turns the app's existing stores into the read-only snapshot a declarative
-/// home page draws. It reads no network and no credentials: only committed
-/// snapshots the app already has on this device and profile.
+/// Only committed values from this opening. The Kit projection cannot access
+/// a live store, credential, file or network client.
 @MainActor
 enum TidePageLiveData {
-    /// Complete value-comparable input for applied-page catalog projection.
-    /// Captures authoritative store snapshots and full search queries so
-    /// same-second progress updates, equal-length replacements and same-count
-    /// search query changes always refresh without resetting navigation.
+    /// Compare entire inputs, including equal-count replacements and errors.
     struct CatalogInput: Equatable {
         let shelf: ShelfStore.CatalogSnapshot
         let novels: NovelShelfStore.CatalogSnapshot
@@ -19,6 +15,7 @@ enum TidePageLiveData {
         let localComicsCount: Int
         let localVideosCount: Int
         let enabledSources: Int
+        let missing: Set<TidePageCatalog.Missing>
     }
 
     struct Projection: Equatable {
@@ -27,145 +24,25 @@ enum TidePageLiveData {
     }
 
     static func project(from input: CatalogInput) -> Projection {
-        let videos: [VideoRoute]
+        let videos: [VideoRoute]?
         let watchlistError: String?
         do {
             videos = try WatchlistSnapshotCodec.decode(input.watchlist)
             watchlistError = nil
         } catch {
-            videos = []
+            videos = nil
             watchlistError = error.localizedDescription
         }
-        let videoIDs = Set(videos.map { "video." + $0.key + "/" + $0.id })
-
-        var merged: [String: TidePageWork] = [:]
-
-        func put(_ work: TidePageWork) {
-            if let old = merged[work.id] {
-                merged[work.id] = old.merged(with: work)
-            } else {
-                merged[work.id] = work
-            }
-        }
-
-        // Comics: favorites first (they may have no history yet), then history.
-        for folder in input.shelf.folders {
-            for item in folder.items {
-                put(TidePageWork(id: "comic." + item.key, kind: .comic, itemID: item.id,
-                                 title: item.title, subtitle: item.author,
-                                 sourceKey: item.source, cover: item.cover,
-                                 isFavorite: true))
-            }
-        }
-        for entry in input.shelf.history where !entry.isVideo {
-            let fraction = entry.workFraction
-            let label: String? = {
-                if let chapter = entry.chapter, let page = entry.page, let total = entry.pageCount {
-                    return "\(chapter) · \(page)/\(total) 页"
-                }
-                if let chapter = entry.chapter, let percent = entry.percent {
-                    return "\(chapter) · \(percent)%"
-                }
-                return entry.chapter
-            }()
-            put(TidePageWork(id: "comic." + entry.source + "/" + entry.id, kind: .comic,
-                             itemID: entry.id, title: entry.title, subtitle: entry.author,
-                             sourceKey: entry.source, cover: entry.cover,
-                             chapter: entry.chapter, totalChapters: entry.unitCount ?? 0,
-                             progress: fraction, progressLabel: label,
-                             updatedAt: TimeInterval(entry.time),
-                             isFavorite: input.shelf.folders.contains { folder in
-                                 folder.items.contains { $0.source == entry.source && $0.id == entry.id }
-                             }))
-        }
-
-        // Novels: bookshelf entries plus reading progress (progress can exist
-        // even when the title was removed from the shelf).
-        let progressByKey: [String: NovelReadingProgress] = Dictionary(
-            input.novels.progress.map { ($0.source + "/" + $0.novelID, $0) },
-            uniquingKeysWith: { first, _ in first })
-        let itemsByKey: [String: NovelShelfItem] = Dictionary(
-            input.novels.items.map { ($0.key, $0) },
-            uniquingKeysWith: { first, _ in first })
-
-        for item in input.novels.items {
-            let saved = progressByKey[item.key]
-            let fraction = ShelfProgress.fraction(index: saved?.chapterIndex ?? 0,
-                                                  count: item.totalChapters > 0 ? item.totalChapters : nil,
-                                                  within: saved?.progress ?? 0)
-            let label: String? = {
-                guard let saved else { return nil }
-                let chapter = saved.chapterTitle ?? "第 \(saved.chapterIndex + 1) 章"
-                return "\(chapter) · \(saved.percent)%"
-            }()
-            put(TidePageWork(id: "novel." + item.key, kind: .novel, itemID: item.novelID,
-                             title: item.title, subtitle: item.author,
-                             sourceKey: item.source, cover: item.cover,
-                             chapter: saved?.chapterTitle, totalChapters: item.totalChapters,
-                             progress: fraction, progressLabel: label,
-                             updatedAt: TimeInterval(max(item.updatedAt, saved?.updatedAt ?? 0)),
-                             isFavorite: true))
-        }
-        for progress in input.novels.progress {
-            let shelfItem = itemsByKey[progress.source + "/" + progress.novelID]
-            let count = shelfItem?.totalChapters ?? 0
-            let fraction = ShelfProgress.fraction(index: progress.chapterIndex,
-                                                  count: count > 0 ? count : nil,
-                                                  within: progress.progress)
-            put(TidePageWork(id: "novel." + progress.source + "/" + progress.novelID,
-                             kind: .novel, itemID: progress.novelID,
-                             title: progress.title, subtitle: progress.author,
-                             sourceKey: progress.source, cover: progress.cover,
-                             chapter: progress.chapterTitle, totalChapters: count,
-                             progress: fraction,
-                             progressLabel: "\(progress.chapterTitle ?? "第 \(progress.chapterIndex + 1) 章") · \(progress.percent)%",
-                             updatedAt: TimeInterval(progress.updatedAt),
-                             isFavorite: shelfItem != nil))
-        }
-
-        // Videos: the watchlist and video history share one identity each;
-        // media-server records stay isolated by (serverID, itemID).
-        for route in videos {
-            put(TidePageWork(id: "video." + route.key + "/" + route.id, kind: .video,
-                             itemID: route.id, title: route.title, subtitle: nil,
-                             sourceKey: route.key, cover: route.cover,
-                             isFavorite: true))
-        }
-        for entry in input.shelf.history where entry.isVideo {
-            let label: String? = {
-                if let seconds = entry.seconds, let duration = entry.duration, duration > 0 {
-                    return "\(Self.clock(seconds)) / \(Self.clock(duration))"
-                }
-                return entry.videoPercent.map { "\($0)%" }
-            }()
-            let isWatchlist = entry.serverID == nil && videoIDs.contains("video." + entry.source + "/" + entry.id)
-            put(TidePageWork.videoHistory(entry, isFavorite: isWatchlist, progressLabel: label))
-        }
-
-        let sorted = merged.values.sorted { lhs, rhs in
-            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
-            if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite }
-            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
-        }
-        let catalog = TidePageCatalog(
-            works: sorted,
-            searchQueries: input.searches,
-            upcoming: [],
-            downloadsCount: input.downloadsCount,
-            localComicsCount: input.localComicsCount,
-            localVideosCount: input.localVideosCount,
-            enabledSources: input.enabledSources)
+        let watchlist = videos?.map { (source: $0.key, id: $0.id, title: $0.title, cover: $0.cover) }
+        // The declarative source name alone does not opt this opening into
+        // reading the calendar cache. Keep upcoming unavailable, not empty.
+        var catalog = TidePageCatalog(shelf: input.shelf, novels: input.novels, watchlist: watchlist)
+        catalog.missing.formUnion(input.missing)
+        catalog.searchQueries = input.searches
+        catalog.downloadsCount = input.downloadsCount
+        catalog.localComicsCount = input.localComicsCount
+        catalog.localVideosCount = input.localVideosCount
+        catalog.enabledSources = input.enabledSources
         return Projection(catalog: catalog, watchlistError: watchlistError)
-    }
-
-    static func catalog(from input: CatalogInput) -> TidePageCatalog {
-        project(from: input).catalog
-    }
-
-    private static func clock(_ seconds: Int) -> String {
-        let value = max(0, seconds)
-        let minutes = value / 60
-        let rest = value % 60
-        return String(format: "%d:%02d", minutes, rest)
     }
 }
