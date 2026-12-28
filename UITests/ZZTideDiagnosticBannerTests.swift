@@ -1,0 +1,232 @@
+import XCTest
+
+/// Runs on an isolated, unseeded simulator. Uses the production applied home and
+/// consumes a real one-time declaration; no source or network fixture is needed.
+final class ZZTideDiagnosticBannerTests: XCTestCase {
+    @MainActor func testConsumedPermissionLeavesSearchLibraryAndEditorReachable() throws {
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        try applyPage(in: app)
+        let banner = element(app, "interface.degraded")
+        let search = app.buttons["顶部检索"]
+        let library = app.buttons["下方书架"]
+        let editor = app.buttons["interface.openStudio"]
+        try checkSeparate(banner, from: [search, library, editor])
+
+        try tapCenter(banner, in: app)
+        assertSearchAbsent(in: app, reason: "点提示不能穿透并打开搜索")
+        XCTAssertFalse(element(app, "library.searchAll").exists)
+        XCTAssertFalse(app.navigationBars["界面主题与编排"].exists)
+        XCTAssertTrue(banner.exists)
+
+        try tapCenter(search, in: app)
+        let navigation = assertEmptySearch(in: app)
+        try returnFromSearch(navigation, in: app)
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        assertSearchAbsent(in: app, reason: "返回后必须关闭搜索并恢复已应用首页")
+        try checkSeparate(banner, from: [search, library, editor])
+
+        try tapCenter(library, in: app)
+        let librarySearch = element(app, "library.searchAll")
+        XCTAssertTrue(librarySearch.waitForExistence(timeout: 15), "书架即使为空也应显示资源库搜索入口")
+        XCTAssertTrue(windowContainsCenter(of: librarySearch, in: app))
+        try selectSection("发现", in: app)
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        try tapCenter(editor, in: app)
+        XCTAssertTrue(app.navigationBars["界面主题与编排"].waitForExistence(timeout: 15))
+        XCTAssertTrue(element(app, "interface.current").waitForExistence(timeout: 15))
+    }
+
+    @MainActor func testLongDiagnosticScrollsSeparatelyAtAccessibilitySize() throws {
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        try applyPage(in: app, longMessage: true)
+        let banner = element(app, "interface.degraded")
+        let search = app.buttons["顶部检索"]
+        let editor = app.buttons["interface.openStudio"]
+        try checkSeparate(banner, from: [search, editor])
+
+        let scroll = app.scrollViews["interface.degraded"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 10), "长诊断应有独立的滚动区")
+        XCTAssertEqual(scroll.label, banner.label, "滚动区本身应提供完整诊断，而非另找子文本")
+        XCTAssertTrue(scroll.label.contains(String(repeating: "显示本机阅读记录和作品位置。", count: 10)),
+                      "滚动区的无障碍说明不能截断用途")
+        let searchFrame = search.frame
+        scroll.swipeUp(velocity: .slow)
+        assertSearchAbsent(in: app, reason: "滚动提示不应激活画布")
+        XCTAssertEqual(search.frame, searchFrame, "滚动提示不应推动画布")
+        try tapCenter(search, in: app)
+        _ = assertEmptySearch(in: app)
+    }
+
+    @MainActor private func applyPage(in app: XCUIApplication, longMessage: Bool = false) throws {
+        continueAfterFailure = false
+        app.launchEnvironment["NK_INTERFACE_DIR"] = "interface-" + UUID().uuidString.lowercased()
+        if longMessage {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        }
+        let purpose = longMessage ? String(repeating: "显示本机阅读记录和作品位置。", count: 10) : "显示本机阅读记录"
+        let seed = """
+        {
+          "schemaVersion": 3, "id": "user.banner", "name": "权限横幅回归",
+          "main": {
+            "root": "home",
+            "interfaces": [{ "id": "home", "name": "首页", "nodes": [
+              { "id": "search", "kind": "actionButton", "title": "顶部检索", "action": { "kind": "openSearch" } },
+              { "id": "library", "kind": "actionButton", "title": "下方书架", "action": { "kind": "openLibrary" } }
+            ] }],
+            "capabilities": [{ "id": "banner", "kind": "data", "purpose": "\(purpose)" }],
+            "scripts": [], "manifests": []
+          },
+          "look": {}, "network": []
+        }
+        """
+        app.launchEnvironment["NK_INTERFACE_SEED_TEXT"] = Data(seed.utf8).base64EncodedString()
+        app.launch()
+
+        try selectSection("设置", in: app)
+        try revealAndTap("settings.interface", in: app)
+        XCTAssertTrue(element(app, "interface.current").waitForExistence(timeout: 15))
+        try revealAndTap("interface.apply.user.banner", in: app)
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForExistence(timeout: 15))
+        try revealAndTap("capability.allowOnce.banner", in: app)
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForNonExistence(timeout: 15))
+        try selectSection("发现", in: app)
+    }
+
+    @MainActor private func emptySearchText(in app: XCUIApplication) -> XCUIElement {
+        // ContentUnavailableView may expose the title and description in one AX label.
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "没有可用的漫画源")).firstMatch
+    }
+
+    @MainActor private func assertEmptySearch(in app: XCUIApplication) -> XCUIElement {
+        let bars = app.navigationBars.matching(identifier: "搜索")
+        let navigation = bars.firstMatch
+        XCTAssertTrue(navigation.waitForExistence(timeout: 15), "搜索按钮应真正打开标题为「搜索」的目的页")
+        XCTAssertEqual(bars.count, 1, "只能有一个搜索导航标题")
+        XCTAssertTrue(windowContainsCenter(of: navigation, in: app))
+        let empty = emptySearchText(in: app)
+        let viewport = app.scrollViews.firstMatch
+        XCTAssertTrue(viewport.waitForExistence(timeout: 15), "空源结果应在搜索内容的滚动区内")
+        for _ in 0..<6 {
+            if empty.exists && windowContainsCenter(of: empty, in: app) { break }
+            // Start in the search content, not over the side toolbar or tab bar.
+            let start = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.74))
+            let end = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.38))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(empty.exists, "空白模拟器应展示没有漫画源的专属空态")
+        XCTAssertTrue(windowContainsCenter(of: empty, in: app), "空态必须滚动到可见位置")
+        return navigation
+    }
+
+    @MainActor private func assertSearchAbsent(in app: XCUIApplication, reason: String) {
+        XCTAssertFalse(app.navigationBars["搜索"].exists, reason)
+        XCTAssertFalse(emptySearchText(in: app).exists, reason)
+    }
+
+    @MainActor private func returnFromSearch(_ navigation: XCUIElement, in app: XCUIApplication) throws {
+        XCTAssertTrue(navigation.exists)
+        XCTAssertEqual(app.navigationBars.matching(identifier: "搜索").count, 1)
+        // The system may put BackButton in a side toolbar, outside this bar.
+        let matches = app.buttons.matching(NSPredicate(format: "identifier == %@", "BackButton"))
+            .allElementsBoundByIndex.filter { $0.isHittable && windowContainsCenter(of: $0, in: app) }
+        if !matches.isEmpty {
+            XCTAssertEqual(matches.count, 1, "当前窗口只应有一个可点的 BackButton")
+            try tapCenter(XCTUnwrap(matches.first), in: app)
+        } else {
+            // No other toolbar actions are present in the standard empty SearchView.
+            let controls = navigation.buttons.allElementsBoundByIndex
+                .filter { $0.isHittable && windowContainsCenter(of: $0, in: app) }
+            XCTAssertEqual(controls.count, 1, "空源搜索导航栏只应有一个可点的返回按钮")
+            try tapCenter(XCTUnwrap(controls.first), in: app)
+        }
+        XCTAssertTrue(navigation.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(emptySearchText(in: app).waitForNonExistence(timeout: 10))
+    }
+
+    @MainActor private func windowContainsCenter(of element: XCUIElement, in app: XCUIApplication) -> Bool {
+        let frame = element.frame
+        return !frame.isEmpty && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    @MainActor private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @MainActor private func revealAndTap(_ id: String, in app: XCUIApplication) throws {
+        let target = element(app, id)
+        var hasLocatedRow = false
+        var hadFrame = false
+        var direction: CGFloat = 1 // swipe up to reveal later rows
+        for _ in 0..<20 {
+            let window = app.frame
+            let frame = target.exists ? target.frame : .null
+            let hasFrame = !frame.isNull && !frame.isEmpty
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            if hasFrame, window.contains(center), target.isHittable {
+                // A partially exposed row can be AX-hittable before its center is tappable.
+                Thread.sleep(forTimeInterval: 0.15)
+                let settled = target.exists ? target.frame : .null
+                let point = CGPoint(x: settled.midX, y: settled.midY)
+                if !settled.isNull, !settled.isEmpty, app.frame == window, window.contains(point),
+                   abs(point.x - center.x) <= 2, abs(point.y - center.y) <= 2, target.isHittable {
+                    app.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY)).tap()
+                    return
+                }
+                continue
+            }
+            if !hasFrame, !hasLocatedRow {
+                // Keep the original search for rows not yet mounted.
+                app.swipeUp()
+                continue
+            }
+            if hasFrame {
+                hasLocatedRow = true
+                direction = center.y < window.midY ? -1 : 1
+            } else if hadFrame {
+                direction = -direction // reverse once when the row slips out of view
+            }
+            hadFrame = hasFrame
+            // Adjust over the content, away from the navigation and tab chrome.
+            // A List need not expose a tappable AX container.
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5 + direction * 0.065))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5 - direction * 0.065))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        let detail = target.exists ? "frame=\(target.frame) hittable=\(target.isHittable)" : "not in accessibility tree"
+        throw BehaviorFailure("Could not reveal \(id): \(detail), window=\(app.frame)")
+    }
+
+    @MainActor private func selectSection(_ title: String, in app: XCUIApplication) throws {
+        try tapCenter(sectionControl(app, title), in: app)
+    }
+
+    @MainActor private func checkSeparate(_ banner: XCUIElement, from controls: [XCUIElement]) throws {
+        XCTAssertTrue(banner.waitForExistence(timeout: 15), "应用消耗单次许可后仍应保留诊断")
+        XCTAssertTrue(banner.label.contains("user.banner"), "诊断元素本身应带有文本标识")
+        XCTAssertTrue(banner.label.contains("main.capabilities.banner"), "诊断元素本身应带有能力字段")
+        XCTAssertFalse(banner.frame.isEmpty)
+        for control in controls {
+            XCTAssertTrue(control.waitForExistence(timeout: 10))
+            XCTAssertFalse(control.frame.isEmpty)
+            XCTAssertFalse(banner.frame.intersects(control.frame), "诊断不得覆盖 \(control.label)")
+        }
+    }
+
+    /// Use the actual coordinate rather than AX activation: the old button
+    /// could report hittable with its center under the diagnostic overlay.
+    @MainActor private func tapCenter(_ element: XCUIElement, in app: XCUIApplication) throws {
+        guard element.waitForExistence(timeout: 15) else { throw BehaviorFailure("Missing tap target") }
+        let frame = element.frame
+        let window = app.frame
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        guard !frame.isEmpty, window.contains(point) else {
+            throw BehaviorFailure("Tap target \(element.identifier) not in window: frame=\(frame), window=\(window)")
+        }
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY)).tap()
+    }
+}

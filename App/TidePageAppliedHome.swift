@@ -35,24 +35,11 @@ struct TidePageAppliedHome: View {
 
     var body: some View {
         NavigationStack {
-            TideInterfaceRenderer(text: text, interactive: true, actions: actions)
+            TideInterfaceRenderer(text: text, interactive: true, actions: actions,
+                                  openEditor: { studio = true })
                 .themedPage()
                 .toolbar(text.presentation?.navigation.hidesTabBar == true ? .hidden : tabVisibility,
                          for: .tabBar)
-                .overlay(alignment: .topTrailing) {
-                    Button {
-                        studio = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.callout.weight(.semibold))
-                            .frame(width: 44, height: 44)
-                            .background(.ultraThinMaterial, in: Circle())
-                    }
-                    .padding(.trailing, 12)
-                    .padding(.top, 6)
-                    .accessibilityLabel("编辑界面")
-                    .accessibilityIdentifier("interface.openStudio")
-                }
                 .navigationDestination(isPresented: $searching) {
                     SearchView(initialQuery: searchQuery,
                                onSearch: { searchQuery = $0 })
