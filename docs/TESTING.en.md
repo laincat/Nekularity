@@ -19,6 +19,29 @@ On Mac run `swift test --no-parallel` for all Kit tests. For a focused run use `
 
 Give each test its own directory, keys, fake hosts and responses. Inject doubles at production boundaries and control when responses resume. Avoid resetting a shared table during parallel tests. Verify new cases actually ran.
 
+### Adding subscriptions and installing selected sources
+
+On Mac run `swift test --filter 'SubscriptionBatchTests|SubscriptionFeeds|SourceLibrary|TransportLifecycle'` to cover reordered replies, key collisions, digest and identity failures, failed writes, cancellation, profile changes and restart. `SourceLibrary.installSubscriptions` commits in listing order. Up to four scripts download while the previous group commits. Production downloads are capped at 4 MiB each, with at most two groups in flight or awaiting commit. This bound excludes the Core runtime, full library records, decoding and conversion buffers.
+
+Core validates new comics and rejects occupied keys. Each group of new comics writes `plugins.json` once. On atomic save failure the library removes the latest insert and retries the remaining prefix. If removal throws, verify that the key is absent in Core before saving again. Otherwise fail the whole unsaved prefix and retry cleanup before any later write or refresh. Cancellation still requires saving or undoing every accepted insert. Updates and videos retain individual commits, snapshots and identity checks. Hold a download across a same-key, same-version change of script URL, subscription or direct installation and verify the old update leaves the new choice intact. Progress includes settled failures and only counts successes after saving.
+
+An explicit subscription read always fetches. The add sheet keeps the latest result for the current library and inputs only, with at most four downloads of up to 4 MiB each. Leaving, switching libraries or changing an address cancels work and discards the page. After installation Core compares comic indexes in their original positions. Video matching uses the latest installed records. Earlier errors and checked entries still eligible for retry remain visible.
+
+Run `python3 scripts/benchmark-subscriptions.py` to start a dedicated loopback HTTP/1.1 server. For comparison use a clean `ad009bc4` checkout with the same Core. Copy only that script and `Tests/NekularityKitTests/SubscriptionBenchmarkTests.swift` into the corresponding paths and run `python3 scripts/benchmark-subscriptions.py --baseline`. Run each three times and record medians. Ordinary test runs skip this case without the server port.
+
+Each of 100 scripts includes 16 KiB of padding. Delay replies by 30 ms, with 120 ms for items 1, 49 and 93. Item 32 returns HTTP 503 and item 74 declares a wrong key. Verify 100 script requests, no credentials, 98 successes, both failures in listing order and matching cold state. Initially fetch a valid index and another that returns 503 after 250 ms. The default local comparison should make zero trailing index requests. Use the same driver on `95f2c1b` with `--refetch` for batch installation followed by two index requests. `--baseline` installs serially and refetches both indexes. All three modes should preserve the broken address error and two retryable scripts.
+
+Record `install` (installation, saving and progress), `compare` (final comparison including any refetch) and `total` (both stages). Timings exclude compilation, initial index loading, restart and SwiftUI rendering. The table and release Core figures below measure installation alone before the index fixture was added. Measure public networks, devices and peak memory separately.
+
+Debug loopback measurements on an M4 Mac mini with Xcode 27.3 and Core `b8c05d26` follow. Both paths made 100 requests, installed 98 entries and sent no Cookie or Authorization headers. Prefetched replies arrived out of order. Failure positions and cold start results matched.
+
+| Installation path | Three runs in seconds | Median seconds | TCP connections | Record writes | List publications |
+|---|---|---|---|---|---|
+| Serial `ad009bc4` | 6.095 / 6.033 / 6.033 | 6.033 | 100 | 98 | 98 |
+| Four downloads with grouped saves | 1.300 / 1.331 / 1.333 | 1.331 | 4 | 25 | 25 |
+
+A separate check of the batch path with the additional rollback and provenance guards used release Core `0ed26a0b`. Runs took 1.334, 1.331 and 1.315 seconds. Each made 100 requests over four connections, wrote records and published the list 25 times, and restored 98 entries on cold start. Use the table above for the same-Core comparison.
+
 ### Home layout, reminders, archives and playback progress
 
 ```sh

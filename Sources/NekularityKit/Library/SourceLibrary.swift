@@ -14,10 +14,15 @@ public final class SourceLibrary {
 
     @ObservationIgnored public let core: CoreClient
     @ObservationIgnored private let fetch: @Sendable (URL) async throws -> Data
+    @ObservationIgnored private let subscriptionOwner = UUID()
     @ObservationIgnored private var mutating = false
     @ObservationIgnored private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
     /// Optional persistence override for tests simulating disk write failures.
     @ObservationIgnored var recordsWriter: (@Sendable (String) throws -> Void)?
+    /// Inject a bridge failure during rollback in tests. The mutation lock also
+    /// protects this queue, so no later writer can commit a rejected insert.
+    @ObservationIgnored var undoInsert: (@Sendable (String) async throws -> Void)?
+    @ObservationIgnored private var pendingRemovals: Set<String> = []
 
     /// `fetch` downloads index and script files. It is separate from the
     /// source transport: these requests carry no source cookies.
@@ -26,10 +31,9 @@ public final class SourceLibrary {
     /// from here, and it does nothing when they are absent.
     public let cookieJars: CookieJars?
 
-    public init(core: CoreClient, fetch: @escaping @Sendable (URL) async throws -> Data = SourceLibrary.plainFetch,
-                cookieJars: CookieJars? = nil) {
+    public init(core: CoreClient, fetch: SubscriptionIndexLoader.Fetch? = nil, cookieJars: CookieJars? = nil) {
         self.core = core
-        self.fetch = fetch
+        self.fetch = fetch ?? Self.makePlainFetch()
         self.cookieJars = cookieJars
     }
 
@@ -39,25 +43,26 @@ public final class SourceLibrary {
 
     /// Restores persisted sources. Call once at launch.
     public func restore() async {
-        _ = try? await withMutation {
+        try? await withMutation {
             if let json = core.host.store.loadRecordsJSON() {
                 restoreFailures = (try? await core.restore(recordsJSON: json)) ?? [:]
             }
-            await refresh()
+            await reloadSources()
         }
     }
 
-    private var refreshID = UUID()
     private func availability(_ record: PluginRecord, enabled: Bool, clear: Bool = false) {
         let partition = record.isVideo ? CookiePartition.video(record.key) : CookiePartition.comic(record.key)
         core.host.transport.sourceAvailability(enabled, partition: partition, clear: clear)
     }
 
     public func refresh() async {
-        let id = UUID()
-        refreshID = id
-        let records = (try? await core.plugins()) ?? []
-        guard refreshID == id else { return }
+        // Never publish Core's provisional records while a writer is saving or rolling back.
+        try? await withMutation { await reloadSources() }
+    }
+
+    private func reloadSources() async {
+        guard let records = try? await core.plugins() else { return }
         let installed = Set(records.map { $0.isVideo ? CookiePartition.video($0.key) : CookiePartition.comic($0.key) })
         core.host.cookies.reconcilePrepared(installed: installed)
         for record in records { availability(record, enabled: record.enabled) }
@@ -113,6 +118,176 @@ public final class SourceLibrary {
         let body = try await text(url)
         return try await commitInstall(mode: .indexEntry(entry, indexURL), body: body,
                                        origin: url.absoluteString, indexURL: indexURL.absoluteString)
+    }
+
+    /// Owned by one add sheet. No global cache, persisted index or reference back to the library.
+    public struct SubscriptionPage: Sendable {
+        public let listing: SubscriptionListing
+        fileprivate let owner: UUID
+        fileprivate let feeds: [SubscriptionFeed]
+        fileprivate let documents: [Int: SubscriptionIndexLoader.Document]
+    }
+
+    public func owns(_ page: SubscriptionPage, for feeds: [SubscriptionFeed]) -> Bool {
+        page.owner == subscriptionOwner && page.feeds == feeds && core.host.cookies.isCurrentOwner()
+    }
+
+    /// An explicit read always fetches. After installation, replay only the same
+    /// inputs against committed state, without waiting for any network operation.
+    public func subscriptionPage(_ feeds: [SubscriptionFeed], reusing page: SubscriptionPage? = nil) async throws -> SubscriptionPage {
+        try Task.checkCancellation()
+        guard core.host.cookies.isCurrentOwner() else { throw CancellationError() }
+        guard feeds.count <= 4 else { throw CoreError("最多可读取四份订阅") }
+        let loader = SubscriptionIndexLoader(fetch: fetch,
+            compare: { [core] text, url in try await core.compareComicIndex(text, indexURL: url.absoluteString) },
+            parseVideo: { [core] text, url in try await core.parseVideoIndex(text, indexURL: url.absoluteString) })
+        let result: (listing: SubscriptionListing, snapshot: [Int: SubscriptionIndexLoader.Document])
+        if let page {
+            guard owns(page, for: feeds) else { throw CancellationError() }
+            result = try await withMutation {
+                try Task.checkCancellation()
+                return await loader.read(feeds, installed: sources, replay: page.documents)
+            }
+        } else {
+            result = await loader.read(feeds, installed: sources)
+        }
+        try Task.checkCancellation()
+        guard core.host.cookies.isCurrentOwner() else { throw CancellationError() }
+        return SubscriptionPage(listing: result.listing, owner: subscriptionOwner, feeds: feeds,
+                                documents: page?.documents ?? result.snapshot)
+    }
+
+    /// Downloads at most four scripts while the preceding four commit. Only the
+    /// writer touches Core. Progress counts settled rows, including failures.
+    public func installSubscriptions(_ rows: [SubscriptionListing.Row],
+                                     progress: @MainActor (Int, String?) -> Void) async {
+        let width = 4
+        // Capture provenance before the first suspension. A user may install a
+        // different script at the same key and version while a download is in flight.
+        let compared = sources
+        var pending = rows[...]
+        var ready: [Download] = []
+        while !pending.isEmpty || !ready.isEmpty {
+            guard !Task.isCancelled, core.host.cookies.isCurrentOwner() else { return }
+            let window = pending.prefix(width)
+            pending = pending.dropFirst(window.count)
+            async let next = Self.download(window, fetch: fetch)
+            var remaining = ready[...]
+            while let first = remaining.first {
+                guard !Task.isCancelled, core.host.cookies.isCurrentOwner() else { return }
+                // Only fresh comic entries are insert-only in Core. Updates need
+                // their own rollback snapshot and videos require a digest and key check.
+                let inserts = remaining.prefix { $0.row.kind == .comic && $0.row.status == "new" }
+                if !inserts.isEmpty {
+                    let results: [String?]
+                    do { results = try await commitNewComics(inserts) }
+                    catch { results = Array(repeating: CoreError.readable(error.localizedDescription), count: inserts.count) }
+                    for (item, error) in zip(inserts, results) { progress(item.position + 1, error) }
+                    guard results.count == inserts.count else { return }
+                    remaining = remaining.dropFirst(inserts.count)
+                } else {
+                    do {
+                        let row = first.row
+                        let script = try first.script.get()
+                        let mode: InstallMode = row.kind == .comic ? .indexEntry(row.entry, script.index)
+                            : .collectionEntry(type: row.pluginType, expectedKey: row.key, sha256: row.sha256 ?? "")
+                        let prior = compared.first { $0.key == row.key }
+                        _ = try await commitInstall(mode: mode, body: script.body, origin: script.url.absoluteString,
+                                                    indexURL: script.index.absoluteString, selection: (row, prior))
+                        progress(first.position + 1, nil)
+                    } catch {
+                        guard !Task.isCancelled, core.host.cookies.isCurrentOwner() else { return }
+                        progress(first.position + 1, CoreError.readable(error.localizedDescription))
+                    }
+                    remaining = remaining.dropFirst()
+                }
+            }
+            ready = await next
+        }
+    }
+
+    private struct Download: Sendable {
+        let position: Int
+        let row: SubscriptionListing.Row
+        let script: Result<(url: URL, index: URL, body: String), Error>
+    }
+
+    private nonisolated static func download(_ rows: ArraySlice<SubscriptionListing.Row>,
+                                             fetch: @escaping SubscriptionIndexLoader.Fetch) async -> [Download] {
+        await withTaskGroup(of: Download.self) { group in
+            for position in rows.indices {
+                let row = rows[position]
+                group.addTask {
+                    do {
+                        try Task.checkCancellation()
+                        guard row.isInstallable, !row.key.isEmpty else { throw CoreError("此项不可安装") }
+                        guard let index = URL(string: row.indexURL) else { throw CoreError("订阅地址无效") }
+                        guard let url = URL(string: row.url) else { throw CoreError("脚本地址无效") }
+                        let data = try await fetch(url)
+                        guard let body = String(data: data, encoding: .utf8) else { throw CoreError("脚本不是 UTF-8 文本") }
+                        return Download(position: position, row: row, script: .success((url, index, body)))
+                    } catch {
+                        return Download(position: position, row: row, script: .failure(error))
+                    }
+                }
+            }
+            var result: [Download] = []
+            for await item in group { result.append(item) }
+            return result.sorted { $0.position < $1.position }
+        }
+    }
+
+    private func commitNewComics(_ items: ArraySlice<Download>) async throws -> [String?] {
+        try await withMutation {
+            var outcomes: [String?] = []
+            var inserted: [(offset: Int, key: String)] = []
+            for item in items {
+                guard !Task.isCancelled, core.host.cookies.isCurrentOwner() else { break }
+                do {
+                    let script = try item.script.get()
+                    if let digest = item.row.sha256, !digest.isEmpty {
+                        let bytes = Data(script.body.utf8)
+                        try await core.verifySourceArtifact(.init(url: item.row.url, sha256: digest, bytes: Int64(bytes.count)),
+                                                            data: bytes)
+                        guard !Task.isCancelled, core.host.cookies.isCurrentOwner() else { break }
+                    }
+                    // This Core operation rejects a taken key, including one installed
+                    // since comparison. Never turn a duplicate into a replacement.
+                    let record = try await core.installComicEntry(item.row.entry, body: script.body, indexURL: script.index)
+                    inserted.append((outcomes.count, record.key))
+                    outcomes.append(nil)
+                } catch {
+                    if Task.isCancelled { break }
+                    outcomes.append(CoreError.readable(error.localizedDescription))
+                }
+            }
+            // A failed atomic write leaves the previous file intact. Unwind the
+            // newest insert and retry the shorter prefix without rerunning scripts.
+            // Even a cancelled task must finish saving or undo every accepted row.
+            while let last = inserted.last {
+                do {
+                    try await persistRecords(requireOwner: true)
+                    await reloadSources()
+                    break
+                } catch {
+                    outcomes[last.offset] = CoreError.readable(error.localizedDescription)
+                    inserted.removeLast()
+                    pendingRemovals.insert(last.key)
+                    do { try await finishRemovals() }
+                    catch {
+                        // Nothing in the unsaved prefix can be acknowledged if Core
+                        // still contains the rejected tail. Keep the last disk image.
+                        for item in inserted {
+                            pendingRemovals.insert(item.key)
+                            outcomes[item.offset] = CoreError.readable(error.localizedDescription)
+                        }
+                        outcomes[last.offset] = CoreError.readable(error.localizedDescription)
+                        break
+                    }
+                }
+            }
+            return outcomes
+        }
     }
 
     /// Parses a shared source collection JSON document through Core using the
@@ -182,11 +357,31 @@ public final class SourceLibrary {
         case collectionEntry(type: String, expectedKey: String?, sha256: String)
     }
 
-    /// Single serialized commit path for all install and update variants.
-    private func commitInstall(mode: InstallMode, body: String, origin: String, indexURL: String) async throws -> PluginRecord {
+    /// Serialized single-item path, also used for subscription updates and video entries.
+    private func commitInstall(mode: InstallMode, body: String, origin: String, indexURL: String,
+                               selection: (row: SubscriptionListing.Row, prior: PluginRecord?)? = nil) async throws -> PluginRecord {
         try await withMutation {
-            let existingKeys = Set((try await core.plugins()).map(\.key))
+            let installed = try await core.plugins()
+            if let (selection, prior) = selection {
+                let current = installed.first { $0.key == selection.key }
+                let changed = CoreError("来源已变化，请重新读取订阅")
+                if selection.status == "new" {
+                    guard current == nil else { throw changed }
+                } else {
+                    guard let current, let prior, current.type == selection.pluginType,
+                          current.version == selection.installedVersion,
+                          current.indexUrl == prior.indexUrl, current.origin == prior.origin else { throw changed }
+                    if selection.kind == .comic, let source = current.indexUrl, !source.isEmpty, source != indexURL {
+                        throw changed
+                    }
+                }
+            }
+            let existingKeys = Set(installed.map(\.key))
             let previousRecordsJSON = try await core.recordsJSON()
+            if selection != nil {
+                try Task.checkCancellation()
+                guard core.host.cookies.isCurrentOwner() else { throw CancellationError() }
+            }
             let rec: PluginRecord
             switch mode {
             case .script(let type, let sha256):
@@ -202,7 +397,7 @@ public final class SourceLibrary {
             case .indexEntry(let entry, let index):
                 if existingKeys.contains(entry.key) {
                     rec = try await core.replace(key: entry.key, type: PluginRecord.comicType, body: body, origin: origin,
-                                                 indexURL: index.absoluteString)
+                                                 indexURL: index.absoluteString, sha256: selection?.row.sha256 ?? "")
                 } else {
                     // Core validates the script's executed identity against the index key.
                     rec = try await core.installComicEntry(entry, body: body, indexURL: index)
@@ -218,7 +413,7 @@ public final class SourceLibrary {
                         if installed.key != expectedKey {
                             await rollbackInstall(key: installed.key, existedBefore: false,
                                                   previousRecordsJSON: previousRecordsJSON)
-                            await refresh()
+                            await reloadSources()
                             throw CoreError("plugin: the script declares a different key (\(installed.key), expected \(expectedKey))")
                         }
                         rec = installed
@@ -236,14 +431,14 @@ public final class SourceLibrary {
                 }
             }
             do {
-                try await persistRecords()
+                try await persistRecords(requireOwner: selection != nil)
             } catch {
                 await rollbackInstall(key: rec.key, existedBefore: existingKeys.contains(rec.key),
                                       previousRecordsJSON: previousRecordsJSON)
-                await refresh()
+                await reloadSources()
                 throw error
             }
-            await refresh()
+            await reloadSources()
             return rec
         }
     }
@@ -352,14 +547,13 @@ public final class SourceLibrary {
                     _ = try? await core.restore(recordsJSON: single)
                 }
                 try core.host.cookies.finishRemoval(partition, commit: false)
-                await refresh()
+                await reloadSources()
                 throw error
             }
-            refreshID = UUID()
             sources.removeAll { $0.key == key }
             let cleanup = Result { try core.host.cookies.finishRemoval(partition, commit: true) }
             try core.host.store.removeSource(key: key)
-            await refresh()
+            await reloadSources()
             if case .failure = cleanup { throw CoreError("来源已移除，旧会话已隔离，清理文件将在下次保存时重试。") }
         }
     }
@@ -375,11 +569,11 @@ public final class SourceLibrary {
                 if let previousEnabled {
                     try? await core.setEnabled(key: key, previousEnabled)
                 }
-                await refresh()
+                await reloadSources()
                 throw error
             }
             if let record { availability(record, enabled: on) }
-            await refresh()
+            await reloadSources()
         }
     }
 
@@ -405,11 +599,29 @@ public final class SourceLibrary {
                 next.resume()
             }
         }
+        try await finishRemovals()
         return try await body()
     }
 
-    private func persistRecords() async throws {
+    /// Core can report a missing key after an earlier removal took effect. Only
+    /// proven absence permits another write or a publication of the registry.
+    private func finishRemovals() async throws {
+        for key in pendingRemovals {
+            do {
+                if let undoInsert { try await undoInsert(key) }
+                else { try await core.remove(key: key) }
+            } catch {
+                guard let records = try? await core.plugins(), !records.contains(where: { $0.key == key }) else {
+                    throw CoreError("未能撤销未保存的来源，请重试或重新打开资料库")
+                }
+            }
+            pendingRemovals.remove(key)
+        }
+    }
+
+    private func persistRecords(requireOwner: Bool = false) async throws {
         let json = try await core.recordsJSON()
+        if requireOwner, !core.host.cookies.isCurrentOwner() { throw CancellationError() }
         if let recordsWriter {
             try recordsWriter(json)
         } else {
@@ -445,17 +657,30 @@ public final class SourceLibrary {
     /// the sources use: a `Data` that is only measured after it has been buffered
     /// has already spent the memory the limit exists to protect.
     public nonisolated static let plainFetch: @Sendable (URL) async throws -> Data = { url in
-        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw CoreError("only http and https URLs") }
-        let transport = URLSessionTransport(cookies: CookieJars(file: nil), defaultUserAgent: plainUserAgent,
-                                            timeout: 30)
-        transport.maxBodyBytes = 4 << 20
-        let response = try await transport.send(.init(id: 0, method: "GET", url: url, headers: [:],
-                                                      body: nil, useCookies: false, partition: "index"))
-        guard (200..<300).contains(response.status) else {
-            throw CoreError("download failed: HTTP \(response.status)")
-        }
-        return response.body
+        try await makePlainFetch()(url)
     }
 
-    private nonisolated static let plainUserAgent = "Nekularity/1.0"
+    /// A library owns its pool. Never share a source session, credentials or a cache across profiles.
+    nonisolated static func makePlainFetch() -> SubscriptionIndexLoader.Fetch {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCredentialStorage = nil
+        let transport = URLSessionTransport(cookies: CookieJars(file: nil), defaultUserAgent: "Nekularity/1.0",
+                                            configuration: config)
+        transport.maxBodyBytes = 4 << 20
+        let ids = DownloadIDs()
+        return { url in
+            guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw CoreError("only http and https URLs") }
+            let response = try await transport.send(.init(id: await ids.next(), method: "GET", url: url, headers: [:],
+                                                          body: nil, useCookies: false, partition: "index"))
+            guard (200..<300).contains(response.status) else {
+                throw CoreError("download failed: HTTP \(response.status)")
+            }
+            return response.body
+        }
+    }
+
+    private actor DownloadIDs {
+        private var last: Int64 = 0
+        func next() -> Int64 { last += 1; return last }
+    }
 }

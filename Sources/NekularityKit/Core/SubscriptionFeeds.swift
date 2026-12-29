@@ -280,13 +280,30 @@ public struct SubscriptionIndexLoader: Sendable {
     /// `installed` decides a video entry's status, because Core has no
     /// comparison for a vcvideo index — only for a comic one.
     public func load(_ feeds: [SubscriptionFeed], installed: [PluginRecord] = []) async -> SubscriptionListing {
+        let result = await read(feeds, installed: installed)
+        return result.listing
+    }
+
+    /// Preserve the position even when two tracks use the same URL. Failed
+    /// documents retain only their display error. Video metadata was already parsed.
+    enum Document: Sendable {
+        case comic(String, [String: Bool])
+        case video([VideoIndex.Plugin], [String: Bool], [SubscriptionListing.Problem])
+        case failed(String)
+    }
+
+    func read(_ feeds: [SubscriptionFeed], installed: [PluginRecord], replay: [Int: Document]? = nil)
+        async -> (listing: SubscriptionListing, snapshot: [Int: Document]) {
+        var snapshot: [Int: Document] = [:]
         var comics: [(feed: SubscriptionFeed, index: ComicIndex, selfHosted: [String: Bool])] = []
         var videos: [(feed: SubscriptionFeed, plugins: [VideoIndex.Plugin], selfHosted: [String: Bool])] = []
         var documents: [SubscriptionListing.Document] = []
         var problems: [SubscriptionListing.Problem] = []
 
         for (position, feed) in feeds.enumerated() where !feed.isEmpty {
+            if Task.isCancelled { break }
             func fail(_ reason: String) {
+                snapshot[position] = .failed(reason)
                 documents.append(SubscriptionListing.Document(lane: feed.lane, kind: feed.kind, address: feed.address,
                                                              position: position, count: 0, failure: reason))
                 problems.append(SubscriptionListing.Problem(position: position, lane: feed.lane, kind: feed.kind,
@@ -297,17 +314,34 @@ public struct SubscriptionIndexLoader: Sendable {
                 continue
             }
             do {
-                let data = try await fetch(url)
-                guard let text = String(data: data, encoding: .utf8) else {
-                    throw CoreError("\(url.lastPathComponent) 不是 UTF-8 文本")
+                let document: Document
+                if let replay {
+                    // A missing slot must never fall back to a network request.
+                    guard let cached = replay[position] else { throw CoreError("请重新读取订阅") }
+                    document = cached
+                } else {
+                    let data = try await fetch(url)
+                    try Task.checkCancellation()
+                    guard data.count <= 4 << 20 else { throw CoreError("订阅文件超过 4 MiB") }
+                    guard let text = String(data: data, encoding: .utf8) else {
+                        throw CoreError("\(url.lastPathComponent) 不是 UTF-8 文本")
+                    }
+                    switch SubscriptionDocument.classify(text) {
+                    case .unsupported(let reason): document = .failed(reason)
+                    case .comics: document = .comic(text, Self.selfHostedEntries(text))
+                    case .video:
+                        let found = try await Self.videoPlugins(text, url: url, parseVideo: parseVideo)
+                        let issues = found.problems.map { problem in
+                            SubscriptionListing.Problem(position: position, lane: feed.lane, kind: .video,
+                                                        item: problem.item, key: problem.key, reason: problem.reason)
+                        }
+                        document = .video(found.plugins, Self.selfHostedEntries(text), issues)
+                    }
                 }
-                // What the document says it is decides how it is read; a video
-                // list fetched for a comic track is still a video list.
-                let document = SubscriptionDocument.classify(text)
+                snapshot[position] = document
                 switch document {
-                case .unsupported(let reason):
-                    fail(reason)
-                case .comics:
+                case .failed(let reason): fail(reason)
+                case .comic(let text, let flags):
                     let index = try await compare(text, url)
                     documents.append(SubscriptionListing.Document(lane: feed.lane, kind: .comic, address: feed.address,
                                                                  position: position, count: index.rows.count,
@@ -317,26 +351,21 @@ public struct SubscriptionIndexLoader: Sendable {
                                                                    item: problem.index, key: problem.key,
                                                                    reason: problem.reason))
                     }
-                    comics.append((feed, index, Self.selfHostedEntries(text)))
-                case .video:
-                    let found = try await Self.videoPlugins(text, url: url, parseVideo: parseVideo)
+                    comics.append((feed, index, flags))
+                case .video(let plugins, let flags, let issues):
                     documents.append(SubscriptionListing.Document(lane: feed.lane, kind: .video, address: feed.address,
-                                                                 position: position, count: found.plugins.count,
-                                                                 failure: nil))
-                    for problem in found.problems {
-                        problems.append(SubscriptionListing.Problem(position: position, lane: feed.lane, kind: .video,
-                                                                   item: problem.item, key: problem.key,
-                                                                   reason: problem.reason))
-                    }
-                    videos.append((feed, found.plugins, Self.selfHostedEntries(text)))
+                                                                 position: position, count: plugins.count, failure: nil))
+                    problems.append(contentsOf: issues)
+                    videos.append((feed, plugins, flags))
                 }
             } catch {
                 fail(CoreError.readable(error.localizedDescription))
             }
         }
 
-        return SubscriptionListing(rows: Self.merge(comics: comics, videos: videos, installed: installed),
-                                   problems: problems, documents: documents)
+        let listing = SubscriptionListing(rows: Self.merge(comics: comics, videos: videos, installed: installed),
+                                          problems: problems, documents: documents)
+        return (listing, snapshot)
     }
 
     /// One row per (kind, key), taken from the highest-priority track that lists

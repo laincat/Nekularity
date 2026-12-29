@@ -312,10 +312,10 @@ private struct AddSourceView: View {
     // address instead of a track of theirs.
     @AppStorage("lastVideoIndexURL") private var videoAddress = OfficialIndex.video
     @State private var scriptText = ""
-    @State private var listing: SubscriptionListing?
-    /// Keys checked for a batch install; a loaded list seeds it with its own
-    /// default, which leaves MOD unchecked.
-    @State private var selection: Set<String> = []
+    @State private var page: SourceLibrary.SubscriptionPage?
+    /// A comic and a video can share a key. Checking one must not opt into the other.
+    @State private var selection: Set<SubscriptionListing.Row> = []
+    @State private var subscriptionTask: Task<Void, Never>?
     /// "index", a source key while it installs, or "script".
     @State private var busy: String?
     /// "3/12" while a batch runs, so a slow list is not a frozen screen.
@@ -342,26 +342,26 @@ private struct AddSourceView: View {
                     addressField("扩展", text: $extendedAddress, id: "sources.extendedURL")
                     addressField("MOD", text: $modAddress, id: "sources.modURL")
                     addressField("视频（vcvideo）", text: $videoAddress, id: "sources.videoURL")
-                    Button("读取订阅") { Task { await load() } }
+                    Button("读取订阅", action: load)
                         .disabled(busy != nil || !hasFetchableAddress)
                         .accessibilityIdentifier("sources.loadIndex")
                 } header: { Text("订阅地址") } footer: {
                     Text("可填 1–3 份漫画订阅（主订阅、扩展、MOD）和一份视频订阅。同一个源出现在多份里以主订阅为准；MOD 是第三方维护版，默认不勾选。视频源装好后只出现在视频源列表，不混进漫画源。")
                 }
 
-                if let listing, !listing.isEmpty {
+                if let listing = page?.listing, !listing.isEmpty {
                     ForEach(listing.groups) { group in
                         Section(group.title) {
                             ForEach(group.rows) { row in
-                                SubscriptionRow(row: row, selected: selection.contains(row.key), busy: busy == row.key,
+                                SubscriptionRow(row: row, selected: selection.contains(row), busy: busy == row.key,
                                                  onSelect: { on in select(row, on) },
-                                                 onInstall: { Task { await install([row]) } })
+                                                 onInstall: { install([row]) })
                             }
                         }
                     }
                     if !selection.isEmpty {
                         Section {
-                            Button(installTitle) { Task { await installSelected() } }
+                            Button(installTitle) { install(listing.rows.filter { selection.contains($0) }) }
                             .disabled(busy != nil)
                             .accessibilityIdentifier("sources.installSelected")
                         }
@@ -401,6 +401,9 @@ private struct AddSourceView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                 }
             }
+            .onChange(of: filledFeeds) { invalidatePage() }
+            .onChange(of: ObjectIdentifier(library)) { invalidatePage() }
+            .onDisappear { invalidatePage() }
             .alert("操作失败", isPresented: .constant(error != nil), presenting: error) { _ in
                 Button("好") { error = nil }
             } message: { Text($0) }
@@ -422,67 +425,68 @@ private struct AddSourceView: View {
         }
     }
 
-    /// Reads every filled address. One broken document is reported under its own
-    /// number and the rest still appear.
-    private func load() async {
-        guard !filledFeeds.isEmpty else { return }
+    private func invalidatePage() {
+        subscriptionTask?.cancel()
+        page = nil
+        selection.removeAll()
+        error = nil
+    }
+
+    private func load() {
+        let inputs = filledFeeds
+        guard busy == nil, !inputs.isEmpty else { return }
+        let target = library
+        invalidatePage()
         busy = "index"
-        defer { busy = nil }
-        let core = library.core
-        let loader = SubscriptionIndexLoader(
-            fetch: SourceLibrary.plainFetch,
-            compare: { text, url in try await core.compareComicIndex(text, indexURL: url.absoluteString) },
-            parseVideo: { text, url in try await core.parseVideoIndex(text, indexURL: url.absoluteString) })
-        // Core compares a comic index itself; a video entry's state is worked out
-        // from the installed records, so they travel with the call.
-        let result = await loader.load(filledFeeds, installed: library.sources)
-        listing = result
-        selection = result.preselected
+        subscriptionTask = Task {
+            defer { busy = nil; subscriptionTask = nil }
+            do {
+                let result = try await target.subscriptionPage(inputs)
+                guard !Task.isCancelled, target === library, inputs == filledFeeds else { return }
+                page = result
+                selection = Set(result.listing.rows.filter(\.isPreselected))
+            } catch is CancellationError { return }
+            catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
     }
 
     private func select(_ row: SubscriptionListing.Row, _ on: Bool) {
         guard row.allowsPreselection else { return }
-        if on { selection.insert(row.key) } else { selection.remove(row.key) }
+        if on { selection.insert(row) } else { selection.remove(row) }
     }
 
-    private func installSelected() async {
-        await install(listing?.rows.filter { selection.contains($0.key) } ?? [])
-    }
-
-    private func install(_ rows: [SubscriptionListing.Row]) async {
-        guard !rows.isEmpty else { return }
-        defer { busy = nil; progress = nil }
-        var failures: [String] = []
-        for (step, row) in rows.enumerated() {
-            busy = row.key
-            progress = rows.count > 1 ? "\(step + 1)/\(rows.count)" : nil
+    private func install(_ rows: [SubscriptionListing.Row]) {
+        guard busy == nil, let first = rows.first, let original = page else { return }
+        let inputs = filledFeeds
+        guard library.owns(original, for: inputs) else { invalidatePage(); return }
+        busy = first.key
+        progress = rows.count > 1 ? "0/\(rows.count)" : nil
+        let target = library
+        subscriptionTask = Task {
+            defer { busy = nil; progress = nil; subscriptionTask = nil }
+            var failures: [String] = []
+            await target.installSubscriptions(rows) { done, failure in
+                if let failure { failures.append("\(rows[done - 1].name)：\(failure)") }
+                if done < rows.count { busy = rows[done].key }
+                if rows.count > 1 { progress = "\(done)/\(rows.count)" }
+            }
+            guard !Task.isCancelled, target === library, inputs == filledFeeds else { return }
             do {
-                try await install(row)
+                let updated = try await target.subscriptionPage(inputs, reusing: original)
+                guard !Task.isCancelled, target === library, inputs == filledFeeds else { return }
+                page = updated
+                // Keep checked failures retryable, including an explicitly selected MOD.
+                selection.formIntersection(updated.listing.rows.filter(\.allowsPreselection))
+            } catch is CancellationError {
+                if !Task.isCancelled { invalidatePage() }
+                return
             } catch {
-                failures.append("\(row.name)：\(CoreError.readable(error.localizedDescription))")
+                guard !Task.isCancelled, target === library, inputs == filledFeeds else { return }
+                page = nil
+                selection.removeAll()
+                failures.append(error.localizedDescription)
             }
-        }
-        progress = nil
-        await load() // statuses are Core's answer; ask again rather than guess
-        if !failures.isEmpty { error = failures.joined(separator: "\n") }
-    }
-
-    private func install(_ row: SubscriptionListing.Row) async throws {
-        guard let indexURL = URL(string: row.indexURL) else { throw CoreError("\(row.name) 的订阅地址无效") }
-        switch row.kind {
-        case .comic:
-            try await library.install(entry: row.entry, indexURL: indexURL)
-        case .video:
-            guard let scriptURL = URL(string: row.url) else { throw CoreError("\(row.name) 的脚本地址无效") }
-            let record = try await library.install(type: row.pluginType, from: scriptURL,
-                                                   indexURL: indexURL, sha256: row.sha256 ?? "")
-            // Core's bridge has no "install this entry" call for a vcvideo list,
-            // so nothing checked the script's key against the listed one. Undo the
-            // install rather than keep a source the list did not name.
-            guard record.key == row.key else {
-                try? await library.remove(record.key)
-                throw CoreError("索引写的是 \(row.key)，脚本实际是 \(record.key)，已撤下")
-            }
+            if !failures.isEmpty { error = failures.joined(separator: "\n") }
         }
     }
 
