@@ -10,6 +10,9 @@ import SwiftUI
 struct DiscoverView: View {
     let magpie: MagpieAccounts
     let openLibrary: () -> Void
+    var openActivityTab: () -> Void = {}
+    var openSettingsTab: () -> Void = {}
+    var isSelected = true
     @State private var historyPresented = false
     @Environment(HomeLayout.self) private var layout
     @Environment(TideInterfaceStore.self) private var interfaces: TideInterfaceStore?
@@ -53,7 +56,9 @@ struct DiscoverView: View {
 
     var body: some View {
         if let applied = interfaces?.active {
-            TidePageAppliedHome(text: applied, magpie: magpie, openLibrary: openLibrary)
+            TidePageAppliedHome(text: applied, magpie: magpie, openLibrary: openLibrary,
+                                openActivityTab: openActivityTab, openSettingsTab: openSettingsTab,
+                                isSelected: isSelected)
         } else {
             legacyBody
         }

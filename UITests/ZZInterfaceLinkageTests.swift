@@ -56,8 +56,16 @@ final class ZZInterfaceLinkageTests: XCTestCase {
         tapTab("发现")
         XCTAssertTrue(element("tide.search.entry").waitForExistence(timeout: 30), "官方页缺少搜索入口")
 
-        // Search uses the real SearchView and the seeded local source.
+        let navigation = element("tide.home.dock.navigation")
+        navigation.tap()
+        XCTAssertTrue(element("tide.home.dock.library").waitForExistence(timeout: 10))
         element("tide.search.entry").tap()
+        let localField = element("tide.home.search.field")
+        XCTAssertTrue(localField.waitForExistence(timeout: 10))
+        XCTAssertEqual(navigation.value as? String, "已收起")
+
+        // Open the existing full search route to populate the local library.
+        element("tide.home.search.sources").tap()
         let field = element("search.field")
         XCTAssertTrue(field.waitForExistence(timeout: 25), "搜索页没有输入框")
         field.tap()
@@ -89,26 +97,53 @@ final class ZZInterfaceLinkageTests: XCTestCase {
 
         // Return to the applied home: the real favourite and continue entries are there.
         app.navigationBars.buttons.element(boundBy: 0).tap()
+        let poster = element("tide.home.poster")
+        XCTAssertTrue(poster.waitForExistence(timeout: 30), "首页应显示收藏的作品")
+        let title = poster.label
         let favorite = element("tide.favorite.comic.callback_probe/viewport-1")
-        XCTAssertTrue(favorite.waitForExistence(timeout: 30), "首页应显示收藏的作品")
-        XCTAssertEqual(favorite.label, "取消收藏")
         let continueButton = element("tide.continue.comic.callback_probe/viewport-1")
-        XCTAssertTrue(continueButton.waitForExistence(timeout: 30), "首页应提供继续入口")
 
-        // Toggling writes through to the real shelf and the page redraws.
+        // The local results locate the same item without pushing a route. The
+        // poster then opens the conventional detail page and returns in place.
+        element("tide.search.entry").tap()
+        XCTAssertTrue(localField.waitForExistence(timeout: 10))
+        localField.typeText("Viewport")
+        let hit = element("tide.home.search.result.comic.callback_probe/viewport-1")
+        XCTAssertTrue(hit.waitForExistence(timeout: 20))
+        hit.tap()
+        XCTAssertEqual(poster.label, title)
+        XCTAssertFalse(localField.exists)
+        poster.tap()
+        XCTAssertTrue(element("detail.localFavorite").waitForExistence(timeout: 20))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertEqual(poster.label, title)
+
+        // The poster's context actions write through to the existing shelf.
+        poster.press(forDuration: 0.8)
+        XCTAssertTrue(favorite.waitForExistence(timeout: 20))
+        XCTAssertEqual(favorite.label, "取消收藏")
         favorite.tap()
+        poster.press(forDuration: 0.8)
         let unfavorited = app.buttons.matching(
             NSPredicate(format: "identifier == %@ AND label == %@",
                         "tide.favorite.comic.callback_probe/viewport-1", "收藏")).firstMatch
         XCTAssertTrue(unfavorited.waitForExistence(timeout: 20), "取消收藏后按钮没有更新")
         unfavorited.tap()
+        poster.press(forDuration: 0.8)
         let favorited = app.buttons.matching(
             NSPredicate(format: "identifier == %@ AND label == %@",
                         "tide.favorite.comic.callback_probe/viewport-1", "取消收藏")).firstMatch
         XCTAssertTrue(favorited.waitForExistence(timeout: 20), "再次收藏后按钮没有更新")
+        XCTAssertTrue(continueButton.waitForExistence(timeout: 20), "首页应提供继续入口")
+        continueButton.tap()
+        let resumedPage = app.images.matching(NSPredicate(format: "label CONTAINS '页'")).firstMatch
+        XCTAssertTrue(resumedPage.waitForExistence(timeout: 40), "继续入口没有回到已读页")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // Leaving search and opening it again restores the last keyword.
+        // Clearing the local lookup leaves the full search's last keyword available.
         element("tide.search.entry").tap()
+        element("清空搜索").tap()
+        element("tide.home.search.sources").tap()
         let reopened = element("search.field")
         XCTAssertTrue(reopened.waitForExistence(timeout: 20), "再次进入搜索失败")
         let restored = (reopened.value as? String) ?? ""
@@ -116,16 +151,12 @@ final class ZZInterfaceLinkageTests: XCTestCase {
         XCTAssertTrue(result.waitForExistence(timeout: 60), "再次进入应自动恢复结果")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // Continue opens the saved position directly instead of a detail page.
-        element("tide.continue.comic.callback_probe/viewport-1").tap()
-        let resumedPage = app.images.matching(NSPredicate(format: "label CONTAINS '页'")).firstMatch
-        XCTAssertTrue(resumedPage.waitForExistence(timeout: 40), "继续入口没有回到已读页")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-
         // The applied page, favourite and progress survive a relaunch.
         app.terminate()
         app.launch()
-        XCTAssertTrue(element("tide.favorite.comic.callback_probe/viewport-1").waitForExistence(timeout: 40),
-                      "重启后应保留应用界面与收藏")
+        XCTAssertTrue(poster.waitForExistence(timeout: 40), "重启后应保留应用界面与作品")
+        poster.press(forDuration: 0.8)
+        XCTAssertTrue(favorite.waitForExistence(timeout: 20))
+        XCTAssertEqual(favorite.label, "取消收藏")
     }
 }

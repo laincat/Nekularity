@@ -7,8 +7,16 @@ struct TidePageAppliedHome: View {
     let text: TideInterfaceText
     let magpie: MagpieAccounts
     let openLibrary: () -> Void
+    let openActivityTab: () -> Void
+    let openSettingsTab: () -> Void
+    let isSelected: Bool
 
     @Environment(\.tideTabVisibility) private var tabVisibility
+    @Environment(TideInterfaceStore.self) private var interfaces: TideInterfaceStore?
+
+    private var isOfficialHome: Bool {
+        text.id == TidePageDocument.officialID && text == interfaces?.official
+    }
     @State private var searching = false
     @State private var searchQuery = ""
     @State private var historyPresented = false
@@ -30,19 +38,26 @@ struct TidePageAppliedHome: View {
                         openDownloads: { downloads = true },
                         openLocalComics: { localComics = true },
                         openLocalVideos: { localVideos = true },
-                        openSources: { sources = true })
+                        openSources: { sources = true },
+                        openActivityTab: openActivityTab,
+                        openSettingsTab: openSettingsTab)
     }
 
     var body: some View {
         NavigationStack {
             TideInterfaceRenderer(text: text, interactive: true, actions: actions,
-                                  openEditor: { studio = true })
+                                  openEditor: { studio = true }, nativeOfficialHome: isOfficialHome)
                 .themedPage()
-                .toolbar(text.presentation?.navigation.hidesTabBar == true ? .hidden : tabVisibility,
+                .toolbar(isOfficialHome ? .hidden : .automatic, for: .navigationBar)
+                .toolbar((isOfficialHome && isSelected) || text.presentation?.navigation.hidesTabBar == true ? .hidden : tabVisibility,
                          for: .tabBar)
                 .navigationDestination(isPresented: $searching) {
-                    SearchView(initialQuery: searchQuery,
-                               onSearch: { searchQuery = $0 })
+                    let search = SearchView(initialQuery: searchQuery, onSearch: { searchQuery = $0 })
+                    if isOfficialHome {
+                        search.toolbar(.visible, for: .navigationBar).toolbar(tabVisibility, for: .tabBar)
+                    } else {
+                        search
+                    }
                 }
                 .navigationDestination(isPresented: $downloads) { DownloadsView() }
                 .navigationDestination(isPresented: $localComics) { LocalComicsView() }
@@ -51,6 +66,7 @@ struct TidePageAppliedHome: View {
                 .navigationDestination(isPresented: $historyPresented) {
                     TideResume(reading: true, watching: true, openHistory: {}, timeline: true)
                         .navigationTitle("全部记录")
+                        .toolbar(isOfficialHome ? .visible : .automatic, for: .navigationBar)
                 }
                 .sheet(isPresented: $studio) {
                     NavigationStack {

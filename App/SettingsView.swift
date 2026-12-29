@@ -276,6 +276,7 @@ struct SettingsView: View {
                 Section("界面") {
                     NavigationLink {
                         TideInterfaceStudioView()
+                            .toolbar(tabVisibility == .hidden ? .hidden : .visible, for: .tabBar)
                     } label: {
                         LabeledContent("界面主题与编排", value: interfaces.appliedTitle)
                     }

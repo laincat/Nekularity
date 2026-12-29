@@ -96,10 +96,13 @@ struct MineView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            NavigationLink("切换界面") { TideInterfaceStudioView() }
-                .buttonStyle(Pill())
-                .fixedSize(horizontal: true, vertical: true)
-                .accessibilityIdentifier("mine.switchInterface")
+            NavigationLink("切换界面") {
+                TideInterfaceStudioView()
+                    .toolbar(tabVisibility == .hidden ? .hidden : .visible, for: .tabBar)
+            }
+            .buttonStyle(Pill())
+            .fixedSize(horizontal: true, vertical: true)
+            .accessibilityIdentifier("mine.switchInterface")
         }
         .glassCard()
     }

@@ -86,6 +86,7 @@ final class ZZInterfaceDeviceTests: XCTestCase {
         XCTAssertTrue(discover.waitForExistence(timeout: 30))
         discover.tap()
         element("tide.search.entry").tap()
+        element("tide.home.search.sources").tap()
         let field = element("search.field")
         XCTAssertTrue(field.waitForExistence(timeout: 25))
         field.tap()
@@ -104,7 +105,7 @@ final class ZZInterfaceDeviceTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        let title = element("tide.flip.title")
+        let title = element("tide.home.poster")
         XCTAssertTrue(title.waitForExistence(timeout: 30))
         let before = title.label
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.45))

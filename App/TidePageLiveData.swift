@@ -45,4 +45,49 @@ enum TidePageLiveData {
         catalog.enabledSources = input.enabledSources
         return Projection(catalog: catalog, watchlistError: watchlistError)
     }
+
+    static func officialSnapshot(catalog: TidePageCatalog, input: CatalogInput?,
+                                 plugins: [PluginRecord], servers: [MediaServer],
+                                 chapterNotice: ((TidePageWork) -> TideHomeChapterNotice?)? = nil) -> TideHomeSnapshot {
+        var names: [TideHomeSource: String] = [:]
+        for plugin in plugins {
+            let kind: TidePageWork.Kind = plugin.isComic ? .comic : (plugin.isNovel ? .novel : .video)
+            names[.plugin(kind, plugin.key)] = plugin.name
+        }
+        for server in servers { names[.server(server.id)] = server.name }
+        guard let input else { return TideHomeSnapshot(catalog: catalog, sourceNames: names) }
+
+        var measured: Set<String> = []
+        var notices = chapterNotice.map { _ in [TideHomeWorkIdentity: TideHomeChapterNotice]() }
+        // Match the projected position, rather than borrowing a denominator
+        // from an older visit or treating the catalog's default zero as measured.
+        let history = Dictionary(input.shelf.history.map { (($0.isVideo ? "video." : "comic.") + $0.key, $0) },
+                                 uniquingKeysWith: { $0.time >= $1.time ? $0 : $1 })
+        let novels = Dictionary(input.novels.progress.map { ("novel." + $0.key, $0) },
+                                uniquingKeysWith: { $0.updatedAt > $1.updatedAt ? $0 : $1 })
+        for work in catalog.works {
+            if let notice = chapterNotice?(work) { notices?[TideHomeWorkIdentity(work)] = notice }
+            if work.kind == .novel {
+                if let saved = novels[work.id], saved.progress.isFinite, work.totalChapters > 0,
+                   (0..<work.totalChapters).contains(saved.chapterIndex),
+                   saved.chapterIndex > 0 || saved.progress > 0 {
+                    measured.insert(work.id)
+                }
+            } else if let entry = history[work.id] {
+                if entry.isVideo {
+                    if let seconds = entry.seconds, seconds > 0, let duration = entry.duration, duration > 0 {
+                        measured.insert(work.id)
+                    }
+                } else if entry.chapterPositionUnknown != true {
+                    let single = entry.chapterIndex == 0 && entry.chapterID == nil && entry.chapter == "阅读"
+                    let hasUnits = entry.unitCount.map { $0 > 0 && (0..<$0).contains(entry.chapterIndex) } ?? false
+                    let hasPages = (entry.pageCount ?? 0) > 0 && (entry.page ?? 0) > 0
+                    let hasFraction = entry.percent.map { (1...100).contains($0) } ?? false
+                    if (single || hasUnits) && (hasPages || hasFraction) { measured.insert(work.id) }
+                }
+            }
+        }
+        return TideHomeSnapshot(catalog: catalog, sourceNames: names, measuredProgress: measured,
+                                chapterNotices: notices)
+    }
 }

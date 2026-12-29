@@ -18,8 +18,17 @@ final class ZZMineInterfaceSwitchTests: XCTestCase {
 
     @MainActor private func tab(_ app: XCUIApplication, _ name: String) {
         let control = sectionControl(app, name)
-        XCTAssertTrue(control.waitForExistence(timeout: 20) && control.isHittable)
-        control.tap()
+        let dock = app.buttons["tide.home.dock.navigation"]
+        let shortcuts = ["我的": "tide.home.dock.activity", "设置": "tide.home.dock.settings", "书架": "tide.home.dock.library"]
+        if !control.isHittable, dock.isHittable, let shortcut = shortcuts[name] {
+            if dock.value as? String != "已展开" { dock.tap() }
+            let target = app.buttons[shortcut]
+            XCTAssertTrue(target.waitForExistence(timeout: 10) && target.isHittable)
+            target.tap()
+        } else {
+            XCTAssertTrue(control.waitForExistence(timeout: 20) && control.isHittable)
+            control.tap()
+        }
     }
 
     @MainActor private func visible(_ element: XCUIElement, in app: XCUIApplication) {
@@ -113,7 +122,16 @@ final class ZZMineInterfaceSwitchTests: XCTestCase {
         expectHome("汐页", in: app)
         backToMine(app, library: library)
         tab(app, "发现")
-        XCTAssertTrue(app.buttons["interface.openStudio"].waitForExistence(timeout: 15))
+        let layout = app.buttons["tide.home.layout"]
+        XCTAssertTrue(layout.waitForExistence(timeout: 15))
+        layout.tap()
+        let editor = app.descendants(matching: .any).matching(identifier: "interface.openStudio").firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10) && editor.isHittable)
+        editor.tap()
+        let studio = app.navigationBars["界面主题与编排"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 15))
+        studio.buttons["关闭"].tap()
+        XCTAssertTrue(layout.waitForExistence(timeout: 15) && layout.isHittable)
         XCTAssertFalse(app.buttons["discover.edit"].exists)
         XCTAssertEqual(try selectedLibrary(app), library)
 

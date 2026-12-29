@@ -9,6 +9,7 @@ struct TideInterfaceRenderer: View {
     var actions = TidePageActions()
     // The applied-page host owns the Studio presentation; the renderer only lays out its control.
     var openEditor: (() -> Void)? = nil
+    var nativeOfficialHome = false
     @Environment(TideInterfaceStore.self) private var store: TideInterfaceStore?
 
     /// The sandbox runner for this text. Preview mode (`interactive == false`)
@@ -49,12 +50,13 @@ struct TideInterfaceRenderer: View {
                     .layoutPriority(1)
                 }
                 TidePageRenderer(document: text.resolvedDocument(), interactive: interactive,
-                                 actions: actions, scriptRunner: runner)
+                                 actions: actions, scriptRunner: runner,
+                                 nativeOfficialHome: interactive && nativeOfficialHome)
                     .id(text)
                     .id(authorizationSignature)
             }
             .overlay(alignment: .topTrailing) {
-                if diagnostics.isEmpty, let openEditor { editorButton(openEditor) }
+                if diagnostics.isEmpty, !nativeOfficialHome, let openEditor { editorButton(openEditor) }
             }
         }
     }

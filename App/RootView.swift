@@ -218,7 +218,12 @@ struct RootView: View {
                 Tab(item.rawValue, systemImage: item.icon, value: item) {
                     Group {
                         switch item {
-                        case .discover: DiscoverView(magpie: magpie, openLibrary: { section = .library })
+                        case .discover:
+                            DiscoverView(magpie: magpie,
+                                         openLibrary: { section = .library },
+                                         openActivityTab: { section = .mine },
+                                         openSettingsTab: { section = .settings },
+                                         isSelected: section == .discover)
                         case .search:
                             NavigationStack {
                                 SearchView().toolbar(nativeTabVisibility, for: .tabBar)

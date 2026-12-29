@@ -19,6 +19,8 @@ struct TidePageActions {
     var openLocalVideos: () -> Void = {}
     var openSources: () -> Void = {}
     var goToPage: (Int) -> Void = { _ in }
+    var openActivityTab: () -> Void = {}
+    var openSettingsTab: () -> Void = {}
 }
 
 extension TidePageWork {
@@ -164,10 +166,8 @@ private func runWorkAction(_ action: TideAction, work: TidePageWork, actions: Ti
     }
 }
 
-/// One SwiftUI renderer for every declarative page: the official 《汐页》 and
-/// user pages take the same path, the same data snapshot and the same motion
-/// settings. It never interprets strings as code or navigates to arbitrary
-/// URLs.
+/// Shares the home snapshot and destinations between the applied official
+/// homepage and the declarative renderer used by custom texts and previews.
 struct TidePageRenderer: View {
     let document: TidePageDocument
     var interactive = true
@@ -175,9 +175,11 @@ struct TidePageRenderer: View {
     /// Runs a main-layer sandbox script. The closure decides what is allowed;
     /// the renderer only shows the value or the reason it could not run.
     var scriptRunner: ((String, [String], String?) -> TideScriptSandbox.Outcome)? = nil
+    private let nativeOfficialHome: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.tideTabVisibility) private var tabVisibility
     @Environment(ShelfStore.self) private var shelf: ShelfStore?
     @Environment(NovelShelfStore.self) private var novels: NovelShelfStore?
     @Environment(SearchHistoryStore.self) private var searches: SearchHistoryStore?
@@ -186,6 +188,7 @@ struct TidePageRenderer: View {
     @Environment(VideoLibraryStore.self) private var media: VideoLibraryStore?
     @Environment(SourceLibrary.self) private var library: SourceLibrary?
     @Environment(ProfileStore.self) private var profiles: ProfileStore?
+    @Environment(MediaServerStore.self) private var mediaServers: MediaServerStore?
 
     @State private var pageID: String?
     @State private var opened: OpenDestination?
@@ -199,13 +202,26 @@ struct TidePageRenderer: View {
         let resume: Bool
     }
 
+    private struct LibraryScope: Hashable {
+        let profile: String?
+        let shelf: ObjectIdentifier?
+        let novels: ObjectIdentifier?
+    }
+
+    private var libraryScope: LibraryScope {
+        LibraryScope(profile: profiles?.activeID, shelf: shelf.map { ObjectIdentifier($0) },
+                     novels: novels.map { ObjectIdentifier($0) })
+    }
+
     init(document: TidePageDocument, interactive: Bool = true,
          actions: TidePageActions = TidePageActions(),
-         scriptRunner: ((String, [String], String?) -> TideScriptSandbox.Outcome)? = nil) {
+         scriptRunner: ((String, [String], String?) -> TideScriptSandbox.Outcome)? = nil,
+         nativeOfficialHome: Bool = false) {
         self.document = document
         self.interactive = interactive
         self.actions = actions
         self.scriptRunner = scriptRunner
+        self.nativeOfficialHome = nativeOfficialHome
         let start = document.pages.isEmpty ? ""
             : document.pages[min(max(document.startPage, 0), document.pages.count - 1)].id
         _pageID = State(initialValue: start)
@@ -315,7 +331,12 @@ struct TidePageRenderer: View {
         let runtime = runtimeActions(for: input, catalog: current.catalog)
         GeometryReader { proxy in
             Group {
-                if document.pages.isEmpty {
+                if nativeOfficialHome && policy.allowsLiveCatalog {
+                    TideOfficialHome(snapshot: TidePageLiveData.officialSnapshot(
+                        catalog: current.catalog, input: input, plugins: library?.sources ?? [],
+                        servers: mediaServers?.servers ?? []), actions: runtime)
+                    .id(libraryScope)
+                } else if document.pages.isEmpty {
                     TidePageEmptyView(document: document, catalog: current.catalog, actions: runtime,
                                       unavailable: current.catalog.workPage(for: .all, limit: 0).hasUnavailableInput)
                 } else if document.pages.count == 1 {
@@ -335,7 +356,13 @@ struct TidePageRenderer: View {
         .navigationDestination(isPresented: Binding(get: { opened != nil },
                                                    set: { if !$0 { opened = nil } })) {
             if let opened {
-                TidePageDestination(work: opened.work, resume: opened.resume)
+                let destination = TidePageDestination(work: opened.work, resume: opened.resume)
+                if nativeOfficialHome {
+                    destination.toolbar(opened.resume ? .automatic : .visible, for: .navigationBar)
+                        .toolbar(tabVisibility, for: .tabBar)
+                } else {
+                    destination
+                }
             }
         }
         .environment(\.tidePreviewMode, !policy.allowsLiveArtwork)
@@ -349,13 +376,17 @@ struct TidePageRenderer: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(.regularMaterial, in: Capsule())
-                .padding(.bottom, 12)
+                .padding(.bottom, nativeOfficialHome ? 68 : 12)
                 .accessibilityIdentifier("tide.favoriteError")
             }
         }
         .onChange(of: input, initial: true) { _, value in
             displayedInput = value
             projection = value == nil ? nil : current
+        }
+        .onChange(of: nativeOfficialHome && interactive ? libraryScope : nil) { _, _ in
+            opened = nil
+            favoriteError = nil
         }
         .onChange(of: document.pages.map(\.id)) { _, ids in
             guard !ids.isEmpty else { return }
