@@ -214,6 +214,7 @@ final class AppModel {
                                         service: profiles.keychainService(for: profiles.activeID))
             await widgets.finishAll()
             ready.home.activate()
+            activateArrivals(ready)
             bindReminderActions(ready)
             widgetToken = widgets.attach(ready)
             state = .ready(ready)
@@ -314,6 +315,12 @@ final class AppModel {
                 services: services)
     }
 
+    private func activateArrivals(_ ready: Environment) {
+        ready.shelf.activateArrivals(library: ready.library, novels: ready.novelShelf, profiles: ready.profiles) {
+            try WatchlistSnapshotCodec.decode($0).map { (source: $0.key, id: $0.id) }
+        }
+    }
+
     private func bindReminderActions(_ env: Environment) {
         reminderOwner.activate(env.reminders) { [metadata = env.metadata, source = env.reminderSource] in
             try await AiringReminders.plan(metadata: metadata, bangumi: source())
@@ -395,6 +402,7 @@ final class AppModel {
                 self?.mediaDrains[original] = nil
             }
             ready.home.activate()
+            activateArrivals(ready)
             bindReminderActions(ready)
             env.downloads.retire()
             env.novelAdapt.store.retire()

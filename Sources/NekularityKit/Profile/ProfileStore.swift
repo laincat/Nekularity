@@ -247,6 +247,9 @@ public final class ProfileStore {
     }
 
     public private(set) var watchlistSnapshot = WatchlistSnapshot(profile: "", data: nil, error: nil, opening: UUID())
+    @ObservationIgnored weak var arrivals: ShelfArrivals?
+    // Back-to-back openings of the same library must join accepted file writes.
+    @ObservationIgnored let arrivalFiles = ShelfArrivalFiles()
     @ObservationIgnored private var watchlistOnDisk = false
     @ObservationIgnored private var watchlistRemovals = ShelfUndo.Tickets()
     @ObservationIgnored var watchlistWriter: ((Data, URL) throws -> Void)?
@@ -268,6 +271,8 @@ public final class ProfileStore {
     }
 
     private func refreshWatchlist() {
+        arrivals?.retire()
+        arrivals = nil
         watchlistRemovals = ShelfUndo.Tickets()
         watchlistOnDisk = false
         do {
@@ -316,6 +321,7 @@ public final class ProfileStore {
         }
         watchlistSnapshot = WatchlistSnapshot(profile: activeID, data: data, error: nil, opening: expected.opening)
         defaults.set(data, forKey: watchlistKey)
+        arrivals?.videos(watchlistSnapshot)
         return watchlistSnapshot
     }
 

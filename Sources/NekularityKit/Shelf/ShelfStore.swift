@@ -285,6 +285,20 @@ public final class ShelfStore {
     /// How many reading positions are remembered.
     public static let historyLimit = 500
 
+    public let arrivals = ShelfArrivals()
+
+    /// Bind only after the profile switch commits. Previews and prospective
+    /// environments never read or update arrival records.
+    public func activateArrivals(library: SourceLibrary, novels: NovelShelfStore, profiles: ProfileStore,
+                                 watchlist: @escaping @MainActor (ProfileStore.WatchlistSnapshot) throws -> [(source: String, id: String)]) {
+        let root = profiles.activeDirectory.standardizedFileURL.path
+        guard !inMemory, url.deletingLastPathComponent().standardizedFileURL.path == root,
+              novels.arrivalDirectory?.standardizedFileURL.path == root,
+              library.core.host.store.root.standardizedFileURL.path == root else { return }
+        arrivals.activate(file: url.appendingPathExtension("arrivals-v1"), library: library, shelf: self,
+                          novels: novels, profiles: profiles, watchlist: watchlist)
+    }
+
     public private(set) var history: [ShelfHistory] = []
     public private(set) var folders: [ShelfFolder] = [] {
         didSet { if oldValue != folders { favoritesRevision = UUID() } }
@@ -459,6 +473,11 @@ public final class ShelfStore {
     }
 
     public func record(_ entry: ShelfHistory) {
+        storePosition(entry)
+        if !dirty { arrivals.read(entry) }
+    }
+
+    private func storePosition(_ entry: ShelfHistory) {
         guard !entry.source.isEmpty, !entry.id.isEmpty, entry.serverID?.isEmpty != true else {
             lastError = "a reading position needs a source and an id"
             return
@@ -494,8 +513,8 @@ public final class ShelfStore {
     public func flush() {
         progressSaveTask?.cancel()
         progressSaveTask = nil
-        guard dirty else { return }
-        writeNow()
+        if dirty { writeNow() }
+        arrivals.flushAccepted()
     }
 
     /// Writes how far the reader got, keeping the entry's place in the list:
@@ -537,7 +556,7 @@ public final class ShelfStore {
            existing.time >= entry.time {
             return false
         }
-        record(entry)
+        storePosition(entry)
         return true
     }
 
@@ -606,6 +625,11 @@ public final class ShelfStore {
         let now = Int(Date().timeIntervalSince1970)
         if opened, readingStart(source: chapter.sourceKey, comicID: chapter.comicID, chapterID: chapter.chapterID,
                                 matching: sameChapter ? existing : nil, count: count).truncated { return }
+        defer {
+            if opened && !dirty {
+                arrivals.read(ArrivalWork(.comic, chapter.sourceKey, chapter.comicID), unit: chapter.chapterID)
+            }
+        }
         let key = pageKey(chapter.sourceKey, chapter.comicID, chapter.chapterID)
         downloadPages[key] = DownloadedProgress(chapterID: chapter.chapterID, page: page, pageCount: count, time: now)
         guard position != nil || sameChapter || previous == nil || previous?.chapterPositionUnknown == true else {
@@ -647,7 +671,7 @@ public final class ShelfStore {
             if opened { save() } else { scheduleProgressSave() }
         } else if previous == nil || previous?.chapterPositionUnknown == true || (position != nil && trustedCatalog) {
             updated.time = now
-            record(updated)
+            storePosition(updated)
         } else if opened {
             save()
         } else {
@@ -970,6 +994,7 @@ public final class ShelfStore {
         do {
             try persist(folders)
             dirty = false
+            arrivals.comics(folders)
         } catch {
             // Keep dirty set so the next flush() or mutation retries writing.
             dirty = true
@@ -986,6 +1011,7 @@ public final class ShelfStore {
         // On failure neither the existing favorites nor pending progress is lost.
         if !inMemory { try persist(updated) }
         folders = updated
+        arrivals.comics(folders)
         progressSaveTask?.cancel()
         progressSaveTask = nil
         dirty = false

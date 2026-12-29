@@ -165,6 +165,8 @@ public final class NovelShelfStore {
         CatalogSnapshot(items: items, progress: progress, owner: receiptOwner, selectionRevision: selectionRevision)
     }
 
+    @ObservationIgnored weak var arrivals: ShelfArrivals?
+    var arrivalDirectory: URL? { inMemory ? nil : url.deletingLastPathComponent() }
     private let url: URL
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
@@ -284,6 +286,7 @@ public final class NovelShelfStore {
             catch { lastError = "小说书架保存失败，请重试。"; throw error }
         }
         items = candidate
+        arrivals?.books(items)
         progressSaveTask?.cancel()
         progressSaveTask = nil
         dirty = false
@@ -302,6 +305,11 @@ public final class NovelShelfStore {
 
     /// Records a reading position and moves the novel to the front of recent history.
     public func recordProgress(_ entry: NovelReadingProgress) {
+        storeProgress(entry)
+        if !dirty { arrivals?.read(entry) }
+    }
+
+    private func storeProgress(_ entry: NovelReadingProgress) {
         guard !entry.source.isEmpty, !entry.novelID.isEmpty, !entry.chapterID.isEmpty else {
             lastError = "a novel reading position needs a source, a novel id and a chapter id"
             return
@@ -352,7 +360,7 @@ public final class NovelShelfStore {
            existing.updatedAt >= entry.updatedAt {
             return false
         }
-        recordProgress(entry)
+        storeProgress(entry)
         return true
     }
 
@@ -449,6 +457,7 @@ public final class NovelShelfStore {
         do {
             try persist(items)
             dirty = false
+            arrivals?.books(items)
             lastError = nil
         } catch {
             dirty = true

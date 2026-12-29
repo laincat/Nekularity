@@ -226,6 +226,57 @@ public struct CoreError: Error, LocalizedError, Sendable {
 public final class CoreClient: @unchecked Sendable {
     private let core: MobileCore
     public let host: CoreHost
+    @MainActor weak var arrivals: ShelfArrivals?
+
+    static var supportsShelfArrivals: Bool {
+        MobileCore.instancesRespond(to: NSSelectorFromString("shelfArrivals:"))
+            && MobileCore.instancesRespond(to: NSSelectorFromString("observeShelfDetail:"))
+    }
+
+    /// Each optional selector takes one NSString and returns one NSString.
+    /// Resolving it dynamically keeps older binary targets buildable.
+    private static func optionalCall(_ core: MobileCore, _ method: String, _ input: String) -> String? {
+        let selector = NSSelectorFromString(method)
+        guard core.responds(to: selector) else { return nil }
+        return core.perform(selector, with: input as NSString)?.takeUnretainedValue() as? String
+    }
+
+    func reduceArrivals(_ request: ArrivalRequest) async -> ArrivalReply? {
+        try? await run(cancellable: false) { core, _ -> ArrivalReply in
+            let input = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+            guard Self.supportsShelfArrivals,
+                  let output = Self.optionalCall(core, "shelfArrivals:", input),
+                  !output.isEmpty else { throw CoreError("Shelf arrivals unavailable") }
+            return try Self.decode(ArrivalReply.self, output)
+        }
+    }
+
+    /// Keep the original JSON, including the optional partial flag, alongside
+    /// the lenient display model. A failed observation never blocks reading.
+    private struct DetailResponse: Sendable {
+        let raw: String
+        let observed: Bool
+    }
+
+    private func observedDetail<T: Decodable & Sendable>(
+        _ work: ArrivalWork, load: (Bool) async throws -> DetailResponse
+    ) async throws -> T {
+        let observer = await arrivals
+        let ticket = await observer?.begin(work)
+        do {
+            let response = try await load(ticket != nil)
+            let observation = response.observed ? response.raw : ""
+            let value = try Self.decode(T.self, response.raw)
+            if let ticket { await observer?.finish(ticket, detail: observation) }
+            return value
+        } catch {
+            if let ticket {
+                let cancelled = error is CancellationError || (error as? CoreError)?.isCancelled == true
+                await observer?.finish(ticket, detail: cancelled ? nil : "")
+            }
+            throw error
+        }
+    }
 
     /// Concurrent: Core serialises work per source itself, and different
     /// sources may run in parallel.
@@ -322,6 +373,7 @@ public final class CoreClient: @unchecked Sendable {
         let out = try await run { core, id in
             try Self.call { core.replace(id, key: key, typ: type, body: body, origin: origin, indexURL: indexURL, sha256: sha256, error: $0) }
         }
+        await arrivals?.sourceChanged(key, reset: true)
         return try Self.decode(PluginRecord.self, out)
     }
 
@@ -333,10 +385,12 @@ public final class CoreClient: @unchecked Sendable {
 
     public func remove(key: String) async throws {
         try await run(cancellable: false) { core, _ in try core.remove(key) }
+        await arrivals?.sourceChanged(key, reset: true)
     }
 
     public func setEnabled(key: String, _ on: Bool) async throws {
         try await run(cancellable: false) { core, _ in try core.setEnabled(key, on: on) }
+        await arrivals?.sourceChanged(key, reset: false)
     }
 
     /// Installed plugins without script bodies.
@@ -1017,8 +1071,10 @@ public final class CoreClient: @unchecked Sendable {
     /// `comic.loadInfo(id)`. Decoded with key order kept, because chapter
     /// order is reading order.
     public func details(key: String, comicID: String) async throws -> ComicDetails {
-        let out = try await callComic(key: key, path: "comic.loadInfo", args: [.string(comicID)])
-        return try Self.decode(ComicDetails.self, out)
+        try await observedDetail(ArrivalWork(.comic, key, comicID)) { observe in
+            let raw = try await callComic(key: key, path: "comic.loadInfo", args: [.string(comicID)])
+            return DetailResponse(raw: raw, observed: observe)
+        }
     }
 
     /// `comic.loadEp(comicId, epId)`.
@@ -1184,12 +1240,13 @@ extension CoreClient {
     }
 
     public func videoDetails(key: String, id videoID: String) async throws -> VideoDetails {
-        let json = try await run { core, callID in
-            try Self.call {
-                core.videoDetails(callID, key: key, id_: videoID, error: $0)
+        try await observedDetail(ArrivalWork(.video, key, videoID)) { observe in
+            try await run { core, callID in
+                let observed = observe && Self.optionalCall(core, "observeShelfDetail:", String(callID)) == "ok"
+                let raw = try Self.call { core.videoDetails(callID, key: key, id_: videoID, error: $0) }
+                return DetailResponse(raw: raw, observed: observed)
             }
         }
-        return try Self.decode(VideoDetails.self, json)
     }
 
     /// Asks the provider where one episode plays.
@@ -1234,12 +1291,13 @@ extension CoreClient {
     }
 
     public func novelDetail(key: String, id novelID: String) async throws -> NovelDetail {
-        let json = try await run { core, callID in
-            try Self.call {
-                core.novelDetail(callID, key: key, id_: novelID, error: $0)
+        try await observedDetail(ArrivalWork(.novel, key, novelID)) { observe in
+            try await run { core, callID in
+                let observed = observe && Self.optionalCall(core, "observeShelfDetail:", String(callID)) == "ok"
+                let raw = try Self.call { core.novelDetail(callID, key: key, id_: novelID, error: $0) }
+                return DetailResponse(raw: raw, observed: observed)
             }
         }
-        return try Self.decode(NovelDetail.self, json)
     }
 
     public func novelChapter(key: String, novelID: String, chapterID: String) async throws -> NovelChapterContent {
