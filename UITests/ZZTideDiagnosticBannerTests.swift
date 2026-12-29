@@ -209,27 +209,11 @@ final class ZZTideDiagnosticBannerTests: XCTestCase {
         var direction: CGFloat = 1 // swipe up to reveal later rows
         for _ in 0..<20 {
             let window = app.frame
+            let interior = window.insetBy(dx: 8, dy: 8)
+            let chrome = preparationChrome(in: app, window: window)
             let frame = target.exists ? target.frame : .null
             let hasFrame = !frame.isNull && !frame.isEmpty
             let center = CGPoint(x: frame.midX, y: frame.midY)
-            if hasFrame, window.contains(center), target.isHittable {
-                // A partially exposed row can be AX-hittable before its center is tappable.
-                Thread.sleep(forTimeInterval: 0.15)
-                let settled = target.exists ? target.frame : .null
-                let point = CGPoint(x: settled.midX, y: settled.midY)
-                if !settled.isNull, !settled.isEmpty, app.frame == window, window.contains(point),
-                   abs(point.x - center.x) <= 2, abs(point.y - center.y) <= 2, target.isHittable {
-                    app.coordinate(withNormalizedOffset: .zero)
-                        .withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY)).tap()
-                    return
-                }
-                continue
-            }
-            if !hasFrame, !hasLocatedRow {
-                // Keep the original search for rows not yet mounted.
-                app.swipeUp()
-                continue
-            }
             if hasFrame {
                 hasLocatedRow = true
                 direction = center.y < window.midY ? -1 : 1
@@ -237,14 +221,70 @@ final class ZZTideDiagnosticBannerTests: XCTestCase {
                 direction = -direction // reverse once when the row slips out of view
             }
             hadFrame = hasFrame
-            // Adjust over the content, away from the navigation and tab chrome.
-            // A List need not expose a tappable AX container.
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5 + direction * 0.065))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5 - direction * 0.065))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+
+            // A partially exposed row can be AX-hittable while the floating tab bar owns its center.
+            if hasFrame, interior.contains(center), !chrome.contains(where: { $0.contains(center) }), target.isHittable {
+                Thread.sleep(forTimeInterval: 0.15)
+                let settled = target.exists ? target.frame : .null
+                let point = CGPoint(x: settled.midX, y: settled.midY)
+                if !settled.isNull, !settled.isEmpty, app.frame == window, interior.contains(point),
+                   abs(point.x - center.x) <= 2, abs(point.y - center.y) <= 2, target.isHittable,
+                   !preparationChrome(in: app, window: window).contains(where: { $0.contains(point) }) {
+                    app.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: point.x - window.minX, dy: point.y - window.minY)).tap()
+                    return
+                }
+                continue
+            }
+
+            // A List need not expose its own AX container. Pick a content drag whose entire
+            // path misses the exposed bars and rail, with a shorter adjustment near a known row.
+            let distances: [CGFloat] = hasLocatedRow ? [0.065] : [0.19, 0.065]
+            let lanes: [CGFloat] = [0.5, 0.62, 0.38, 0.74, 0.26]
+            var dragged = false
+            for distance in distances where !dragged {
+                for lane in lanes {
+                    let path = CGRect(x: window.minX + lane * window.width - 1,
+                                      y: window.midY - distance * window.height,
+                                      width: 2, height: 2 * distance * window.height)
+                    guard interior.contains(path), !chrome.contains(where: { $0.intersects(path) }) else { continue }
+                    let start = app.coordinate(withNormalizedOffset: CGVector(dx: lane, dy: 0.5 + direction * distance))
+                    let end = app.coordinate(withNormalizedOffset: CGVector(dx: lane, dy: 0.5 - direction * distance))
+                    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+                    dragged = true
+                    break
+                }
+            }
+            guard dragged else { throw BehaviorFailure("No content drag to reveal \(id), window=\(window), chrome=\(chrome)") }
         }
         let detail = target.exists ? "frame=\(target.frame) hittable=\(target.isHittable)" : "not in accessibility tree"
-        throw BehaviorFailure("Could not reveal \(id): \(detail), window=\(app.frame)")
+        let window = app.frame
+        throw BehaviorFailure("Could not reveal \(id): \(detail), window=\(window), chrome=\(preparationChrome(in: app, window: window))")
+    }
+
+    @MainActor private func preparationChrome(in app: XCUIApplication, window: CGRect) -> [CGRect] {
+        func chromeFrame(_ element: XCUIElement) -> CGRect? {
+            let frame = element.frame.intersection(window)
+            // Ignore broad AX wrappers covering the main content, not a bar's visible bounds.
+            let content = window.insetBy(dx: window.width / 4, dy: window.height / 4)
+            return frame.isEmpty || frame.isNull || frame.contains(content) ? nil : frame
+        }
+
+        let bars = app.statusBars.allElementsBoundByIndex + app.navigationBars.allElementsBoundByIndex +
+            app.toolbars.allElementsBoundByIndex
+        var frames = bars.compactMap(chromeFrame)
+        for bar in app.tabBars.allElementsBoundByIndex {
+            var visible = bar.isHittable ? (chromeFrame(bar) ?? .null) : .null
+            for item in bar.buttons.allElementsBoundByIndex where item.isHittable {
+                if let frame = chromeFrame(item) { visible = visible.union(frame) }
+            }
+            if !visible.isNull { frames.append(visible) }
+        }
+        let rail = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "tide.tab.")).allElementsBoundByIndex
+        let railBounds = rail.filter { $0.isHittable }.compactMap(chromeFrame).reduce(CGRect.null) { $0.union($1) }
+        if !railBounds.isNull { frames.append(railBounds) }
+        // A little clearance also keeps the tap off translucent bar edges.
+        return frames.map { $0.insetBy(dx: -8, dy: -8) }
     }
 
     @MainActor private func selectSection(_ title: String, in app: XCUIApplication) throws {
