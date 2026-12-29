@@ -292,12 +292,7 @@ final class AppModel {
                 local: LocalComicStore(directory: root),
                 glossary: TagGlossaryStore(directory: root),
                 home: HomeLayout(directory: root, profiles: profiles, legacy: .standard),
-                interfaces: {
-                    let launch = TideInterfaceLaunch.fromEnvironment()
-                    return TideInterfaceStore(
-                        directory: root.appending(path: launch.directoryName, directoryHint: .isDirectory),
-                        launch: launch)
-                }(),
+                interfaces: Self.openInterfaces(in: root),
                 profiles: profiles,
                 switchProfile: { [weak self, weak services] id, waiting in
                     guard let self, let services else { throw CancellationError() }
@@ -313,6 +308,21 @@ final class AppModel {
                                  serviceBridge: serviceBridge)
                 },
                 services: services)
+    }
+
+    private static func openInterfaces(in root: URL) -> TideInterfaceStore {
+        let launch = TideInterfaceLaunch.fromEnvironment()
+        let homeDefault: TideInterfaceLaunch.HomeDefault
+#if DEBUG
+        // Debug/fixture runs keep their own baseline, even with beta bundle metadata.
+        homeDefault = .original
+#else
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        homeDefault = .forReleaseVersion(version)
+#endif
+        return TideInterfaceStore(
+            directory: root.appending(path: launch.directoryName, directoryHint: .isDirectory),
+            launch: launch, homeDefault: homeDefault)
     }
 
     private func activateArrivals(_ ready: Environment) {

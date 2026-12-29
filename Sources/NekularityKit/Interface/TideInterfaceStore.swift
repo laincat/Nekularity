@@ -102,9 +102,16 @@ public final class TideInterfaceStore {
     private var activeURL: URL { directory.appending(path: "active.json") }
     private var previousURL: URL { directory.appending(path: "active.previous.json") }
     private var draftURL: URL { directory.appending(path: "draft.json") }
+    private var homeSelectionURL: URL { directory.appending(path: "home-selection-v1") }
+
+    private enum HomeSelection: String {
+        case betaDefault = "beta-official", original
+        var bytes: Data { Data(rawValue.utf8) }
+    }
 
     public init(directory: URL, now: @escaping () -> Date = Date.init,
-                launch: TideInterfaceLaunch = TideInterfaceLaunch()) {
+                launch: TideInterfaceLaunch = TideInterfaceLaunch(),
+                homeDefault: TideInterfaceLaunch.HomeDefault = .original) {
         self.directory = directory
         self.now = now
 #if DEBUG
@@ -116,6 +123,7 @@ public final class TideInterfaceStore {
             directory: directory.appending(path: "authorizations", directoryHint: .isDirectory),
             now: now)
         load()
+        if homeDefault == .officialBeta { openBetaDefault() }
 #if DEBUG
         if !recoveryRequired, let seed = launch.seedText {
             applyLaunchSeed(seed)
@@ -149,6 +157,62 @@ public final class TideInterfaceStore {
         (try? TideInterfaceCodec.migrate(TidePageCodec.official()))
             ?? TideInterfaceText(id: TidePageDocument.officialID, name: "汐页",
                                  root: "home", interfaces: [])
+    }
+
+    /// A default is not an application: no active snapshot, publication history,
+    /// draft change or authorization. Only the library's default marker is persisted.
+    private func openBetaDefault() {
+        guard active == nil, !recoveryRequired, lastError == nil, authorization.persistenceError == nil else { return }
+        do {
+            let selection = try readIfPresent(homeSelectionURL)
+            if let selection {
+                // A downgrade can apply and restore without updating this marker.
+                // Keep any evidence of that prior application ahead of the default.
+                if selection == HomeSelection.original.bytes { return }
+                guard selection == HomeSelection.betaDefault.bytes else { throw CocoaError(.fileReadCorruptFile) }
+                guard try isMissing(previousURL),
+                      try hasNoRecords(in: versionsDirectory), try hasNoRecords(in: historyDirectory) else { return }
+            } else {
+                // Before the marker, restoring Original did not record intent but
+                // did leave the Interface directory, even before the first apply.
+                // A preexisting directory without an active text is ambiguous.
+                guard try isMissing(directory) else { return }
+            }
+            let builtIn = official
+            try Self.validateBetaDefault(builtIn)
+            if selection == nil { try transact([Change(.homeSelection, HomeSelection.betaDefault.bytes)]) }
+            active = builtIn
+        } catch {
+            if !recoveryRequired { lastError = "未启用测试版默认首页，已保留原首页。\(TideInterfaceCodec.readable(error))" }
+        }
+    }
+
+    /// Even an already authorized built-in must not silently start a script or
+    /// use/consume a grant here. Future official editions pass the same guard.
+    static func validateBetaDefault(_ text: TideInterfaceText) throws {
+        try TideInterfaceCodec.validate(text)
+        guard text.id == TidePageDocument.officialID,
+              TideAuthorizationStore.capabilityRequests(for: text).isEmpty,
+              text.main.scripts.isEmpty,
+              TideAuthorizationStore.nodes(in: text).allSatisfy({ $0.script == nil }) else {
+            throw TidePageFailure("官方默认首页必须是不请求权限或运行脚本的内置界面。")
+        }
+    }
+
+    private func isMissing(_ url: URL) throws -> Bool {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return false
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return true
+        }
+    }
+
+    private func hasNoRecords(in directory: URL) throws -> Bool {
+        if try isMissing(directory) { return true }
+        // Count damaged records too; a rolled-back transaction can leave an empty directory.
+        return try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            .allSatisfy { !$0.hasSuffix(".json") }
     }
 
     public var allTexts: [TideInterfaceText] {
@@ -197,6 +261,7 @@ public final class TideInterfaceStore {
         changes.append(Change(.version(version.id), try encoder.encode(version)))
         changes.append(Change(.history(record.id), try encoder.encode(record)))
         if expected != nil { changes.append(Change(.draft, nil)) }
+        if try readIfPresent(homeSelectionURL) != nil { changes.append(Change(.homeSelection, nil)) }
         changes.append(Change(.active, data))
         try transact(changes)
 
@@ -241,11 +306,15 @@ public final class TideInterfaceStore {
 
     public func restoreLegacyHome() {
         do {
-            try transact([Change(.previous, nil), Change(.active, nil)])
+            try transact(originalHomeChanges)
             active = nil
             lastError = nil
             recoveryNote = nil
         } catch { lastError = TideInterfaceCodec.readable(error) }
+    }
+
+    private var originalHomeChanges: [Change] {
+        [Change(.previous, nil), Change(.active, nil), Change(.homeSelection, HomeSelection.original.bytes)]
     }
 
     @discardableResult
@@ -698,7 +767,7 @@ public final class TideInterfaceStore {
         do {
             var changes = [Change(.user(text.id), nil)]
             let wasActive = active?.id == text.id
-            if wasActive { changes += [Change(.previous, nil), Change(.active, nil)] }
+            if wasActive { changes += originalHomeChanges }
             try transact(changes)
             if wasActive { active = nil }
             refreshUsers()
@@ -757,7 +826,7 @@ public final class TideInterfaceStore {
     /// Journal entries can address only the files owned by this store. No
     /// caller-supplied paths, authorization files or other profiles are valid.
     private enum Slot: Codable, Hashable {
-        case user(String), previous, version(String), history(String), draft, active
+        case user(String), previous, version(String), history(String), draft, active, homeSelection
 
         var step: String {
             switch self {
@@ -767,6 +836,7 @@ public final class TideInterfaceStore {
             case .history: "history"
             case .draft: "draft.delete"
             case .active: "active"
+            case .homeSelection: "home.selection"
             }
         }
     }
@@ -796,6 +866,7 @@ public final class TideInterfaceStore {
         case .active: return activeURL
         case .previous: return previousURL
         case .draft: return draftURL
+        case .homeSelection: return homeSelectionURL
         case .user(let id), .version(let id), .history(let id):
             guard !id.isEmpty, id == TideInterfaceCodec.safeID(id), id.utf8.count <= 64 else {
                 throw CocoaError(.fileReadCorruptFile)

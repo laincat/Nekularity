@@ -8,6 +8,27 @@ import Foundation
 /// `directoryName = "Interface"`, `seedText = nil`, and `manifestData = nil`,
 /// so no caller can inject seeds or bypass the normal file importer.
 public struct TideInterfaceLaunch: Sendable, Hashable {
+    /// Package policy only. It neither depends on the installer nor reads test overrides.
+    public enum HomeDefault: Sendable, Equatable {
+        case original, officialBeta
+
+        /// The release workflow tags beta packages as vX.Y.Z-beta.N. Here we
+        /// receive the same version without the tag prefix, from the app bundle.
+        public static func forReleaseVersion(_ version: String?) -> Self {
+            guard let version else { return .original }
+            let parts = version.split(separator: "-", omittingEmptySubsequences: false)
+            guard parts.count == 2 else { return .original }
+            let number = parts[0].split(separator: ".", omittingEmptySubsequences: false)
+            let beta = parts[1].split(separator: ".", omittingEmptySubsequences: false)
+            func decimal(_ field: Substring) -> Bool {
+                !field.isEmpty && field.utf8.allSatisfy { (48...57).contains($0) }
+            }
+            guard number.count == 3, number.allSatisfy(decimal),
+                  beta.count == 2, beta[0] == "beta", decimal(beta[1]) else { return .original }
+            return .officialBeta
+        }
+    }
+
     public enum SeedInput: Sendable, Hashable {
         case data(Data)
         case invalid(String)

@@ -12,7 +12,7 @@
 
 [ios-release.yml](../.github/workflows/ios-release.yml) 可手动运行，也由推送 `v*` 标签触发。只验证候选时手动选择分支。发布步骤检查 `refs/tags/v` 前缀，手动选版本标签也可能发布。作业构建 Core，跑 Magpie 回环、文档和 Swift 检查、Kit 测试、未签名 Release 设备构建、成品 ATS 和模拟器测试编译，打包并上传 `Nekularity-unsigned-ipa`。
 
-只有启用 `ui_tests` 才执行界面用例。手动 `ui_only` 使用逗号分隔的 `XCUITestClass/testMethod`。获准发布时核对目标提交再创建带注释的版本标签。`vX.Y.Z-beta.N` 匹配 `v*-beta.*`，工作流创建预发布并关闭 latest，其余匹配发布条件的标签走普通发布。核对自动说明并补充用户可见变化、兼容性和已知限制。不要为改文案移动标签。
+只有启用 `ui_tests` 才执行界面用例。手动 `ui_only` 使用逗号分隔的 `XCUITestClass/testMethod`。获准发布时核对目标提交再创建带注释的版本标签。`vX.Y.Z-beta.N` 匹配 `v*-beta.*`，工作流创建预发布并关闭 latest，其余匹配发布条件的标签走普通发布。核对自动说明并补充用户可见变化、兼容性和已知限制。不要为改文案移动标签。App 的首页默认策略读取成品的 `CFBundleShortVersionString`：Release 的 `X.Y.Z-beta.N` 启用 Beta 默认，其余（包括 Debug）不启用。GitHub 与 AltStore 同一 IPA 不区分安装器或索引轨道。验收时分别核对 Release Beta 的全新资料库、构建 38 覆盖升级、恢复原首页后重启以及稳定版；另核对内置 `official.tide` 确为待发布的实际版式，默认选择测试不能代替视觉验收。Kit 的 `swift test --filter TideBetaHomeDefaultTests` 只验证策略与存储；还须检查生成的 Release App 确实不定义 `DEBUG`，成品版本值正确，再启动实际 Release Beta 与稳定对照包验证。
 
 ## 检查未签名 IPA
 
