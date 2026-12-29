@@ -1,7 +1,7 @@
 import XCTest
 
-/// Runs on an isolated, unseeded simulator. Uses the production applied home and
-/// consumes a real one-time declaration; no source or network fixture is needed.
+/// Runs on an isolated empty or repository-seeded simulator. Uses the production
+/// applied home and consumes a real one-time declaration without submitting searches.
 final class ZZTideDiagnosticBannerTests: XCTestCase {
     @MainActor func testConsumedPermissionLeavesSearchLibraryAndEditorReachable() throws {
         let app = XCUIApplication()
@@ -20,7 +20,7 @@ final class ZZTideDiagnosticBannerTests: XCTestCase {
         XCTAssertTrue(banner.exists)
 
         try tapCenter(search, in: app)
-        let navigation = assertEmptySearch(in: app)
+        let navigation = try assertSearchDestination(in: app)
         try returnFromSearch(navigation, in: app)
         XCTAssertTrue(banner.waitForExistence(timeout: 10))
         assertSearchAbsent(in: app, reason: "返回后必须关闭搜索并恢复已应用首页")
@@ -56,7 +56,7 @@ final class ZZTideDiagnosticBannerTests: XCTestCase {
         assertSearchAbsent(in: app, reason: "滚动提示不应激活画布")
         XCTAssertEqual(search.frame, searchFrame, "滚动提示不应推动画布")
         try tapCenter(search, in: app)
-        _ = assertEmptySearch(in: app)
+        _ = try assertSearchDestination(in: app)
     }
 
     @MainActor private func applyPage(in app: XCUIApplication, longMessage: Bool = false) throws {
@@ -100,13 +100,26 @@ final class ZZTideDiagnosticBannerTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "没有可用的漫画源")).firstMatch
     }
 
-    @MainActor private func assertEmptySearch(in app: XCUIApplication) -> XCUIElement {
+    @MainActor private func assertSearchDestination(in app: XCUIApplication) throws -> XCUIElement {
         let bars = app.navigationBars.matching(identifier: "搜索")
         let navigation = bars.firstMatch
         XCTAssertTrue(navigation.waitForExistence(timeout: 15), "搜索按钮应真正打开标题为「搜索」的目的页")
         XCTAssertEqual(bars.count, 1, "只能有一个搜索导航标题")
         XCTAssertTrue(windowContainsCenter(of: navigation, in: app))
+        let marker = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR label CONTAINS %@", "search.field", "没有可用的漫画源"))
+        XCTAssertTrue(marker.firstMatch.waitForExistence(timeout: 15), "搜索页必须呈现明确的有源或空源状态")
+        let fields = app.textFields.matching(identifier: "search.field")
         let empty = emptySearchText(in: app)
+        if fields.firstMatch.exists {
+            XCTAssertEqual(fields.count, 1, "已播种的搜索页只能有一个搜索字段")
+            XCTAssertTrue(windowContainsCenter(of: fields.firstMatch, in: app))
+            XCTAssertFalse(empty.exists, "有源和空源结果应互斥")
+            try assertCallbackProbe(in: app, navigation: navigation)
+            print("TIDE_BANNER_SEARCH=seeded:Callback Probe")
+            return navigation
+        }
+
         let viewport = app.scrollViews.firstMatch
         XCTAssertTrue(viewport.waitForExistence(timeout: 15), "空源结果应在搜索内容的滚动区内")
         for _ in 0..<6 {
@@ -118,12 +131,44 @@ final class ZZTideDiagnosticBannerTests: XCTestCase {
         }
         XCTAssertTrue(empty.exists, "空白模拟器应展示没有漫画源的专属空态")
         XCTAssertTrue(windowContainsCenter(of: empty, in: app), "空态必须滚动到可见位置")
+        XCTAssertFalse(element(app, "search.field").exists, "空源漫画搜索不得显示字段")
+        print("TIDE_BANNER_SEARCH=empty:no-comic-source")
         return navigation
+    }
+
+    @MainActor private func assertCallbackProbe(in app: XCUIApplication, navigation: XCUIElement) throws {
+        let pickers = app.buttons.matching(identifier: "search.source")
+        let picker = pickers.firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "有源结果必须显示漫画源选择器")
+        XCTAssertEqual(pickers.count, 1)
+        XCTAssertTrue(picker.isHittable && windowContainsCenter(of: picker, in: app))
+        let fixture = "Callback Probe"
+        let selection = picker.value as? String
+        if selection == fixture || picker.label.contains(fixture) { return }
+
+        // Inspect the menu without changing the remembered source or querying it.
+        let pickerLabel = picker.label
+        try tapCenter(picker, in: app)
+        let rows = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", fixture, "search.source"))
+        let row = rows.firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "选择器菜单必须包含预置的 Callback Probe")
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(row.isHittable && windowContainsCenter(of: row, in: app))
+        let title = navigation.staticTexts["搜索"]
+        let dismiss = CGPoint(x: title.frame.midX, y: title.frame.midY)
+        XCTAssertFalse(row.frame.contains(dismiss), "不能通过点击源选项关闭菜单")
+        try tapCenter(title, in: app)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(picker.exists)
+        XCTAssertEqual(picker.value as? String, selection)
+        XCTAssertEqual(picker.label, pickerLabel)
+        XCTAssertTrue(navigation.exists)
     }
 
     @MainActor private func assertSearchAbsent(in app: XCUIApplication, reason: String) {
         XCTAssertFalse(app.navigationBars["搜索"].exists, reason)
         XCTAssertFalse(emptySearchText(in: app).exists, reason)
+        XCTAssertFalse(element(app, "search.field").exists, reason)
     }
 
     @MainActor private func returnFromSearch(_ navigation: XCUIElement, in app: XCUIApplication) throws {
@@ -136,14 +181,16 @@ final class ZZTideDiagnosticBannerTests: XCTestCase {
             XCTAssertEqual(matches.count, 1, "当前窗口只应有一个可点的 BackButton")
             try tapCenter(XCTUnwrap(matches.first), in: app)
         } else {
-            // No other toolbar actions are present in the standard empty SearchView.
-            let controls = navigation.buttons.allElementsBoundByIndex
-                .filter { $0.isHittable && windowContainsCenter(of: $0, in: app) }
-            XCTAssertEqual(controls.count, 1, "空源搜索导航栏只应有一个可点的返回按钮")
+            let controls = navigation.buttons.allElementsBoundByIndex.filter {
+                $0.identifier != "search.source" && !$0.label.hasPrefix("漫画源") &&
+                    $0.isHittable && windowContainsCenter(of: $0, in: app)
+            }
+            XCTAssertEqual(controls.count, 1, "搜索导航栏应有唯一可点的非 Picker 返回按钮")
             try tapCenter(XCTUnwrap(controls.first), in: app)
         }
         XCTAssertTrue(navigation.waitForNonExistence(timeout: 10))
         XCTAssertTrue(emptySearchText(in: app).waitForNonExistence(timeout: 10))
+        XCTAssertTrue(element(app, "search.field").waitForNonExistence(timeout: 10))
     }
 
     @MainActor private func windowContainsCenter(of element: XCUIElement, in app: XCUIApplication) -> Bool {
