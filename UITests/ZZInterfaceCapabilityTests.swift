@@ -76,15 +76,15 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
     }
 
     private func backToSettings() {
-        let back = app.navigationBars.buttons.element(boundBy: 0)
-        if back.waitForExistence(timeout: 5), back.isHittable {
-            back.tap()
-        }
+        returnToTideSettings(app)
     }
 
     private func openPermissionCenterFromSettings() {
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 10))
+        let row = element("settings.interfacePermissions")
+        if row.exists && row.frame.midY < app.frame.minY { app.swipeDown(velocity: .slow) }
         let permissions = scrollTo("settings.interfacePermissions")
-        XCTAssertTrue(permissions.exists, "设置里应有权限与记录入口")
+        XCTAssertTrue(permissions.exists && permissions.isHittable, "设置里应有可点的权限与记录入口")
         permissions.tap()
         XCTAssertTrue(app.navigationBars["权限与记录"].waitForExistence(timeout: 20),
                       "权限与记录页没有打开")
@@ -653,8 +653,8 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         XCTAssertTrue(previewScript.waitForExistence(timeout: 10))
         XCTAssertEqual(previewScript.value as? String, "0", "竖屏重绘后预览脚本执行计数仍应为 0")
 
-        app.buttons["关闭"].firstMatch.tap()
-
+        closeTideStudioSheet("编辑界面文本", in: app)
+        XCTAssertTrue(app.navigationBars["界面主题与编排"].waitForExistence(timeout: 10))
         backToSettings()
         openPermissionCenterFromSettings()
         XCTAssertTrue(app.staticTexts["还没有授权记录"].waitForExistence(timeout: 10),
@@ -693,11 +693,11 @@ final class ZZInterfaceCapabilityTests: XCTestCase {
         XCTAssertTrue(denyB.exists)
         denyB.tap()
         // Close editor and Studio sheet, returning to mounted A.
-        app.buttons["关闭"].firstMatch.tap()
-        let closeStudio = app.buttons["关闭"].firstMatch
-        if closeStudio.waitForExistence(timeout: 5) { closeStudio.tap() }
+        XCTAssertTrue(app.navigationBars["权限确认"].waitForNonExistence(timeout: 10))
+        closeTideStudioSheet("编辑界面文本", in: app)
+        closeTideStudioSheet("界面主题与编排", in: app)
 
-        XCTAssertTrue(liveScript.waitForExistence(timeout: 15))
+        XCTAssertTrue(liveScript.waitForExistence(timeout: 15) && liveScript.isHittable)
         XCTAssertTrue(liveScript.label.contains("A-live"), "更改 B 权限后 A 展示结果应保持不变")
         XCTAssertEqual(liveScript.value as? String, "1", "更改 B 权限后 A 跨重建计数仍应为 1（未重建、未重跑）")
 

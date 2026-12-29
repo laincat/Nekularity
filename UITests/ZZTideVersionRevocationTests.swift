@@ -79,11 +79,7 @@ final class ZZTideVersionRevocationTests: XCTestCase {
             tab(app, "设置")
         }
         if app.navigationBars[wanted].exists { return }
-        let previous = app.navigationBars[permissions ? "界面主题与编排" : "权限与记录"]
-        if previous.exists {
-            previous.buttons.element(boundBy: 0).tap()
-            XCTAssertTrue(previous.waitForNonExistence(timeout: 10))
-        }
+        returnToTideSettings(app)
         let id = permissions ? "settings.interfacePermissions" : "settings.interface"
         let row = app.descendants(matching: .any).matching(identifier: id).firstMatch
         if row.exists && row.frame.minY < app.frame.minY { app.swipeDown(velocity: .slow) }
@@ -137,8 +133,9 @@ final class ZZTideVersionRevocationTests: XCTestCase {
         let saved = app.staticTexts.matching(identifier: "interface.message").matching(
             NSPredicate(format: "label == %@", "已保存并应用「\(actual.name)」")).element
         XCTAssertTrue(saved.waitForExistence(timeout: 15))
-        editor.buttons["关闭"].tap()
+        closeTideStudioSheet("编辑界面文本", in: app)
         XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["界面主题与编排"].waitForExistence(timeout: 10))
         return actual
     }
 
