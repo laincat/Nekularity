@@ -206,11 +206,12 @@ struct TidePageRenderer: View {
         let profile: String?
         let shelf: ObjectIdentifier?
         let novels: ObjectIdentifier?
+        let arrivalOpening: UUID?
     }
 
-    private var libraryScope: LibraryScope {
+    private func libraryScope(arrivalOpening: UUID?) -> LibraryScope {
         LibraryScope(profile: profiles?.activeID, shelf: shelf.map { ObjectIdentifier($0) },
-                     novels: novels.map { ObjectIdentifier($0) })
+                     novels: novels.map { ObjectIdentifier($0) }, arrivalOpening: arrivalOpening)
     }
 
     init(document: TidePageDocument, interactive: Bool = true,
@@ -241,10 +242,13 @@ struct TidePageRenderer: View {
         if local == nil || local?.failure != nil { missing.insert(.localComics) }
         if media == nil || media?.failure != nil { missing.insert(.localVideos) }
         if library?.restoreFailures.isEmpty != true { missing.insert(.sources) }
+        let arrivals = nativeOfficialHome ? shelf.arrivals : nil
         return TidePageLiveData.CatalogInput(
             shelf: shelf.catalogSnapshot,
             novels: novels.catalogSnapshot,
             watchlist: profiles.watchlistSnapshot,
+            arrivalSnapshot: arrivals?.snapshot ?? ShelfArrivalSnapshot(),
+            arrivalOpening: arrivals?.opening,
             searches: searches?.queries ?? [],
             downloadsCount: downloads?.chapters.count ?? 0,
             localComicsCount: local?.comics.count ?? 0,
@@ -327,15 +331,20 @@ struct TidePageRenderer: View {
         // The displayed rows, totals and mutation receipts must all describe
         // the same opening, even on the first frame after a profile change.
         let input = liveInput
+        let scope = nativeOfficialHome && interactive ? libraryScope(arrivalOpening: input?.arrivalOpening) : nil
         let current = currentProjection(input)
         let runtime = runtimeActions(for: input, catalog: current.catalog)
         GeometryReader { proxy in
             Group {
                 if nativeOfficialHome && policy.allowsLiveCatalog {
+                    let notice: ((TidePageWork) -> TideHomeChapterNotice?)? =
+                        input?.arrivalOpening == nil ? nil : { work in
+                            TidePageLiveData.chapterNotice(for: work, input: input)
+                        }
                     TideOfficialHome(snapshot: TidePageLiveData.officialSnapshot(
                         catalog: current.catalog, input: input, plugins: library?.sources ?? [],
-                        servers: mediaServers?.servers ?? []), actions: runtime)
-                    .id(libraryScope)
+                        servers: mediaServers?.servers ?? [], chapterNotice: notice), actions: runtime)
+                    .id(scope)
                 } else if document.pages.isEmpty {
                     TidePageEmptyView(document: document, catalog: current.catalog, actions: runtime,
                                       unavailable: current.catalog.workPage(for: .all, limit: 0).hasUnavailableInput)
@@ -384,7 +393,7 @@ struct TidePageRenderer: View {
             displayedInput = value
             projection = value == nil ? nil : current
         }
-        .onChange(of: nativeOfficialHome && interactive ? libraryScope : nil) { _, _ in
+        .onChange(of: scope) { _, _ in
             opened = nil
             favoriteError = nil
         }

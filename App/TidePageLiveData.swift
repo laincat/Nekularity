@@ -10,6 +10,8 @@ enum TidePageLiveData {
         let shelf: ShelfStore.CatalogSnapshot
         let novels: NovelShelfStore.CatalogSnapshot
         let watchlist: ProfileStore.WatchlistSnapshot
+        let arrivalSnapshot: ShelfArrivalSnapshot
+        let arrivalOpening: UUID?
         let searches: [String]
         let downloadsCount: Int
         let localComicsCount: Int
@@ -44,6 +46,15 @@ enum TidePageLiveData {
         catalog.localVideosCount = input.localVideosCount
         catalog.enabledSources = input.enabledSources
         return Projection(catalog: catalog, watchlistError: watchlistError)
+    }
+
+    static func chapterNotice(for work: TidePageWork, input: CatalogInput?) -> TideHomeChapterNotice? {
+        guard let input, let opening = input.arrivalOpening else { return nil }
+        switch input.arrivalSnapshot.status(for: work, opening: opening) {
+        case .unknown: return nil
+        case .none: return .noNewChapters
+        case .new(let count): return .newChapters(count: count)
+        }
     }
 
     static func officialSnapshot(catalog: TidePageCatalog, input: CatalogInput?,

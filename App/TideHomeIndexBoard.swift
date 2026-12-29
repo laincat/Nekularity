@@ -137,6 +137,11 @@ extension TideHomeStage {
                 .contentMargins(.trailing, 17 + width * (1 - fraction), for: .scrollContent)
                 .scrollIndicators(.hidden)
                 .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+                // Equal lane strides and the trailing inset make the last
+                // lane align at the scroll limit. On re-entry, place the
+                // saved lane in view before the ID binding receives updates.
+                .defaultScrollAnchor(UnitPoint(x: CGFloat(current.rawValue) / CGFloat(lanes.count - 1), y: 0),
+                                     for: .initialOffset)
                 .scrollPosition(id: boardSelection, anchor: .leading)
             }
             if !unknown.isEmpty {
