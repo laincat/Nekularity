@@ -61,7 +61,7 @@ jobs:
     name: ${{ inputs.suite == 'video' && 'play Apple HLS through the app' || 'read 1.17.0 sources through the app' }}
     runs-on: xcode-27
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     # The Core build alone is about fifteen minutes before the app is built.
     timeout-minutes: 120
     defaults:

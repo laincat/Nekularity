@@ -11,7 +11,7 @@ Nekularity is a SwiftUI client for iOS and iPadOS 26 or later. It reads comics a
 
 ## Quick start
 
-Use a Mac with full Xcode. The app build workflow selects Xcode 27.2. Install Git, Go matching Core’s `go.mod` and [XcodeGen](https://github.com/yonaskolb/XcodeGen). Run these commands at the repository root.
+Use a Mac with full Xcode. The app build workflow selects Xcode 27.3. Install Git, Go matching Core’s `go.mod` and [XcodeGen](https://github.com/yonaskolb/XcodeGen). Run these commands at the repository root.
 
 ```sh
 sh scripts/fetch-core.sh

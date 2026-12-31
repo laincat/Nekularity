@@ -6,7 +6,7 @@ Start with the simulator steps below. Before changing a feature, read the [repos
 
 ## First run on a Mac
 
-Use full Xcode with an installed iOS 26 or newer simulator runtime. App and release workflows select Xcode 27.2. The deployment minimum remains 26.0. Kit host tests require macOS 26 or later. Install Git, [XcodeGen](https://github.com/yonaskolb/XcodeGen) and Go compatible with [Core’s go.mod](https://github.com/laincat/VeneraCat-Core/blob/main/go.mod). The first fetch of Core, Go modules and player dependencies needs network access. Run all commands at the repository root.
+Use full Xcode with an installed iOS 26 or newer simulator runtime. App and release workflows select Xcode 27.3. The deployment minimum remains 26.0. Kit host tests require macOS 26 or later. Install Git, [XcodeGen](https://github.com/yonaskolb/XcodeGen) and Go compatible with [Core’s go.mod](https://github.com/laincat/VeneraCat-Core/blob/main/go.mod). The first fetch of Core, Go modules and player dependencies needs network access. Run all commands at the repository root.
 
 ```sh
 xcodebuild -version

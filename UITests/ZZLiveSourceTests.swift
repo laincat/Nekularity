@@ -42,10 +42,10 @@ final class ZZLiveSourceTests: XCTestCase {
         let keyword: String
     }
 
-    /// `main` on 2026-11-01, the release that carries all three at the versions
-    /// which declare 1.17.0: `photo_deck_geinou_nude` 0.1.4,
-    /// `photo_deck_gravia` 0.1.4, `photo_deck_idol_area` 0.1.3.
-    private static let commit = "d1adf1e3984cc983b1a5b2256dccf39c5f9d24fd"
+    /// `main` on 2026-12-31. All three still declare 1.17.0:
+    /// `photo_deck_geinou_nude` 0.1.8, `photo_deck_gravia` 0.1.6,
+    /// `photo_deck_idol_area` 0.1.5.
+    private static let commit = "9360a4f6c6392d5badf5c040615704f3fe56e545"
     private static func raw(_ file: String) -> String {
         "https://raw.githubusercontent.com/tide23333-max/venera-photo-sources/\(commit)/scripts/\(file)"
     }

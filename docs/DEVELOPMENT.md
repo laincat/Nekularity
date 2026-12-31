@@ -6,7 +6,7 @@
 
 ## 在 Mac 上首次运行
 
-使用完整 Xcode 和可用的 iOS 26 或更高版本模拟器。App 和发布工作流选择 Xcode 27.2，部署下限仍是 26.0。Kit 的宿主测试要求 macOS 26 或更高版本。准备 Git、[XcodeGen](https://github.com/yonaskolb/XcodeGen)、符合 [Core 的 go.mod](https://github.com/laincat/VeneraCat-Core/blob/main/go.mod) 的 Go。首次拉取 Core、Go 模块和播放器依赖需要联网。在仓库根目录执行各段命令。
+使用完整 Xcode 和可用的 iOS 26 或更高版本模拟器。App 和发布工作流选择 Xcode 27.3，部署下限仍是 26.0。Kit 的宿主测试要求 macOS 26 或更高版本。准备 Git、[XcodeGen](https://github.com/yonaskolb/XcodeGen)、符合 [Core 的 go.mod](https://github.com/laincat/VeneraCat-Core/blob/main/go.mod) 的 Go。首次拉取 Core、Go 模块和播放器依赖需要联网。在仓库根目录执行各段命令。
 
 ```sh
 xcodebuild -version

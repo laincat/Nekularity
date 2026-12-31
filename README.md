@@ -11,7 +11,7 @@ Nekularity 是面向 iOS 和 iPadOS 26 及以上的 SwiftUI 客户端，可阅�
 
 ## 快速开始
 
-使用配有完整 Xcode 的 Mac。App 构建工作流使用 Xcode 27.2。准备 Git、符合 Core `go.mod` 的 Go 和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)，在仓库根目录运行
+使用配有完整 Xcode 的 Mac。App 构建工作流使用 Xcode 27.3。准备 Git、符合 Core `go.mod` 的 Go 和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)，在仓库根目录运行
 
 ```sh
 sh scripts/fetch-core.sh

@@ -41,7 +41,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 220
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       CORE_MAC_VERIFY_ARGS: --build-only
       NK_UI_SCHEME: Nekularity
       NK_UI_BUNDLE: com.laincat.nekularity
