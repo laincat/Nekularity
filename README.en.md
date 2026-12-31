@@ -23,6 +23,7 @@ Run the `Nekularity` scheme on an iPhone or iPad simulator. Check the build unde
 
 ## Documentation
 
+- [Tide design and simulator gallery](docs/design/README.en.md) · Neon V3 reference, 14 home layouts and iPhone and iPad captures
 - [User guide](docs/APP-GUIDE.en.md) · [Interface Studio and permissions](docs/INTERFACE-PAGES.en.md)
 - [Development guide](docs/DEVELOPMENT.en.md) · [Architecture and module boundaries](docs/ARCHITECTURE.en.md) · [API migration](docs/MIGRATION.en.md)
 - [Tests and fixtures](docs/TESTING.en.md) · [Device acceptance](docs/DEVICE-ACCEPTANCE.en.md) · [Release and rollback](docs/RELEASE.en.md)

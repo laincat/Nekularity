@@ -23,6 +23,7 @@ open Nekularity.xcodeproj
 
 ## 文档
 
+- [汐页设计与实测](docs/design/README.md) · Neon V3 原稿、14 种首页版式与双端模拟器截图
 - [使用指南](docs/APP-GUIDE.md) · [界面工坊与权限](docs/INTERFACE-PAGES.md)
 - [开发入口](docs/DEVELOPMENT.md) · [架构与模块边界](docs/ARCHITECTURE.md) · [接口迁移](docs/MIGRATION.md)
 - [测试与夹具](docs/TESTING.md) · [真机验收](docs/DEVICE-ACCEPTANCE.md) · [发布与回退](docs/RELEASE.md)
